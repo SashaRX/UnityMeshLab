@@ -124,6 +124,9 @@ namespace SashaRX.UnityMeshLab
         public ProbeLayoutReport Refined;
         public ProbeLayoutReport Final;
         public int Foreign => Refined != null ? Refined.Foreign : 0;
+        // Why pass 1 put no probe in the room, worded by its own calculation ("Zone: no probes: …"); null when it put some.
+        // Pass 2 writes a layout of its own, so the report takes the reason from here and not from Layout's notes.
+        public string Empty;
     }
 
     // The open-space half of a result: the region and rooms taken from the hierarchy, the ground found, what was asked for.
@@ -137,6 +140,8 @@ namespace SashaRX.UnityMeshLab
         public bool NavMeshBuilt;
         // The probes placed, by why.
         public ProbeOutdoorPlacement.Counts Placed;
+        // The air over the places in layers with its light and its volumes (ProbeOutdoorSettings.AirLayers); null: not read.
+        public ProbeAirField Air;
     }
 
     internal sealed class ProbeRunResult
@@ -252,6 +257,8 @@ namespace SashaRX.UnityMeshLab
         private ProbeUsePoint[] _roomUsePoints = Array.Empty<ProbeUsePoint>();
         private string[] _roomDoorLeaves = Array.Empty<string>();
         private bool _oneStreet;
+        // Written by the open space's worker, read once it is over.
+        private ProbeAirField _air;
         // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
         private bool _spaceOnly;
         private Transform[] _within;
@@ -969,8 +976,23 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
                 surface.MarkRoomWalls(stops, settings, token);
+                if ((settings.AirLayers || settings.StructurePlacement) && !_spaceOnly)
+                {
+                    _stage = "the air in layers and its light";
+                    var shadows = snapshot.Sources;
+                    _air = ProbeAirField.Build(surface, geometry, new ProbeSourceFilter(source => source >= 0 && source < shadows.Count && shadows[source].castsShadows && !shadows[source].moves),
+                        settings, null, token);
+                    surface.Notes.AddRange(_air.Notes);
+                }
                 if (_spaceOnly)
                     return (geometry: geometry, surface: surface, candidates: new List<ProbeCandidate>(), placed: default(ProbeOutdoorPlacement.Counts));
+                if (settings.StructurePlacement)
+                {
+                    _stage = "probes at the vertices of the air's structure";
+                    var structure = ProbeStructurePlacement.Place(_air, geometry, settings, settings.Structure, token);
+                    surface.Notes.AddRange(structure.Notes);
+                    return (geometry: geometry, surface: surface, candidates: structure.Candidates, placed: default(ProbeOutdoorPlacement.Counts));
+                }
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.
@@ -983,7 +1005,8 @@ namespace SashaRX.UnityMeshLab
                 var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, token, out var placed,
                     source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout),
                     // What throws the baked sun's shadow, as MarkSun takes it.
-                    new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves));
+                    new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves),
+                    sources);
                 return (geometry: geometry, surface: surface, candidates: candidates, placed: placed);
             }, token);
             _work = work;
@@ -1023,7 +1046,8 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
             layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
-                + "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall.");
+                + (settings.StructurePlacement ? "Probes at the vertices of the air's volumes of one light and of its outline, chosen by weight, the large volumes' support, the last pass."
+                    : "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall."));
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
@@ -1032,7 +1056,8 @@ namespace SashaRX.UnityMeshLab
                     + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             layout.Notes.Add(sun);
-            layout.Notes.Add(PlacedNote(found.placed, settings));
+            if (!settings.StructurePlacement)
+                layout.Notes.Add(PlacedNote(found.placed, settings));
             layout.Notes.AddRange(measured.Notes);
             layout.Points = measured.Points;
             layout.Outside = measured.Outside;
@@ -1069,7 +1094,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges, Quality = quality, QualityCheck = qualityCheck,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed, Air = _air },
             };
         }
 
@@ -1080,7 +1105,7 @@ namespace SashaRX.UnityMeshLab
             settings.SunDirection = Vector3.zero;
             settings.SunAngle = 0f;
             // The probes along the shadow's edge need the sun with the other light's changes off too.
-            if (settings.EdgeSpacing <= 0f && settings.ShadowEdgeSpacing <= 0f)
+            if (settings.EdgeSpacing <= 0f && settings.ShadowEdgeSpacing <= 0f && !settings.StructurePlacement)
                 return "The sun's shadow is not looked at: the light's changes are off.";
             if (settings.BakeryLightSources && ProbeBakeryLights.TrySun(scene, rules ?? new ProbeSceneRules(), out string bakeryName, out var bakeryDirection, out float bakeryAngle))
             {
@@ -1147,6 +1172,35 @@ namespace SashaRX.UnityMeshLab
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
+        // A worker's task that is over, its failure or its cancel thrown here as it was there.
+        private static void Rethrow(Task task)
+        {
+            if (task.IsCanceled)
+                throw new OperationCanceledException();
+            if (task.Exception != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(task.Exception.InnerException ?? task.Exception).Throw();
+        }
+
+        // The layout's points of the open space from the whole set's last measure, as the rounds fill them from their own: every
+        // ground place, outside or leaking as that measure found it (a place it found no fault at stands inside with no leak).
+        private static void GroundPoints(ProbeLayoutReport report, ProbeOutdoorOptimizer optimizer, ProbeQualityReport quality)
+        {
+            var faults = new Dictionary<Vector3, (bool inside, float leak)>(ExactVector3Comparer.Instance);
+            if (quality != null)
+                foreach (var problem in quality.Problems)
+                    if (!problem.receiver.IsObject && problem.receiver.zone == OutdoorZone)
+                        faults[problem.receiver.position] = (problem.inside, problem.leak);
+            report.Points = optimizer.Places.Where(place => place.user == null).Select(place =>
+            {
+                var fault = faults.TryGetValue(place.position, out var found) ? found : (inside: true, leak: 0f);
+                return new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = fault.inside, leak = fault.leak };
+            }).ToList();
+            report.Outside = report.Points.Count(point => !point.inside);
+            report.Leaking = report.Points.Count(point => point.inside && point.leak > 0f);
+            report.MaxLeak = report.Points.Count > 0 ? report.Points.Max(point => point.leak) : 0f;
+            report.MeanLeak = report.Points.Count > 0 ? report.Points.Average(point => point.leak) : 0f;
+        }
+
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
         // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
         // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
@@ -1162,7 +1216,47 @@ namespace SashaRX.UnityMeshLab
                 settings.CheckProbeUsers ? objects : null, _openingProbes, _roomUsePoints, _roomDoorLeaves, _roomProbes)
             {
                 Solid = solid,
+                Started = Track,
             };
+            if (settings.StructurePlacement && geometry != null)
+            {
+                // The structure placed the probes: the places are read for the measure, the probes cleared from the colliders,
+                // and the whole set measured; no round adds and no clean-up takes.
+                foreach (string step in optimizer.ReadPlacesSteps())
+                    yield return step;
+                foreach (string step in optimizer.Clear(candidates))
+                    yield return step;
+                // The referee: the set measured once as it stands; only a heavy error gets a probe, at its own place, then
+                // the set is measured again with the final pass.
+                var first = settings.Copy();
+                first.FinalPass = false;
+                ProbeQualityReport measured = null;
+                var probe = new ProbeLayoutReport();
+                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, first, candidates, fixedProbes, solid, probe, (quality, against) => measured = quality, surface))
+                    yield return step;
+                // The referee on a worker over the measure: the probes it puts, joined to the set once it is over.
+                var extra = new List<ProbeCandidate>();
+                if (_air != null)
+                {
+                    var air = _air;
+                    var token = _cancel.Token;
+                    var refereeing = Task.Run(() => ProbeStructurePlacement.Referee(measured, air, geometry, settings, settings.Structure, extra, OutdoorZone, token), token);
+                    Track(refereeing);
+                    while (!refereeing.IsCompleted)
+                        yield return "the referee: heavy errors";
+                    Rethrow(refereeing);
+                }
+                candidates.AddRange(extra);
+                int added = extra.Count;
+                report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, added, settings));
+                if (added > 0)
+                    foreach (string step in optimizer.Clear(candidates))
+                        yield return step;
+                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report,
+                    (quality, against) => { GroundPoints(report, optimizer, quality); whole(quality, against); }, surface))
+                    yield return step;
+                yield break;
+            }
             if (geometry == null)
             {
                 foreach (string step in optimizer.Clear(candidates))
@@ -1550,7 +1644,7 @@ namespace SashaRX.UnityMeshLab
                 : "";
         }
 
-        private const string OutdoorZone = "Open space";
+        internal const string OutdoorZone = "Open space";
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured
@@ -1651,6 +1745,14 @@ namespace SashaRX.UnityMeshLab
                 ahead.Failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
             }
             return ahead;
+        }
+
+        // A worker the run's own steps started: Waiting, Leave and Drain see it until it has ended, as the rooms' (Codex P2
+        // on PR 969: the referee and the read of the places ran unseen, so a closed window could let the run go under them).
+        private void Track(Task task)
+        {
+            _started.RemoveAll(other => other.IsCompleted);
+            _started.Add(task);
         }
 
         // Every worker a room-by-room run started, the next room's included, registered the moment it starts: Waiting, Leave
@@ -1856,7 +1958,9 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
+            // from its candidates below.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !zone.closedToPlayer && !(zone.hasFreeSeed && zone.hasReachSeed)))
             {
                 var missing = new List<string>();
                 if (!zone.hasFreeSeed)
@@ -1867,9 +1971,13 @@ namespace SashaRX.UnityMeshLab
                     + "under another room, or the player may have no collider to stand on there.");
             }
 
+            // A room the player never stands in took its enclosed air as its volume: say so, its probes are not where a player goes.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.closedToPlayer))
+                layout.Notes.Add($"{zone.name}: the player stands nowhere in it (no collider to stand on, or no room for the pose); its enclosed air "
+                    + "is taken as its volume, and its interior is calculated as a room's" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
             // A room that could start but still has no probes says why: its air opens to the outside, the player stands
             // nowhere under it, or what its candidates were turned down for.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && (zone.hasReachSeed || zone.closedToPlayer)))
             {
                 var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
                 if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
@@ -1937,12 +2045,14 @@ namespace SashaRX.UnityMeshLab
                     else
                     {
                         last = run;
+                        var accepted = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
                         rooms.Add(new ProbeRoomRun
                         {
                             Zone = _zones[i],
-                            Result = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList(),
+                            Result = accepted,
                             Layout = run.Layout,
                             Reference = run.Reference,
+                            Empty = accepted.Count > 0 ? null : EmptyReason(_zones[i], run.Layout),
                         });
                     }
                 }
@@ -1981,7 +2091,7 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Error("Light probes, second pass: " + failure);
                     }
                 }
-                result.Layout = Combined(rooms, result.RoomDuplicates);
+                result.Layout = Combined(rooms, result.RoomDuplicates, result.Candidates);
                 if (!stopped)
                     AddRoomCentres(result.Candidates, result.Layout);
                 Result = result;
@@ -2107,7 +2217,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
-        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        internal static bool HasProbes(IReadOnlyList<ProbeCandidate> committed, string zone) =>
+            committed != null && committed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == zone);
+
+        // committed: the set as it stands after the second pass, which may have given an empty room probes of its own.
+        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates, IReadOnlyList<ProbeCandidate> committed = null)
         {
             var layout = new ProbeLayoutReport();
             var done = rooms.Where(room => room.Error == null).ToList();
@@ -2135,6 +2249,9 @@ namespace SashaRX.UnityMeshLab
                     ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
+                if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
+                    layout.Notes.Add(room.Empty);
                 if (room.Final == null)
                     layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
             }
@@ -2145,6 +2262,16 @@ namespace SashaRX.UnityMeshLab
             layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
                 + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
             return layout;
+        }
+
+        // Why a room calculated alone put no probe: the note its calculation wrote, else a plain line saying it left no reason.
+        internal static string EmptyReason(string zone, ProbeLayoutReport layout)
+        {
+            // The room's own zone is the one selected in its run; its notes name it as the space read it.
+            var note = layout?.Notes.FirstOrDefault(line => line.StartsWith(zone + ": no ", StringComparison.Ordinal))
+                ?? layout?.Notes.FirstOrDefault(line => line.Contains(": no probes") || line.Contains(": no place to start from"));
+            return note ?? $"{zone}: no probes, and its calculation gave no reason: its box may hold no free space of its own, or its zone "
+                + "was not found in the space read for it.";
         }
 
         // The steps of another sequence, an exception of theirs handed to failed instead of thrown: the caller goes on.

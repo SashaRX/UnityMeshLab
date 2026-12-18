@@ -121,34 +121,7 @@ namespace SashaRX.UnityMeshLab
         public static bool AtShadowEdge(float[] surroundings) => surroundings != null && surroundings.Length > Edge && surroundings[Edge] > 0f;
 
         /// <summary>What a probe was put for: a support of the room's shape over a prop's, that over one put to fill.</summary>
-        public static float OfPurpose(ProbeCandidatePurpose purpose)
-        {
-            switch (purpose)
-            {
-                case ProbeCandidatePurpose.PortalLow:
-                case ProbeCandidatePurpose.PortalHigh:
-                case ProbeCandidatePurpose.WindowLow:
-                case ProbeCandidatePurpose.WindowHigh:
-                case ProbeCandidatePurpose.WindowOutsideLow:
-                case ProbeCandidatePurpose.WindowOutsideHigh:
-                case ProbeCandidatePurpose.Manual:
-                case ProbeCandidatePurpose.MovingCentre:
-                    return Fixed;
-                case ProbeCandidatePurpose.CornerLow:
-                case ProbeCandidatePurpose.CornerHigh:
-                case ProbeCandidatePurpose.Corner:
-                case ProbeCandidatePurpose.ProtrusionLow:
-                case ProbeCandidatePurpose.ProtrusionHigh:
-                    return 3f;
-                case ProbeCandidatePurpose.FurnitureTop:
-                case ProbeCandidatePurpose.FurnitureLow:
-                    return 2f;
-                case ProbeCandidatePurpose.FurnitureEdge:
-                    return 1.5f;
-                default:
-                    return 1f;
-            }
-        }
+        public static float OfPurpose(ProbeCandidatePurpose purpose) => ProbeRoles.Weight(ProbeRoles.Room(purpose));
 
         /// <summary>
         /// What a bake adds, 0 to 1: the probe's light the others do not predict against `lightLimit`, its probe occlusion against

@@ -433,6 +433,18 @@ faces, from 3 m before the turn to 3 m after it, are measured with the open
 ground's places, and the check repairs a failing one on the near side of the
 wall it takes light through.
 
+What stands on the open ground and is no wall has corners too: a van, a
+container, a stall, a stack of crates. A static, opaque object at least 1.2 m
+across its narrow side and 1.2 m tall, and no wider than 12 m, gets a pair of
+probes at each of the four corners of its box in its own axes (so parked aslant
+it has the same four), 0.5 m off both faces, on the ground it stands on: the
+low probe at the foot of the corner, the high one at the height of its top or
+over the player's head. A corner counts only where the object itself is met
+within half a metre of its box's corner, so a tree, whose box holds air at its
+corners, gets none. These probes weigh as the probes at a shadow's or a cover's
+edge do: the clean-up by the places' measure leaves them, and in a merge they
+give way to a wall's corner.
+
 With a budget (the most probes) the check spends it where it still gains: it may
 go a quarter over it while adding, then takes out the probes the places lean on
 least, measuring again each time, until the budget holds.
@@ -851,6 +863,51 @@ gains **Debug: the voxel grid, every candidate, the run's numbers**: a slice of
 the voxel grid at a chosen layer (geometry, free space, where the player can be,
 not enclosed, openings), the candidates the run rejected with their reasons, and
 the problem places. A run made room by room has no one grid to show.
+
+### The air's structure (Open Space)
+
+**Open ground: 0 Placement → From the air's structure** (on by default) places
+the open ground's probes from the structure of its air instead of the check's
+rounds:
+
+1. **The air.** Cells of 1 m over every place the player gets to, in layers
+   half a metre apart from 0.5 m to 3 m over the floor (the layers follow the
+   floors). Each cell's light: in the sun (also under a roof the sun reaches),
+   in the sun's shadow, under cover, in a room. Cells of one light with nothing
+   between them are one volume: a shadow is a body of air.
+2. **The outlines.** Each volume is outlined in the low layer and in the layer
+   of the high probes: the cells' edge traced, straightened to 0.75 m, and its
+   turns of 30° or more between faces of 1.5 m or more are its vertices. A
+   staircase of cells along a slanting edge is no corner. A wall standing free
+   inside one light (the air joined round both its ends) is outline too: its
+   two ends are vertices.
+3. **The sites.** Each vertex gives a site 0.75 m inside its light. What stands
+   outside it names it: the other side of the sun's shadow, a cover's edge, a
+   room (a way in), a wall's corner, a thing standing in the air up to 12 m
+   across (a van, a kiosk), or the rim of the ground. Holes under 1.5 m² (a
+   post, a trunk) have no corners.
+4. **One selection.** The heaviest site first: its role's priority times how
+   much the light changes across it times how sharp the turn is. A site gives
+   way to a chosen one of its own light and layer within its role's spacing
+   (1.5 m at a turn, 2.5 m at an edge, 8 m on the rim) and to any chosen one
+   within 1 m. A large volume then gets a probe wherever none of its own stands
+   within 12 m: the blend's support, sparse on purpose.
+5. **The last pass.** A probe whose cell touches another light moves to the
+   nearest cell of its own light that does not, within 1.5 m (past the edge's
+   half light), and one in a surface to the nearest free cell of its light; two
+   of one light and layer within 1 m merge into the heavier.
+
+The set is then cleared from the colliders and measured once. **The referee**
+gives a probe only to a heavy error: a player's place outside the probes, or
+one taking more than half its light from behind a wall: an outside place a
+pair, low and high over its floor, a leaking one a probe at the place itself,
+no two within 4 m. The set is then measured whole with the final pass. The settings 1 to 7 of the open ground (the rounds and their merge) are not used.
+
+With Show Debug UI on, **Air layers in Scene view** in the Debug fold draws one
+layer under the result, the cells round the view's pivot, each in its light's
+colour; **Volumes** gives each volume a shade of it. The report's notes say how
+much air stands in each light, in how many volumes, how many vertices were
+read and what the last pass moved and merged.
 
 ## Speed: rays in Burst
 

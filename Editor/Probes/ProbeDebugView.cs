@@ -117,6 +117,13 @@ namespace SashaRX.UnityMeshLab
 
         // The run in numbers, a line each: the grid, the time of each stage, what is not enclosed, the rooms, the openings, the
         // candidates by status and what the layout did.
+        // An empty room's reason without the room's name in front, for its line in the list of rooms.
+        private static string EmptyWords(ProbeRoomRun room)
+        {
+            int colon = room.Empty.IndexOf(": no ", StringComparison.Ordinal);
+            return (colon >= 0 ? room.Empty.Substring(colon + 2) : room.Empty).TrimEnd('.');
+        }
+
         public static List<string> Stats(ProbeRunResult result)
         {
             var lines = new List<string>();
@@ -127,6 +134,7 @@ namespace SashaRX.UnityMeshLab
                 lines.Add($"Rooms calculated one at a time: {result.Rooms.Count}");
                 foreach (var room in result.Rooms)
                     lines.Add(room.Error != null ? $"  {room.Zone}: not calculated, {room.Error}"
+                        : room.Empty != null ? $"  {room.Zone}: 0 probes of its own ({EmptyWords(room)})"
                         : $"  {room.Zone}: {(room.Result != null ? room.Result.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted) : 0)} probes of its own");
             }
             if (space != null)

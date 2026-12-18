@@ -1010,6 +1010,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ProbeOutdoorPlacement.ForTheLightsChange(new ProbeCandidate { reason = ProbeOutdoorPlacement.RepairPrefix + "x" }));
         }
 
+        // One reader of what a probe stands for: a room's by its purpose, the open ground's by its reason, and from the role
+        // alone what a merge, a thinning and the budget do with it.
+        [Test]
+        public void AProbesRoleIsReadInOnePlace()
+        {
+            Assert.AreEqual(ProbeRole.Support, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RepairPrefix + "the place took light from behind a wall (0.40)" + ProbeOutdoorPlacement.SupportMark));
+            Assert.AreEqual(ProbeRole.Repair, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RepairPrefix + "the place was outside the probes"));
+            Assert.AreEqual(ProbeRole.ShadowVertex, ProbeRoles.Outdoor(ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark + ", the side in the sun"));
+            Assert.AreEqual(ProbeRole.ShadowRun, ProbeRoles.Outdoor(ProbeOutdoorPlacement.SunEdgePrefix + ", the side in the shadow"));
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Outdoor(ProbeOutdoorPlacement.InnerCornerPrefix));
+            Assert.AreEqual(ProbeRole.Opening, ProbeRoles.Outdoor(ProbeOutdoorPlacement.EntranceReason));
+            Assert.AreEqual(ProbeRole.CoverEdge, ProbeRoles.Outdoor(ProbeOutdoorPlacement.CoverEdgePrefix + ", the side under it"));
+            Assert.AreEqual(ProbeRole.Rim, ProbeRoles.Outdoor(ProbeOutdoorPlacement.RimReason));
+            Assert.AreEqual(ProbeRole.Fill, ProbeRoles.Outdoor((string)null));
+            // Taken out later, a probe is still what it was put for: the words added to its reason change nothing.
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Outdoor(ProbeOutdoorPlacement.OuterCornerPrefix + ProbeOutdoorOptimizer.TrimmedOutForced));
+
+            Assert.AreEqual(ProbeRole.Opening, ProbeRoles.Room(ProbeCandidatePurpose.WindowOutsideHigh));
+            Assert.AreEqual(ProbeRole.Corner, ProbeRoles.Room(ProbeCandidatePurpose.ProtrusionLow));
+            Assert.AreEqual(ProbeRole.Support, ProbeRoles.Room(ProbeCandidatePurpose.Isolation));
+            Assert.IsTrue(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.Coverage)));
+            Assert.IsTrue(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.FurnitureEdge)));
+            Assert.IsFalse(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.Isolation)));
+            Assert.IsFalse(ProbeRoles.Removable(ProbeRoles.Room(ProbeCandidatePurpose.FurnitureTop)));
+            Assert.IsTrue(float.IsPositiveInfinity(ProbeWeights.OfPurpose(ProbeCandidatePurpose.PortalLow)));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.Corner), ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureTop));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureTop), ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureEdge));
+            Assert.Greater(ProbeWeights.OfPurpose(ProbeCandidatePurpose.FurnitureEdge), ProbeWeights.OfPurpose(ProbeCandidatePurpose.Fill));
+        }
+
         // Level_Plan, 2026-12-17: a barricade's shadow on the road had no probe. The sun's shadow was read at a body's height
         // alone, where a low thing throws none. Its shadow is a volume too: low probes on both sides of its edge, and none
         // over the player's head, where there is only sun.
@@ -1065,6 +1095,218 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(at.Any(point => Flat(point, Corner(k)) < 2f), "the corner at " + Corner(k).ToString("F1") + " of: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
             Assert.IsTrue(at.All(point => Enumerable.Range(0, 4).Any(k => Flat(point, Corner(k)) < 2f)), "a corner along a straight wall: " + string.Join("; ", at.Select(point => point.ToString("F1"))));
             Assert.IsTrue(corners.All(corner => corner.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix)), "corners that jut out");
+        }
+
+        // Sasha, 2026-12-18: the placement reads no slices of layers, no voxels of the air, no volumes of shadow. The air over
+        // the ground is read in layers; a tower's shadow is a body of air that ends lower down further out than overhead.
+        [Test]
+        public void TheAirIsReadInLayersAndItsShadowIsAVolume()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized };
+            var scene = Ground(out int ground);
+            // 10 m tall over x, z 18..22, the sun 45° up in the east: the shadow reaches x 8.5 at the low layer (0.5 m) and x 11 at 3 m.
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+
+            var air = ProbeAirField.Build(surface, geometry, null, settings, null, CancellationToken.None);
+
+            Assert.AreEqual(6, air.Layers.Length, "layers from 0.5 m to 3 m, half a metre apart");
+            Assert.AreEqual(1f, air.CellSize, 1e-4f);
+            int deep = AirCell(air, 14f, 20f, 0), end = AirCell(air, 9.2f, 20f, 0), over = AirCell(air, 9.2f, 20f, 5), open = AirCell(air, 30f, 5f, 0);
+            Assert.AreEqual(ProbeAirLight.Shadow, air.Cells[deep].light);
+            Assert.AreEqual(ProbeAirLight.Shadow, air.Cells[end].light, "the shadow's end low down");
+            Assert.AreEqual(ProbeAirLight.Sun, air.Cells[over].light, "over the shadow's end the sun is seen past the tower's top");
+            Assert.AreEqual(ProbeAirLight.Sun, air.Cells[open].light);
+            Assert.AreEqual(air.Cells[deep].volume, air.Cells[end].volume, "one shadow, one volume");
+            Assert.AreEqual(air.Cells[open].volume, air.Cells[over].volume, "the sun's air is one volume round and over the shadow");
+            Assert.AreNotEqual(air.Cells[deep].volume, air.Cells[open].volume);
+            var shadow = air.Volumes[air.Cells[deep].volume];
+            Assert.Greater(air.Cubic(shadow), 50f);
+            Assert.Less(shadow.min.x, 9.5f);
+            Assert.Greater(air.Cells[open].sky, 200, "the open ground sees the sky");
+            Assert.IsTrue(air.Notes.Any(note => note.StartsWith("The air in layers")));
+            Assert.IsTrue(air.Notes.Any(note => note.Contains(ProbeAirField.Words(ProbeAirLight.Shadow))));
+        }
+
+        // The cell of a layer nearest a point of the ground.
+        private static int AirCell(ProbeAirField air, float x, float z, int layer)
+        {
+            int best = -1;
+            float nearest = float.MaxValue;
+            foreach (int cell in air.Layers[layer])
+            {
+                var c = air.Centers[cell];
+                float distance = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
+                if (distance < nearest)
+                {
+                    nearest = distance;
+                    best = cell;
+                }
+            }
+            Assert.Less(nearest, 1f, $"a cell of layer {layer} by {x}, {z}");
+            return best;
+        }
+
+        // The outline of a set of cells: an L with a hole, its loops, its straightened polygon and its six corners.
+        [Test]
+        public void AnOutlineFindsTheCornersOfASetOfCells()
+        {
+            var cells = new HashSet<Vector2Int>();
+            for (int x = 0; x < 10; x++)
+                for (int z = 0; z < 10; z++)
+                    if ((x < 4 || z < 4) && !(x >= 1 && x <= 2 && z >= 6 && z <= 7))
+                        cells.Add(new Vector2Int(x, z));
+            var loops = ProbeOutline.Loops(cells.Contains, cells);
+            Assert.AreEqual(2, loops.Count, "the L and the hole in it");
+            var polygons = loops.Select(loop => ProbeOutline.Simplify(loop, .3f)).ToList();
+            var outer = polygons.Single(polygon => ProbeOutline.Area(polygon) > 0f);
+            var hole = polygons.Single(polygon => ProbeOutline.Area(polygon) < 0f);
+            Assert.AreEqual(100f - 36f - 4f + 4f, ProbeOutline.Area(outer), 1e-3f, "the L's area: the hole is its own loop");
+            Assert.AreEqual(-4f, ProbeOutline.Area(hole), 1e-3f);
+            var corners = ProbeOutline.Vertices(outer, 30f, 1f);
+            Assert.AreEqual(6, corners.Count, "an L has six corners: " + string.Join("; ", corners.Select(corner => corner.point.ToString())));
+            Assert.AreEqual(5, corners.Count(corner => corner.turn > 0f), "five convex");
+            var inner = corners.Single(corner => corner.turn < 0f);
+            Assert.AreEqual(new Vector2(4f, 4f), inner.point, "the inner corner of the L");
+            Assert.Greater(Vector2.Dot(inner.inward, new Vector2(-1f, -1f).normalized), .9f, "pointing into the cells");
+            var round = ProbeOutline.Vertices(hole, 30f, 1f);
+            Assert.AreEqual(4, round.Count);
+            Assert.IsTrue(round.All(corner => corner.hole && corner.turn < 0f), "a hole's corners: the air is concave round a thing");
+            // A staircase of single cells straightens into one slanting face: no corner along it.
+            var stairs = new HashSet<Vector2Int>();
+            for (int x = 0; x < 12; x++)
+                for (int z = 0; z <= x; z++)
+                    stairs.Add(new Vector2Int(x, z));
+            var triangle = ProbeOutline.Simplify(ProbeOutline.Loops(stairs.Contains, stairs).Single(), .8f);
+            Assert.AreEqual(3, ProbeOutline.Vertices(triangle, 30f, 1f).Count, "the steps of a slanting edge are no corners");
+            // A wall standing free inside one set (the air joined round both its ends): its two ends are vertices.
+            var yard = new HashSet<Vector2Int>();
+            for (int x = 0; x < 8; x++)
+                for (int z = 0; z < 8; z++)
+                    yard.Add(new Vector2Int(x, z));
+            bool Wall(Vector2Int a, Vector2Int b) => Mathf.Min(a.x, b.x) == 2 && Mathf.Max(a.x, b.x) == 3 && a.y == b.y && a.y >= 2 && a.y <= 5;
+            var yardLoops = ProbeOutline.Loops(yard.Contains, Wall, yard);
+            Assert.AreEqual(2, yardLoops.Count, "the yard's outline and the wall's");
+            var ends = yardLoops.SelectMany(loop => ProbeOutline.Vertices(ProbeOutline.Simplify(loop, .3f), 30f, 1f))
+                .Where(vertex => vertex.point.x > 1f && vertex.point.x < 5f && vertex.point.y > 1f && vertex.point.y < 7f).ToList();
+            Assert.AreEqual(2, ends.Count, "the wall's two ends: " + string.Join("; ", ends.Select(vertex => vertex.point.ToString())));
+            Assert.IsTrue(ends.Any(vertex => vertex.point == new Vector2(3f, 2f) && vertex.inward.y < -.9f), "the lower end, facing away along the wall");
+            Assert.IsTrue(ends.Any(vertex => vertex.point == new Vector2(3f, 6f) && vertex.inward.y > .9f), "the upper end");
+        }
+
+        // Sasha, 2026-12-18: the new system, probes from the structure. A tower in the sun: its shadow's corners get probes
+        // on both sides low and high, the tower's own corners get theirs, and the open ground only a sparse support.
+        [Test]
+        public void TheStructurePlacesProbesAtTheVerticesOfTheShadowAndTheWalls()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, StructurePlacement = true };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var air = ProbeAirField.Build(surface, geometry, null, settings, null, CancellationToken.None);
+
+            var outcome = ProbeStructurePlacement.Place(air, geometry, settings, null, CancellationToken.None);
+            var probes = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            string All() => string.Join("; ", probes.Select(probe => $"{probe.position:F1} {ProbeRoles.Outdoor(probe)}"));
+
+            var shadow = probes.Where(probe => ProbeRoles.Outdoor(probe) == ProbeRole.ShadowVertex).ToList();
+            Assert.GreaterOrEqual(shadow.Count, 4, "the shadow's corners: " + All());
+            Assert.IsTrue(shadow.Any(probe => probe.purpose == ProbeCandidatePurpose.OutdoorLow) && shadow.Any(probe => probe.purpose == ProbeCandidatePurpose.OutdoorHigh),
+                "low and high: " + All());
+            // The far corners of the shadow at the low layer stand by x 8.5, z 18 and 22.
+            Assert.IsTrue(shadow.Any(probe => Flat(probe.position, new Vector3(8.5f, 0f, 18f)) < 2.5f), "a far corner of the shadow: " + All());
+            Assert.IsTrue(shadow.Any(probe => probe.reason.Contains("in the sun")) && shadow.Any(probe => probe.reason.Contains("in the shadow")),
+                "both sides of the shadow's corner: " + All());
+            var walls = probes.Where(probe => ProbeRoles.Outdoor(probe) == ProbeRole.Corner || ProbeRoles.Outdoor(probe) == ProbeRole.ObjectCorner).ToList();
+            Assert.IsTrue(walls.Any(probe => Flat(probe.position, new Vector3(22f, 0f, 22f)) < 2.5f), "the tower's sunny corner: " + All());
+            // No probe in the tower, no two closer than the report's close pairs (0.6 m).
+            Assert.IsFalse(probes.Any(probe => probe.position.x > 18f && probe.position.x < 22f && probe.position.z > 18f && probe.position.z < 22f), All());
+            for (int i = 0; i < probes.Count; i++)
+                for (int j = i + 1; j < probes.Count; j++)
+                    Assert.GreaterOrEqual((probes[i].position - probes[j].position).magnitude, .6f, $"{probes[i].position:F2} and {probes[j].position:F2}");
+            // The open ground is the blend's: a sparse support, far fewer probes than its cells.
+            Assert.Less(probes.Count, 120, All());
+            Assert.Greater(outcome.Fill, 0, "the sunny ground gets its support");
+            Assert.IsTrue(outcome.Notes.Any(note => note.StartsWith("Structure placement")) && outcome.Notes.Any(note => note.StartsWith("The last pass")));
+        }
+
+        // The referee after the structure: only a heavy error gets probes, one place within its spacing, at the place: an
+        // outside place the column's pair (its own height enclosed, Codex P2 on PR 969), a leaking one a probe.
+        [Test]
+        public void TheRefereeAddsProbesOnlyForHeavyErrors()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            ProbeReceiver At(float x, float z) => new ProbeReceiver { position = new Vector3(x, 1f, z), zone = ProbeRun.OutdoorZone };
+            quality.Problems.Add((At(10f, 10f), false, 0f, -1));
+            quality.Problems.Add((At(11f, 10f), false, 0f, -1));
+            quality.Problems.Add((At(30f, 30f), true, .2f, 3));
+            quality.Problems.Add((At(20f, 30f), true, .8f, 3));
+            // A bridge's floor over the outside place: within the spacing across the ground, but another floor (Codex P2).
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(10f, 7f, 12f), zone = ProbeRun.OutdoorZone }, true, .9f, 3));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(5f, 1f, 30f), zone = ProbeRun.OutdoorZone, name = "Crate" }, false, 0f, -1));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(4, added, "a pair for the place outside the probes, once for two a metre apart; one for each heavy leak, the bridge's too; not the light one, not an object");
+            var pair = candidates.Where(probe => Flat(probe.position, new Vector3(10f, 0f, 10f)) < 1.5f).ToList();
+            Assert.AreEqual(2, pair.Count, "the outside place's column: low and high");
+            Assert.IsTrue(pair.Min(probe => probe.position.y) < 1f && pair.Max(probe => probe.position.y) > 1f, "the place's own height between them");
+            Assert.IsTrue(candidates.Any(probe => Flat(probe.position, new Vector3(20f, 0f, 30f)) < 1f));
+            Assert.IsTrue(candidates.Any(probe => Flat(probe.position, new Vector3(10f, 0f, 12f)) < .1f && Mathf.Abs(probe.position.y - 7f) < .1f), "the bridge's place, over the outside one");
+            Assert.IsTrue(candidates.All(probe => probe.reason.StartsWith(ProbeStructurePlacement.RefereePrefix) && ProbeRoles.Outdoor(probe) == ProbeRole.Repair));
+            StringAssert.Contains("got 4 probes", ProbeStructurePlacement.RefereeNote(quality, added, settings));
+        }
+
+        // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
+        // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
+        [Test]
+        public void AnObjectOnTheOpenGroundHasItsCorners()
+        {
+            var settings = new ProbeOutdoorSettings { ObjectCorners = true };
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var turn = Quaternion.Euler(0f, 30f, 0f);
+            var centre = new Vector3(20f, 1.1f, 20f);
+            var extents = new Vector3(1f, 1.1f, 2.5f);
+            ProbeGeometrySource Thing(string name, Vector3 half) => new ProbeGeometrySource
+            {
+                path = name, group = name, kind = ProbeGeometryClass.Furniture, groupCenter = centre, groupRotation = turn, groupExtents = half,
+            };
+            var van = Thing("Props/Van_A", extents);
+
+            var corners = ProbeObjectCorners.Corners(surface, null, new[] { van, van }, settings, null, new HashSet<int>(), CancellationToken.None);
+            Assert.AreEqual(4, corners.Count, "one object, filed twice (two submeshes)");
+            var columns = surface.ColumnOfSpans();
+            for (int k = 0; k < 4; k++)
+            {
+                var corner = centre + turn * new Vector3(k == 0 || k == 3 ? -extents.x : extents.x, 0f, k < 2 ? -extents.z : extents.z);
+                Assert.IsTrue(corners.Any(place => Flat(surface.ColumnCenter(columns[place.span]), corner) < 2f), "the corner at " + corner.ToString("F1"));
+            }
+            Assert.IsTrue(corners.All(place => place.reason.StartsWith(ProbeObjectCorners.Prefix) && place.reason.EndsWith("Van_A")));
+            Assert.AreEqual(ProbeRole.ObjectCorner, ProbeRoles.Outdoor(corners[0].reason));
+            Assert.IsTrue(ProbeOutdoorPlacement.ForTheLightsChange(new ProbeCandidate { reason = corners[0].reason }), "the clean-up by the places' measure leaves it");
+            Assert.IsFalse(ProbeOutdoorPlacement.Pinned(new ProbeCandidate { reason = corners[0].reason }), "it gives way to a wall's corner by its weight");
+
+            // A post, a low kerb, a fence the length of a street, a thing that moves, a wall: none is an object with corners.
+            var post = Thing("Props/Post", new Vector3(.2f, 2f, .2f));
+            var kerb = Thing("Props/Kerb", new Vector3(1f, .2f, 3f));
+            var fence = Thing("Props/Fence", new Vector3(1f, 1f, 9f));
+            var cart = Thing("Props/Cart", extents);
+            cart.moves = true;
+            var shell = Thing("Shell/Kiosk", extents);
+            var others = new[] { post, kerb, fence, cart, shell };
+            Assert.AreEqual(0, ProbeObjectCorners.Corners(surface, null, others, settings, index => index == 4, new HashSet<int>(), CancellationToken.None).Count);
         }
 
         // Level_Plan's FairStall (2026-12-17): a stall whose calculation put no probe, with a shutter's centre probe in it.
