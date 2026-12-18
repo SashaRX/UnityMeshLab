@@ -1194,6 +1194,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var sides = ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(flightLoop), .6f), 30f, 1.2f);
             Assert.AreEqual(4, sides.Count, "the flight's corners: " + string.Join("; ", sides.Select(vertex => vertex.point.ToString())));
             Assert.IsTrue(sides.Any(vertex => vertex.point == new Vector2(0f, 0f)) && sides.Any(vertex => vertex.point == new Vector2(20f, 23f)), "at the band's ends");
+            // A notch of one cell keeps its corners: its inner turns stand by turns of the mouth, whose other edge is long.
+            var notched = new HashSet<Vector2Int>();
+            for (int x = 0; x < 8; x++)
+                for (int z = 0; z < 6; z++)
+                    notched.Add(new Vector2Int(x, z));
+            notched.Remove(new Vector2Int(4, 5));
+            var notchLoop = ProbeOutline.Loops(notched.Contains, notched).Single();
+            Assert.AreEqual(8, ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(notchLoop), .3f), 30f, 1f).Count, "the notch's corners");
             // A wall standing free inside one set (the air joined round both its ends): its two ends are vertices.
             var yard = new HashSet<Vector2Int>();
             for (int x = 0; x < 8; x++)

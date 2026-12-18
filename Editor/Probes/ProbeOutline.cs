@@ -132,8 +132,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A loop's turning points with the steps of the cells along an edge aslant to the grid taken out: a turn between two
-        // edges one cell long whose neighbour turns the other way is a step of a staircase (left, right, left, ...), not a
-        // corner. A notch keeps its corners (its two inner turns go the same way), a straight edge has none to take. Without it
+        // edges one cell long next to another such turn going the other way is a step of a staircase (left, right, left, ...),
+        // not a corner. A notch keeps its corners, a straight edge has none to take. Without it
         // a diagonal stairwell's or wall's edge at a room's tolerance (0.6 of a cell) kept every step, each face too short to be
         // a corner: the band had no corner at all. A tolerance raised to a whole cell straightened the room's own corners too.
         public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop)
@@ -152,12 +152,17 @@ namespace SashaRX.UnityMeshLab
                 Vector2Int into = points[i] - points[(i + n - 1) % n], outOf = points[(i + 1) % n] - points[i];
                 turns[i] = Math.Sign(into.x * outOf.y - into.y * outOf.x);
             }
+            // Both of a turn's edges one cell long; a step turns the other way from a neighbour that is such a turn too, so a
+            // notch's inner turns (whose neighbours across the notch's mouth have a long edge) stay.
+            var unit = new bool[n];
+            for (int i = 0; i < n; i++)
+                unit[i] = Unit(points[(i + n - 1) % n], points[i]) && Unit(points[i], points[(i + 1) % n]);
             var kept = new List<Vector2Int>(n);
             for (int i = 0; i < n; i++)
             {
                 int previous = (i + n - 1) % n, next = (i + 1) % n;
-                bool step = turns[i] != 0 && Unit(points[previous], points[i]) && Unit(points[i], points[next])
-                    && (turns[previous] == -turns[i] || turns[next] == -turns[i]);
+                bool step = turns[i] != 0 && unit[i]
+                    && ((unit[previous] && turns[previous] == -turns[i]) || (unit[next] && turns[next] == -turns[i]));
                 if (!step)
                     kept.Add(points[i]);
             }
