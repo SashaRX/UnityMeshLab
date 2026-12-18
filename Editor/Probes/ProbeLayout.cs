@@ -863,7 +863,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // How much a probe matters, low first: the order the optimisation may remove them in. Opening pairs, windows, lamps'
-        // pools, the volume fill (its spacing sets how many there are) and hand-placed probes never go.
+        // pools, the volume fill (its spacing sets how many there are), the two sides of a light's edge (a pair across it, which
+        // a support of the other light would stand in for) and hand-placed probes never go.
         private const int Never = 9;
 
         private static int Rank(ProbeCandidatePurpose purpose) => purpose switch
@@ -873,7 +874,7 @@ namespace SashaRX.UnityMeshLab
             ProbeCandidatePurpose.FurnitureEdge => 4,
             ProbeCandidatePurpose.FurnitureLow => 5,
             ProbeCandidatePurpose.FurnitureTop => 6,
-            ProbeCandidatePurpose.ProtrusionLow or ProbeCandidatePurpose.ProtrusionHigh or ProbeCandidatePurpose.LightEdgeLow or ProbeCandidatePurpose.LightEdgeHigh => 7,
+            ProbeCandidatePurpose.ProtrusionLow or ProbeCandidatePurpose.ProtrusionHigh => 7,
             ProbeCandidatePurpose.CornerLow or ProbeCandidatePurpose.CornerHigh or ProbeCandidatePurpose.Corner => 8,
             _ => Never,
         };

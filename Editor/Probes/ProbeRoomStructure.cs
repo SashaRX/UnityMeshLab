@@ -34,6 +34,8 @@ namespace SashaRX.UnityMeshLab
         };
 
         internal const string Prefix = "Room structure: ";
+        // What the run's notes of the rooms' structure begin with.
+        internal const string NotePrefix = "Rooms' air: ";
 
         // sources: measured (ProbeCandidateGenerator.MeasureFurniture) before: the spacing's walls read a piece of furniture's size.
         // light: the room's light settings with the sun filled in (LightSettings, ProbeRun.Sun); null: no sun. casts: what throws the
@@ -45,9 +47,9 @@ namespace SashaRX.UnityMeshLab
             light = light ?? LightSettings();
             var surface = ProbeOutdoorSurface.FromSpace(space, ColumnSize, cancel);
             var air = ProbeAirField.Build(surface, geometry, casts, light, Air(), cancel);
-            notes?.AddRange(air.Notes.Select(note => "Rooms' air: " + note));
+            notes?.AddRange(air.Notes.Select(note => NotePrefix + note));
             var outcome = ProbeStructurePlacement.Place(air, geometry, light, Structure(settings.FillSpacing), cancel);
-            notes?.AddRange(outcome.Notes.Select(note => "Rooms' air: " + note));
+            notes?.AddRange(outcome.Notes.Select(note => NotePrefix + note));
 
             var candidates = new List<ProbeCandidate>(outcome.Candidates.Count);
             foreach (var probe in outcome.Candidates)

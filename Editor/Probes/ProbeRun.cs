@@ -2001,11 +2001,11 @@ namespace SashaRX.UnityMeshLab
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
             if (done.Notes != null && done.Notes.Count > 0)
             {
-                string rooms = string.Join(", ", spaceAnalysis.Zones.Where(zone => zone.selected).Select(zone => zone.name));
+                // Unprefixed: a room calculated alone gets its name before them in Combined.
                 if (_roomSun != null && !_roomSunNoted)
-                    layout.Notes.Add($"Rooms' probes from the structure of the air. {_roomSun}");
+                    layout.Notes.Add($"{ProbeRoomStructure.NotePrefix}the sun. {_roomSun}");
                 _roomSunNoted = true;
-                layout.Notes.AddRange(done.Notes.Select(note => $"{rooms}: {note}"));
+                layout.Notes.AddRange(done.Notes);
             }
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
             // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
@@ -2298,6 +2298,10 @@ namespace SashaRX.UnityMeshLab
                 layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, own = point.own,
                     ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
+                // Pass 2 lays the room out anew: what pass 1 read of its air's structure would be lost with it.
+                if (room.Refined != null && room.Layout != null)
+                    layout.Notes.AddRange(room.Layout.Notes.Where(note => note.StartsWith(ProbeRoomStructure.NotePrefix, StringComparison.Ordinal))
+                        .Select(note => $"{room.Zone}: {note}"));
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
                 if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
