@@ -909,6 +909,32 @@ colour; **Volumes** gives each volume a shade of it. The report's notes say how
 much air stands in each light, in how many volumes, how many vertices were
 read and what the last pass moved and merged.
 
+### The air's structure (rooms)
+
+**Rooms: placement → From the air's structure** (on by default) places a
+room's probes the same way, in place of the candidate generator's corners,
+openings, furniture and fill:
+
+1. **The air.** The room's voxel grid gives the air: on columns 0.25 m apart,
+   each run of cells the player reaches is a place, from its foot up to the
+   first solid cell (the ceiling). Its cells of 0.5 m in layers a quarter of a
+   metre apart, each with its light: under the ceiling, or in the sun that
+   comes through a window (the sun as the open ground reads it).
+2. **The outlines and sites.** As in the open ground, at a room's scale: the
+   outline straightened to 0.3 m, faces of 0.6 m, a site 0.35 m inside its
+   light; a room's corner, a door's jamb where the air goes on through it, a
+   thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
+   and the high (2.2 m) layer.
+3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
+   1.5 m at an edge, the fill **Fill every** apart (3 m by default), a probe
+   moved at most 0.6 m into its own light, two within 0.5 m merged.
+4. **The lamps' pools** as before, each probe checked against the room's grid
+   and filed under the room it stands in; the air past a door is the
+   neighbour's.
+
+The thinning and the tetrahedra after it are as before. Off: the candidate
+generator.
+
 ## Speed: rays in Burst
 
 With com.unity.burst (1.8 or later) and com.unity.collections (2.1 or later) in

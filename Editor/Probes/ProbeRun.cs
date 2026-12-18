@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
         public bool LightSources = true;
         // Optional Bakery source capture; independent of Unity's local lights and off in old projects.
         public bool BakeryLightSources;
+        // A room's probes from the structure of its air (ProbeRoomStructure), as the open ground's; false: the candidate generator's
+        // corners, openings, furniture and fill (ProbeCandidateGenerator.Run), the old way, to be removed.
+        public bool StructurePlacement;
 
         public ProbeCandidateSettings Candidates() => new ProbeCandidateSettings { MinSpacing = MinSpacing, GlassIsolates = GlassIsolates, FillSpacing = FillSpacing };
 
@@ -43,6 +46,7 @@ namespace SashaRX.UnityMeshLab
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
             GlassIsolates = GlassIsolates, FillSpacing = FillSpacing, LightSources = LightSources, BakeryLightSources = BakeryLightSources,
+            StructurePlacement = StructurePlacement,
         };
     }
 
@@ -1843,18 +1847,52 @@ namespace SashaRX.UnityMeshLab
             var token = _cancel.Token;
             var candidateSettings = CandidateSettings();
             var space = _settings.Space;
+            var roomLight = RoomLight();
             return Start(names, scene =>
             {
                 var sources = scene.Snapshot.Sources;
                 StageOf(turn, TrianglesStage);
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = SpaceOf(names, triangles, scene, space, token, done => StageOf(turn, $"space: {done} done"));
-                StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index, scene.Lamps);
+                var notes = new List<string>();
+                ProbeGeometryIndex index;
+                List<ProbeCandidate> found;
+                if (roomLight != null)
+                {
+                    StageOf(turn, "the room's air: layers, volumes of one light, their vertices");
+                    index = new ProbeGeometryIndex(triangles, token);
+                    var casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
+                    found = ProbeRoomStructure.Place(analysis, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token);
+                }
+                else
+                {
+                    StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
+                    found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out index, scene.Lamps);
+                }
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
-                return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index };
+                return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index, Notes = notes };
             }, captureLamps: true);
+        }
+
+        // The rooms' light for their probes from the structure (ProbeRoomStructure), the sun read once for the run; null when
+        // the rooms take the candidate generator's. On the main thread (ProbeRun.Sun reads the scene's lights).
+        private ProbeOutdoorSettings _roomLight;
+        private string _roomSun;
+        private bool _roomSunNoted;
+
+        private ProbeOutdoorSettings RoomLight()
+        {
+            if (!_settings.StructurePlacement)
+                return null;
+            if (_roomLight == null)
+            {
+                var light = ProbeRoomStructure.LightSettings();
+                light.BakeryLightSources = _settings.BakeryLightSources;
+                _roomSun = Sun(_scene, light, _rules);
+                _roomLight = light;
+            }
+            return _roomLight;
         }
 
         // Bakery's lamps are read where the settings ask for them and the scene has any: a scene without them is walked once,
@@ -1875,6 +1913,8 @@ namespace SashaRX.UnityMeshLab
             public ProbeSpaceAnalysis Analysis;
             public List<ProbeCandidate> Candidates;
             public ProbeGeometryIndex Geometry;
+            // What the room's structure reading found (ProbeRoomStructure), for the report.
+            public List<string> Notes;
         }
 
         // A room too large for one grid at the cell asked for is taken with a coarser cell, the same in each pass: the
@@ -1957,6 +1997,14 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+            if (done.Notes != null && done.Notes.Count > 0)
+            {
+                string rooms = string.Join(", ", spaceAnalysis.Zones.Where(zone => zone.selected).Select(zone => zone.name));
+                if (_roomSun != null && !_roomSunNoted)
+                    layout.Notes.Add($"Rooms' probes from the structure of the air. {_roomSun}");
+                _roomSunNoted = true;
+                layout.Notes.AddRange(done.Notes.Select(note => $"{rooms}: {note}"));
+            }
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
             // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
             // from its candidates below.

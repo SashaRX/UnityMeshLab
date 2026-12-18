@@ -873,7 +873,7 @@ namespace SashaRX.UnityMeshLab
             ProbeCandidatePurpose.FurnitureEdge => 4,
             ProbeCandidatePurpose.FurnitureLow => 5,
             ProbeCandidatePurpose.FurnitureTop => 6,
-            ProbeCandidatePurpose.ProtrusionLow or ProbeCandidatePurpose.ProtrusionHigh => 7,
+            ProbeCandidatePurpose.ProtrusionLow or ProbeCandidatePurpose.ProtrusionHigh or ProbeCandidatePurpose.LightEdgeLow or ProbeCandidatePurpose.LightEdgeHigh => 7,
             ProbeCandidatePurpose.CornerLow or ProbeCandidatePurpose.CornerHigh or ProbeCandidatePurpose.Corner => 8,
             _ => Never,
         };
