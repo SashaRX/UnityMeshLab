@@ -1265,7 +1265,9 @@ namespace SashaRX.UnityMeshLab
                 // All of its air inside colliders: nothing to take, and the room is not said to be taken.
                 if (openFaces > ClosedRoomMaxOpen * shellFaces || cells.Count == 0)
                     continue;
-                cells = LargestPiece(cells, cancel);
+                cells = RoomsPieces(cells, cancel);
+                if (cells.Count == 0)
+                    continue;
                 Zones[zone].closedToPlayer = true;
                 foreach (int index in cells)
                 {
@@ -1274,13 +1276,15 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // The colliders are rasterized as surfaces, so the inside of a closed one (a blocker with no model, a box collider)
-            // is air with no collider in it too, cut off from the room's by the collider's own cells. The room's air is the
-            // largest piece of it joined face to face; the rest is left out.
-            List<int> LargestPiece(List<int> air, CancellationToken token)
+            // The colliders are rasterized as surfaces, so the inside of a closed one with no model (a blocker, a box collider)
+            // is air with no collider in it too, cut off from the room's by the collider's own cells. The air is taken piece
+            // by piece, joined face to face: a piece that touches what is rendered (a wall, the floor, a prop's model) is the
+            // room's, however the colliders part it (shelves from wall to wall, a partition); one that touches nothing but
+            // colliders is the inside of one and is left out.
+            List<int> RoomsPieces(List<int> air, CancellationToken token)
             {
                 var left = new HashSet<int>(air);
-                var best = new List<int>();
+                var kept = new List<int>();
                 var queue = new Queue<int>();
                 foreach (int start in air)
                 {
@@ -1288,6 +1292,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     token.ThrowIfCancellationRequested();
                     var piece = new List<int> { start };
+                    bool rendered = false;
                     queue.Enqueue(start);
                     while (queue.Count > 0)
                     {
@@ -1300,21 +1305,23 @@ namespace SashaRX.UnityMeshLab
                         Join(x, y, z + 1);
                         Join(x, y, z - 1);
                     }
-                    if (piece.Count > best.Count)
-                        best = piece;
+                    if (rendered)
+                        kept.AddRange(piece);
 
                     void Join(int x, int y, int z)
                     {
                         if (x < 0 || y < 0 || z < 0 || x >= Grid.SizeX || y >= Grid.SizeY || z >= Grid.SizeZ)
                             return;
                         int next = Grid.Index(x, y, z);
+                        if (Grid.Solid[next] != 0)
+                            rendered = true;
                         if (!left.Remove(next))
                             return;
                         piece.Add(next);
                         queue.Enqueue(next);
                     }
                 }
-                return best;
+                return kept;
             }
 
             // The faces of an enclosed cell that open to the outside: a neighbour the flood stopped at.
