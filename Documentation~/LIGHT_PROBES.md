@@ -895,8 +895,10 @@ rounds:
    half light), and one in a surface to the nearest free cell of its light; two
    of one light and layer within 1 m merge into the heavier.
 
-The set is then cleared from the colliders and measured whole with the final
-pass. The settings 1 to 6 of the open ground are not used.
+The set is then cleared from the colliders and measured once. **The referee**
+gives a probe only to a heavy error: a player's place outside the probes, or
+one taking more than half its light from behind a wall, at the place itself,
+no two within 4 m. The set is then measured whole with the final pass. The settings 1 to 6 of the open ground are not used.
 
 With Show Debug UI on, **Air layers in Scene view** in the Debug fold draws one
 layer under the result, the cells round the view's pivot, each in its light's
