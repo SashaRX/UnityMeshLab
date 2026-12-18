@@ -1876,7 +1876,7 @@ namespace SashaRX.UnityMeshLab
             // A room the player never stands in took its enclosed air as its volume: say so, its probes are not where a player goes.
             foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.closedToPlayer))
                 layout.Notes.Add($"{zone.name}: the player stands nowhere in it (no collider to stand on, or no room for the pose); its enclosed air "
-                    + "is taken as its volume, so its interior gets probes" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
+                    + "is taken as its volume, and its interior is calculated as a room's" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
             // A room that could start but still has no probes says why: its air opens to the outside, the player stands
             // nowhere under it, or what its candidates were turned down for.
             foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && (zone.hasReachSeed || zone.closedToPlayer)))
@@ -1993,7 +1993,7 @@ namespace SashaRX.UnityMeshLab
                             UvtLog.Error("Light probes, second pass: " + failure);
                     }
                 }
-                result.Layout = Combined(rooms, result.RoomDuplicates);
+                result.Layout = Combined(rooms, result.RoomDuplicates, result.Candidates);
                 if (!stopped)
                     AddRoomCentres(result.Candidates, result.Layout);
                 Result = result;
@@ -2119,7 +2119,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The report of a room-by-room run: the final measurement of each room where pass 3 ran, else the room's own (marked).
-        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates)
+        internal static bool HasProbes(IReadOnlyList<ProbeCandidate> committed, string zone) =>
+            committed != null && committed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == zone);
+
+        // committed: the set as it stands after the second pass, which may have given an empty room probes of its own.
+        private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates, IReadOnlyList<ProbeCandidate> committed = null)
         {
             var layout = new ProbeLayoutReport();
             var done = rooms.Where(room => room.Error == null).ToList();
@@ -2148,7 +2152,7 @@ namespace SashaRX.UnityMeshLab
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
                 // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
-                if (room.Empty != null && room.Refined != null)
+                if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
                     layout.Notes.Add(room.Empty);
                 if (room.Final == null)
                     layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");

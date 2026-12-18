@@ -111,6 +111,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARoomTheSecondPassGaveProbesIsNoEmptyRoom()
+        {
+            var committed = new List<ProbeCandidate>
+            {
+                new ProbeCandidate { zone = "Area_A", status = ProbeCandidateStatus.Accepted },
+                new ProbeCandidate { zone = "Area_B", status = ProbeCandidateStatus.Rejected },
+            };
+
+            Assert.IsTrue(ProbeRun.HasProbes(committed, "Area_A"));
+            Assert.IsFalse(ProbeRun.HasProbes(committed, "Area_B"), "a probe turned down is no probe of the room");
+            Assert.IsFalse(ProbeRun.HasProbes(committed, "Area_C"));
+            Assert.IsFalse(ProbeRun.HasProbes(null, "Area_A"));
+        }
+
+        [Test]
         public void ACandidateIsDescribedWithItsCheckAndItsPair()
         {
             var candidate = new ProbeCandidate
