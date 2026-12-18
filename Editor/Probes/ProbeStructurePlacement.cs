@@ -511,7 +511,6 @@ namespace SashaRX.UnityMeshLab
                 check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
             });
             return true;
-            return put.Count;
         }
 
         // The air's cell over a place at a probe's height over its floor (NaN: the probe's height nearest the place's own, low
