@@ -11,9 +11,10 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // The open space on the settings a fresh Light Probes tab hands the calculation (LightProbesTool.State.OutdoorSettings),
     // not on the calculation's own (new ProbeOutdoorSettings()), which the other open-space tests start from. The tab turns on
-    // what the calculation has off: the probes along the sun's shadow, the ring under a cover, the corners of walls aslant, the
-    // supports' spacing and the repairs' threshold. Each has its own test on the calculation's settings; here they run together,
-    // as a Calculate from the tab runs them.
+    // what the calculation has off: the placement from the structure of the air, the corners of objects, and for the placement
+    // by the rounds (the tab's switch of the structure off) the probes along the sun's shadow, the ring under a cover, the
+    // corners of walls aslant, the supports' spacing and the repairs' threshold. Each has its own test on the calculation's
+    // settings; here they run together, as a Calculate from the tab runs them.
     public sealed class ProbeOutdoorTabSettingsTests
     {
         private static readonly ProbeBox Region = new ProbeBox(new Vector3(0f, -1f, 0f), new Vector3(40f, 10f, 40f));
@@ -60,12 +61,19 @@ namespace SashaRX.UnityMeshLab.Tests
             return (ProbeOutdoorSettings)method.Invoke(state, null);
         }
 
+        // The tab's settings with its placement by the rounds: its switch of the structure off, the named fields set too.
+        private static ProbeOutdoorSettings RoundsSettings(params (string field, object value)[] changed) =>
+            TabSettings(new[] { ("outdoorStructure", (object)false) }.Concat(changed).ToArray());
+
+        // Equal values; a settings object of its own (the structure's) by its public fields.
         private static bool Same(object a, object b)
         {
             if (a is float x && b is float y)
                 return Mathf.Approximately(x, y);
             if (a is string[] words && b is string[] others)
                 return words.SequenceEqual(others);
+            if (a != null && b != null && a.GetType() == b.GetType() && a.GetType().IsClass && !(a is string) && !(a is System.Array))
+                return a.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public).All(field => Same(field.GetValue(a), field.GetValue(b)));
             return Equals(a, b);
         }
 
@@ -105,7 +113,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var sources = scene.Sources;
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out var placed,
                 source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout),
-                new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves));
+                new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves),
+                sources);
             return (surface, geometry, candidates, placed);
         }
 
@@ -148,23 +157,31 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.DoesNotContain("now between them", probe.reason, probe.position.ToString("F1"));
         }
 
-        // The tab's defaults differ from the calculation's own in six settings and no more: a default changed on one side
-        // alone, or a setting the tab starts to send, shows here. Five of them change where probes go; the Bakery switch does
-        // nothing in a scene with no Bakery lights.
+        // The tab's defaults differ from the calculation's own in eight settings and no more: a default changed on one side
+        // alone, or a setting the tab starts to send, shows here. Seven of them change where probes go; the Bakery switch does
+        // nothing in a scene with no Bakery lights. The air's layers for the debug view follow the package's debug switch and
+        // are left out of the count.
         [Test]
-        public void AFreshTabChangesSixSettingsOfTheCalculation()
+        public void AFreshTabChangesEightSettingsOfTheCalculation()
         {
             var own = new ProbeOutdoorSettings();
             var tab = TabSettings();
             var changed = typeof(ProbeOutdoorSettings).GetFields(BindingFlags.Instance | BindingFlags.Public)
-                .Where(field => !Same(field.GetValue(own), field.GetValue(tab)))
+                .Where(field => field.Name != nameof(ProbeOutdoorSettings.AirLayers) && !Same(field.GetValue(own), field.GetValue(tab)))
                 .Select(field => field.Name).OrderBy(name => name, System.StringComparer.Ordinal).ToList();
 
             CollectionAssert.AreEqual(new[]
             {
-                nameof(ProbeOutdoorSettings.BakeryLightSources), nameof(ProbeOutdoorSettings.CoverEdgeSpacing), nameof(ProbeOutdoorSettings.OutlineCorners),
-                nameof(ProbeOutdoorSettings.RepairFrom), nameof(ProbeOutdoorSettings.ShadowEdgeSpacing), nameof(ProbeOutdoorSettings.SupportSpacing),
+                nameof(ProbeOutdoorSettings.BakeryLightSources), nameof(ProbeOutdoorSettings.CoverEdgeSpacing), nameof(ProbeOutdoorSettings.ObjectCorners),
+                nameof(ProbeOutdoorSettings.OutlineCorners), nameof(ProbeOutdoorSettings.RepairFrom), nameof(ProbeOutdoorSettings.ShadowEdgeSpacing),
+                nameof(ProbeOutdoorSettings.StructurePlacement), nameof(ProbeOutdoorSettings.SupportSpacing),
             }, changed, "the settings a fresh tab sets apart from the calculation's own: " + string.Join(", ", changed));
+            Assert.IsTrue(tab.StructurePlacement, "the open ground from the structure of the air");
+            Assert.IsFalse(own.StructurePlacement);
+            Assert.IsTrue(tab.ObjectCorners, "the corners of what stands on the open ground");
+            Assert.AreEqual(DebugUi.Enabled, tab.AirLayers);
+            Assert.IsNotNull(tab.Structure);
+            Assert.IsTrue(Same(own.Structure, tab.Structure), "the structure's own settings are the calculation's");
             Assert.IsTrue(tab.BakeryLightSources);
             Assert.IsFalse(own.BakeryLightSources);
             Assert.AreEqual(3f, tab.CoverEdgeSpacing, 1e-4f, "the ring under a cover");
@@ -225,9 +242,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(6f, plain.ShadowEdgeSpacing, 1e-4f, "the sun's shadow keeps its probes");
             Assert.AreEqual(3f, plain.CoverEdgeSpacing, 1e-4f, "and a cover its ring");
             Assert.IsTrue(plain.OutlineCorners);
+            Assert.IsTrue(plain.ObjectCorners);
+            Assert.IsTrue(plain.StructurePlacement, "the switch of the light's changes leaves the structure on");
+
+            var rounds = RoundsSettings();
+            Assert.IsFalse(rounds.StructurePlacement, "the tab's switch of the structure: the placement by the rounds");
+            Assert.AreEqual(6f, rounds.ShadowEdgeSpacing, 1e-4f);
+            Assert.IsTrue(rounds.ObjectCorners);
         }
 
-        // A tower's shadow on open ground, the sun 45° up in the east. On the tab's settings the start has probes on both sides
+        // A tower's shadow on open ground, the sun 45° up in the east. On the tab's rounds the start has probes on both sides
         // of the shadow's edge at both heights, each in the light its side names, with the shadow's corners pinned. On the
         // calculation's own the same start has none: the tab is what turns them on.
         [Test]
@@ -235,7 +259,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var scene = Ground(out int ground);
             scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
-            var settings = TabSettings();
+            var settings = RoundsSettings();
             settings.SunDirection = East;
             var (_, geometry, candidates, placed) = Begin(scene, Region, settings);
 
@@ -260,14 +284,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(ownCandidates.Any(AlongTheShadow));
         }
 
-        // A gazebo's roof 3 m up over x, z 12.2..16.8 and no sun. On the tab's settings its covered side has its ring of pairs
+        // A gazebo's roof 3 m up over x, z 12.2..16.8 and no sun. On the tab's rounds its covered side has its ring of pairs
         // at the start; on the calculation's own the start has no probe put for the cover.
         [Test]
         public void ASmallCoverHasItsRingAtTheStartOnTheTabsSettings()
         {
             var scene = Ground(out int ground);
             scene.Box(new Vector3(12.2f, 3f, 12.2f), new Vector3(16.8f, 3.2f, 16.8f), ground);
-            var settings = TabSettings();
+            var settings = RoundsSettings();
             var (_, _, candidates, placed) = Begin(scene, Region, settings);
 
             var edge = candidates.Where(probe => Stands(probe) && probe.reason.StartsWith(ProbeOutdoorPlacement.CoverEdgePrefix, System.StringComparison.Ordinal)).ToList();
@@ -290,7 +314,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, ownPlaced.CoverEdges, Of(ownPlaced));
         }
 
-        // A building turned 30 degrees to the world's axes: on the tab's settings each of its four corners has a pinned probe
+        // A building turned 30 degrees to the world's axes: on the tab's rounds each of its four corners has a pinned probe
         // at the start, though the columns show no corner of it.
         [Test]
         public void ABuildingAslantHasProbesAtItsCornersOnTheTabsSettings()
@@ -307,7 +331,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // Solid: slabs a metre apart leave no place to stand inside, and its top is out of a climb's reach.
             for (float up = 1f; up <= 4f; up += 1f)
                 scene.Quad(Corner(0) + Vector3.up * up, Corner(1) + Vector3.up * up, Corner(2) + Vector3.up * up, Corner(3) + Vector3.up * up, ground);
-            var (_, _, candidates, placed) = Begin(scene, Region, TabSettings());
+            var (_, _, candidates, placed) = Begin(scene, Region, RoundsSettings());
 
             var corners = candidates.Where(probe => Stands(probe) && probe.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix, System.StringComparison.Ordinal)).ToList();
             string found = Of(placed) + "; outer corners' probes at: " + string.Join("; ", corners.Select(probe => probe.position.ToString("F1")));
@@ -317,7 +341,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(corners.All(ProbeOutdoorPlacement.Pinned));
         }
 
-        // The tower's shadow through the whole choice by the error on the tab's settings as they are (30 rounds, the repairs
+        // The tower's shadow through the whole choice by the error on the tab's rounds as they are (30 rounds, the repairs
         // from twice the tolerance, the supports' spacing, the merge): no place of the check ends outside the probes, no two
         // probes stand on one place, and the probes along the shadow outlive the clean-up by their priority.
         [Test]
@@ -325,7 +349,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var scene = Ground(out int ground);
             scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
-            var settings = TabSettings();
+            var settings = RoundsSettings();
             settings.SunDirection = East;
             var (optimizer, candidates, forTheLight, pinned, placed) = Run(scene, Region, settings);
 
@@ -342,7 +366,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // A street between two buildings (ProbeCornerTests.Street: an L-shaped block, a hall with a door, a deck over the
-        // street) with the sun, calculated whole on the tab's settings and on the calculation's own. The tab's start has what
+        // street) with the sun, calculated whole by the rounds on the tab's settings and on the calculation's own. The tab's start has what
         // the other lacks (probes along the sun's shadow, under the deck); its result leaves no place of the check and no point
         // of the walks outside the probes, puts no two probes on one place and keeps the probes put for the light's change.
         // Both results are written to the log side by side.
@@ -350,7 +374,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheStreetIsCalculatedWholeOnTheTabsSettings()
         {
             var scene = ProbeCornerTests.Street(out _, out _, out _);
-            var tab = TabSettings();
+            var tab = RoundsSettings();
             tab.SunDirection = ProbeCornerTests.Sun;
             var own = new ProbeOutdoorSettings { SunDirection = ProbeCornerTests.Sun };
             var walks = ProbeCornerTests.Walks(tab).Concat(ProbeCornerTests.HeldOut()).SelectMany(walk => walk.Value).ToList();
@@ -403,8 +427,8 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertKeptByPriority(tabForTheLight, tabPinned);
         }
 
-        // The tab's switch of the light's changes off still has the sun read: the probes along its shadow have their own field.
-        // With that field at 0 too, the sun is not looked at.
+        // The tab's switch of the light's changes off still has the sun read: the probes along its shadow have their own field,
+        // and the structure reads the air's light. With the rounds, and that field at 0 too, the sun is not looked at.
         [Test]
         public void TheSunIsReadForTheShadowsProbesWithTheLightsOtherChangesOff()
         {
@@ -419,22 +443,64 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("The sun's shadow from Sun_Test", ProbeRun.Sun(scene, plain));
             Assert.Less(Vector3.Angle(-light.transform.forward, plain.SunDirection), .01f, "the shadow's edge is asked for: the sun's direction");
 
-            var off = TabSettings(("outdoorRefine", false), ("outdoorShadowEdge", 0f));
+            var structure = TabSettings(("outdoorRefine", false), ("outdoorShadowEdge", 0f));
+            StringAssert.StartsWith("The sun's shadow from Sun_Test", ProbeRun.Sun(scene, structure));
+            Assert.Less(Vector3.Angle(-light.transform.forward, structure.SunDirection), .01f, "the structure reads the sun's shadow in the air");
+
+            var off = RoundsSettings(("outdoorRefine", false), ("outdoorShadowEdge", 0f));
             StringAssert.Contains("not looked at", ProbeRun.Sun(scene, off));
             Assert.AreEqual(Vector3.zero, off.SunDirection);
         }
 
-        // A run over a scene as Calculate starts it with no room selected: a ground, a tower that is a wall for the light and is
-        // baked into it, and a baked sun. On the tab's settings the run reads the sun, starts with probes along the tower's
-        // shadow and leaves some standing, leaves no place outside the probes and no probe in the tower. On the calculation's
-        // own the same scene starts with none along the shadow.
+        // A run over a scene as Calculate starts it from a fresh tab, with no room selected: a ground, a tower that is a wall for
+        // the light and is baked into it, and a baked sun. The open ground is placed from the structure of its air: the run
+        // reads the sun and the air, puts probes at the corners of the tower's shadow, low and high, and none in the tower;
+        // the rounds' start is not made.
         [Test]
-        public void ARunOverASceneOnTheTabsSettingsStartsWithProbesAlongTheSunsShadow()
+        public void ARunOverASceneOnTheTabsSettingsPlacesFromTheStructureOfTheAir()
         {
             var scene = EmptyScene();
             Sun();
             var tower = Tower();
             using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), TabSettings(), null, Lightmapping.Tetrahedralize))
+            {
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                var result = run.Result;
+                Assert.IsNotNull(result);
+                Assert.IsNotNull(result.Outdoor);
+                var accepted = result.Accepted.ToList();
+                string notes = $"{accepted.Count} probes, {result.Layout.Outside} places outside\n" + string.Join("\n", result.Layout.Notes);
+                TestContext.WriteLine(notes);
+                Assert.IsTrue(result.Outdoor.Settings.StructurePlacement, notes);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.Contains("Probes at the vertices of the air's volumes")), notes);
+                Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("The sun's shadow from Sun_Test", System.StringComparison.Ordinal)), notes);
+                Assert.Less(Vector3.Angle(East, result.Outdoor.Settings.SunDirection), .01f, notes);
+                Assert.IsNotNull(result.Outdoor.Air, "the air is read for the structure");
+                var placed = result.Outdoor.Placed;
+                Assert.AreEqual(0, placed.SunEdges + placed.CoverEdges + placed.AtCorners + placed.Rims + placed.Fill, "no start by the rounds; " + Of(placed));
+                var vertices = accepted.Where(candidate => ProbeRoles.Outdoor(candidate) == ProbeRole.ShadowVertex).ToList();
+                Assert.IsTrue(vertices.Any(candidate => candidate.purpose == ProbeCandidatePurpose.OutdoorLow)
+                    && vertices.Any(candidate => candidate.purpose == ProbeCandidatePurpose.OutdoorHigh), "the shadow's corners, low and high; " + notes);
+                var inside = tower;
+                inside.Expand(-.02f);
+                var inTheTower = accepted.Where(candidate => inside.Contains(candidate.position)).ToList();
+                Assert.IsEmpty(inTheTower, string.Join("; ", inTheTower.Select(candidate => candidate.position.ToString("F1") + " " + candidate.reason)));
+                Assert.IsNotNull(result.Quality);
+            }
+        }
+
+        // The same scene with the tab's switch of the structure off: the run reads the sun, starts with probes along the tower's
+        // shadow and leaves some standing, leaves no place outside the probes and no probe in the tower. On the calculation's
+        // own the same scene starts with none along the shadow.
+        [Test]
+        public void ARunOverASceneOnTheTabsRoundsStartsWithProbesAlongTheSunsShadow()
+        {
+            var scene = EmptyScene();
+            Sun();
+            var tower = Tower();
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), RoundsSettings(), null, Lightmapping.Tetrahedralize))
             {
                 Pump(run);
 
