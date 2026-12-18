@@ -35,6 +35,7 @@ namespace SashaRX.UnityMeshLab
 
         internal const string Prefix = "Room structure: ";
 
+        // sources: measured (ProbeCandidateGenerator.MeasureFurniture) before: the spacing's walls read a piece of furniture's size.
         // light: the room's light settings with the sun filled in (LightSettings, ProbeRun.Sun); null: no sun. casts: what throws the
         // sun's shadow. lamps: the baked lamps over the rooms (null: none). Notes: what the reading found, for the run's report.
         public static List<ProbeCandidate> Place(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,

@@ -22,6 +22,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
                 ProbeSpaceSettings.Prone(), CancellationToken.None);
             var geometry = scene.Build();
+            ProbeCandidateGenerator.MeasureFurniture(scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
             var notes = new System.Collections.Generic.List<string>();
             var candidates = ProbeRoomStructure.Place(space, geometry, scene.Sources, new ProbeCandidateSettings(), null, null, null, notes,
                 CancellationToken.None);
