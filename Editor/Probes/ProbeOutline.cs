@@ -131,13 +131,40 @@ namespace SashaRX.UnityMeshLab
             return twice * .5f;
         }
 
-        // The steps of the cells along an edge aslant to the grid stand up to this far (in cells) from the edge itself: a
-        // staircase of runs n cells long stands n / √(1 + n²) off it, under one cell however shallow. A real notch of a whole
-        // cell stands further. A tolerance under it keeps every step of a diagonal stairwell's or wall's edge as a vertex.
-        public const float StaircaseCells = .99f;
+        // A loop's turning points with the steps of the cells along an edge aslant to the grid taken out: a turn between two
+        // edges one cell long whose neighbour turns the other way is a step of a staircase (left, right, left, ...), not a
+        // corner. A notch keeps its corners (its two inner turns go the same way), a straight edge has none to take. Without it
+        // a diagonal stairwell's or wall's edge at a room's tolerance (0.6 of a cell) kept every step, each face too short to be
+        // a corner: the band had no corner at all. A tolerance raised to a whole cell straightened the room's own corners too.
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop)
+        {
+            var points = new List<Vector2Int>();
+            int count = loop.Count;
+            for (int i = 0; i < count; i++)
+                if (loop[i] - loop[(i + count - 1) % count] != loop[(i + 1) % count] - loop[i])
+                    points.Add(loop[i]);
+            int n = points.Count;
+            if (n < 6)
+                return points;
+            var turns = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vector2Int into = points[i] - points[(i + n - 1) % n], outOf = points[(i + 1) % n] - points[i];
+                turns[i] = Math.Sign(into.x * outOf.y - into.y * outOf.x);
+            }
+            var kept = new List<Vector2Int>(n);
+            for (int i = 0; i < n; i++)
+            {
+                int previous = (i + n - 1) % n, next = (i + 1) % n;
+                bool step = turns[i] != 0 && Unit(points[previous], points[i]) && Unit(points[i], points[next])
+                    && (turns[previous] == -turns[i] || turns[next] == -turns[i]);
+                if (!step)
+                    kept.Add(points[i]);
+            }
+            return kept.Count >= 3 ? kept : points;
+        }
 
-        // The tolerance a grid's outline is straightened by: at least the steps of the cells (StaircaseCells).
-        public static float GridTolerance(float tolerance) => Mathf.Max(tolerance, StaircaseCells);
+        private static bool Unit(Vector2Int a, Vector2Int b) => Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y) == 1;
 
         // A closed loop straightened: no point of it further than `tolerance` from the polygon left (grid units). Cut at its
         // two farthest points, each half simplified on its own.

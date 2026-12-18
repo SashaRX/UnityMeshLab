@@ -190,7 +190,7 @@ namespace SashaRX.UnityMeshLab
         {
             // A wall between two cells of the volume is outline too, though the volume joins round its end.
             foreach (var loop in ProbeOutline.Loops(own.ContainsKey, (a, b) => air.Walled(own[a], own[b]), cells))
-                foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(loop, ProbeOutline.GridTolerance(structure.OutlineTolerance / side)), structure.MinTurn, structure.MinFace / side))
+                foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(loop), structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
                     yield return vertex;
         }
 
