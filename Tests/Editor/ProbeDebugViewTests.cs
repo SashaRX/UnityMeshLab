@@ -113,7 +113,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ARoomTheSecondPassGaveProbesIsNoEmptyRoom()
         {
-            var committed = new List<ProbeCandidate>
+            var committed = new[]
             {
                 new ProbeCandidate { zone = "Area_A", status = ProbeCandidateStatus.Accepted },
                 new ProbeCandidate { zone = "Area_B", status = ProbeCandidateStatus.Rejected },
