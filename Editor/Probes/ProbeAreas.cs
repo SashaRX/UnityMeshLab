@@ -86,6 +86,12 @@ namespace SashaRX.UnityMeshLab
     {
         public string scenePath;
         public List<ProbeArea> areas = new List<ProbeArea>();
+        // The Rooms area that reads the rooms from the scene's structure was put in once (TakeStructureByDefault): a scene's
+        // areas saved before it was, or new ones, get it at their next calculation; switched off or deleted after that, it stays so.
+        public bool structureByDefault;
+
+        // The name of the Rooms area that reads the rooms from the structure.
+        public const string StructureAreaName = "Rooms by structure";
         // Changed on every edit, for whoever caches what the areas resolve to.
         [NonSerialized] public int version;
         // The file could not be read (held by another program): the first save sets it aside instead of overwriting it.
@@ -94,6 +100,23 @@ namespace SashaRX.UnityMeshLab
         public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
 
         public static ProbeAreaSet Load(string scenePath) => Load(Folder, scenePath);
+
+        // The rooms the structure reads and the rules do not name (a stall, a garage, a cafe) are calculated as rooms by default:
+        // with no Rooms area reading the structure yet, one is added, once. An area already there is left as it is, on or off,
+        // and one the user deleted is not put back. True when the set changed (the flag at least): save it.
+        public bool TakeStructureByDefault()
+        {
+            if (structureByDefault)
+                return false;
+            structureByDefault = true;
+            if (!areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure))
+                areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+            return true;
+        }
+
+        // Whether TakeStructureByDefault would add the area at the next calculation.
+        public bool StructureByDefaultPending =>
+            !structureByDefault && !areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure);
 
         internal static ProbeAreaSet Load(string folder, string scenePath)
         {
@@ -420,7 +443,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var room in report.Rooms)
             {
                 if (room.reason != ProbeStructureReason.Named && objects[room.node] != null)
+                {
                     scope.Rooms.Add(objects[room.node]);
+                    scope.StructureRooms.Add(objects[room.node]);
+                }
             }
             // What the rooms keep their walls and floors under, by its contents: read as the shell whatever it is named.
             foreach (int node in report.ShellNodes)
@@ -449,6 +475,9 @@ namespace SashaRX.UnityMeshLab
         public bool VolumeEnabled { get; set; }
         // Exact containers inferred from their geometry, not all scene objects sharing a name.
         public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
+        // The rooms among Rooms that only the structure reads (no rule, no area's object or name): a calculation ticks them
+        // when the structure's area was just put in by default.
+        public HashSet<Transform> StructureRooms { get; } = new HashSet<Transform>();
         // Objects an area names that the scene no longer has, as "area: path".
         public List<string> Missing { get; } = new List<string>();
 
@@ -465,6 +494,7 @@ namespace SashaRX.UnityMeshLab
             copy.ExcludedBoxes.AddRange(ExcludedBoxes);
             copy.VolumeBoxes.AddRange(VolumeBoxes);
             copy.ShellObjects.UnionWith(ShellObjects);
+            copy.StructureRooms.UnionWith(StructureRooms);
             copy.Missing.AddRange(Missing);
             return copy;
         }

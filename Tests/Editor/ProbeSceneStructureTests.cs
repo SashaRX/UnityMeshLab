@@ -744,8 +744,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Room(nodes, "Annex", level, new Vector3(20f, 0f, 0f));
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
-            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated until taken). "
+            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated: the Rooms by structure area is off). "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false));
+            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (calculated as rooms from the next calculation). "
+                + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false, takenAtCalculation: true));
+            Assert.IsTrue(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed), "Annex is read as a room the rules do not name");
+            Assert.IsTrue(LightProbesTool.StructureProblemsShown(report, calculated: false).Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed));
+            Assert.IsFalse(LightProbesTool.StructureProblemsShown(report, calculated: true).Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed),
+                "Calculated as a room, Annex does not get the open space's probes only: the warning would say it does");
             Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure. "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: true));
 
@@ -1165,6 +1171,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(scope.Rooms.Contains(kitchen.transform));
             Assert.IsTrue(scope.Rooms.Contains(hall.transform));
             Assert.IsFalse(scope.Rooms.Contains(level.transform), "The folder over the rooms is no room");
+            CollectionAssert.AreEquivalent(new[] { kitchen.transform, hall.transform }, scope.StructureRooms,
+                "The rooms only the structure reads, for the calculation that ticks them when the area was put in by default");
+            CollectionAssert.AreEquivalent(scope.StructureRooms, scope.Copy().StructureRooms);
             CollectionAssert.Contains(scope.ShellObjects, kitchen.transform.Find("Shell"));
             var rules = new ProbeSceneRules().WithAreas(scope);
             Assert.IsTrue(rules.IsZone(kitchen.transform));

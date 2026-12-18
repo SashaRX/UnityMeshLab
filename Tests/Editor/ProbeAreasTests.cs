@@ -78,6 +78,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ProbeAreaSet.Load(_folder, "Assets/Scenes/Other.unity").areas, "Another scene has its own areas");
         }
 
+        // Rooms the structure reads and no rule names (a stall, a garage) are calculated as rooms by default: the structure's
+        // area is put in once, saved with the flag, and never put back after the user deleted it or left alone when switched off.
+        [Test]
+        public void TheStructuresRoomsAreTakenByDefaultOnce()
+        {
+            var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };
+            set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "SM_Road" });
+            Assert.IsTrue(set.StructureByDefaultPending);
+            Assert.IsTrue(set.TakeStructureByDefault());
+            var added = set.areas.Single(area => area.structure);
+            Assert.AreEqual(ProbeAreaKind.Rooms, added.kind);
+            Assert.IsTrue(added.enabled);
+            Assert.AreEqual(ProbeAreaSet.StructureAreaName, added.name);
+            Assert.IsFalse(set.StructureByDefaultPending);
+            Assert.IsFalse(set.TakeStructureByDefault(), "Once only");
+
+            set.areas.Remove(added);
+            set.Save(_folder);
+            var read = ProbeAreaSet.Load(_folder, "Assets/Scenes/Level.unity");
+            Assert.IsFalse(read.StructureByDefaultPending, "Deleted by the user: not offered again");
+            Assert.IsFalse(read.TakeStructureByDefault());
+            Assert.IsFalse(read.areas.Any(area => area.structure));
+
+            var off = new ProbeAreaSet();
+            off.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, structure = true, enabled = false });
+            Assert.IsFalse(off.StructureByDefaultPending, "Switched off by the user: left off");
+            Assert.IsTrue(off.TakeStructureByDefault(), "The flag is set: the set is saved");
+            Assert.AreEqual(1, off.areas.Count);
+            Assert.IsFalse(off.areas[0].enabled);
+        }
+
         [Test]
         public void AreaPicksItsObjectsTheHighestRuleMatchAndSaysWhatIsMissing()
         {

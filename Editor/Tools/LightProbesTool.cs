@@ -482,7 +482,48 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
-            RefreshBeforeRun(StartCalculationNow);
+            // The rooms the structure reads and no rule names are calculated as rooms from the first calculation on: put in, the
+            // structure's area is read with the others, and its rooms are ticked once, as the list's own rooms were.
+            var set = Areas();
+            bool added = set.StructureByDefaultPending;
+            if (!set.TakeStructureByDefault())
+            {
+                RefreshBeforeRun(StartCalculationNow);
+                return;
+            }
+            AreasChanged();
+            RefreshBeforeRun(() =>
+            {
+                if (added)
+                    TickStructureRooms();
+                StartCalculationNow();
+            });
+        }
+
+        // Ticks the rooms only the structure reads, by the keys the last read of the rooms gave them.
+        void TickStructureRooms()
+        {
+            var scope = areaScope;
+            if (scope == null || scope.StructureRooms.Count == 0)
+                return;
+            var listed = Zones();
+            var read = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) ? zoneRead : null;
+            int ticked = 0;
+            foreach (var room in scope.StructureRooms)
+            {
+                if (room == null)
+                    continue;
+                string key = read != null && read.boxes.Any(box => box.zone == room) ? read.keyed.KeyOf(room)
+                    : listed.ContainsKey(room.name) ? room.name : ProbeSceneCapture.PathOf(room);
+                if (listed.ContainsKey(key) && !state.zones.Contains(key))
+                {
+                    state.zones.Add(key);
+                    ticked++;
+                }
+            }
+            if (ticked > 0)
+                UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked, "room", "rooms")} read from the scene's structure (no rule names them) "
+                    + "calculated as rooms from now on: the Rooms by structure area was added. Switch it off in the Areas step to leave them to the open space.");
         }
 
         // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or

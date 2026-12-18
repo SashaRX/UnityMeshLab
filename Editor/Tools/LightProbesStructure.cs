@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
             + "a room added to the scene later is taken too. Switch the area off or delete it to go back to the rules alone";
         const string StructureRuleHelp = "Ticked: the area also takes every object the scene's structure reads as a room and the project's rules do "
             + "not name (the Scene structure section shows them). Read again at every calculation";
-        const string StructureAreaName = "Rooms by structure";
+        const string StructureAreaName = ProbeAreaSet.StructureAreaName;
         // Problems and containers listed; the rest are counted.
         const int StructureProblemsListed = 12, StructureContainersListed = 6;
 
@@ -56,13 +56,14 @@ namespace SashaRX.UnityMeshLab
             if (report.Rooms.Count == 0)
                 UiStatus.Line(UiState.Warning, "No rooms: no object is named as one, and none holds walls and a floor of its own.");
             else
-                UiStatus.Line(UiState.Ok, StructureSummary(report, taken));
+                UiStatus.Line(UiState.Ok, StructureSummary(report, taken, set.StructureByDefaultPending));
             foreach (string note in StructureNotes(report, ProjectRules.zonePrefix))
                 UiStatus.Note(note);
-            for (int i = 0; i < report.Problems.Count && i < StructureProblemsListed; i++)
-                DrawStructureProblem(report.Problems[i]);
-            if (report.Problems.Count > StructureProblemsListed)
-                UiStatus.Note($"and {report.Problems.Count - StructureProblemsListed} more.");
+            var problems = StructureProblemsShown(report, taken || set.StructureByDefaultPending);
+            for (int i = 0; i < problems.Count && i < StructureProblemsListed; i++)
+                DrawStructureProblem(problems[i]);
+            if (problems.Count > StructureProblemsListed)
+                UiStatus.Note($"and {problems.Count - StructureProblemsListed} more.");
         }
 
         void DrawStructureProblem(ProbeStructureProblem problem)
@@ -80,14 +81,21 @@ namespace SashaRX.UnityMeshLab
             !taken && report != null && (report.Found > 0 ||
                 report.ShellNodes.Count > 0 && report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer));
 
+        // The problems the section lists: with the structure's rooms calculated (taken, or taken by default at the next
+        // calculation) the warning that they get the open space's probes only is not so.
+        internal static List<ProbeStructureProblem> StructureProblemsShown(ProbeStructureReport report, bool calculated) =>
+            report.Problems.Where(problem => !calculated || problem.kind != ProbeStructureProblemKind.Unnamed
+                || problem.severity != ProbeStructureSeverity.Warning).ToList();
+
         // The rooms in a line: how many, who names them, and what holds them.
-        internal static string StructureSummary(ProbeStructureReport report, bool taken)
+        internal static string StructureSummary(ProbeStructureReport report, bool taken, bool takenAtCalculation = false)
         {
             var parts = new List<string>();
             if (report.Named > 0)
                 parts.Add($"{report.Named} named by the rules and the areas");
             if (report.Found > 0)
-                parts.Add($"{report.Found} read from the structure" + (taken ? "" : " (not calculated until taken)"));
+                parts.Add($"{report.Found} read from the structure"
+                    + (taken ? "" : takenAtCalculation ? " (calculated as rooms from the next calculation)" : " (not calculated: the Rooms by structure area is off)"));
             string text = $"{RoomCount(report.Rooms.Count)}: {string.Join(", ", parts)}.";
             if (report.Groups.Count > 0)
                 text += $" {MeshValidation.Plural(report.Groups.Count, "object holds", "objects hold")} rooms (a level, a building, a floor).";
