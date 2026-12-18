@@ -74,10 +74,12 @@ namespace SashaRX.UnityMeshLab
                 if (point.y - floor < over)
                     continue;
                 float half = (top.distance - along) * wedge.spread;
-                // The shadow's side stands lower than the point by the penumbra: over the high layer too, or none.
+                // The shadow's side stands lower than the point by the penumbra: over the high layer too, or no pair at this
+                // station (the ground's two layers hold the edge there; a sun side alone would bracket nothing).
                 var shade = point - wedge.sky * half;
-                if (shade.y - floor >= over)
-                    Aloft(wedge, shade, false, ProbeRole.ShadowRun, PenumbraWords, weight);
+                if (shade.y - floor < over)
+                    continue;
+                Aloft(wedge, shade, false, ProbeRole.ShadowRun, PenumbraWords, weight);
                 Aloft(wedge, point + wedge.sky * (apart + half), true, ProbeRole.ShadowRun, PenumbraWords, weight);
             }
             Foot(wedge, slice, top.point - flat.normalized * inset, top.point.y - floor);
