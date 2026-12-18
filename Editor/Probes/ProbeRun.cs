@@ -2003,7 +2003,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Unprefixed: a room calculated alone gets its name before them in Combined.
                 if (_roomSun != null && !_roomSunNoted)
-                    layout.Notes.Add($"{ProbeRoomStructure.NotePrefix}the sun. {_roomSun}");
+                    layout.Notes.Add(ProbeRoomStructure.SunNote + _roomSun);
                 _roomSunNoted = true;
                 layout.Notes.AddRange(done.Notes);
             }
@@ -2271,6 +2271,11 @@ namespace SashaRX.UnityMeshLab
             committed != null && committed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == zone);
 
         // committed: the set as it stands after the second pass, which may have given an empty room probes of its own.
+        // A room's note in the combined report, under its name; the rooms' sun, read once for the run and carried by the first
+        // room calculated, stands for them all.
+        private static string RoomNote(string zone, string note) =>
+            note.StartsWith(ProbeRoomStructure.SunNote, StringComparison.Ordinal) ? note : $"{zone}: {note}";
+
         private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates, IReadOnlyList<ProbeCandidate> committed = null)
         {
             var layout = new ProbeLayoutReport();
@@ -2301,8 +2306,8 @@ namespace SashaRX.UnityMeshLab
                 // Pass 2 lays the room out anew: what pass 1 read of its air's structure would be lost with it.
                 if (room.Refined != null && room.Layout != null)
                     layout.Notes.AddRange(room.Layout.Notes.Where(note => note.StartsWith(ProbeRoomStructure.NotePrefix, StringComparison.Ordinal))
-                        .Select(note => $"{room.Zone}: {note}"));
-                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                        .Select(note => RoomNote(room.Zone, note)));
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => RoomNote(room.Zone, note)));
                 // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
                 if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
                     layout.Notes.Add(room.Empty);

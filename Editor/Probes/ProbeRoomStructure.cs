@@ -36,6 +36,8 @@ namespace SashaRX.UnityMeshLab
         internal const string Prefix = "Room structure: ";
         // What the run's notes of the rooms' structure begin with.
         internal const string NotePrefix = "Rooms' air: ";
+        // The run's one note of the rooms' sun (ProbeRun.Sun), for every room.
+        internal const string SunNote = NotePrefix + "the sun. ";
 
         // sources: measured (ProbeCandidateGenerator.MeasureFurniture) before: the spacing's walls read a piece of furniture's size.
         // light: the room's light settings with the sun filled in (LightSettings, ProbeRun.Sun); null: no sun. casts: what throws the
