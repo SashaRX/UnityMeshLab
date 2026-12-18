@@ -173,6 +173,7 @@ namespace SashaRX.UnityMeshLab
                 RepairFrom = Mathf.Max(1f, outdoorRepairFrom),
                 OutlineCorners = true,
                 ObjectCorners = true,
+                AirLayers = DebugUi.Enabled,
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
@@ -1148,6 +1149,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (result == null)
                 return;
+            if (AirInScene && Event.current.type == EventType.Repaint)
+                DrawAirLayer(sv);
             if (DebugInScene)
             {
                 // The grid's slices and the candidates stand inside the geometry: the author's view sees through it.

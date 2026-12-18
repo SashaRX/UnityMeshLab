@@ -864,6 +864,20 @@ the voxel grid at a chosen layer (geometry, free space, where the player can be,
 not enclosed, openings), the candidates the run rejected with their reasons, and
 the problem places. A run made room by room has no one grid to show.
 
+### The air in layers (Open Space)
+
+A run of an open space with Show Debug UI on also reads the air over every
+place the player gets to, in cells half a metre high up to 4 m over the floor.
+A cell holds its light: in the sun (also under a roof the sun reaches), in the
+sun's shadow, under cover, in a room; and how much of the sky it sees. Cells of
+one light with nothing between them are joined into volumes: a shadow is a body
+of air, ending further out low down than overhead. **Air layers in Scene view**
+in the Debug fold draws one layer under the result, the cells round the view's
+pivot; the layers follow the floors, so a layer is one height over the ground
+on a slope too. **Volumes** gives each volume a shade of its light's colour.
+The report's notes say how much air stands in each light and in how many
+volumes. No probe is placed by it yet.
+
 ## Speed: rays in Burst
 
 With com.unity.burst (1.8 or later) and com.unity.collections (2.1 or later) in

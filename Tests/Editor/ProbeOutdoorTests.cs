@@ -1097,6 +1097,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(corners.All(corner => corner.reason.StartsWith(ProbeOutdoorPlacement.OuterCornerPrefix)), "corners that jut out");
         }
 
+        // Sasha, 2026-12-18: the placement reads no slices of layers, no voxels of the air, no volumes of shadow. The air over
+        // the ground is read in layers; a tower's shadow is a body of air that ends lower down further out than overhead.
+        [Test]
+        public void TheAirIsReadInLayersAndItsShadowIsAVolume()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized };
+            var scene = Ground(out int ground);
+            // 10 m tall over x, z 18..22, the sun 45° up in the east: the shadow reaches x 8.25 a quarter of a metre up and x 11.75 at 3.75 m.
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+
+            var air = ProbeAirField.Build(surface, geometry, null, settings, null, CancellationToken.None);
+
+            Assert.GreaterOrEqual(air.Layers.Length, 8, "layers up to 4 m, half a metre apart");
+            int Cell(float x, float z, float height)
+            {
+                int span = surface.SpanAt(new Vector3(x, 0f, z), .2f);
+                Assert.GreaterOrEqual(span, 0, $"a place at {x}, {z}");
+                int cell = air.CellAt(surface, span, height);
+                Assert.GreaterOrEqual(cell, 0, $"a cell at {x}, {height}, {z}");
+                return cell;
+            }
+            int deep = Cell(14f, 20f, .25f), end = Cell(9f, 20f, .25f), over = Cell(9f, 20f, 3.75f), open = Cell(30f, 5f, .25f);
+            Assert.AreEqual(ProbeAirLight.Shadow, air.Cells[deep].light);
+            Assert.AreEqual(ProbeAirLight.Shadow, air.Cells[end].light, "the shadow's end low down");
+            Assert.AreEqual(ProbeAirLight.Sun, air.Cells[over].light, "over the shadow's end the sun is seen past the tower's top");
+            Assert.AreEqual(ProbeAirLight.Sun, air.Cells[open].light);
+            Assert.AreEqual(air.Cells[deep].volume, air.Cells[end].volume, "one shadow, one volume");
+            Assert.AreEqual(air.Cells[open].volume, air.Cells[over].volume, "the sun's air is one volume round and over the shadow");
+            Assert.AreNotEqual(air.Cells[deep].volume, air.Cells[open].volume);
+            var shadow = air.Volumes[air.Cells[deep].volume];
+            Assert.Greater(air.Cubic(shadow), 50f);
+            Assert.Less(shadow.min.x, 9f);
+            Assert.Greater(air.Cells[open].sky, 200, "the open ground sees the sky");
+            Assert.IsTrue(air.Notes.Any(note => note.StartsWith("The air in layers")));
+            Assert.IsTrue(air.Notes.Any(note => note.Contains(ProbeAirField.Words(ProbeAirLight.Shadow))));
+        }
+
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
         // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
         [Test]

@@ -27,6 +27,17 @@ namespace SashaRX.UnityMeshLab
         Texture2D slice;
         Material sliceMaterial;
         List<string> debugStats;
+        // The air's layers (an open space's run): a layer drawn as a mesh of the cells round the Scene view's pivot.
+        const float AirReach = 80f, AirRedraw = 20f;
+        bool debugAir, airByVolume, airDirty = true;
+        int airLayer;
+        Mesh airMesh;
+        Vector3 airPivot;
+        ProbeRunResult airOf;
+
+        ProbeAirField DebugAir => result?.Outdoor?.Air;
+
+        bool AirInScene => DebugUi.Enabled && debugAir && DebugAir != null;
         ProbeRunResult debugStatsOf;
 
         // Rooms calculated one at a time leave only the last room's space: there is no one grid to show.
@@ -40,6 +51,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (DebugHasSpace)
                 DrawDebugSpace();
+            else if (DebugAir != null)
+                DrawDebugAir();
             else
                 UiStatus.Note(result.Outdoor != null ? "An open space is not voxelised: there is no grid to show. The numbers below are of the run."
                     : "The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.");
@@ -88,6 +101,39 @@ namespace SashaRX.UnityMeshLab
             }
             if (debugScene)
                 DrawSliceLegend();
+        }
+
+        // The open space's air: which layer of it the Scene view shows, by light or by volume, under the result's probes.
+        void DrawDebugAir()
+        {
+            var air = DebugAir;
+            EditorGUI.BeginChangeCheck();
+            debugAir = UiFields.Check("Air layers in Scene view", "Under the result: a layer of the air over the ground, each cell in the colour of its light. "
+                + "The layers follow the floors; the cells round the view's pivot are drawn.", debugAir);
+            using (new EditorGUI.DisabledScope(!debugAir))
+            {
+                airLayer = UiFields.IntSlider($"Layer ({air.Settings.FirstLayer + airLayer * air.Settings.LayerStep:0.00} m over the floor)",
+                    "The height of the slice over the floors, in layers", airLayer, 0, Mathf.Max(0, air.Layers.Length - 1));
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiActions.Chip(ref airByVolume, "Volumes", "A shade per volume: the bodies of air of one light, told apart");
+                    UiActions.Chip(ref sliceOnTop, "On top", "Draw the layer over the scene's geometry");
+                    GUILayout.FlexibleSpace();
+                }
+            }
+            if (EditorGUI.EndChangeCheck())
+            {
+                airDirty = true;
+                SceneView.RepaintAll();
+            }
+            if (!debugAir)
+                return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                foreach (ProbeAirLight light in Enum.GetValues(typeof(ProbeAirLight)))
+                    UiStatus.Swatch(ProbePalette.Air(light), ProbeAirField.Words(light), "The cells of the air that stand in this light");
+                GUILayout.FlexibleSpace();
+            }
         }
 
         // The run's numbers, the places not enclosed with a button that frames each, and the candidate clicked in the Scene view.
@@ -141,6 +187,10 @@ namespace SashaRX.UnityMeshLab
                 UnityEngine.Object.DestroyImmediate(slice);
             if (sliceMaterial != null)
                 UnityEngine.Object.DestroyImmediate(sliceMaterial);
+            if (airMesh != null)
+                UnityEngine.Object.DestroyImmediate(airMesh);
+            airMesh = null;
+            airDirty = true;
             slice = null;
             sliceMaterial = null;
             sliceDirty = true;
@@ -221,6 +271,63 @@ namespace SashaRX.UnityMeshLab
             GL.TexCoord2(0f, 1f); GL.Vertex(grid.Rotation * new Vector3(x0, y, z1));
             GL.End();
             GL.PopMatrix();
+        }
+
+        // A layer of the air as coloured squares at the cells' own heights: the mesh is made again when the layer, the
+        // colouring or the result changes, or the view's pivot has moved off by AirRedraw.
+        void DrawAirLayer(SceneView sv)
+        {
+            var air = DebugAir;
+            if (air.Layers.Length == 0)
+                return;
+            if (airMesh == null || airDirty || airOf != result || (sv.pivot - airPivot).sqrMagnitude > AirRedraw * AirRedraw)
+                BuildAirMesh(air, Mathf.Clamp(airLayer, 0, air.Layers.Length - 1), sv.pivot);
+            if (sliceMaterial == null)
+            {
+                var shader = Shader.Find("UI/Default");
+                if (shader == null)
+                    return;
+                sliceMaterial = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
+            }
+            sliceMaterial.mainTexture = Texture2D.whiteTexture;
+            sliceMaterial.SetInt("unity_GUIZTestMode", (int)(sliceOnTop ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
+            sliceMaterial.SetPass(0);
+            Graphics.DrawMeshNow(airMesh, Matrix4x4.identity);
+        }
+
+        void BuildAirMesh(ProbeAirField air, int layer, Vector3 pivot)
+        {
+            if (airMesh == null)
+                airMesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+            airMesh.Clear();
+            var vertices = new List<Vector3>();
+            var colors = new List<Color>();
+            var indices = new List<int>();
+            float half = air.ColumnSize * .46f;
+            foreach (int cell in air.Layers[layer])
+            {
+                var at = air.Centers[cell];
+                float dx = at.x - pivot.x, dz = at.z - pivot.z;
+                if (dx * dx + dz * dz > AirReach * AirReach)
+                    continue;
+                var color = ProbePalette.AirCell(air.Cells[cell].light, air.Cells[cell].volume, airByVolume);
+                int first = vertices.Count;
+                vertices.Add(new Vector3(at.x - half, at.y, at.z - half));
+                vertices.Add(new Vector3(at.x - half, at.y, at.z + half));
+                vertices.Add(new Vector3(at.x + half, at.y, at.z + half));
+                vertices.Add(new Vector3(at.x + half, at.y, at.z - half));
+                for (int corner = 0; corner < 4; corner++)
+                {
+                    colors.Add(color);
+                    indices.Add(first + corner);
+                }
+            }
+            airMesh.SetVertices(vertices);
+            airMesh.SetColors(colors);
+            airMesh.SetIndices(indices, MeshTopology.Quads, 0);
+            airPivot = pivot;
+            airOf = result;
+            airDirty = false;
         }
 
         // Every candidate: accepted by what it is for, the neighbours' context ones grey, rejected ones small and red; a line to

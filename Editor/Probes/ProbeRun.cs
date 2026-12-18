@@ -140,6 +140,8 @@ namespace SashaRX.UnityMeshLab
         public bool NavMeshBuilt;
         // The probes placed, by why.
         public ProbeOutdoorPlacement.Counts Placed;
+        // The air over the places in layers with its light and its volumes (ProbeOutdoorSettings.AirLayers); null: not read.
+        public ProbeAirField Air;
     }
 
     internal sealed class ProbeRunResult
@@ -255,6 +257,8 @@ namespace SashaRX.UnityMeshLab
         private ProbeUsePoint[] _roomUsePoints = Array.Empty<ProbeUsePoint>();
         private string[] _roomDoorLeaves = Array.Empty<string>();
         private bool _oneStreet;
+        // Written by the open space's worker, read once it is over.
+        private ProbeAirField _air;
         // A read of where the player can be alone (PlayerSpace): it stops once the places are classified.
         private bool _spaceOnly;
         private Transform[] _within;
@@ -972,6 +976,14 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
                 surface.MarkRoomWalls(stops, settings, token);
+                if (settings.AirLayers && !_spaceOnly)
+                {
+                    _stage = "the air in layers and its light";
+                    var shadows = snapshot.Sources;
+                    _air = ProbeAirField.Build(surface, geometry, new ProbeSourceFilter(source => source >= 0 && source < shadows.Count && shadows[source].castsShadows && !shadows[source].moves),
+                        settings, null, token);
+                    surface.Notes.AddRange(_air.Notes);
+                }
                 if (_spaceOnly)
                     return (geometry: geometry, surface: surface, candidates: new List<ProbeCandidate>(), placed: default(ProbeOutdoorPlacement.Counts));
                 _stage = "probes where the light changes";
@@ -1073,7 +1085,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ScenePath = _scene.path, Zones = _zones, Geometry = found.geometry, Sources = snapshot.Sources, Colliders = colliders,
                 Candidates = found.candidates, Layout = layout, Edges = edges, Quality = quality, QualityCheck = qualityCheck,
-                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed },
+                Outdoor = new ProbeOutdoorRun { Scope = scope, Surface = found.surface, Settings = settings, NavMeshTriangles = walkableTriangles, NavMeshBuilt = built, Placed = found.placed, Air = _air },
             };
         }
 

@@ -249,6 +249,9 @@ namespace SashaRX.UnityMeshLab
         public float MinCornerFace = 1.5f;
         // Also the corners of walls that stand aslant to the world's axes, read from the walls' outline (ProbeWallCorners).
         public bool OutlineCorners;
+        // The air over the places is read in layers with the light of each cell and joined into volumes of one light
+        // (ProbeAirField): for the run's author to look at; no probe is placed by it yet.
+        public bool AirLayers;
         // Also the corners of what stands on the open ground and is no wall (ProbeObjectCorners): a van, a container, a
         // stall. An object counts from ObjectMinSide across its narrow side and ObjectMinHeight tall up to ObjectMaxSide
         // across; its places stand ObjectCornerOffset off both faces of a corner, on the ground within ObjectFootGap of
