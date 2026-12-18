@@ -1195,6 +1195,19 @@ namespace SashaRX.UnityMeshLab
                 optimizer.ReadPlaces();
                 foreach (string step in optimizer.Clear(candidates))
                     yield return step;
+                // The referee: the set measured once as it stands; only a heavy error gets a probe, at its own place, then
+                // the set is measured again with the final pass.
+                var first = settings.Copy();
+                first.FinalPass = false;
+                ProbeQualityReport measured = null;
+                var probe = new ProbeLayoutReport();
+                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, first, candidates, fixedProbes, solid, probe, (quality, against) => measured = quality, surface))
+                    yield return step;
+                int added = _air != null ? ProbeStructurePlacement.Referee(measured, _air, geometry, settings, settings.Structure, candidates, OutdoorZone) : 0;
+                report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, added, settings));
+                if (added > 0)
+                    foreach (string step in optimizer.Clear(candidates))
+                        yield return step;
                 foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole, surface))
                     yield return step;
                 yield break;
@@ -1586,7 +1599,7 @@ namespace SashaRX.UnityMeshLab
                 : "";
         }
 
-        private const string OutdoorZone = "Open space";
+        internal const string OutdoorZone = "Open space";
 
         // What a run reads from the scene: the zones' region, the geometry and the colliders in it.
         private sealed class Captured

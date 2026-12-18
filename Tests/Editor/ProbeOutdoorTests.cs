@@ -1223,6 +1223,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(outcome.Notes.Any(note => note.StartsWith("Structure placement")) && outcome.Notes.Any(note => note.StartsWith("The last pass")));
         }
 
+        // The referee after the structure: only a heavy error gets a probe, one per place within its spacing, at the place.
+        [Test]
+        public void TheRefereeAddsProbesOnlyForHeavyErrors()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            ProbeReceiver At(float x, float z) => new ProbeReceiver { position = new Vector3(x, 1f, z), zone = ProbeRun.OutdoorZone };
+            quality.Problems.Add((At(10f, 10f), false, 0f, -1));
+            quality.Problems.Add((At(11f, 10f), false, 0f, -1));
+            quality.Problems.Add((At(30f, 30f), true, .2f, 3));
+            quality.Problems.Add((At(20f, 30f), true, .8f, 3));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(5f, 1f, 30f), zone = ProbeRun.OutdoorZone, name = "Crate" }, false, 0f, -1));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(2, added, "the place outside the probes once for two a metre apart, the heavy leak; not the light one, not an object");
+            Assert.IsTrue(candidates.Any(probe => Flat(probe.position, new Vector3(10f, 0f, 10f)) < 1.5f));
+            Assert.IsTrue(candidates.Any(probe => Flat(probe.position, new Vector3(20f, 0f, 30f)) < 1f));
+            Assert.IsTrue(candidates.All(probe => probe.reason.StartsWith(ProbeStructurePlacement.RefereePrefix) && ProbeRoles.Outdoor(probe) == ProbeRole.Repair));
+            StringAssert.Contains("got 2 probes", ProbeStructurePlacement.RefereeNote(quality, added, settings));
+        }
+
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
         // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
         [Test]

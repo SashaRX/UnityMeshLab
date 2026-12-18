@@ -13,6 +13,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed class ProbeStructureSettings
     {
+        // The referee: a player's place of the open ground outside the probes, or taking more than HeavyLeak of its light
+        // from behind a wall, gets a probe at its place, none closer than RefereeSpacing to another the referee put.
+        public float RefereeSpacing = 4f;
         // How far the outline may stray from the cells it straightens, metres.
         public float OutlineTolerance = .75f;
         // A vertex turns by at least this many degrees, with faces at least MinFace long on both sides.
@@ -172,8 +175,8 @@ namespace SashaRX.UnityMeshLab
                 return (ProbeRole.Opening, ProbeOutdoorPlacement.EntranceReason, contrast);
             bool sunAndShadow = (light == ProbeAirLight.Sun && other == ProbeAirLight.Shadow) || (light == ProbeAirLight.Shadow && other == ProbeAirLight.Sun);
             if (sunAndShadow)
-                return (ProbeRole.ShadowVertex, ProbeOutdoorPlacement.SunEdgePrefix + (light == ProbeAirLight.Sun ? ", the side in the sun" : ", the side in the shadow")
-                    + ProbeShadowEdges.CornerMark, contrast);
+                return (ProbeRole.ShadowVertex, ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark
+                    + (light == ProbeAirLight.Sun ? ", the side in the sun" : ", the side in the shadow"), contrast);
             return (ProbeRole.CoverEdge, ProbeOutdoorPlacement.CoverEdgePrefix + (light == ProbeAirLight.Covered ? ", the side under it" : ", the side under the sky"), contrast);
         }
 
@@ -437,6 +440,53 @@ namespace SashaRX.UnityMeshLab
             else if (geometry != null && geometry.Nearest(site.position, 2f, out var nearest))
                 candidate.clearance = nearest.distance;
             return candidate;
+        }
+
+        internal const string RefereePrefix = "Added by the referee: ";
+
+        // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
+        // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
+        // of air, low or high by its height, no two within RefereeSpacing. The probes added.
+        public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            ProbeStructureSettings structure, List<ProbeCandidate> candidates, string zone)
+        {
+            if (quality == null)
+                return 0;
+            structure = structure ?? new ProbeStructureSettings();
+            var heavy = quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
+                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
+                .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
+            var put = new List<Vector3>();
+            float spacing = structure.RefereeSpacing * structure.RefereeSpacing;
+            foreach (var problem in heavy)
+            {
+                var at = problem.receiver.position;
+                if (put.Any(other => (other - at).sqrMagnitude < spacing))
+                    continue;
+                int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
+                int cell = span < 0 ? -1 : air.CellAt(span, at.y - air.Surface.Spans[span].floor < (settings.LowHeight + settings.HighHeight) * .5f
+                    ? air.Surface.Spans[span].floor + settings.LowHeight : air.Surface.Spans[span].floor + settings.HighHeight);
+                var position = cell >= 0 ? new Vector3(at.x, air.Centers[cell].y, at.z) : at;
+                if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+                    continue;
+                put.Add(position);
+                candidates.Add(new ProbeCandidate
+                {
+                    position = position, found = at, status = ProbeCandidateStatus.Accepted,
+                    purpose = cell >= 0 && air.Cells[cell].layer > 0 ? ProbeCandidatePurpose.OutdoorHigh : ProbeCandidatePurpose.OutdoorLow,
+                    reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
+                    check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
+                });
+            }
+            return put.Count;
+        }
+
+        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
+        {
+            if (quality == null)
+                return "The referee: the set was not measured.";
+            return $"The referee: the set as the structure placed it, {quality.PlayersOutside} player places outside the probes and {quality.PlayersLeaking} with light "
+                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall) got {added} probes at their places.";
         }
 
         private static void Note(Outcome outcome, ProbeStructureSettings structure)
