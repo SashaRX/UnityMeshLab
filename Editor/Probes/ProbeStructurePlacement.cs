@@ -446,7 +446,8 @@ namespace SashaRX.UnityMeshLab
 
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
-        // of air, low or high by its height, no two within RefereeSpacing. The probes added.
+        // of air, no two places within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
+        // at its height. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone)
         {
@@ -457,36 +458,53 @@ namespace SashaRX.UnityMeshLab
                 .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
                 .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
             var put = new List<Vector3>();
+            int before = candidates.Count;
             float spacing = structure.RefereeSpacing * structure.RefereeSpacing;
             foreach (var problem in heavy)
             {
                 var at = problem.receiver.position;
                 if (put.Any(other => (other - at).sqrMagnitude < spacing))
                     continue;
-                int cell = CellFor(air, settings, at);
-                var position = cell >= 0 ? new Vector3(at.x, air.Centers[cell].y, at.z) : at;
-                if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
-                    continue;
-                put.Add(position);
-                candidates.Add(new ProbeCandidate
-                {
-                    position = position, found = at, status = ProbeCandidateStatus.Accepted,
-                    purpose = cell >= 0 && air.Cells[cell].layer > 0 ? ProbeCandidatePurpose.OutdoorHigh : ProbeCandidatePurpose.OutdoorLow,
-                    reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
-                    check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
-                });
+                // An outside place gets the column's pair, low and high, so the hull reaches over its own height; a leaking
+                // place one probe at its height.
+                bool placed = false;
+                foreach (float height in problem.inside ? new[] { float.NaN } : new[] { settings.LowHeight, settings.HighHeight })
+                    placed |= RefereeProbe(problem, air, geometry, settings, candidates, CellFor(air, settings, at, height));
+                if (placed)
+                    put.Add(at);
             }
+            return candidates.Count - before;
+        }
+
+        // One referee's probe at a cell of air over the problem place (-1: at the place itself); false where the spot is excluded or in a surface.
+        private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, int cell)
+        {
+            var at = problem.receiver.position;
+            var position = cell >= 0 ? new Vector3(at.x, air.Centers[cell].y, at.z) : at;
+            if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+                return false;
+            candidates.Add(new ProbeCandidate
+            {
+                position = position, found = at, status = ProbeCandidateStatus.Accepted,
+                purpose = cell >= 0 && air.Cells[cell].layer > 0 ? ProbeCandidatePurpose.OutdoorHigh : ProbeCandidatePurpose.OutdoorLow,
+                reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
+                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
+            });
+            return true;
             return put.Count;
         }
 
-        // The air's cell over a place at the probe's height nearest the place's own: low or high; -1: none.
-        private static int CellFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at)
+        // The air's cell over a place at a probe's height over its floor (NaN: the probe's height nearest the place's own, low
+        // or high); -1: none.
+        private static int CellFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
         {
             int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
             if (span < 0)
                 return -1;
             float floor = air.Surface.Spans[span].floor;
-            float height = at.y - floor < (settings.LowHeight + settings.HighHeight) * .5f ? settings.LowHeight : settings.HighHeight;
+            if (float.IsNaN(height))
+                height = at.y - floor < (settings.LowHeight + settings.HighHeight) * .5f ? settings.LowHeight : settings.HighHeight;
             return air.CellAt(span, floor + height);
         }
 
