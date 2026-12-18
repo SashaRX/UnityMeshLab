@@ -22,6 +22,9 @@ namespace SashaRX.UnityMeshLab
         public static ProbeOutdoorSettings LightSettings() => new ProbeOutdoorSettings
         {
             StructurePlacement = true, LowHeight = .5f, HighHeight = 2.2f, LevelGap = 1.5f, ObjectMaxSide = 3f, MinClearance = .12f, CoverHeight = 6f,
+            // What shades a window: the building across the street, not a hill a kilometre off; the run reads the scene this far
+            // towards the sun for each room.
+            SunReach = 40f, SunFetch = 40f,
         };
 
         public static ProbeAirSettings Air() => new ProbeAirSettings { CellSize = .5f, LayerStep = .25f, Height = 3f, SkyReach = 12f, MinVolume = .5f };
@@ -40,18 +43,26 @@ namespace SashaRX.UnityMeshLab
         internal const string SunNote = NotePrefix + "the sun. ";
 
         // sources: measured (ProbeCandidateGenerator.MeasureFurniture) before: the spacing's walls read a piece of furniture's size.
+        // casts: what throws the sun's shadow, by the sources of lightTriangles when given.
         // light: the room's light settings with the sun filled in (LightSettings, ProbeRun.Sun); null: no sun. casts: what throws the
         // sun's shadow. lamps: the baked lamps over the rooms (null: none). Notes: what the reading found, for the run's report.
         public static List<ProbeCandidate> Place(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeCandidateSettings settings, ProbeOutdoorSettings light, ProbeSourceFilter casts, IReadOnlyList<ProbeLamp> lamps, List<string> notes,
-            CancellationToken cancel)
+            CancellationToken cancel, ProbeTriangle[] lightTriangles = null)
         {
             light = light ?? LightSettings();
             // The air is read in the grid's frame, so a room turned to the world's axes has its walls along the columns and its
             // corners as the outline's vertices (on the world's columns its walls would be stairs straightened into a slope).
             // The geometry and the sun are turned into that frame with it, and the probes back.
             var grid = space.Grid;
-            var local = grid.Aligned ? geometry : new ProbeGeometryIndex(ToFrame(triangles, grid.Inverse), cancel);
+            // lightTriangles: the geometry the light is read over (the room's with what stands towards the sun), its sources those
+            // `casts` names; null: the room's own.
+            var lit = lightTriangles ?? triangles;
+            var local = geometry;
+            if (!grid.Aligned)
+                local = new ProbeGeometryIndex(ToFrame(lit, grid.Inverse), cancel);
+            else if (lightTriangles != null)
+                local = new ProbeGeometryIndex(lightTriangles, cancel);
             var localLight = light;
             if (!grid.Aligned)
             {

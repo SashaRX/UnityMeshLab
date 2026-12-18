@@ -1659,9 +1659,12 @@ namespace SashaRX.UnityMeshLab
             public HashSet<string> Selected;
             // The baked lamps over the region; none when the run places no probes at light sources.
             public List<ProbeLamp> Lamps;
+            // The geometry towards the sun past the region, what may shade a room's window (ProbeRoomStructure's light): the
+            // region with its sunward side read; null with no sun or no rooms' structure.
+            public ProbeGeometrySnapshot Sunward;
         }
 
-        private Captured Capture(IReadOnlyList<string> names, bool captureLamps)
+        private Captured Capture(IReadOnlyList<string> names, bool captureLamps, ProbeOutdoorSettings sun = null)
         {
             var sceneZones = ProbeSceneCapture.Zones(_scene, _rules);
             var zones = SceneZones();
@@ -1706,9 +1709,11 @@ namespace SashaRX.UnityMeshLab
             assigned.AddRange(bare);
             if (assigned.Count > 0)
                 snapshot.AssignAreas(assigned);
+            var sunward = sun != null ? SunRegion(region, sun) : region;
             return new Captured
             {
                 Snapshot = snapshot,
+                Sunward = sunward != region ? ProbeSceneCapture.Capture(_scene, sunward, _rules, _settings.ProxyMaxSize) : null,
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
@@ -1733,12 +1738,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work, bool captureLamps = false)
+        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work, bool captureLamps = false, ProbeOutdoorSettings sun = null)
         {
             var ahead = new Ahead<T>();
             try
             {
-                var scene = Capture(names, captureLamps);
+                var scene = Capture(names, captureLamps, sun);
                 ahead.Scene = scene;
                 ahead.Work = Task.Run(() => work(scene), _cancel.Token);
                 _started.RemoveAll(task => task.IsCompleted);
@@ -1864,8 +1869,11 @@ namespace SashaRX.UnityMeshLab
                     index = new ProbeGeometryIndex(triangles, token);
                     // The furniture's sizes, as the generator measures them: the spacing's walls and the layout's barriers read them.
                     ProbeCandidateGenerator.MeasureFurniture(triangles, sources, candidateSettings, token);
-                    var casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
-                    found = ProbeRoomStructure.Place(analysis, triangles, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token);
+                    // The light is read over the geometry towards the sun too, its sources its own.
+                    var lightSources = scene.Sunward?.Sources ?? sources;
+                    var lightTriangles = scene.Sunward?.BuildTriangles(token);
+                    var casts = new ProbeSourceFilter(source => source >= 0 && source < lightSources.Count && lightSources[source].castsShadows && !lightSources[source].moves);
+                    found = ProbeRoomStructure.Place(analysis, triangles, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token, lightTriangles);
                 }
                 else
                 {
@@ -1874,7 +1882,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
                 return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index, Notes = notes };
-            }, captureLamps: true);
+            }, captureLamps: true, sun: roomLight != null && roomLight.SunDirection.sqrMagnitude > 1e-6f ? roomLight : null);
         }
 
         // The rooms' light for their probes from the structure (ProbeRoomStructure), the sun read once for the run; null when

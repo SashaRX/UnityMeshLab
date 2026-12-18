@@ -919,7 +919,8 @@ openings, furniture and fill:
    each run of cells the player reaches is a place, from its foot up to the
    first solid cell (the ceiling). Its cells of 0.5 m in layers a quarter of a
    metre apart, each with its light: under the ceiling, or in the sun that
-   comes through a window (the sun as the open ground reads it).
+   comes through a window (the sun as the open ground reads it; the scene is
+   read up to 40 m towards the sun, so a building across the street shades it).
 2. **The outlines and sites.** As in the open ground, at a room's scale: the
    outline straightened to 0.3 m, faces of 0.6 m, a site 0.35 m inside its
    light; a room's corner, a door's jamb where the air goes on through it, a
