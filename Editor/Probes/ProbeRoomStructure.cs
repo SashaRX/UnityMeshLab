@@ -65,8 +65,10 @@ namespace SashaRX.UnityMeshLab
                 if (candidate.status == ProbeCandidateStatus.Accepted && candidate.zone != null && !selected.Contains(candidate.zone))
                     candidate.status = ProbeCandidateStatus.Context;
             }
-            // A lamp's pool on a corner's probe: one of the two, as the generator keeps it.
+            // A lamp's pool on a corner's probe: one of the two, and lamps sharing a pool (LampSpacing) one probe, as the generator
+            // keeps them; the structure's probes come first in the list, so a lamp gives way to them.
             ProbeCandidateGenerator.MarkDuplicates(candidates, settings);
+            ProbeCandidateGenerator.ApplySpacing(geometry, candidates, settings, ProbeCandidateGenerator.SpacingWallFilter(sources, settings));
             return candidates;
         }
 
