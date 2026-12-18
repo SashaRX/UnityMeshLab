@@ -1,0 +1,636 @@
+// ProbeStructurePlacement.cs — the open ground's probes read from the structure of its air (Documentation~/
+// LIGHT_PROBES_PLACEMENT_AUDIT.md 4.7): the air in layers with its light (ProbeAirField), each volume of one light outlined in
+// the low and the high layer (ProbeOutline), the outlines' vertices as sites weighed by their role and by how much the light
+// changes across them, one selection by weight with a sparse fill of the large volumes, and a last pass that keeps each probe
+// inside its own light, off the surfaces, and merges the close ones of one light by weight. Pure data: runs on a worker.
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class ProbeStructurePlacementSettings
+    {
+        // The referee: a player's place of the open ground outside the probes, or taking more than HeavyLeak of its light
+        // from behind a wall, gets a probe at its place, none closer than RefereeSpacing to another the referee put.
+        public float RefereeSpacing = 4f;
+        // How far the outline may stray from the cells it straightens, metres.
+        public float OutlineTolerance = .75f;
+        // A vertex turns by at least this many degrees, with faces at least MinFace long on both sides.
+        public float MinTurn = 30f;
+        public float MinFace = 1.5f;
+        // A site stands this far into its own light from the vertex.
+        public float Inset = .75f;
+        // No two probes of one light and layer closer than this for a turn of the light or the walls, an edge, the rim.
+        public float TurnSpacing = 1.5f;
+        public float EdgeSpacing = 2.5f;
+        public float RimSpacing = 8f;
+        // A large volume gets a probe wherever it stands further than this from every probe of its own: the blend's support.
+        public float FillSpacing = 12f;
+        // The last pass: a probe looks this far for a place inside its own light, and merges with one of its light this close.
+        public float RefineReach = 1.5f;
+        public float MergeDistance = 1f;
+        // A hole in the air smaller than this (m²) is a post, a trunk, a lamp: no corners of its own.
+        public float MinHole = 1.5f;
+    }
+
+    internal static class ProbeStructurePlacement
+    {
+        internal struct Site
+        {
+            public Vector3 position;
+            public int cell, volume, layer;
+            public ProbeRole role;
+            public float weight;
+            public string reason;
+        }
+
+        internal sealed class Outcome
+        {
+            public List<ProbeCandidate> Candidates = new List<ProbeCandidate>();
+            public List<Site> Sites = new List<Site>();
+            public int Fill, Moved, Merged, NoRoom;
+            public List<string> Notes = new List<string>();
+        }
+
+        // The light's level for the contrast across an edge: the sun, the shade, under cover, a room.
+        private static float Level(ProbeAirLight light)
+        {
+            switch (light)
+            {
+                case ProbeAirLight.Sun: return 1f;
+                case ProbeAirLight.Shadow: return .35f;
+                case ProbeAirLight.Covered: return .2f;
+                default: return .1f;
+            }
+        }
+
+        public static Outcome Place(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
+            CancellationToken cancel)
+        {
+            structure = structure ?? new ProbeStructurePlacementSettings();
+            var outcome = new Outcome();
+            if (air.Layers.Length == 0)
+            {
+                outcome.Notes.Add("Structure placement: no air to read.");
+                return outcome;
+            }
+            int high = Mathf.Clamp(Mathf.RoundToInt((settings.HighHeight - settings.LowHeight) / air.Settings.LayerStep), 0, air.Layers.Length - 1);
+            var layers = high > 0 ? new[] { 0, high } : new[] { 0 };
+            foreach (int layer in layers)
+                ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
+            var chosen = Select(structure, outcome.Sites, cancel);
+            outcome.Fill = Support(air, structure, layers, chosen, cancel);
+            Refine(air, geometry, settings, structure, chosen, outcome, cancel);
+            foreach (var site in chosen)
+                outcome.Candidates.Add(Candidate(site, air, geometry));
+            Note(outcome, structure);
+            return outcome;
+        }
+
+        // A slice of the air the probes stand in: the low layer as it is; the high one as each place's own top, its cell at
+        // that layer or, under a cover lower than it, the highest cell the place has over the low one (the upper probe
+        // stays under its own cover, as the lattice clamps it to the ceiling).
+        private static IEnumerable<int> Slice(ProbeAirField air, int layer)
+        {
+            if (layer == 0)
+            {
+                foreach (int cell in air.Layers[0])
+                    yield return cell;
+                yield break;
+            }
+            foreach (int low in air.Layers[0])
+            {
+                int span = air.Cells[low].span;
+                int top = Mathf.Min(air.First[span] + layer, air.First[span + 1] - 1);
+                if (top > low)
+                    yield return top;
+            }
+        }
+
+        // The vertices of every volume's outline in a layer, each a site inside the volume by Inset.
+        private static void ReadSites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
+            List<Site> sites, CancellationToken cancel)
+        {
+            // Each volume outlined on its own: two floors over one column (a bridge over a road) are two volumes, each with its
+            // outline; `all` holds every floor's cell of a column for what stands beyond a vertex.
+            var (all, byVolume) = Columns(air, layer);
+            float side = air.CellSize;
+            float minHole = structure.MinHole / (side * side);
+            foreach (var pair in byVolume.OrderBy(entry => entry.Key))
+            {
+                cancel.ThrowIfCancellationRequested();
+                var volume = air.Volumes[pair.Key];
+                if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
+                    continue;
+                var slice = new Slices { own = pair.Value, all = all, volume = pair.Key, layer = layer };
+                foreach (var vertex in VerticesOf(air, pair.Value, pair.Value.Keys.ToList(), structure, side))
+                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, vertex, out var site))
+                        sites.Add(site);
+            }
+        }
+
+        private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, Dictionary<Vector2Int, int>> byVolume) Columns(ProbeAirField air, int layer)
+        {
+            var all = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
+            var byVolume = new Dictionary<int, Dictionary<Vector2Int, int>>();
+            foreach (int cell in Slice(air, layer))
+            {
+                var grid = air.GridOf(cell);
+                if (!all.TryGetValue(grid, out var column))
+                {
+                    column = new List<int>();
+                    all.Add(grid, column);
+                }
+                column.Add(cell);
+                int volume = air.Cells[cell].volume;
+                if (!byVolume.TryGetValue(volume, out var own))
+                {
+                    own = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
+                    byVolume.Add(volume, own);
+                }
+                // Two floors of one volume over one column (a ramp under a walkway): the lower one's cell stands for it.
+                if (!own.ContainsKey(grid))
+                    own.Add(grid, cell);
+            }
+            return (all, byVolume);
+        }
+
+        // A volume's cells in a slice by column, and every floor's cells of the slice by column.
+        private struct Slices
+        {
+            public Dictionary<Vector2Int, int> own;
+            public Dictionary<Vector2Int, List<int>> all;
+            public int volume, layer;
+        }
+
+        // The vertices of a volume's outline in a slice.
+        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(ProbeAirField air, Dictionary<Vector2Int, int> own, List<Vector2Int> cells,
+            ProbeStructurePlacementSettings structure, float side)
+        {
+            // A wall between two cells of the volume is outline too, though the volume joins round its end.
+            foreach (var loop in ProbeOutline.Loops(own.ContainsKey, (a, b) => air.Walled(own[a], own[b]), cells))
+                foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(loop, structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
+                    yield return vertex;
+        }
+
+        private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
+            Slices slice, ProbeOutline.Vertex vertex, out Site site)
+        {
+            site = default;
+            int volume = slice.volume, layer = slice.layer;
+            // Grid points are cell corners; a cell's centre is at +.5.
+            var into = vertex.point + vertex.inward * (structure.Inset / air.CellSize);
+            int cell = Nearest(slice.own, into);
+            if (cell < 0)
+                return false;
+            var light = air.Cells[cell].light;
+            // What stands outside the vertex: another light, or nothing (a wall, an object, the rim).
+            var beyond = vertex.point - vertex.inward * .75f;
+            var outside = Vector2Int.FloorToInt(beyond);
+            ProbeAirLight? other = null;
+            int there = Beside(air, settings, slice.all, outside, air.Centers[cell].y);
+            if (there >= 0 && air.Cells[there].volume != volume)
+                other = air.Cells[there].light;
+            var world = air.WorldOf(into);
+            var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
+            (ProbeRole role, string reason, float contrast) kind;
+            if (other.HasValue && other.Value != light)
+                kind = ByLight(light, other.Value);
+            else if (Walled(air, geometry, position, vertex))
+                kind = ByWall(air, settings, vertex);
+            else
+                kind = (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
+            var (role, reason, contrast) = kind;
+            float sharp = .5f + Mathf.Min(180f, Mathf.Abs(vertex.turn)) / 180f;
+            site = new Site
+            {
+                position = position, cell = cell, volume = volume, layer = layer, role = role, reason = reason,
+                weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp,
+            };
+            return true;
+        }
+
+        // A vertex between two lights: the sun's shadow's, a cover's, a way into a room; with how much the light changes.
+        private static (ProbeRole role, string reason, float contrast) ByLight(ProbeAirLight light, ProbeAirLight other)
+        {
+            float contrast = Mathf.Abs(Level(light) - Level(other)) / .65f;
+            if (other == ProbeAirLight.Room || light == ProbeAirLight.Room)
+                return (ProbeRole.Opening, ProbeOutdoorPlacement.EntranceReason, contrast);
+            bool sunAndShadow = (light == ProbeAirLight.Sun && other == ProbeAirLight.Shadow) || (light == ProbeAirLight.Shadow && other == ProbeAirLight.Sun);
+            if (sunAndShadow)
+                return (ProbeRole.ShadowVertex, ProbeOutdoorPlacement.SunEdgePrefix + ProbeShadowEdges.CornerMark
+                    + (light == ProbeAirLight.Sun ? ", the side in the sun" : ", the side in the shadow"), contrast);
+            return (ProbeRole.CoverEdge, ProbeOutdoorPlacement.CoverEdgePrefix + (light == ProbeAirLight.Covered ? ", the side under it" : ", the side under the sky"), contrast);
+        }
+
+        // A vertex against a wall or a thing standing in the air: a thing up to ObjectMaxSide across is an object.
+        private static (ProbeRole role, string reason, float contrast) ByWall(ProbeAirField air, ProbeOutdoorSettings settings, ProbeOutline.Vertex vertex)
+        {
+            bool small = vertex.hole && vertex.area * air.CellSize * air.CellSize <= settings.ObjectMaxSide * settings.ObjectMaxSide;
+            if (small)
+                return (ProbeRole.ObjectCorner, ProbeObjectCorners.Prefix + ": a thing standing in the air", 1f);
+            return (ProbeRole.Corner, (vertex.turn > 0f ? ProbeOutdoorPlacement.InnerCornerPrefix : ProbeOutdoorPlacement.OuterCornerPrefix) + ", read from the air's outline", 1f);
+        }
+
+        // A cell of the volume nearest a grid point, within two cells; -1: none.
+        private static int Nearest(Dictionary<Vector2Int, int> own, Vector2 point)
+        {
+            var at = Vector2Int.FloorToInt(point);
+            int best = -1;
+            float nearest = float.MaxValue;
+            for (int dz = -2; dz <= 2; dz++)
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    var grid = at + new Vector2Int(dx, dz);
+                    if (!own.TryGetValue(grid, out int cell))
+                        continue;
+                    float distance = (grid + new Vector2(.5f, .5f) - point).sqrMagnitude;
+                    if (distance < nearest)
+                    {
+                        nearest = distance;
+                        best = cell;
+                    }
+                }
+            return best;
+        }
+
+        // The cell of a column at the floor nearest a height, no further than a step between levels; -1: none.
+        private static int Beside(ProbeAirField air, ProbeOutdoorSettings settings, Dictionary<Vector2Int, List<int>> all, Vector2Int grid, float height)
+        {
+            if (!all.TryGetValue(grid, out var column))
+                return -1;
+            int best = -1;
+            float nearest = settings.LevelGap;
+            foreach (int cell in column)
+            {
+                float gap = Mathf.Abs(air.Centers[cell].y - height);
+                if (gap <= nearest)
+                {
+                    nearest = gap;
+                    best = cell;
+                }
+            }
+            return best;
+        }
+
+        // A wall or a thing stands outside the vertex within two cells: a ray along the outward bisector meets it.
+        private static bool Walled(ProbeAirField air, ProbeGeometryIndex geometry, Vector3 position, ProbeOutline.Vertex vertex)
+        {
+            if (geometry == null)
+                return true;
+            var outward = new Vector3(-vertex.inward.x, 0f, -vertex.inward.y);
+            return geometry.Ray(position, outward, air.CellSize * 2.5f, out _);
+        }
+
+        private static float Spacing(ProbeRole role, ProbeStructurePlacementSettings structure)
+        {
+            if (ProbeRoles.Turn(role))
+                return structure.TurnSpacing;
+            return role == ProbeRole.Rim || role == ProbeRole.Fill ? structure.RimSpacing : structure.EdgeSpacing;
+        }
+
+        // One selection by weight: the heaviest site first; a site gives way to a chosen one of its own light and layer within
+        // its role's spacing, and to any chosen one closer than the merge distance.
+        private static List<Site> Select(ProbeStructurePlacementSettings structure, List<Site> sites, CancellationToken cancel)
+        {
+            var chosen = new List<Site>();
+            var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
+            float bucket = Mathf.Max(structure.RimSpacing, structure.FillSpacing);
+            var order = sites.OrderByDescending(site => site.weight).ThenBy(site => site.position.x).ThenBy(site => site.position.z).ThenBy(site => site.position.y);
+            foreach (var site in order)
+            {
+                cancel.ThrowIfCancellationRequested();
+                float spacing = Spacing(site.role, structure);
+                if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
+                    || Near(chosen, buckets, bucket, site.position, spacing, other => other.volume == site.volume && other.layer == site.layer))
+                    continue;
+                Add(chosen, buckets, bucket, site);
+            }
+            return chosen;
+        }
+
+        private static Vector3Int Key(Vector3 position, float bucket) =>
+            new Vector3Int(Mathf.FloorToInt(position.x / bucket), Mathf.FloorToInt(position.y / bucket), Mathf.FloorToInt(position.z / bucket));
+
+        private static void Add(List<Site> chosen, Dictionary<Vector3Int, List<int>> buckets, float bucket, Site site)
+        {
+            var key = Key(site.position, bucket);
+            if (!buckets.TryGetValue(key, out var list))
+            {
+                list = new List<int>();
+                buckets.Add(key, list);
+            }
+            list.Add(chosen.Count);
+            chosen.Add(site);
+        }
+
+        private static bool Near(List<Site> chosen, Dictionary<Vector3Int, List<int>> buckets, float bucket, Vector3 position, float reach, Func<Site, bool> counts)
+        {
+            var key = Key(position, bucket);
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++)
+                        if (buckets.TryGetValue(key + new Vector3Int(dx, dy, dz), out var list) && AnyNear(chosen, list, position, reach, counts))
+                            return true;
+            return false;
+        }
+
+        private static bool AnyNear(List<Site> chosen, List<int> list, Vector3 position, float reach, Func<Site, bool> counts) =>
+            list.Exists(index => chosen[index].layer >= 0 && (chosen[index].position - position).sqrMagnitude < reach * reach && counts(chosen[index]));
+
+        // The blend's support in the large volumes: in each layer of probes, a cell of a volume further than FillSpacing from
+        // every probe of that volume gets one.
+        private static int Support(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
+        {
+            int added = 0;
+            foreach (int layer in layers)
+            {
+                var byVolume = Slice(air, layer).GroupBy(cell => air.Cells[cell].volume).OrderBy(group => group.Key);
+                foreach (var group in byVolume)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    var volume = air.Volumes[group.Key];
+                    if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
+                        continue;
+                    added += FillVolume(air, structure, layer, group.Key, group.ToArray(), chosen, cancel);
+                }
+            }
+            return added;
+        }
+
+        // A volume's support in a layer: every cell ends within FillSpacing of a probe of it.
+        private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen,
+            CancellationToken cancel)
+        {
+            // A cover of the volume in one pass: a cell with no probe of the volume within FillSpacing gets one. The probes are
+            // filed by squares of FillSpacing, so a cell asks the nine around it only; a large flat ground costs a pass over its
+            // cells, not a pass per probe.
+            float spacing = structure.FillSpacing;
+            var near = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
+            foreach (var site in chosen.Where(other => other.volume == volume && other.layer == layer))
+                File(near, spacing, site.position);
+            int added = 0;
+            for (int i = 0; i < cells.Length; i++)
+            {
+                if ((i & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var at = air.Centers[cells[i]];
+                if (Covered(near, spacing, air.Settings.Height, at))
+                    continue;
+                chosen.Add(new Site
+                {
+                    position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill,
+                    reason = ProbeOutdoorPlacement.FillPrefix + ": the support of a large volume of one light", weight = ProbeRoles.OutdoorPriority(ProbeRole.Fill),
+                });
+                File(near, spacing, at);
+                added++;
+            }
+            return added;
+        }
+
+        private static Vector2Int Square(float spacing, Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / spacing), Mathf.FloorToInt(at.z / spacing));
+
+        private static void File(Dictionary<Vector2Int, List<Vector3>> near, float spacing, Vector3 at)
+        {
+            var key = Square(spacing, at);
+            if (!near.TryGetValue(key, out var list))
+            {
+                list = new List<Vector3>();
+                near.Add(key, list);
+            }
+            list.Add(at);
+        }
+
+        // A probe filed in `near` stands within the spacing of a place, across the ground, and within `rise` of its height:
+        // a bridge's floor and the road under it are covered apart (Codex P2 on PR 969).
+        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, float rise, Vector3 at)
+        {
+            var key = Square(spacing, at);
+            float reach = spacing * spacing;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if (near.TryGetValue(key + new Vector2Int(dx, dz), out var list)
+                        && list.Exists(other => Mathf.Abs(other.y - at.y) <= rise
+                            && (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach))
+                        return true;
+            return false;
+        }
+
+        // The last pass. A probe whose cell has a neighbour of another light moves to the nearest cell of its own light with
+        // no such neighbour, past the penumbra, within RefineReach. One in a surface moves to the nearest free cell of its
+        // light. Then two of one light and layer closer than MergeDistance merge into the heavier.
+        private static void Refine(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
+            List<Site> chosen, Outcome outcome, CancellationToken cancel)
+        {
+            int reach = Mathf.Max(1, Mathf.CeilToInt(structure.RefineReach / air.CellSize));
+            for (int i = 0; i < chosen.Count; i++)
+            {
+                if ((i & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                chosen[i] = Settle(air, geometry, settings, chosen[i], (reach, structure.RefineReach), outcome);
+            }
+            var order = Enumerable.Range(0, chosen.Count).Where(i => chosen[i].layer >= 0).OrderByDescending(i => chosen[i].weight).ToList();
+            var kept = new List<Site>();
+            var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
+            foreach (int i in order)
+            {
+                var site = chosen[i];
+                if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance, other => other.volume == site.volume && other.layer == site.layer))
+                {
+                    outcome.Merged++;
+                    continue;
+                }
+                Add(kept, buckets, structure.MergeDistance * 2f, site);
+            }
+            chosen.Clear();
+            chosen.AddRange(kept);
+        }
+
+        // A probe past its light's edge and off the surfaces: where it stands if it is, else the nearest cell of its light
+        // that is within reach; one left in a surface with no such cell is dropped (layer -1).
+        // reach: the cells looked through each way, and how far the probe may move (m).
+        private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, Site site, (int cells, float metres) reach, Outcome outcome)
+        {
+            bool free = geometry == null || geometry.IsFree(site.position, settings.MinClearance);
+            if (free && Whole(air, settings, site.cell))
+                return site;
+            int best = -1;
+            // A cell further than the reach (a corner of the cells looked through) is no place to move to.
+            float nearest = reach.metres * reach.metres;
+            foreach (int cell in Around(air, settings, site.cell, reach.cells))
+            {
+                float distance = (air.Centers[cell] - site.position).sqrMagnitude;
+                if (distance >= nearest || air.Cells[cell].volume != site.volume || !Whole(air, settings, cell)
+                    || (geometry != null && !geometry.IsFree(air.Centers[cell], settings.MinClearance)))
+                    continue;
+                nearest = distance;
+                best = cell;
+            }
+            if (best >= 0)
+            {
+                site.cell = best;
+                site.position = air.Centers[best];
+                outcome.Moved++;
+            }
+            else if (!free)
+            {
+                site.layer = -1;
+                outcome.NoRoom++;
+            }
+            return site;
+        }
+
+        // Every neighbour of the cell in its layer is of its own light: the cell stands past the light's edge.
+        private static bool Whole(ProbeAirField air, ProbeOutdoorSettings settings, int cell)
+        {
+            int volume = air.Cells[cell].volume;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    if (dx == 0 && dz == 0)
+                        continue;
+                    int other = air.Neighbour(cell, dx, dz, settings.LevelGap);
+                    if (other >= 0 && air.Cells[other].volume != volume)
+                        return false;
+                }
+            return true;
+        }
+
+        private static IEnumerable<int> Around(ProbeAirField air, ProbeOutdoorSettings settings, int cell, int reach)
+        {
+            for (int dz = -reach; dz <= reach; dz++)
+                for (int dx = -reach; dx <= reach; dx++)
+                {
+                    int other = dx == 0 && dz == 0 ? cell : air.Neighbour(cell, dx, dz, settings.LevelGap);
+                    if (other >= 0)
+                        yield return other;
+                }
+        }
+
+        private static ProbeCandidate Candidate(Site site, ProbeAirField air, ProbeGeometryIndex geometry)
+        {
+            var candidate = new ProbeCandidate
+            {
+                position = site.position, found = site.position, reason = site.reason, status = ProbeCandidateStatus.Accepted,
+                purpose = site.layer == 0 ? ProbeCandidatePurpose.OutdoorLow : ProbeCandidatePurpose.OutdoorHigh,
+                check = $"A vertex of the air's structure, {ProbeAirField.Words(air.Cells[site.cell].light).ToLowerInvariant()}, weight {site.weight:0.##}",
+            };
+            if (air.Surface.InExcluded(site.position))
+                ProbeCandidateGenerator.Reject(candidate, "Outside the calculation's volume or in an excluded box");
+            else if (geometry != null && geometry.Nearest(site.position, 2f, out var nearest))
+                candidate.clearance = nearest.distance;
+            return candidate;
+        }
+
+        internal const string RefereePrefix = "Added by the referee: ";
+
+        // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
+        // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
+        // of air, no two places of one floor within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
+        // at the place itself. The probes added.
+        public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
+        {
+            if (quality == null)
+                return 0;
+            structure = structure ?? new ProbeStructurePlacementSettings();
+            var heavy = Heavy(quality, settings, zone);
+            var put = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
+            int before = candidates.Count;
+            float spacing = structure.RefereeSpacing;
+            for (int i = 0; i < heavy.Count; i++)
+            {
+                if ((i & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var problem = heavy[i];
+                var at = problem.receiver.position;
+                if (Covered(put, spacing, settings.LevelGap, at))
+                    continue;
+                if (RefereeProbes(problem, air, geometry, settings, candidates))
+                    File(put, spacing, at);
+            }
+            return candidates.Count - before;
+        }
+
+        // An outside place gets the column's pair, low and high over its floor, so the hull reaches over its own height; a
+        // leaking place one probe at the place itself, its own height (Codex P2s on PR 969). Whether any was put.
+        private static bool RefereeProbes((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates)
+        {
+            var at = problem.receiver.position;
+            if (problem.inside)
+                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow));
+            float low = HeightFor(air, settings, at, settings.LowHeight);
+            float high = HeightFor(air, settings, at, settings.HighHeight);
+            bool placed = RefereeProbe(problem, air, geometry, settings, candidates, (low, ProbeCandidatePurpose.OutdoorLow));
+            // Under a ceiling too low for two, the one probe stands for both.
+            if (high - low > .3f)
+                placed |= RefereeProbe(problem, air, geometry, settings, candidates, (high, ProbeCandidatePurpose.OutdoorHigh));
+            return placed;
+        }
+
+        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first.
+        private static List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Heavy(ProbeQualityReport quality, ProbeOutdoorSettings settings, string zone) =>
+            quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
+                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
+                .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
+
+        // One referee's probe over the problem place at a height; false where the spot is excluded or in a surface.
+        private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at)
+        {
+            var place = problem.receiver.position;
+            var position = new Vector3(place.x, at.y, place.z);
+            if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+                return false;
+            candidates.Add(new ProbeCandidate
+            {
+                position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
+                reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
+                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
+            });
+            return true;
+        }
+
+        // The height of a probe over a place: its cell of air at that height over the floor where the air holds one, else the
+        // height over the place's own floor under its ceiling (a column the air was not read on); the place's own with no floor.
+        // The place's floor is the span holding it, not the floor nearest its height: under a low platform that is the
+        // platform's top (Codex P2 on PR 969).
+        private static float HeightFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
+        {
+            int span = air.Surface.SpanHolding(at);
+            if (span < 0)
+                span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
+            if (span < 0)
+                return at.y;
+            var floor = air.Surface.Spans[span];
+            int cell = air.CellAt(span, floor.floor + height);
+            if (cell >= 0)
+                return air.Centers[cell].y;
+            return Mathf.Max(floor.floor + .1f, Mathf.Min(floor.floor + height, floor.ceiling - .1f));
+        }
+
+        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
+        {
+            if (quality == null)
+                return "The referee: the set was not measured.";
+            return $"The referee: the set as the structure placed it, {quality.PlayersOutside} player places outside the probes and {quality.PlayersLeaking} with light "
+                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall) got {added} probes at their places.";
+        }
+
+        private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)
+        {
+            var accepted = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            var byRole = accepted.GroupBy(candidate => ProbeRoles.Outdoor(candidate)).OrderBy(group => group.Key)
+                .Select(group => $"{group.Key} {group.Count()}");
+            outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
+                + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); the large volumes' support (no probe further than "
+                + $"{structure.FillSpacing:0.#} m within one light): {outcome.Fill}.");
+            outcome.Notes.Add($"The last pass: {outcome.Moved} probes moved inside their own light past its edge or off a surface (within {structure.RefineReach:0.#} m), "
+                + $"{outcome.Merged} merged into a heavier one of their light closer than {structure.MergeDistance:0.#} m, {outcome.NoRoom} with no free place left out.");
+        }
+    }
+}

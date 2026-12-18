@@ -438,6 +438,7 @@ namespace SashaRX.UnityMeshLab
         {
             int all = Tetrahedralize(probes, out var indices, out var positions);
             var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions, only), _cancel);
+            Started?.Invoke(work);
             while (!work.IsCompleted)
                 yield return stage;
             done(work.GetAwaiter().GetResult());
@@ -1090,14 +1091,25 @@ namespace SashaRX.UnityMeshLab
             new Vector3(1f, 0f, 1f).normalized, new Vector3(-1f, 0f, 1f).normalized, new Vector3(1f, 0f, -1f).normalized, new Vector3(-1f, 0f, -1f).normalized,
         };
 
-        private IEnumerable<string> Rounds(List<ProbeCandidate> candidates)
+        // ReadPlaces on a worker while the editor runs on: the steps a run yields until the places are read.
+        // Told of each worker the optimizer starts, so its owner sees it until it has ended (ProbeRun's Waiting and Leave).
+        public Action<Task> Started { get; set; }
+
+        public IEnumerable<string> ReadPlacesSteps()
         {
             const string reading = "measuring the light at the player's places";
             yield return reading;
             var read = Task.Run(ReadPlaces, _cancel);
+            Started?.Invoke(read);
             while (!read.IsCompleted)
                 yield return reading;
             read.GetAwaiter().GetResult();
+        }
+
+        private IEnumerable<string> Rounds(List<ProbeCandidate> candidates)
+        {
+            foreach (string step in ReadPlacesSteps())
+                yield return step;
             if (!_settings.Optimize || Places.Count == 0)
             {
                 foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
@@ -1109,6 +1121,7 @@ namespace SashaRX.UnityMeshLab
             if (_settings.Envelope)
             {
                 var shell = Task.Run(() => BuildEnvelope(candidates), _cancel);
+                Started?.Invoke(shell);
                 do
                 {
                     yield return EnvelopeStage;
@@ -2320,6 +2333,7 @@ namespace SashaRX.UnityMeshLab
             yield return ComposeStage;
             var open = Positions(candidates).ToList();
             var read = Task.Run(() => ReadRoomPoints(open), _cancel);
+            Started?.Invoke(read);
             while (!read.IsCompleted)
                 yield return ComposeStage;
             RoomPoints = read.GetAwaiter().GetResult();
