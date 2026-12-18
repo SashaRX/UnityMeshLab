@@ -1172,6 +1172,26 @@ namespace SashaRX.UnityMeshLab
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
+        // The layout's points of the open space from the whole set's last measure, as the rounds fill them from their own: every
+        // ground place, outside or leaking as that measure found it (a place it found no fault at stands inside with no leak).
+        private static void GroundPoints(ProbeLayoutReport report, ProbeOutdoorOptimizer optimizer, ProbeQualityReport quality)
+        {
+            var faults = new Dictionary<Vector3, (bool inside, float leak)>(ExactVector3Comparer.Instance);
+            if (quality != null)
+                foreach (var problem in quality.Problems)
+                    if (!problem.receiver.IsObject && problem.receiver.zone == OutdoorZone)
+                        faults[problem.receiver.position] = (problem.inside, problem.leak);
+            report.Points = optimizer.Places.Select(place =>
+            {
+                var fault = faults.TryGetValue(place.position, out var found) ? found : (inside: true, leak: 0f);
+                return new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = fault.inside, leak = fault.leak };
+            }).ToList();
+            report.Outside = report.Points.Count(point => !point.inside);
+            report.Leaking = report.Points.Count(point => point.inside && point.leak > 0f);
+            report.MaxLeak = report.Points.Count > 0 ? report.Points.Max(point => point.leak) : 0f;
+            report.MeanLeak = report.Points.Count > 0 ? report.Points.Average(point => point.leak) : 0f;
+        }
+
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
         // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
         // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
@@ -1209,7 +1229,8 @@ namespace SashaRX.UnityMeshLab
                 if (added > 0)
                     foreach (string step in optimizer.Clear(candidates))
                         yield return step;
-                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole, surface))
+                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report,
+                    (quality, against) => { GroundPoints(report, optimizer, quality); whole(quality, against); }, surface))
                     yield return step;
                 yield break;
             }
