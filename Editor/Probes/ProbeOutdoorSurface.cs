@@ -256,7 +256,7 @@ namespace SashaRX.UnityMeshLab
         // light and of its outline, one selection by weight, the last pass; the rounds, the clean-up and the passes across the
         // sun's shadow are not run. Off: the placement by the check's rounds.
         public bool StructurePlacement;
-        public ProbeStructureSettings Structure = new ProbeStructureSettings();
+        public ProbeStructurePlacementSettings Structure = new ProbeStructurePlacementSettings();
         // Also the corners of what stands on the open ground and is no wall (ProbeObjectCorners): a van, a container, a
         // stall. An object counts from ObjectMinSide across its narrow side and ObjectMinHeight tall up to ObjectMaxSide
         // across; its places stand ObjectCornerOffset off both faces of a corner, on the ground within ObjectFootGap of

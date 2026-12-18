@@ -11,7 +11,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal sealed class ProbeStructureSettings
+    internal sealed class ProbeStructurePlacementSettings
     {
         // The referee: a player's place of the open ground outside the probes, or taking more than HeavyLeak of its light
         // from behind a wall, gets a probe at its place, none closer than RefereeSpacing to another the referee put.
@@ -67,10 +67,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        public static Outcome Place(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructureSettings structure,
+        public static Outcome Place(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
             CancellationToken cancel)
         {
-            structure = structure ?? new ProbeStructureSettings();
+            structure = structure ?? new ProbeStructurePlacementSettings();
             var outcome = new Outcome();
             if (air.Layers.Length == 0)
             {
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The vertices of every volume's outline in a layer, each a site inside the volume by Inset.
-        private static void Sites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructureSettings structure, int layer,
+        private static void Sites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
             List<Site> sites, CancellationToken cancel)
         {
             var byGrid = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
@@ -124,14 +124,14 @@ namespace SashaRX.UnityMeshLab
 
         // The vertices of a volume's outline in a slice.
         private static IEnumerable<ProbeOutline.Vertex> VerticesOf(Dictionary<Vector2Int, int> byGrid, ProbeAirField air, int volume, List<Vector2Int> cells,
-            ProbeStructureSettings structure, float side)
+            ProbeStructurePlacementSettings structure, float side)
         {
             foreach (var loop in ProbeOutline.Loops(grid => byGrid.TryGetValue(grid, out int other) && air.Cells[other].volume == volume, cells))
                 foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(loop, structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
                     yield return vertex;
         }
 
-        private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructureSettings structure,
+        private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
             Dictionary<Vector2Int, int> byGrid, int volume, int layer, ProbeOutline.Vertex vertex, out Site site)
         {
             site = default;
@@ -220,7 +220,7 @@ namespace SashaRX.UnityMeshLab
             return geometry.Ray(position, outward, air.CellSize * 2.5f, out _);
         }
 
-        private static float Spacing(ProbeRole role, ProbeStructureSettings structure)
+        private static float Spacing(ProbeRole role, ProbeStructurePlacementSettings structure)
         {
             if (ProbeRoles.Turn(role))
                 return structure.TurnSpacing;
@@ -229,7 +229,7 @@ namespace SashaRX.UnityMeshLab
 
         // One selection by weight: the heaviest site first; a site gives way to a chosen one of its own light and layer within
         // its role's spacing, and to any chosen one closer than the merge distance.
-        private static List<Site> Select(ProbeStructureSettings structure, List<Site> sites, CancellationToken cancel)
+        private static List<Site> Select(ProbeStructurePlacementSettings structure, List<Site> sites, CancellationToken cancel)
         {
             var chosen = new List<Site>();
             var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
@@ -277,7 +277,7 @@ namespace SashaRX.UnityMeshLab
 
         // The blend's support in the large volumes: in each layer of probes, the cell of a volume farthest from every chosen
         // probe of that volume gets one, while it stands further than FillSpacing.
-        private static int Fill(ProbeAirField air, ProbeStructureSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
+        private static int Fill(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
         {
             int added = 0;
             foreach (int layer in layers)
@@ -296,7 +296,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A volume's support in a layer: its cell farthest from every chosen probe of it, while further than FillSpacing.
-        private static int FillVolume(ProbeAirField air, ProbeStructureSettings structure, int layer, int volume, int[] cells, List<Site> chosen)
+        private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen)
         {
             var distance = new float[cells.Length];
             for (int i = 0; i < cells.Length; i++)
@@ -341,7 +341,7 @@ namespace SashaRX.UnityMeshLab
         // The last pass: a probe whose cell has a neighbour of another light moves to the nearest cell of its own light that
         // has none (past the penumbra), within RefineReach; one in a surface moves to the nearest free cell of its light;
         // then two of one light and layer closer than MergeDistance merge into the heavier.
-        private static void Refine(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructureSettings structure,
+        private static void Refine(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
             List<Site> chosen, Outcome outcome, CancellationToken cancel)
         {
             int reach = Mathf.Max(1, Mathf.CeilToInt(structure.RefineReach / air.CellSize));
@@ -448,11 +448,11 @@ namespace SashaRX.UnityMeshLab
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
         // of air, low or high by its height, no two within RefereeSpacing. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            ProbeStructureSettings structure, List<ProbeCandidate> candidates, string zone)
+            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone)
         {
             if (quality == null)
                 return 0;
-            structure = structure ?? new ProbeStructureSettings();
+            structure = structure ?? new ProbeStructurePlacementSettings();
             var heavy = quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
                 .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
                 .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
@@ -498,7 +498,7 @@ namespace SashaRX.UnityMeshLab
                 + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall) got {added} probes at their places.";
         }
 
-        private static void Note(Outcome outcome, ProbeStructureSettings structure)
+        private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)
         {
             var accepted = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             var byRole = accepted.GroupBy(candidate => ProbeRoles.Outdoor(candidate)).OrderBy(group => group.Key)
