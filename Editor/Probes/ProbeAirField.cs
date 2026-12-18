@@ -124,21 +124,7 @@ namespace SashaRX.UnityMeshLab
                 int column = columnOf[span];
                 if (!place.reachable || !Represents(surface, stride, column, place.floor, settings.LevelGap, taken))
                     continue;
-                var at = surface.ColumnCenter(column);
-                float top = Mathf.Min(place.ceiling - .1f, place.floor + air.Height);
-                byte sky = SkyOf(place, at, reading);
-                for (int layer = 0; layer < 64; layer++)
-                {
-                    at.y = place.floor + field.LayerHeight(layer);
-                    if (at.y > top)
-                        break;
-                    // The air ends where something stands between this layer and the one under it.
-                    if (layer > 0 && geometry != null && geometry.Ray(new Vector3(at.x, at.y - air.LayerStep, at.z), Vector3.up, air.LayerStep, out _))
-                        break;
-                    cells.Add(new ProbeAirCell { span = span, layer = (byte)layer, light = LightAt(place, at, reading), sky = sky, volume = -1 });
-                    centers.Add(at);
-                    layers = Mathf.Max(layers, layer + 1);
-                }
+                layers = Mathf.Max(layers, field.ReadColumn(place, surface.ColumnCenter(column), span, reading, cells, centers));
             }
             first[surface.Spans.Length] = cells.Count;
             field.Cells = cells.ToArray();
@@ -154,13 +140,37 @@ namespace SashaRX.UnityMeshLab
             return field;
         }
 
+        // A place's cells, layer over layer from its floor up to Height or under its ceiling, until something stands between
+        // a layer and the one under it; the number of layers read.
+        private int ReadColumn(ProbeOutdoorSpan place, Vector3 at, int span, Reading reading, List<ProbeAirCell> cells, List<Vector3> centers)
+        {
+            var air = reading.air;
+            float top = Mathf.Min(place.ceiling - .1f, place.floor + air.Height);
+            byte sky = SkyOf(place, at, reading);
+            int layer = 0;
+            for (; layer < 64; layer++)
+            {
+                at.y = place.floor + LayerHeight(layer);
+                if (at.y > top)
+                    break;
+                if (layer > 0 && reading.geometry != null && reading.geometry.Ray(new Vector3(at.x, at.y - air.LayerStep, at.z), Vector3.up, air.LayerStep, out _))
+                    break;
+                cells.Add(new ProbeAirCell { span = span, layer = (byte)layer, light = LightAt(place, at, reading), sky = sky, volume = -1 });
+                centers.Add(at);
+            }
+            return layer;
+        }
+
         // Whether a place reads air for its cell of the grid: no floor of another column of the cell within the level gap read yet.
         private static bool Represents(ProbeOutdoorSurface surface, int stride, int column, float floor, float levelGap, Dictionary<int, List<float>> taken)
         {
             int x = column % surface.SizeX / stride, z = column / surface.SizeX / stride;
             int key = x + z * (surface.SizeX / stride + 1);
             if (!taken.TryGetValue(key, out var floors))
-                taken.Add(key, floors = new List<float>());
+            {
+                floors = new List<float>();
+                taken.Add(key, floors);
+            }
             if (floors.Any(other => Mathf.Abs(other - floor) < levelGap))
                 return false;
             floors.Add(floor);

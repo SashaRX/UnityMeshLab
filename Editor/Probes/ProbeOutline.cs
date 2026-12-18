@@ -39,60 +39,75 @@ namespace SashaRX.UnityMeshLab
         {
             bool Out(Vector2Int cell, Vector2Int next) => !inside(next) || (apart != null && apart(cell, next));
             // Every edge of an inside cell with outside beyond it, directed so the inside is on its left: from its start point.
-            var edges = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
-            var starts = new List<Vector2Int>();
-            var directions = new List<int>();
+            var edges = new Edges();
             foreach (var cell in cells)
             {
                 // Bottom (z), right (x + 1), top (z + 1), left (x): walked counter-clockwise round the cell.
-                if (Out(cell, cell + new Vector2Int(0, -1))) Add(cell, 0);
-                if (Out(cell, cell + new Vector2Int(1, 0))) Add(cell + new Vector2Int(1, 0), 1);
-                if (Out(cell, cell + new Vector2Int(0, 1))) Add(cell + new Vector2Int(1, 1), 2);
-                if (Out(cell, cell + new Vector2Int(-1, 0))) Add(cell + new Vector2Int(0, 1), 3);
+                if (Out(cell, cell + new Vector2Int(0, -1))) edges.Add(cell, 0);
+                if (Out(cell, cell + new Vector2Int(1, 0))) edges.Add(cell + new Vector2Int(1, 0), 1);
+                if (Out(cell, cell + new Vector2Int(0, 1))) edges.Add(cell + new Vector2Int(1, 1), 2);
+                if (Out(cell, cell + new Vector2Int(-1, 0))) edges.Add(cell + new Vector2Int(0, 1), 3);
             }
-            var used = new bool[starts.Count];
-            var loops = new List<List<Vector2Int>>();
-            for (int e = 0; e < starts.Count; e++)
-            {
-                if (used[e])
-                    continue;
-                var loop = new List<Vector2Int>();
-                int edge = e;
-                while (!used[edge])
-                {
-                    used[edge] = true;
-                    loop.Add(starts[edge]);
-                    var end = starts[edge] + Steps[directions[edge]];
-                    edge = Next(end, directions[edge]);
-                    if (edge < 0)
-                        break;
-                }
-                if (loop.Count >= 4)
-                    loops.Add(loop);
-            }
-            return loops;
+            return edges.Loops();
+        }
 
-            void Add(Vector2Int start, int direction)
+        // The directed edges of an outline by their start points, walked into loops.
+        private sealed class Edges
+        {
+            private readonly Dictionary<Vector2Int, List<int>> _from = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
+            private readonly List<Vector2Int> _starts = new List<Vector2Int>();
+            private readonly List<int> _directions = new List<int>();
+            private bool[] _used;
+
+            public void Add(Vector2Int start, int direction)
             {
-                if (!edges.TryGetValue(start, out var list))
-                    edges.Add(start, list = new List<int>(1));
-                list.Add(starts.Count);
-                starts.Add(start);
-                directions.Add(direction);
+                if (!_from.TryGetValue(start, out var list))
+                {
+                    list = new List<int>(1);
+                    _from.Add(start, list);
+                }
+                list.Add(_starts.Count);
+                _starts.Add(start);
+                _directions.Add(direction);
+            }
+
+            public List<List<Vector2Int>> Loops()
+            {
+                _used = new bool[_starts.Count];
+                var loops = new List<List<Vector2Int>>();
+                for (int e = 0; e < _starts.Count; e++)
+                {
+                    if (_used[e])
+                        continue;
+                    var loop = Walk(e);
+                    if (loop.Count >= 4)
+                        loops.Add(loop);
+                }
+                return loops;
+            }
+
+            private List<Vector2Int> Walk(int edge)
+            {
+                var loop = new List<Vector2Int>();
+                while (edge >= 0 && !_used[edge])
+                {
+                    _used[edge] = true;
+                    loop.Add(_starts[edge]);
+                    edge = Next(_starts[edge] + Steps[_directions[edge]], _directions[edge]);
+                }
+                return loop;
             }
 
             // At a point where two loops touch by a corner, the sharpest left turn keeps each loop to its own cells.
-            int Next(Vector2Int at, int came)
+            private int Next(Vector2Int at, int came)
             {
-                if (!edges.TryGetValue(at, out var list))
+                if (!_from.TryGetValue(at, out var list))
                     return -1;
                 int best = -1, bestTurn = int.MaxValue;
                 foreach (int candidate in list)
                 {
-                    if (used[candidate])
-                        continue;
                     // 1: left, 0: straight, 3: right; left first.
-                    int order = TurnOrder[((directions[candidate] - came) % 4 + 4) % 4];
+                    int order = _used[candidate] ? int.MaxValue : TurnOrder[((_directions[candidate] - came) % 4 + 4) % 4];
                     if (order < bestTurn)
                     {
                         bestTurn = order;
@@ -222,9 +237,9 @@ namespace SashaRX.UnityMeshLab
                 if (Mathf.Abs(turn) < minTurn)
                     continue;
                 // The inside is on the left of both faces: the bisector of their left normals points into it.
-                var left = new Vector2(-into.y, into.x) + new Vector2(-outOf.y, outOf.x);
+                var left = Vector2.Perpendicular(into) + Vector2.Perpendicular(outOf);
                 if (left.sqrMagnitude < 1e-6f)
-                    left = new Vector2(-into.y, into.x);
+                    left = Vector2.Perpendicular(into);
                 vertices.Add(new Vertex { point = point, inward = left.normalized, turn = cross >= 0f ? Mathf.Abs(turn) : -Mathf.Abs(turn), hole = hole, area = Mathf.Abs(area) });
             }
             return vertices;

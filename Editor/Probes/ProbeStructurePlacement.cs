@@ -80,9 +80,9 @@ namespace SashaRX.UnityMeshLab
             int high = Mathf.Clamp(Mathf.RoundToInt((settings.HighHeight - settings.LowHeight) / air.Settings.LayerStep), 0, air.Layers.Length - 1);
             var layers = high > 0 ? new[] { 0, high } : new[] { 0 };
             foreach (int layer in layers)
-                Sites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
+                ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
             var chosen = Select(structure, outcome.Sites, cancel);
-            outcome.Fill = Fill(air, structure, layers, chosen, cancel);
+            outcome.Fill = Support(air, structure, layers, chosen, cancel);
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
                 outcome.Candidates.Add(Candidate(site, air, geometry));
@@ -111,26 +111,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The vertices of every volume's outline in a layer, each a site inside the volume by Inset.
-        private static void Sites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
+        private static void ReadSites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
             List<Site> sites, CancellationToken cancel)
         {
             // Each volume outlined on its own: two floors over one column (a bridge over a road) are two volumes, each with its
             // outline; `all` holds every floor's cell of a column for what stands beyond a vertex.
-            var all = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
-            var byVolume = new Dictionary<int, Dictionary<Vector2Int, int>>();
-            foreach (int cell in Slice(air, layer))
-            {
-                var grid = air.GridOf(cell);
-                if (!all.TryGetValue(grid, out var column))
-                    all.Add(grid, column = new List<int>());
-                column.Add(cell);
-                int volume = air.Cells[cell].volume;
-                if (!byVolume.TryGetValue(volume, out var own))
-                    byVolume.Add(volume, own = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2));
-                // Two floors of one volume over one column (a ramp under a walkway): the lower one's cell stands for it.
-                if (!own.ContainsKey(grid))
-                    own.Add(grid, cell);
-            }
+            var (all, byVolume) = Columns(air, layer);
             float side = air.CellSize;
             float minHole = structure.MinHole / (side * side);
             foreach (var pair in byVolume.OrderBy(entry => entry.Key))
@@ -139,11 +125,37 @@ namespace SashaRX.UnityMeshLab
                 var volume = air.Volumes[pair.Key];
                 if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                     continue;
-                var slice = new Slices { own = pair.Value, all = all };
+                var slice = new Slices { own = pair.Value, all = all, volume = pair.Key, layer = layer };
                 foreach (var vertex in VerticesOf(air, pair.Value, pair.Value.Keys.ToList(), structure, side))
-                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, pair.Key, layer, vertex, out var site))
+                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, vertex, out var site))
                         sites.Add(site);
             }
+        }
+
+        private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, Dictionary<Vector2Int, int>> byVolume) Columns(ProbeAirField air, int layer)
+        {
+            var all = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
+            var byVolume = new Dictionary<int, Dictionary<Vector2Int, int>>();
+            foreach (int cell in Slice(air, layer))
+            {
+                var grid = air.GridOf(cell);
+                if (!all.TryGetValue(grid, out var column))
+                {
+                    column = new List<int>();
+                    all.Add(grid, column);
+                }
+                column.Add(cell);
+                int volume = air.Cells[cell].volume;
+                if (!byVolume.TryGetValue(volume, out var own))
+                {
+                    own = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
+                    byVolume.Add(volume, own);
+                }
+                // Two floors of one volume over one column (a ramp under a walkway): the lower one's cell stands for it.
+                if (!own.ContainsKey(grid))
+                    own.Add(grid, cell);
+            }
+            return (all, byVolume);
         }
 
         // A volume's cells in a slice by column, and every floor's cells of the slice by column.
@@ -151,6 +163,7 @@ namespace SashaRX.UnityMeshLab
         {
             public Dictionary<Vector2Int, int> own;
             public Dictionary<Vector2Int, List<int>> all;
+            public int volume, layer;
         }
 
         // The vertices of a volume's outline in a slice.
@@ -164,9 +177,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
-            Slices slice, int volume, int layer, ProbeOutline.Vertex vertex, out Site site)
+            Slices slice, ProbeOutline.Vertex vertex, out Site site)
         {
             site = default;
+            int volume = slice.volume, layer = slice.layer;
             // Grid points are cell corners; a cell's centre is at +.5.
             var into = vertex.point + vertex.inward * (structure.Inset / air.CellSize);
             int cell = Nearest(slice.own, into);
@@ -305,7 +319,10 @@ namespace SashaRX.UnityMeshLab
         {
             var key = Key(site.position, bucket);
             if (!buckets.TryGetValue(key, out var list))
-                buckets.Add(key, list = new List<int>());
+            {
+                list = new List<int>();
+                buckets.Add(key, list);
+            }
             list.Add(chosen.Count);
             chosen.Add(site);
         }
@@ -316,19 +333,17 @@ namespace SashaRX.UnityMeshLab
             for (int dy = -1; dy <= 1; dy++)
                 for (int dz = -1; dz <= 1; dz++)
                     for (int dx = -1; dx <= 1; dx++)
-                    {
-                        if (!buckets.TryGetValue(key + new Vector3Int(dx, dy, dz), out var list))
-                            continue;
-                        foreach (int index in list)
-                            if (chosen[index].layer >= 0 && (chosen[index].position - position).sqrMagnitude < reach * reach && counts(chosen[index]))
-                                return true;
-                    }
+                        if (buckets.TryGetValue(key + new Vector3Int(dx, dy, dz), out var list) && AnyNear(chosen, list, position, reach, counts))
+                            return true;
             return false;
         }
 
+        private static bool AnyNear(List<Site> chosen, List<int> list, Vector3 position, float reach, Func<Site, bool> counts) =>
+            list.Exists(index => chosen[index].layer >= 0 && (chosen[index].position - position).sqrMagnitude < reach * reach && counts(chosen[index]));
+
         // The blend's support in the large volumes: in each layer of probes, the cell of a volume farthest from every chosen
         // probe of that volume gets one, while it stands further than FillSpacing.
-        private static int Fill(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
+        private static int Support(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
         {
             int added = 0;
             foreach (int layer in layers)
@@ -392,9 +407,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The last pass: a probe whose cell has a neighbour of another light moves to the nearest cell of its own light that
-        // has none (past the penumbra), within RefineReach; one in a surface moves to the nearest free cell of its light;
-        // then two of one light and layer closer than MergeDistance merge into the heavier.
+        // The last pass. A probe whose cell has a neighbour of another light moves to the nearest cell of its own light with
+        // no such neighbour, past the penumbra, within RefineReach. One in a surface moves to the nearest free cell of its
+        // light. Then two of one light and layer closer than MergeDistance merge into the heavier.
         private static void Refine(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
             List<Site> chosen, Outcome outcome, CancellationToken cancel)
         {
@@ -508,9 +523,7 @@ namespace SashaRX.UnityMeshLab
             if (quality == null)
                 return 0;
             structure = structure ?? new ProbeStructurePlacementSettings();
-            var heavy = quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
-                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
-                .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
+            var heavy = Heavy(quality, settings, zone);
             var put = new List<Vector3>();
             int before = candidates.Count;
             float spacing = structure.RefereeSpacing * structure.RefereeSpacing;
@@ -532,6 +545,12 @@ namespace SashaRX.UnityMeshLab
             }
             return candidates.Count - before;
         }
+
+        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first.
+        private static List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Heavy(ProbeQualityReport quality, ProbeOutdoorSettings settings, string zone) =>
+            quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
+                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
+                .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
 
         // One referee's probe at a cell of air over the problem place (-1: at the place itself); false where the spot is excluded or in a surface.
         private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
