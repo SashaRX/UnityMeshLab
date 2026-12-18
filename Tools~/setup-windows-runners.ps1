@@ -40,6 +40,9 @@ param(
     [string]$PowerShellVersion = '7.7.1',
     # A job waits (at most 45 minutes) until this much memory is available; one test run peaks near 3 GB.
     [int]$MinAvailableMB = 6000,
+    # After a job's memory check the next job on this machine waits this long, until the started
+    # Unity has grown: the test shards of one run start this far apart on one machine.
+    [ValidateRange(0, 600)][int]$SettleSeconds = 45,
     [switch]$NoStart
 )
 $ErrorActionPreference = 'Stop'
@@ -168,7 +171,9 @@ try {
         Write-Output "Available memory $available MB, waiting for $need MB..."
         Start-Sleep -Seconds 30
     }
-    Start-Sleep -Seconds 120
+    $settle = 120
+    if ($env:MESHLAB_SETTLE_SECONDS) { $settle = [int]$env:MESHLAB_SETTLE_SECONDS }
+    Start-Sleep -Seconds $settle
 } finally { $lock.Dispose() }
 '@ | Set-Content -LiteralPath $hook -Encoding ASCII
 $runnersRoot = Join-Path $Root 'runners'
@@ -241,6 +246,7 @@ for ($n = 1; $n -le $Count; $n++) {
         # Every job first waits for free memory (see the hook above).
         "ACTIONS_RUNNER_HOOK_JOB_STARTED=$hook"
         "MESHLAB_MIN_AVAILABLE_MB=$MinAvailableMB"
+        "MESHLAB_SETTLE_SECONDS=$SettleSeconds"
         ('PATH=' + (@($gitBin, (Split-Path -Parent $pwsh), $machinePath, $userPath) -join ';'))
     ) -join "`n"
     $envFile = Join-Path $dir '.env'
