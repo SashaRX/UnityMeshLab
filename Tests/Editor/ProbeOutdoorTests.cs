@@ -1230,9 +1230,12 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < probes.Count; i++)
                 for (int j = i + 1; j < probes.Count; j++)
                     Assert.GreaterOrEqual((probes[i].position - probes[j].position).magnitude, .6f, $"{probes[i].position:F2} and {probes[j].position:F2}");
-            // The open ground is the blend's: a sparse support, far fewer probes than its cells (the shadow's volume adds its
-            // top, foot and penumbra pairs over its two far corners).
-            Assert.Less(probes.Count, 150, All());
+            // The open ground is the blend's: a sparse support, far fewer probes than its cells. The shadow's volume is
+            // counted apart: its top, foot and penumbra pairs over the two far corners, a few each.
+            int volume = probes.Count(probe => probe.reason.Contains(ProbeStructurePlacement.VolumeMark));
+            Assert.AreEqual(outcome.ShadowVolumes, volume, All());
+            Assert.Less(probes.Count - volume, 120, All());
+            Assert.LessOrEqual(volume, 24, All());
             Assert.Greater(outcome.Fill, 0, "the sunny ground gets its support");
             Assert.IsTrue(outcome.Notes.Any(note => note.StartsWith("Structure placement")) && outcome.Notes.Any(note => note.StartsWith("The last pass")));
         }

@@ -649,10 +649,14 @@ namespace SashaRX.UnityMeshLab
             var accepted = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             var byRole = accepted.GroupBy(candidate => ProbeRoles.Outdoor(candidate)).OrderBy(group => group.Key)
                 .Select(group => $"{group.Key} {group.Count()}");
+            string fill = structure.FillSpacing > 0f
+                ? $"the large volumes' support (no probe further than {structure.FillSpacing:0.#} m within one light): {outcome.Fill}"
+                : "the large volumes' support off";
+            string volumes = structure.PenumbraSpacing > 0f
+                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m): {outcome.ShadowVolumes}"
+                : "the shadows' volumes off";
             outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
-                + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); the large volumes' support (no probe further than "
-                + $"{structure.FillSpacing:0.#} m within one light): {outcome.Fill}; at the shadows' volumes (top, foot, along the penumbra every "
-                + $"{structure.PenumbraSpacing:0.#} m): {outcome.ShadowVolumes}.");
+                + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); {fill}; {volumes}.");
             outcome.Notes.Add($"The last pass: {outcome.Moved} probes moved inside their own light past its edge or off a surface (within {structure.RefineReach:0.#} m), "
                 + $"{outcome.Merged} merged into a heavier one of their light closer than {structure.MergeDistance:0.#} m, {outcome.NoRoom} with no free place left out.");
         }
