@@ -214,6 +214,14 @@ ground at two heights. The next scheme reads the level's free air once:
   vertices, not a line on the ground: a probe stands at a volume's vertices and
   along the edges where three volumes meet, low and high by the volume's own
   height (the top of a van's shadow, the pool of light under an arch).
+  Done for the sun's shadow (Sasha, 18.12: "по объёму нужно и в местах контакта
+  и начала тени, потом по пенумбре"): cut along the sun a shadow is a wedge,
+  tip on the ground, foot at what throws it, top at its edge, the slanted side
+  between. Each shadow-side corner of the ground's outline is a tip; a ray to
+  the sun gives the top (a pair at the thing's edge), a ray down beside the
+  thing the foot (low and high), and the slanted side a pair every
+  `PenumbraSpacing` past the penumbra. Over the air's 3 m these are read by
+  rays, not cells (`ProbeStructurePlacement.ShadowVolume.cs`).
 - **Sites.** The vertices of the slices' outlines and of the light volumes are
   the sites of 4.2, weighed by role and by how much the light differs across.
 - **The last pass and the last refinement.** After the selection, one pass over

@@ -1230,10 +1230,63 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < probes.Count; i++)
                 for (int j = i + 1; j < probes.Count; j++)
                     Assert.GreaterOrEqual((probes[i].position - probes[j].position).magnitude, .6f, $"{probes[i].position:F2} and {probes[j].position:F2}");
-            // The open ground is the blend's: a sparse support, far fewer probes than its cells.
-            Assert.Less(probes.Count, 120, All());
+            // The open ground is the blend's: a sparse support, far fewer probes than its cells. The shadow's volume is
+            // counted apart: its top, foot and penumbra pairs over the two far corners, a few each.
+            int volume = probes.Count(probe => probe.reason.Contains(ProbeStructurePlacement.VolumeMark));
+            Assert.AreEqual(outcome.ShadowVolumes, volume, All());
+            Assert.Less(probes.Count - volume, 120, All());
+            Assert.LessOrEqual(volume, 24, All());
             Assert.Greater(outcome.Fill, 0, "the sunny ground gets its support");
             Assert.IsTrue(outcome.Notes.Any(note => note.StartsWith("Structure placement")) && outcome.Notes.Any(note => note.StartsWith("The last pass")));
+        }
+
+        // Sasha, 2026-12-18: "по объёму нужно и в местах контакта и начала тени, потом по пенумбре". A 10 m tower's shadow as a
+        // volume: from its far corners on the ground (the tip) probes at the top of the tower's shadow side, at its foot, and
+        // pairs along the slanted side over the air's layers, one in the shadow and one in the sun.
+        [Test]
+        public void TheShadowsVolumeGetsProbesAtItsTopItsFootAndAlongThePenumbra()
+        {
+            var settings = new ProbeOutdoorSettings { SunDirection = new Vector3(1f, 1f, 0f).normalized, SunAngle = 4f, StructurePlacement = true };
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(18f, 0f, 18f), new Vector3(22f, 10f, 22f), ground);
+            var surface = Build(scene, settings: settings);
+            var geometry = scene.Build();
+            surface.MarkCover(geometry, settings, CancellationToken.None);
+            surface.MarkSun(geometry, scene.Sources, settings, CancellationToken.None);
+            var air = ProbeAirField.Build(surface, geometry, null, settings, null, CancellationToken.None);
+
+            var outcome = ProbeStructurePlacement.Place(air, geometry, settings, null, CancellationToken.None);
+            var probes = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
+            var volume = probes.Where(probe => probe.reason.Contains(ProbeStructurePlacement.VolumeMark)).ToList();
+            string All() => string.Join("; ", volume.Select(probe => $"{probe.position:F1} {probe.reason}"));
+
+            Assert.AreEqual(volume.Count, outcome.ShadowVolumes, All());
+            var tops = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.TopWords)).ToList();
+            Assert.IsTrue(tops.Any(probe => probe.position.y > 7f && probe.position.x > 15f && probe.position.x < 18f), "the top on the tower's shadow side: " + All());
+            Assert.IsTrue(tops.All(probe => ProbeRoles.Outdoor(probe) == ProbeRole.ShadowVertex), All());
+            // Both sides of the top survive the selection, which takes no site within the merge distance of a chosen one (Codex P2).
+            Assert.IsTrue(tops.Any(probe => probe.reason.EndsWith("in the shadow")) && tops.Any(probe => probe.reason.EndsWith("in the sun")), "the top's pair: " + All());
+            // The foot, where the shadow touches what throws it: a probe low by the tower's shadow side at either far edge. Its
+            // own site or the outline's vertex at the tower's base, whichever the selection took (the two stand within the
+            // merge distance); a foot that is taken stands there, low or high.
+            bool AtFoot(ProbeCandidate probe) => probe.position.y < 1f && probe.position.x > 16f && probe.position.x < 18f
+                && (Mathf.Abs(probe.position.z - 18f) < 1.5f || Mathf.Abs(probe.position.z - 22f) < 1.5f);
+            Assert.IsTrue(probes.Any(AtFoot), "the foot by the tower: " + string.Join("; ", probes.Where(probe => probe.position.x > 14f && probe.position.y < 3f)
+                .Select(probe => $"{probe.position:F1} {probe.reason}")));
+            Assert.IsTrue(volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.FootWords)).All(probe => probe.position.x > 16f && probe.position.x < 18f && probe.position.y < settings.HighHeight + 1f), All());
+            var penumbra = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.PenumbraWords)).ToList();
+            Assert.IsTrue(penumbra.Any(probe => probe.reason.EndsWith("in the shadow")) && penumbra.Any(probe => probe.reason.EndsWith("in the sun")),
+                "both sides of the slanted side: " + All());
+            Assert.IsTrue(penumbra.All(probe => probe.position.y > settings.HighHeight && ProbeRoles.Outdoor(probe) == ProbeRole.ShadowRun), All());
+            // Each side's probe stands in its own light: the sun's side sees the sun past the tower, the shadow's does not.
+            foreach (var probe in penumbra.Concat(tops))
+                Assert.AreEqual(probe.reason.EndsWith("in the sun"), !geometry.Ray(probe.position, settings.SunDirection, 300f, out _), $"{probe.position:F2} {probe.reason}");
+            Assert.IsFalse(volume.Any(probe => probe.position.x > 18f && probe.position.x < 22f && probe.position.z > 18f && probe.position.z < 22f), All());
+
+            // Off: the shadow is read on the ground's two layers only.
+            var flat = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { PenumbraSpacing = 0f }, CancellationToken.None);
+            Assert.AreEqual(0, flat.ShadowVolumes);
+            Assert.IsFalse(flat.Candidates.Any(candidate => candidate.reason.Contains(ProbeStructurePlacement.VolumeMark)));
         }
 
         // The referee after the structure: only a heavy error gets probes, one place within its spacing, at the place: an
