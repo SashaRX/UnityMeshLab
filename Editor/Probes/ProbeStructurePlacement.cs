@@ -35,24 +35,31 @@ namespace SashaRX.UnityMeshLab
         public float MergeDistance = 1f;
         // A hole in the air smaller than this (m²) is a post, a trunk, a lamp: no corners of its own.
         public float MinHole = 1.5f;
+        // The sun's shadow as a volume (ProbeStructurePlacement.ShadowVolume): from each corner of a shadow on the ground, its
+        // top at the edge of what throws it, its foot where it meets that thing, and pairs along its slanted side past the
+        // penumbra this far apart. 0: the shadow read on the ground's two layers only.
+        public float PenumbraSpacing = 4f;
     }
 
-    internal static class ProbeStructurePlacement
+    internal static partial class ProbeStructurePlacement
     {
         internal struct Site
         {
             public Vector3 position;
             public int cell, volume, layer;
             public ProbeRole role;
+            public ProbeAirLight light;
             public float weight;
             public string reason;
+            // Over the air's layers (the shadow's volume read by rays): no cell of its own to settle in.
+            public bool aloft;
         }
 
         internal sealed class Outcome
         {
             public List<ProbeCandidate> Candidates = new List<ProbeCandidate>();
             public List<Site> Sites = new List<Site>();
-            public int Fill, Moved, Merged, NoRoom;
+            public int Fill, Moved, Merged, NoRoom, ShadowVolumes;
             public List<string> Notes = new List<string>();
         }
 
@@ -78,7 +85,7 @@ namespace SashaRX.UnityMeshLab
                 outcome.Notes.Add("Structure placement: no air to read.");
                 return outcome;
             }
-            int high = Mathf.Clamp(Mathf.RoundToInt((settings.HighHeight - settings.LowHeight) / air.Settings.LayerStep), 0, air.Layers.Length - 1);
+            int high = HighLayer(air, settings);
             var layers = high > 0 ? new[] { 0, high } : new[] { 0 };
             foreach (int layer in layers)
                 ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
@@ -87,9 +94,14 @@ namespace SashaRX.UnityMeshLab
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
                 outcome.Candidates.Add(Candidate(site, air, geometry));
+            outcome.ShadowVolumes = chosen.Count(site => site.reason.Contains(VolumeMark));
             Note(outcome, structure);
             return outcome;
         }
+
+        // The layer of the high probes.
+        private static int HighLayer(ProbeAirField air, ProbeOutdoorSettings settings) =>
+            Mathf.Clamp(Mathf.RoundToInt((settings.HighHeight - settings.LowHeight) / air.Settings.LayerStep), 0, air.Layers.Length - 1);
 
         // A slice of the air the probes stand in: the low layer as it is; the high one as each place's own top, its cell at
         // that layer or, under a cover lower than it, the highest cell the place has over the low one (the upper probe
@@ -129,7 +141,12 @@ namespace SashaRX.UnityMeshLab
                 var slice = new Slices { own = pair.Value, all = all, volume = pair.Key, layer = layer };
                 foreach (var vertex in VerticesOf(air, pair.Value, pair.Value.Keys.ToList(), structure, side))
                     if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, vertex, out var site))
+                    {
                         sites.Add(site);
+                        // A corner of the sun's shadow on the ground, its shadow side: the tip of the shadow's volume.
+                        if (layer == 0 && site.role == ProbeRole.ShadowVertex && site.light == ProbeAirLight.Shadow)
+                            ShadowVolume(air, geometry, settings, structure, slice, site, sites);
+                    }
             }
         }
 
@@ -208,7 +225,7 @@ namespace SashaRX.UnityMeshLab
             float sharp = .5f + Mathf.Min(180f, Mathf.Abs(vertex.turn)) / 180f;
             site = new Site
             {
-                position = position, cell = cell, volume = volume, layer = layer, role = role, reason = reason,
+                position = position, cell = cell, volume = volume, layer = layer, role = role, light = light, reason = reason,
                 weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp,
             };
             return true;
@@ -383,7 +400,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 chosen.Add(new Site
                 {
-                    position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill,
+                    position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill, light = air.Cells[cells[i]].light,
                     reason = ProbeOutdoorPlacement.FillPrefix + ": the support of a large volume of one light", weight = ProbeRoles.OutdoorPriority(ProbeRole.Fill),
                 });
                 File(near, spacing, at);
@@ -456,7 +473,12 @@ namespace SashaRX.UnityMeshLab
         private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, Site site, (int cells, float metres) reach, Outcome outcome)
         {
             bool free = geometry == null || geometry.IsFree(site.position, settings.MinClearance);
-            if (free && Whole(air, settings, site.cell))
+            if (site.aloft && !free)
+            {
+                site.layer = -1;
+                outcome.NoRoom++;
+            }
+            if (site.aloft || (free && Whole(air, settings, site.cell)))
                 return site;
             int best = -1;
             // A cell further than the reach (a corner of the cells looked through) is no place to move to.
@@ -517,7 +539,7 @@ namespace SashaRX.UnityMeshLab
             {
                 position = site.position, found = site.position, reason = site.reason, status = ProbeCandidateStatus.Accepted,
                 purpose = site.layer == 0 ? ProbeCandidatePurpose.OutdoorLow : ProbeCandidatePurpose.OutdoorHigh,
-                check = $"A vertex of the air's structure, {ProbeAirField.Words(air.Cells[site.cell].light).ToLowerInvariant()}, weight {site.weight:0.##}",
+                check = $"A vertex of the air's structure, {ProbeAirField.Words(site.light).ToLowerInvariant()}, weight {site.weight:0.##}",
             };
             if (air.Surface.InExcluded(site.position))
                 ProbeCandidateGenerator.Reject(candidate, "Outside the calculation's volume or in an excluded box");
@@ -627,9 +649,14 @@ namespace SashaRX.UnityMeshLab
             var accepted = outcome.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
             var byRole = accepted.GroupBy(candidate => ProbeRoles.Outdoor(candidate)).OrderBy(group => group.Key)
                 .Select(group => $"{group.Key} {group.Count()}");
+            string fill = structure.FillSpacing > 0f
+                ? $"the large volumes' support (no probe further than {structure.FillSpacing:0.#} m within one light): {outcome.Fill}"
+                : "the large volumes' support off";
+            string volumes = structure.PenumbraSpacing > 0f
+                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m): {outcome.ShadowVolumes}"
+                : "the shadows' volumes off";
             outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
-                + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); the large volumes' support (no probe further than "
-                + $"{structure.FillSpacing:0.#} m within one light): {outcome.Fill}.");
+                + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); {fill}; {volumes}.");
             outcome.Notes.Add($"The last pass: {outcome.Moved} probes moved inside their own light past its edge or off a surface (within {structure.RefineReach:0.#} m), "
                 + $"{outcome.Merged} merged into a heavier one of their light closer than {structure.MergeDistance:0.#} m, {outcome.NoRoom} with no free place left out.");
         }
