@@ -1302,6 +1302,18 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var probe in penumbra.Concat(tops))
                 Assert.AreEqual(probe.reason.EndsWith("in the sun"), !geometry.Ray(probe.position, settings.SunDirection, 300f, out _), $"{probe.position:F2} {probe.reason}");
             Assert.IsFalse(volume.Any(probe => probe.position.x > 18f && probe.position.x < 22f && probe.position.z > 18f && probe.position.z < 22f), All());
+            // Above 3 m over the floor the run stands further apart. The top at the thing's edge is a corner and stays.
+            int ShadowRun(ProbeStructurePlacement.Outcome run) => run.Candidates.Count(probe =>
+                probe.status == ProbeCandidateStatus.Accepted && probe.reason.Contains(ProbeStructurePlacement.PenumbraWords)
+                && probe.reason.EndsWith("in the shadow"));
+            int Tops(ProbeStructurePlacement.Outcome run) => run.Candidates.Count(probe =>
+                probe.status == ProbeCandidateStatus.Accepted && probe.reason.Contains(ProbeStructurePlacement.TopWords));
+            var dense = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { ShadowHighSpacing = 4f }, CancellationToken.None);
+            var wide = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { ShadowHighSpacing = 12f }, CancellationToken.None);
+            Assert.Greater(ShadowRun(dense), ShadowRun(wide), "above 3 m over the floor the shadow's probes stand further apart");
+            Assert.Greater(ShadowRun(wide), 0, "the run above the floor still has a probe");
+            Assert.AreEqual(Tops(dense), Tops(wide), "the top at the thing's edge stays");
+            Assert.LessOrEqual(ShadowRun(outcome), ShadowRun(dense));
 
             // Off: the shadow is read on the ground's two layers only.
             var flat = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { PenumbraSpacing = 0f }, CancellationToken.None);

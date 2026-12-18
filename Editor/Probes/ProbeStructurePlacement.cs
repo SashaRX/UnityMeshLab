@@ -39,6 +39,12 @@ namespace SashaRX.UnityMeshLab
         // top at the edge of what throws it, its foot where it meets that thing, and pairs along its slanted side past the
         // penumbra this far apart. 0: the shadow read on the ground's two layers only.
         public float PenumbraSpacing = 4f;
+        // Pairs of that slanted side that stand higher than this over the floor (the navmesh) are further apart: the light
+        // in the shadow changes slowly there. The ground's two layers, up to the high probes, keep their own spacing.
+        public float ShadowHigh = 3f;
+        // How far apart those high pairs stand, along the penumbra and between one shadow's corners. 0, or no more than
+        // PenumbraSpacing: the penumbra's own spacing at every height.
+        public float ShadowHighSpacing = 8f;
     }
 
     internal static partial class ProbeStructurePlacement
@@ -322,6 +328,10 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 float spacing = Spacing(site.role, structure);
+                // A run of the shadow's volume above the ground's layers (ProbeStructurePlacement.ShadowVolume): the corners
+                // stay, the pairs along the penumbra stand ShadowHighSpacing apart.
+                if (site.aloft && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > spacing)
+                    spacing = structure.ShadowHighSpacing;
                 if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
                     || Near(chosen, buckets, bucket, site.position, spacing, other => other.volume == site.volume && other.layer == site.layer))
                     continue;
@@ -653,7 +663,11 @@ namespace SashaRX.UnityMeshLab
                 ? $"the large volumes' support (no probe further than {structure.FillSpacing:0.#} m within one light): {outcome.Fill}"
                 : "the large volumes' support off";
             string volumes = structure.PenumbraSpacing > 0f
-                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m): {outcome.ShadowVolumes}"
+                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m"
+                    + (structure.ShadowHighSpacing > structure.PenumbraSpacing
+                        ? $", every {structure.ShadowHighSpacing:0.#} m above {structure.ShadowHigh:0.#} m over the floor"
+                        : "")
+                    + $"): {outcome.ShadowVolumes}"
                 : "the shadows' volumes off";
             outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
                 + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); {fill}; {volumes}.");
