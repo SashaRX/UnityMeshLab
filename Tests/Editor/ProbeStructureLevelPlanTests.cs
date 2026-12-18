@@ -16,7 +16,7 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // Opt-in, real Level_Plan evidence. The runner supplies an isolated physical copy; no result is applied, no
     // LightProbeGroup is edited, and no scene is saved. Both feature modes run the same StartCalculation entry point.
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute; EditMode runs one test at a time.
     public sealed class ProbeStructureLevelPlanTests
     {
         const string Prefix = "MESHLAB_STRUCTURE_";
@@ -149,7 +149,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 File.WriteAllText(Path.Combine(output, "metrics.json"), JsonUtility.ToJson(captured, true), new UTF8Encoding(false));
                 File.WriteAllLines(Path.Combine(output, "probe-report.txt"), ProbeRunReport.Lines(result, Get<ProbeRunSettings>(tool, "runSettings"), scene),
                     new UTF8Encoding(false));
-                File.Copy("Packages/packages-lock.json", Path.Combine(output, "resolved-packages-lock.json"), false);
+                string lockfile = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Packages", "packages-lock.json");
+                Assert.IsTrue(File.Exists(lockfile), "The Unity project's Packages/packages-lock.json is missing: " + lockfile);
+                File.Copy(lockfile, Path.Combine(output, "resolved-packages-lock.json"), false);
                 TestContext.WriteLine(mode + ": " + captured.calculatedStructureRooms + "/9 rooms calculated, "
                     + captured.rooms.Sum(room => room.acceptedOwn) + " interior probes, "
                     + captured.rooms.Count(room => room.coverageMeasured) + "/9 rooms with measured player coverage. Evidence: " + output);
@@ -243,7 +245,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     outside = player.Length == 0 ? -1 : player.Count(point => !point.inside),
                     coveredShare = player.Length == 0 ? -1f : player.Count(point => point.inside) / (float)player.Length,
                     maxLeak = player.Length == 0 ? -1f : player.Max(point => point.leak),
-                    opaqueShellSources = sources.Count(source => source.kind == ProbeGeometryClass.Architecture),
+                    opaqueShellSources = sources.Count(source => source.kind == ProbeGeometryClass.Architecture && !source.transparent),
                     furnitureSources = sources.Count(source => source.kind == ProbeGeometryClass.Furniture),
                     shellPaths = scope.ShellObjects.Where(shell => shell != null && (shell == room || shell.IsChildOf(room)))
                         .Select(ProbeSceneCapture.PathOf).OrderBy(path => path, StringComparer.Ordinal).ToArray(),

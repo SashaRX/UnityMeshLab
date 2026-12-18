@@ -744,7 +744,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Room(nodes, "Annex", level, new Vector3(20f, 0f, 0f));
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
-            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated: no Rooms area on reads the structure). "
+            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated: no Rooms area reads the structure). "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false));
             Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (calculated as rooms from the next calculation). "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false, takenAtCalculation: true));

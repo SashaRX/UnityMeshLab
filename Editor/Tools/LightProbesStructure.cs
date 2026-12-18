@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
                 return "";
             if (takenAtCalculation)
                 return " (calculated as rooms from the next calculation)";
-            return " (not calculated: no Rooms area on reads the structure)";
+            return " (not calculated: no Rooms area reads the structure)";
         }
 
         // The rooms in a line: how many, who names them, and what holds them.

@@ -538,9 +538,11 @@ namespace SashaRX.UnityMeshLab
             var set = Areas();
             if (set.structureTickPending)
             {
+                // Tick before the flag is cleared. SaveFlags writes the areas file and can throw; clearing the flag first
+                // would drop this scene's one tick until the areas were loaded again.
+                TickStructureRooms();
                 set.structureTickPending = false;
                 set.SaveFlags();
-                TickStructureRooms();
             }
             if (state.roomsFromGeometry)
             {

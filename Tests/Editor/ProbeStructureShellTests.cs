@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute; EditMode runs one test at a time.
     public sealed class ProbeStructureShellTests
     {
         [Test]

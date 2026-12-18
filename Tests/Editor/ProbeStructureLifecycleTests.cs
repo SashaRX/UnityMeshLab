@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     // PR976: calculate orchestration and persisted user intent. These are real scene/UiJob/ProbeRun tests, deliberately
     // separate from PR974's stair geometry, corner and FixLeak quality tests.
-    [NonParallelizable]
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute; EditMode runs one test at a time.
     public sealed class ProbeStructureLifecycleTests
     {
         ProbeStructureIntegrationFixture fixture;
