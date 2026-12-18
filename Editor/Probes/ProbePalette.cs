@@ -35,6 +35,28 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Outside = new Color(1f, .5f, 0f);
         internal static readonly Color BehindWall = Color.red;
 
+        /// <summary>The air's light, in the order of <see cref="ProbeAirLight"/>: in the sun, in its shadow, under cover, in a room.</summary>
+        internal static readonly Color[] AirLights =
+        {
+            new Color(1f, .85f, .2f), new Color(.25f, .45f, 1f), new Color(.7f, .4f, .9f), new Color(.3f, .85f, .45f),
+        };
+
+        internal static Color Air(ProbeAirLight light) => AirLights[(int)light];
+
+        /// <summary>A cell of a layer of the air: its light's colour, or with volumes told apart a shade of it by the volume.</summary>
+        internal static Color AirCell(ProbeAirLight light, int volume, bool byVolume)
+        {
+            var color = Air(light);
+            if (byVolume)
+            {
+                // A shade per volume that stays the light's colour: neighbours of one light are told apart, the light is still read.
+                float turn = (uint)(volume * 2654435761u) / 4294967296f;
+                color = Color.Lerp(color, Color.HSVToRGB(turn, .8f, 1f), .45f);
+            }
+            color.a = .55f;
+            return color;
+        }
+
         /// <summary>A probe placed by hand, as the result is compared with them.</summary>
         internal static readonly Color Reference = new Color(1f, 1f, 1f, .8f);
 
