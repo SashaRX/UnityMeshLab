@@ -378,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                 if ((i & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 var at = air.Centers[cells[i]];
-                if (Covered(near, spacing, at))
+                if (Covered(near, spacing, air.Settings.Height, at))
                     continue;
                 chosen.Add(new Site
                 {
@@ -404,15 +404,17 @@ namespace SashaRX.UnityMeshLab
             list.Add(at);
         }
 
-        // A probe filed in `near` stands within the spacing of a place, across the ground.
-        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, Vector3 at)
+        // A probe filed in `near` stands within the spacing of a place, across the ground, and within `rise` of its height:
+        // a bridge's floor and the road under it are covered apart (Codex P2 on PR 969).
+        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, float rise, Vector3 at)
         {
             var key = Square(spacing, at);
             float reach = spacing * spacing;
             for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++)
                     if (near.TryGetValue(key + new Vector2Int(dx, dz), out var list)
-                        && list.Exists(other => (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach))
+                        && list.Exists(other => Mathf.Abs(other.y - at.y) <= rise
+                            && (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach))
                         return true;
             return false;
         }
@@ -527,7 +529,7 @@ namespace SashaRX.UnityMeshLab
 
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
-        // of air, no two places within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
+        // of air, no two places of one floor within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
         // at the place itself. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
@@ -545,7 +547,7 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 var problem = heavy[i];
                 var at = problem.receiver.position;
-                if (Covered(put, spacing, at))
+                if (Covered(put, spacing, settings.LevelGap, at))
                     continue;
                 if (RefereeProbes(problem, air, geometry, settings, candidates))
                     File(put, spacing, at);
