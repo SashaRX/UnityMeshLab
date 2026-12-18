@@ -124,6 +124,9 @@ namespace SashaRX.UnityMeshLab
         public ProbeLayoutReport Refined;
         public ProbeLayoutReport Final;
         public int Foreign => Refined != null ? Refined.Foreign : 0;
+        // Why pass 1 put no probe in the room, worded by its own calculation ("Zone: no probes: …"); null when it put some.
+        // Pass 2 writes a layout of its own, so the report takes the reason from here and not from Layout's notes.
+        public string Empty;
     }
 
     // The open-space half of a result: the region and rooms taken from the hierarchy, the ground found, what was asked for.
@@ -1856,7 +1859,9 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !(zone.hasFreeSeed && zone.hasReachSeed)))
+            // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
+            // from its candidates below.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && !zone.closedToPlayer && !(zone.hasFreeSeed && zone.hasReachSeed)))
             {
                 var missing = new List<string>();
                 if (!zone.hasFreeSeed)
@@ -1867,9 +1872,13 @@ namespace SashaRX.UnityMeshLab
                     + "under another room, or the player may have no collider to stand on there.");
             }
 
+            // A room the player never stands in took its enclosed air as its volume: say so, its probes are not where a player goes.
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.closedToPlayer))
+                layout.Notes.Add($"{zone.name}: the player stands nowhere in it (no collider to stand on, or no room for the pose); its enclosed air "
+                    + "is taken as its volume, so its interior gets probes" + (zone.floorOnFurniture ? ", its floor read on its props." : "."));
             // A room that could start but still has no probes says why: its air opens to the outside, the player stands
             // nowhere under it, or what its candidates were turned down for.
-            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && zone.hasReachSeed))
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => zone.selected && zone.hasFreeSeed && (zone.hasReachSeed || zone.closedToPlayer)))
             {
                 var own = candidates.Where(candidate => candidate.zone == zone.name).ToList();
                 if (own.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted))
@@ -1937,12 +1946,14 @@ namespace SashaRX.UnityMeshLab
                     else
                     {
                         last = run;
+                        var accepted = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList();
                         rooms.Add(new ProbeRoomRun
                         {
                             Zone = _zones[i],
-                            Result = run.Candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).ToList(),
+                            Result = accepted,
                             Layout = run.Layout,
                             Reference = run.Reference,
+                            Empty = accepted.Count > 0 ? null : EmptyReason(_zones[i], run.Layout),
                         });
                     }
                 }
@@ -2135,6 +2146,9 @@ namespace SashaRX.UnityMeshLab
                     ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
                 layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
+                if (room.Empty != null && room.Refined != null)
+                    layout.Notes.Add(room.Empty);
                 if (room.Final == null)
                     layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
             }
@@ -2145,6 +2159,16 @@ namespace SashaRX.UnityMeshLab
             layout.Notes.Insert(0, $"Put together from {done.Count} rooms calculated one at a time; copies and too close probes of neighbouring runs removed: {duplicates}"
                 + (foreign > 0 ? $", probes outside the reachable volume of their own room: {foreign}" : "") + "; the second pass ran with the neighbours' real probes.");
             return layout;
+        }
+
+        // Why a room calculated alone put no probe: the note its calculation wrote, else a plain line saying it left no reason.
+        internal static string EmptyReason(string zone, ProbeLayoutReport layout)
+        {
+            // The room's own zone is the one selected in its run; its notes name it as the space read it.
+            var note = layout?.Notes.FirstOrDefault(line => line.StartsWith(zone + ": no ", StringComparison.Ordinal))
+                ?? layout?.Notes.FirstOrDefault(line => line.Contains(": no probes") || line.Contains(": no place to start from"));
+            return note ?? $"{zone}: no probes, and its calculation gave no reason: its box may hold no free space of its own, or its zone "
+                + "was not found in the space read for it.";
         }
 
         // The steps of another sequence, an exception of theirs handed to failed instead of thrown: the caller goes on.
