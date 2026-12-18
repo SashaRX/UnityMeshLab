@@ -463,9 +463,7 @@ namespace SashaRX.UnityMeshLab
                 var at = problem.receiver.position;
                 if (put.Any(other => (other - at).sqrMagnitude < spacing))
                     continue;
-                int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
-                int cell = span < 0 ? -1 : air.CellAt(span, at.y - air.Surface.Spans[span].floor < (settings.LowHeight + settings.HighHeight) * .5f
-                    ? air.Surface.Spans[span].floor + settings.LowHeight : air.Surface.Spans[span].floor + settings.HighHeight);
+                int cell = CellFor(air, settings, at);
                 var position = cell >= 0 ? new Vector3(at.x, air.Centers[cell].y, at.z) : at;
                 if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
                     continue;
@@ -479,6 +477,17 @@ namespace SashaRX.UnityMeshLab
                 });
             }
             return put.Count;
+        }
+
+        // The air's cell over a place at the probe's height nearest the place's own: low or high; -1: none.
+        private static int CellFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at)
+        {
+            int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
+            if (span < 0)
+                return -1;
+            float floor = air.Surface.Spans[span].floor;
+            float height = at.y - floor < (settings.LowHeight + settings.HighHeight) * .5f ? settings.LowHeight : settings.HighHeight;
+            return air.CellAt(span, floor + height);
         }
 
         internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
