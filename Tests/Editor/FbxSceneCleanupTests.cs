@@ -638,13 +638,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assume.That(UiJob.LeftBehind, Is.EqualTo(0), "no stage of an earlier test still runs");
             var before = File.ReadAllBytes(full);
             var earlier = new HashSet<string>(Scratch());
-            // The worker is held before it stages, so the stop finds it running whatever the threads' timing.
+            // The worker is held before it stages, and the stop waits until it is held: a stop that came before the pool had
+            // started the work would end it unrun (UiJob.Wait hands its token to Task.Run), with nothing held and nothing left
+            // behind. So the stop finds the worker running whatever the threads' timing.
             using var hold = new System.Threading.ManualResetEventSlim(false);
-            FbxSceneCleanup.WhileStaging = _ => hold.Wait(10000);
+            using var held = new System.Threading.ManualResetEventSlim(false);
+            FbxSceneCleanup.WhileStaging = _ =>
+            {
+                held.Set();
+                hold.Wait(10000);
+            };
             try
             {
                 using (var steps = FbxSceneCleanup.WriteSteps(model, plan, _ => Assert.Fail("a stopped cleanup has no outcome"), true))
+                {
                     Assert.IsTrue(steps.MoveNext(), "the edit is staged on a worker while the editor runs");
+                    Assert.IsTrue(held.Wait(10000), "the worker started its staging before the stop");
+                }
                 Assert.AreEqual(1, UiJob.LeftBehind, "the stop left the held worker behind");
             }
             finally { hold.Set(); }
