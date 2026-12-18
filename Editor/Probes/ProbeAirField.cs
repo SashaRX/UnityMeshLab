@@ -68,6 +68,8 @@ namespace SashaRX.UnityMeshLab
         public List<int>[] Layers { get; private set; }
         public List<ProbeAirVolume> Volumes { get; } = new List<ProbeAirVolume>();
         public List<string> Notes { get; } = new List<string>();
+        // What throws the sun's shadow (null: everything), as the cells' light was read with it.
+        public ProbeSourceFilter Casts { get; private set; }
         // Columns of the surface the field's cells stand on, per column of the surface (-1: none).
         private int[] _columnOf;
         // Per cell: bit 0, the next cell along x of the same light stands behind something; bit 1, along z (Join's rays).
@@ -102,7 +104,7 @@ namespace SashaRX.UnityMeshLab
         {
             air = air ?? new ProbeAirSettings();
             int stride = Mathf.Max(1, Mathf.RoundToInt(air.CellSize / surface.ColumnSize));
-            var field = new ProbeAirField { Settings = air, Surface = surface, Stride = stride, FirstLayer = settings.LowHeight };
+            var field = new ProbeAirField { Settings = air, Surface = surface, Stride = stride, FirstLayer = settings.LowHeight, Casts = casts };
             var columnOf = surface.ColumnOfSpans();
             field._columnOf = columnOf;
             var cells = new List<ProbeAirCell>();
@@ -269,6 +271,13 @@ namespace SashaRX.UnityMeshLab
         {
             var origin = Surface.ColumnCenter(0);
             return new Vector2(origin.x + grid.x * CellSize, origin.z + grid.y * CellSize);
+        }
+
+        // The grid point (in cells, a cell's corners whole) a world position stands at: WorldOf turned back.
+        public Vector2 GridPoint(Vector3 world)
+        {
+            var origin = Surface.ColumnCenter(0);
+            return new Vector2((world.x - origin.x) / CellSize, (world.z - origin.z) / CellSize);
         }
 
         // Cells of one light join into a volume: over and under one another, and to the next cell of their layer where the

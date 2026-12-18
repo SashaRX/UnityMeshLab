@@ -886,6 +886,17 @@ rounds:
    room (a way in), a wall's corner, a thing standing in the air up to 12 m
    across (a van, a kiosk), or the rim of the ground. Holes under 1.5 m² (a
    post, a trunk) have no corners.
+   **The shadow's volume.** Cut along the sun, a thing's shadow is a wedge: its
+   tip on the ground, its foot where it meets the thing, its top at the thing's
+   edge, the slanted side between. Each corner of a shadow on the ground (its
+   shadow side) is a tip: a ray to the sun finds the top, where a probe stands
+   just under the thing's edge with its pair over it in the sun; a ray down
+   beside the thing finds the foot, a low and a high probe; and the slanted
+   side gets a pair every 4 m over the high layer, one in the shadow and one in
+   the sun, each past the penumbra (as wide as the sun's disc looks from the
+   thing's edge). A probe is kept only where its side's light stands and off
+   the surfaces; a shadow of a thing under 3 m is left to the two layers. These
+   stand over the air's 3 m, read by rays.
 4. **One selection.** The heaviest site first: its role's priority times how
    much the light changes across it times how sharp the turn is. A site gives
    way to a chosen one of its own light and layer within its role's spacing
