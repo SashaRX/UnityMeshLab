@@ -213,26 +213,31 @@ namespace SashaRX.UnityMeshLab
             return CellOf(span, layer);
         }
 
-        // The cell next to a cell in its layer, the field's cells (dx, dz) away, on a floor within the level gap; -1: none.
+        // The cell next to a cell in its layer, the grid cell (dx, dz) away, on a floor within the level gap; -1: none. The
+        // grid cell is read through every surface column it holds: its air may stand on any of them (Represents).
         public int Neighbour(int cell, int dx, int dz, float levelGap)
         {
             int span = Cells[cell].span;
-            int column = _columnOf[span];
-            int x = column % Surface.SizeX + dx * Stride, z = column / Surface.SizeX + dz * Stride;
-            if (x < 0 || z < 0 || x >= Surface.SizeX || z >= Surface.SizeZ)
+            var grid = GridOf(cell) + new Vector2Int(dx, dz);
+            int x0 = grid.x * Stride, z0 = grid.y * Stride;
+            if (grid.x < 0 || grid.y < 0 || x0 >= Surface.SizeX || z0 >= Surface.SizeZ)
                 return -1;
-            int next = x + z * Surface.SizeX;
             float floor = Surface.Spans[span].floor;
             int best = -1;
             float nearest = levelGap;
-            for (int other = Surface.Start[next]; other < Surface.Start[next + 1]; other++)
-            {
-                float rise = Mathf.Abs(Surface.Spans[other].floor - floor);
-                if (rise > nearest || First[other + 1] == First[other])
-                    continue;
-                nearest = rise;
-                best = other;
-            }
+            for (int z = z0; z < Mathf.Min(z0 + Stride, Surface.SizeZ); z++)
+                for (int x = x0; x < Mathf.Min(x0 + Stride, Surface.SizeX); x++)
+                {
+                    int next = x + z * Surface.SizeX;
+                    for (int other = Surface.Start[next]; other < Surface.Start[next + 1]; other++)
+                    {
+                        float rise = Mathf.Abs(Surface.Spans[other].floor - floor);
+                        if (rise > nearest || First[other + 1] == First[other])
+                            continue;
+                        nearest = rise;
+                        best = other;
+                    }
+                }
             return best < 0 ? -1 : CellOf(best, Cells[cell].layer);
         }
 
