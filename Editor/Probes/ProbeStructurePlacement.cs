@@ -90,13 +90,33 @@ namespace SashaRX.UnityMeshLab
             return outcome;
         }
 
+        // A slice of the air the probes stand in: the low layer as it is; the high one as each place's own top, its cell at
+        // that layer or, under a cover lower than it, the highest cell the place has over the low one (the upper probe
+        // stays under its own cover, as the lattice clamps it to the ceiling).
+        private static IEnumerable<int> Slice(ProbeAirField air, int layer)
+        {
+            if (layer == 0)
+            {
+                foreach (int cell in air.Layers[0])
+                    yield return cell;
+                yield break;
+            }
+            foreach (int low in air.Layers[0])
+            {
+                int span = air.Cells[low].span;
+                int top = Mathf.Min(air.First[span] + layer, air.First[span + 1] - 1);
+                if (top > low)
+                    yield return top;
+            }
+        }
+
         // The vertices of every volume's outline in a layer, each a site inside the volume by Inset.
         private static void Sites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
             List<Site> sites, CancellationToken cancel)
         {
             var byGrid = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
             var byVolume = new Dictionary<int, List<Vector2Int>>();
-            foreach (int cell in air.Layers[layer])
+            foreach (int cell in Slice(air, layer))
             {
                 var grid = air.GridOf(cell);
                 // Two floors over one column: the lower one's cell stands for it in the slice.
@@ -148,8 +168,7 @@ namespace SashaRX.UnityMeshLab
             if (byGrid.TryGetValue(outside, out int there) && air.Cells[there].volume != volume)
                 other = air.Cells[there].light;
             var world = air.WorldOf(into);
-            float floor = air.Surface.Spans[air.Cells[cell].span].floor;
-            var position = new Vector3(world.x - air.CellSize * .5f, floor + air.LayerHeight(layer), world.y - air.CellSize * .5f);
+            var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
             (ProbeRole role, string reason, float contrast) kind;
             if (other.HasValue && other.Value != light)
                 kind = ByLight(light, other.Value);
@@ -282,7 +301,7 @@ namespace SashaRX.UnityMeshLab
             int added = 0;
             foreach (int layer in layers)
             {
-                var byVolume = air.Layers[layer].GroupBy(cell => air.Cells[cell].volume).OrderBy(group => group.Key);
+                var byVolume = Slice(air, layer).GroupBy(cell => air.Cells[cell].volume).OrderBy(group => group.Key);
                 foreach (var group in byVolume)
                 {
                     cancel.ThrowIfCancellationRequested();
