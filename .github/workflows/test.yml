@@ -7,6 +7,10 @@ name: Unity Tests
 #   repository variables below;
 # - native Windows runners made by Tools~/setup-windows-runners.ps1, configured by
 #   their .env (MESHLAB_* there win over the repository variables).
+# The suite runs as vars.UNITY_TESTS_SHARDS (default 4) shards side by side, one
+# per runner: Tools~/editmode_shards.py splits the fixtures by the seconds they
+# took (Tools~/editmode-shard-weights.txt), the last shard taking every fixture
+# the others do not, so each test runs exactly once. "EditMode tests" sums them up.
 on:
   push:
     branches: [main]
@@ -22,31 +26,62 @@ permissions:
   contents: read
 
 jobs:
-  editmode:
-    name: EditMode tests
+  plan:
+    name: Plan EditMode shards
     # Never run a fork's code on the licensed host.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: Tools~
+
+      - id: plan
+        name: Split the fixtures into shards
+        env:
+          SHARDS: ${{ vars.UNITY_TESTS_SHARDS || '4' }}
+        run: |
+          set -euo pipefail
+          python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt' --summary
+          echo "matrix=$(python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt')" >> "$GITHUB_OUTPUT"
+
+  editmode:
+    name: EditMode shard ${{ matrix.index }}/${{ matrix.count }}
+    needs: plan
     runs-on: ${{ vars.UNITY_TESTS_RUNNER || 'meshlab-unity' }}
     timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
+      # This shard's Unity -testFilter (empty: the whole suite).
+      TEST_FILTER: ${{ matrix.filter }}
+      # Git Bash must hand the filter to PowerShell as it is, never as a converted path.
+      MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
 
       # The runner script's own regression tests (a fake Unity, about a minute):
-      # a broken pass/fail verdict must not reach the real run below.
+      # a broken pass/fail verdict must not reach the real run below. Once per run.
       - name: Check the EditMode runner script
+        if: matrix.index == 1
         shell: bash
         run: |
           set -euo pipefail
           winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
           "${MESHLAB_POWERSHELL:-$POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
 
-      - name: Run all EditMode tests
+      - name: Run this shard's EditMode tests
         shell: bash
         run: |
           set -euo pipefail
@@ -63,18 +98,36 @@ jobs:
           # A short folder for the generated projects: under %TEMP% some transfer captures pass 260 characters.
           WORK_ROOT_ARGS=()
           if [ -n "${MESHLAB_WORK_ROOT:-}" ]; then WORK_ROOT_ARGS=(-WorkRoot "$MESHLAB_WORK_ROOT"); fi
+          FILTER_ARGS=()
+          if [ -n "$TEST_FILTER" ]; then FILTER_ARGS=(-TestFilter "$TEST_FILTER"); fi
           # WSL's UNC checkout is remote to Windows; allow this script for this
           # PowerShell process without changing the host execution policy.
           "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
             -Root "$(winpath "$GITHUB_WORKSPACE")" \
             -Output "$(winpath "$RUNNER_TEMP/unity-editmode")" \
-            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" "${WORK_ROOT_ARGS[@]}"
+            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" "${WORK_ROOT_ARGS[@]}" "${FILTER_ARGS[@]}"
 
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: unity-editmode-results
+          name: unity-editmode-results-${{ matrix.index }}
           path: ${{ runner.temp }}/unity-editmode
           if-no-files-found: warn
           retention-days: 14
+
+  # One check for the whole suite, whatever the number of shards.
+  result:
+    name: EditMode tests
+    needs: [plan, editmode]
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SHARDS: ${{ needs.editmode.result }}
+        run: |
+          echo "plan: $PLAN, shards: $SHARDS"
+          [ "$PLAN" = success ] && [ "$SHARDS" = success ]
