@@ -131,6 +131,14 @@ namespace SashaRX.UnityMeshLab
             return twice * .5f;
         }
 
+        // The steps of the cells along an edge aslant to the grid stand up to this far (in cells) from the edge itself: a
+        // staircase of runs n cells long stands n / √(1 + n²) off it, under one cell however shallow. A real notch of a whole
+        // cell stands further. A tolerance under it keeps every step of a diagonal stairwell's or wall's edge as a vertex.
+        public const float StaircaseCells = .99f;
+
+        // The tolerance a grid's outline is straightened by: at least the steps of the cells (StaircaseCells).
+        public static float GridTolerance(float tolerance) => Mathf.Max(tolerance, StaircaseCells);
+
         // A closed loop straightened: no point of it further than `tolerance` from the polygon left (grid units). Cut at its
         // two farthest points, each half simplified on its own.
         public static List<Vector2> Simplify(IReadOnlyList<Vector2Int> loop, float tolerance)

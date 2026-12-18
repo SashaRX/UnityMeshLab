@@ -1182,6 +1182,18 @@ namespace SashaRX.UnityMeshLab.Tests
                     stairs.Add(new Vector2Int(x, z));
             var triangle = ProbeOutline.Simplify(ProbeOutline.Loops(stairs.Contains, stairs).Single(), .8f);
             Assert.AreEqual(3, ProbeOutline.Vertices(triangle, 30f, 1f).Count, "the steps of a slanting edge are no corners");
+            // Sasha, 2026-12-18: a diagonal stairwell. A flight at 45° to the grid is a band whose sides are steps of one cell;
+            // at a room's tolerance (0.3 m over 0.5 m cells: 0.6 of a cell) the steps stayed and their faces were too short to
+            // be corners, so the band had no corner at all. The grid's tolerance straightens the steps: its four corners.
+            var flight = new HashSet<Vector2Int>();
+            for (int x = 0; x < 20; x++)
+                for (int z = x; z < x + 4; z++)
+                    flight.Add(new Vector2Int(x, z));
+            var flightLoop = ProbeOutline.Loops(flight.Contains, flight).Single();
+            Assert.AreEqual(0, ProbeOutline.Vertices(ProbeOutline.Simplify(flightLoop, .6f), 30f, 1.2f).Count, "no corner under the old tolerance");
+            var sides = ProbeOutline.Vertices(ProbeOutline.Simplify(flightLoop, ProbeOutline.GridTolerance(.6f)), 30f, 1.2f);
+            Assert.AreEqual(4, sides.Count, "the flight's corners: " + string.Join("; ", sides.Select(vertex => vertex.point.ToString())));
+            Assert.IsTrue(sides.Any(vertex => vertex.point == new Vector2(0f, 0f)) && sides.Any(vertex => vertex.point == new Vector2(20f, 23f)), "at the band's ends");
             // A wall standing free inside one set (the air joined round both its ends): its two ends are vertices.
             var yard = new HashSet<Vector2Int>();
             for (int x = 0; x < 8; x++)

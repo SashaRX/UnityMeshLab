@@ -13,6 +13,12 @@ namespace SashaRX.UnityMeshLab
         public float MergeHeightBand = .35f;
         // Isolation: weight of probes behind a wall allowed at a use point (§9.1).
         public float LeakThreshold = .1f;
+        // A point gets isolation probes only past this weight from behind a wall (0: LeakThreshold): under it the leak is
+        // measured and reported, and left to the blend. The structure placement puts its probes at the air's structure and
+        // asks the check only for heavy errors (ProbeRunSettings.Layout: the open ground's HeavyLeak); the check's columns
+        // under a stair's flight filled a stairwell's steps (Level_Plan, 18.12: 16 of Area_0_01_Staircase's 54 probes).
+        public float FixLeak;
+        public float FixFrom => Mathf.Max(LeakThreshold, FixLeak);
         // Glass separates light like a wall (a tinted or frosted pane); off: clear glass, the light on both sides is one, so
         // a probe behind it is no light from behind a wall and needs no column of its own.
         public bool GlassIsolates = true;
@@ -351,8 +357,11 @@ namespace SashaRX.UnityMeshLab
                 if (TakeBackUseless(pending, givenUp, report, settings))
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
-                problems = problems.Where(problem => !noPlace.Contains(problem.point)
+                int light = problems.Count(problem => problem.isolation && problem.point.leak <= settings.FixFrom);
+                problems = problems.Where(problem => !noPlace.Contains(problem.point) && (!problem.isolation || problem.point.leak > settings.FixFrom)
                     && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
+                if (report.Iterations == 1 && light > 0)
+                    report.Notes.Add($"Light from behind a wall under {settings.FixFrom:0.##} of a use point's light: {light} points left to the blend of the probes, no isolation probes for them.");
                 yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
                 if (problems.Count == 0 || added >= maxAdded)
                     break;

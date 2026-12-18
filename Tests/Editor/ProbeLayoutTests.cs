@@ -78,6 +78,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(report.MaxLeak, settings.LeakThreshold, $"{report.Leaking} use points leak; " + string.Join("\n", report.Notes));
         }
 
+        // Sasha, 2026-12-18: probes on a stairwell's steps, the check's isolation columns for leaks of 0.15 to 0.3 under the
+        // flight above. Past the structure placement the room's check meets only a heavy leak: the rest is measured, reported
+        // and left to the blend.
+        [TestCaseSource(nameof(Worlds))]
+        public void ALeakUnderTheFixThresholdGetsNoIsolationProbes(Matrix4x4 world)
+        {
+            var (scene, space, candidates, geometry) = Generate(world, "Area_A", "Area_B");
+            var settings = new ProbeLayoutSettings { FixLeak = 2f };
+            var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, new ProbeCandidateSettings(), settings, Lightmapping.Tetrahedralize);
+
+            Assert.IsFalse(candidates.Any(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation), string.Join("\n", report.Notes));
+            Assert.AreEqual(0, report.AddedIsolation);
+            Assert.AreEqual(.5f, new ProbeRunSettings { StructurePlacement = true }.Layout().FixFrom, 1e-6f, "the structure's check: heavy leaks only");
+            Assert.AreEqual(settings.LeakThreshold, new ProbeRunSettings().Layout().FixFrom, 1e-6f, "the old way: every leak over the threshold");
+        }
+
         [Test]
         public void BarycentricWeightsSumToOneInside()
         {
