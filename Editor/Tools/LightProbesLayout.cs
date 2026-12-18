@@ -342,6 +342,7 @@ namespace SashaRX.UnityMeshLab
                 && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
                 && Mathf.Approximately(state.redundancyError, fresh.redundancyError)
                 && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources
+                && state.roomStructure == fresh.roomStructure
                 && Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
                 && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault();
             if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, () =>
@@ -356,6 +357,13 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRoomTuning()
         {
+            UiSection.Draw("Rooms: placement", () =>
+                state.roomStructure = UiFields.Check("From the air's structure",
+                    "A room's probes at the vertices of its air's volumes of one light, as the open ground's: its corners, a door's jambs, what stands "
+                    + "in the room, the edge of the sun's pool through a window, in a low and a high layer, a sparse fill of a large room, and a last "
+                    + "pass that keeps each probe in its own light; the lamps' pools after them. Off: the corners, openings, furniture and fill of "
+                    + "the candidate generator", state.roomStructure),
+                "Where the rooms' probes come from");
             UiSection.Draw("Rooms: space", () =>
             {
                 state.cellSize = Tune("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, .025f, .2f);

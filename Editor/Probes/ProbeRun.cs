@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
         public bool LightSources = true;
         // Optional Bakery source capture; independent of Unity's local lights and off in old projects.
         public bool BakeryLightSources;
+        // A room's probes from the structure of its air (ProbeRoomStructure), as the open ground's; false: the candidate generator's
+        // corners, openings, furniture and fill (ProbeCandidateGenerator.Run), the old way, to be removed.
+        public bool StructurePlacement;
 
         public ProbeCandidateSettings Candidates() => new ProbeCandidateSettings { MinSpacing = MinSpacing, GlassIsolates = GlassIsolates, FillSpacing = FillSpacing };
 
@@ -43,6 +46,7 @@ namespace SashaRX.UnityMeshLab
             },
             Margin = Margin, ProxyMaxSize = ProxyMaxSize, MinSpacing = MinSpacing, RedundancyError = RedundancyError,
             GlassIsolates = GlassIsolates, FillSpacing = FillSpacing, LightSources = LightSources, BakeryLightSources = BakeryLightSources,
+            StructurePlacement = StructurePlacement,
         };
     }
 
@@ -1655,9 +1659,12 @@ namespace SashaRX.UnityMeshLab
             public HashSet<string> Selected;
             // The baked lamps over the region; none when the run places no probes at light sources.
             public List<ProbeLamp> Lamps;
+            // The geometry towards the sun past the region, what may shade a room's window (ProbeRoomStructure's light): the
+            // region with its sunward side read; null with no sun or no rooms' structure.
+            public ProbeGeometrySnapshot Sunward;
         }
 
-        private Captured Capture(IReadOnlyList<string> names, bool captureLamps)
+        private Captured Capture(IReadOnlyList<string> names, bool captureLamps, ProbeOutdoorSettings sun = null)
         {
             var sceneZones = ProbeSceneCapture.Zones(_scene, _rules);
             var zones = SceneZones();
@@ -1702,9 +1709,11 @@ namespace SashaRX.UnityMeshLab
             assigned.AddRange(bare);
             if (assigned.Count > 0)
                 snapshot.AssignAreas(assigned);
+            var sunward = sun != null ? SunRegion(region, sun) : region;
             return new Captured
             {
                 Snapshot = snapshot,
+                Sunward = sunward != region ? ProbeSceneCapture.Capture(_scene, sunward, _rules, _settings.ProxyMaxSize) : null,
                 Colliders = ProbeColliderCapture.Capture(_scene, region, _rules),
                 Region = region,
                 Selected = new HashSet<string>(names),
@@ -1729,12 +1738,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work, bool captureLamps = false)
+        private Ahead<T> Start<T>(IReadOnlyList<string> names, Func<Captured, T> work, bool captureLamps = false, ProbeOutdoorSettings sun = null)
         {
             var ahead = new Ahead<T>();
             try
             {
-                var scene = Capture(names, captureLamps);
+                var scene = Capture(names, captureLamps, sun);
                 ahead.Scene = scene;
                 ahead.Work = Task.Run(() => work(scene), _cancel.Token);
                 _started.RemoveAll(task => task.IsCompleted);
@@ -1843,18 +1852,57 @@ namespace SashaRX.UnityMeshLab
             var token = _cancel.Token;
             var candidateSettings = CandidateSettings();
             var space = _settings.Space;
+            var roomLight = RoomLight();
             return Start(names, scene =>
             {
                 var sources = scene.Snapshot.Sources;
                 StageOf(turn, TrianglesStage);
                 var triangles = scene.Snapshot.BuildTriangles(token);
                 var analysis = SpaceOf(names, triangles, scene, space, token, done => StageOf(turn, $"space: {done} done"));
-                StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out var index, scene.Lamps);
+                var notes = new List<string>();
+                ProbeGeometryIndex index;
+                List<ProbeCandidate> found;
+                if (roomLight != null)
+                {
+                    StageOf(turn, "the room's air: layers, volumes of one light, their vertices");
+                    index = new ProbeGeometryIndex(triangles, token);
+                    // The furniture's sizes, as the generator measures them: the spacing's walls and the layout's barriers read them.
+                    ProbeCandidateGenerator.MeasureFurniture(triangles, sources, candidateSettings, token);
+                    // The light is read over the geometry towards the sun too, its sources its own.
+                    var lightSources = scene.Sunward?.Sources ?? sources;
+                    var lightTriangles = scene.Sunward?.BuildTriangles(token);
+                    var casts = new ProbeSourceFilter(source => source >= 0 && source < lightSources.Count && lightSources[source].castsShadows && !lightSources[source].moves);
+                    found = ProbeRoomStructure.Place(analysis, triangles, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token, lightTriangles);
+                }
+                else
+                {
+                    StageOf(turn, "candidates: corners, openings, furniture, lamps, fill");
+                    found = ProbeCandidateGenerator.Run(analysis, triangles, sources, candidateSettings, token, out index, scene.Lamps);
+                }
                 analysis.Timings["Candidates"] = watch.Elapsed.TotalSeconds;
-                return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index };
-            }, captureLamps: true);
+                return new ZoneWork { Analysis = analysis, Candidates = found, Geometry = index, Notes = notes };
+            }, captureLamps: true, sun: roomLight != null && roomLight.SunDirection.sqrMagnitude > 1e-6f ? roomLight : null);
+        }
+
+        // The rooms' light for their probes from the structure (ProbeRoomStructure), the sun read once for the run; null when
+        // the rooms take the candidate generator's. On the main thread (ProbeRun.Sun reads the scene's lights).
+        private ProbeOutdoorSettings _roomLight;
+        private string _roomSun;
+        private bool _roomSunNoted;
+
+        private ProbeOutdoorSettings RoomLight()
+        {
+            if (!_settings.StructurePlacement)
+                return null;
+            if (_roomLight == null)
+            {
+                var light = ProbeRoomStructure.LightSettings();
+                light.BakeryLightSources = _settings.BakeryLightSources;
+                _roomSun = Sun(_scene, light, _rules);
+                _roomLight = light;
+            }
+            return _roomLight;
         }
 
         // Bakery's lamps are read where the settings ask for them and the scene has any: a scene without them is walked once,
@@ -1875,6 +1923,8 @@ namespace SashaRX.UnityMeshLab
             public ProbeSpaceAnalysis Analysis;
             public List<ProbeCandidate> Candidates;
             public ProbeGeometryIndex Geometry;
+            // What the room's structure reading found (ProbeRoomStructure), for the report.
+            public List<string> Notes;
         }
 
         // A room too large for one grid at the cell asked for is taken with a coarser cell, the same in each pass: the
@@ -1957,6 +2007,14 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
+            if (done.Notes != null && done.Notes.Count > 0)
+            {
+                // Unprefixed: a room calculated alone gets its name before them in Combined.
+                if (_roomSun != null && !_roomSunNoted)
+                    layout.Notes.Add(ProbeRoomStructure.SunNote + _roomSun);
+                _roomSunNoted = true;
+                layout.Notes.AddRange(done.Notes);
+            }
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
             // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
             // from its candidates below.
@@ -2221,6 +2279,11 @@ namespace SashaRX.UnityMeshLab
             committed != null && committed.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.zone == zone);
 
         // committed: the set as it stands after the second pass, which may have given an empty room probes of its own.
+        // A room's note in the combined report, under its name; the rooms' sun, read once for the run and carried by the first
+        // room calculated, stands for them all.
+        private static string RoomNote(string zone, string note) =>
+            note.StartsWith(ProbeRoomStructure.SunNote, StringComparison.Ordinal) ? note : $"{zone}: {note}";
+
         private ProbeLayoutReport Combined(List<ProbeRoomRun> rooms, int duplicates, IReadOnlyList<ProbeCandidate> committed = null)
         {
             var layout = new ProbeLayoutReport();
@@ -2248,7 +2311,11 @@ namespace SashaRX.UnityMeshLab
                 layout.Points.AddRange(part.Points.Select(point => new ProbeUsePoint { position = point.position, zone = point.zone, name = point.name, own = point.own,
                     ownRenderers = point.ownRenderers, inside = point.inside, leak = point.leak }));
                 layout.DoorLeaves.AddRange(own.DoorLeaves.Except(layout.DoorLeaves).ToList());
-                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => $"{room.Zone}: {note}"));
+                // Pass 2 lays the room out anew: what pass 1 read of its air's structure would be lost with it.
+                if (room.Refined != null && room.Layout != null)
+                    layout.Notes.AddRange(room.Layout.Notes.Where(note => note.StartsWith(ProbeRoomStructure.NotePrefix, StringComparison.Ordinal))
+                        .Select(note => RoomNote(room.Zone, note)));
+                layout.Notes.AddRange(own.Notes.Where(note => !note.StartsWith("Prediction error", StringComparison.Ordinal)).Select(note => RoomNote(room.Zone, note)));
                 // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
                 if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
                     layout.Notes.Add(room.Empty);

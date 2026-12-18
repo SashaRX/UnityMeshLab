@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.WindowOutsideLow:
                 case ProbeCandidatePurpose.WindowOutsideHigh:
                 case ProbeCandidatePurpose.Lamp:
+                case ProbeCandidatePurpose.LightEdgeLow:
+                case ProbeCandidatePurpose.LightEdgeHigh:
                     return ProbeClass.Light;
                 case ProbeCandidatePurpose.FurnitureTop:
                 case ProbeCandidatePurpose.FurnitureLow:
