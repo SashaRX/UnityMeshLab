@@ -497,12 +497,14 @@ namespace SashaRX.UnityMeshLab
             if (scope == null || scope.StructureRooms.Count == 0)
                 return;
             var listed = Zones();
-            var read = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) ? zoneRead : null;
+            // Zones consumes zoneRead and publishes the exact transform-to-key index. Paths alone cannot distinguish
+            // same-named siblings, and a bare-name fallback could tick a different room.
+            if (roomKeys == null || zonesScene != SceneManager.GetActiveScene())
+                return;
             int ticked = 0;
             foreach (var room in scope.StructureRooms.Where(room => room != null))
             {
-                string key = StructureRoomKey(room, read, listed);
-                if (listed.ContainsKey(key) && !state.zones.Contains(key))
+                if (roomKeys.TryGetKey(room, out string key) && listed.ContainsKey(key) && !state.zones.Contains(key))
                 {
                     state.zones.Add(key);
                     ticked++;
@@ -511,16 +513,6 @@ namespace SashaRX.UnityMeshLab
             if (ticked > 0)
                 UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked, "room", "rooms")} read from the scene's structure (no rule names them) "
                     + "calculated as rooms from now on: the Rooms by structure area was added. Switch it off in the Areas step to leave them to the open space.");
-        }
-
-        // A room's key in the list: as the read of the rooms keyed it, else by its name, else by its path (two rooms of one name).
-        static string StructureRoomKey(Transform room, ZoneRead read, Dictionary<string, Bounds> listed)
-        {
-            if (read != null && read.boxes.Any(box => box.zone == room))
-                return read.keyed.KeyOf(room);
-            if (listed.ContainsKey(room.name))
-                return room.name;
-            return ProbeSceneCapture.PathOf(room);
         }
 
         // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
