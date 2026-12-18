@@ -64,8 +64,8 @@ namespace SashaRX.UnityMeshLab
             float apart = Mathf.Max(2f * inset, structure.MergeDistance * 1.05f);
             // The top: just under the edge of what throws the shadow, and over it in the sun.
             var edge = top.point - toSun * inset;
-            Aloft(wedge, edge, false, ProbeRole.ShadowVertex, TopWords, tip.weight);
-            Aloft(wedge, edge + wedge.sky * apart, true, ProbeRole.ShadowVertex, TopWords, tip.weight);
+            Aloft(wedge, edge, false, ProbeRole.ShadowVertex, TopWords, tip.weight, false);
+            Aloft(wedge, edge + wedge.sky * apart, true, ProbeRole.ShadowVertex, TopWords, tip.weight, false);
             // Along the slanted side over the high layer: a pair past the penumbra, as wide there as the sun's disc looks from
             // the edge of what throws the shadow. Above ShadowHigh over the floor the next pair waits ShadowHighSpacing:
             // the light there changes slowly, and the ground's two layers already hold the shadow up to the high probes.
@@ -87,9 +87,13 @@ namespace SashaRX.UnityMeshLab
                 var shade = point - wedge.sky * half;
                 if (shade.y - floor < over)
                     continue;
-                Aloft(wedge, shade, false, ProbeRole.ShadowRun, PenumbraWords, weight);
-                Aloft(wedge, point + wedge.sky * (apart + half), true, ProbeRole.ShadowRun, PenumbraWords, weight);
-                if (rise > structure.ShadowHigh)
+                bool high = rise > structure.ShadowHigh;
+                int before = wedge.sites.Count;
+                Aloft(wedge, shade, false, ProbeRole.ShadowRun, PenumbraWords, weight, high);
+                Aloft(wedge, point + wedge.sky * (apart + half), true, ProbeRole.ShadowRun, PenumbraWords, weight, high);
+                // A station both of whose sides were refused (in a surface, excluded, in the wrong light) does not spend the
+                // wide step: the next one along the slant may still stand.
+                if (high && wedge.sites.Count > before)
                     lastHigh = along;
             }
             Foot(wedge, slice, top.point - flat.normalized * inset, top.point.y - floor);
@@ -126,7 +130,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A probe over the air's layers on one side of the slanted side: kept only where that side's light stands, off the surfaces.
-        private static void Aloft(Wedge wedge, Vector3 at, bool sunSide, ProbeRole role, string where, float weight)
+        // high: the station stands above ShadowHigh over the floor, so the selection spaces this run by ShadowHighSpacing.
+        private static void Aloft(Wedge wedge, Vector3 at, bool sunSide, ProbeRole role, string where, float weight, bool high)
         {
             var geometry = wedge.geometry;
             bool lit = !geometry.Ray(at, wedge.toSun, wedge.settings.SunReach, out _, wedge.air.Casts);
@@ -135,7 +140,8 @@ namespace SashaRX.UnityMeshLab
             wedge.sites.Add(new Site
             {
                 position = at, cell = wedge.tip.cell, volume = wedge.tip.volume, layer = sunSide ? AloftSun : AloftShadow, role = role,
-                light = sunSide ? ProbeAirLight.Sun : ProbeAirLight.Shadow, aloft = true, reason = Reason(role, where, !sunSide), weight = weight,
+                light = sunSide ? ProbeAirLight.Sun : ProbeAirLight.Shadow, aloft = true, high = high,
+                reason = Reason(role, where, !sunSide), weight = weight,
             });
         }
 

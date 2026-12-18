@@ -1310,7 +1310,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 probe.status == ProbeCandidateStatus.Accepted && probe.reason.Contains(ProbeStructurePlacement.TopWords));
             var dense = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { ShadowHighSpacing = 4f }, CancellationToken.None);
             var wide = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { ShadowHighSpacing = 12f }, CancellationToken.None);
+            var raised = ProbeStructurePlacement.Place(air, geometry, settings, new ProbeStructurePlacementSettings { ShadowHigh = 50f, ShadowHighSpacing = 12f }, CancellationToken.None);
             Assert.Greater(ShadowRun(dense), ShadowRun(wide), "above 3 m over the floor the shadow's probes stand further apart");
+            Assert.AreEqual(ShadowRun(dense), ShadowRun(raised), "below ShadowHigh the run keeps the penumbra's own spacing");
             Assert.Greater(ShadowRun(wide), 0, "the run above the floor still has a probe");
             Assert.AreEqual(Tops(dense), Tops(wide), "the top at the thing's edge stays");
             Assert.LessOrEqual(ShadowRun(outcome), ShadowRun(dense));

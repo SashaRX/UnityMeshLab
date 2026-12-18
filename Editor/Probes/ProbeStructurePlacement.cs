@@ -59,6 +59,8 @@ namespace SashaRX.UnityMeshLab
             public string reason;
             // Over the air's layers (the shadow's volume read by rays): no cell of its own to settle in.
             public bool aloft;
+            // A penumbra pair above ShadowHigh over the floor: it stands ShadowHighSpacing from the other pairs of its run.
+            public bool high;
         }
 
         internal sealed class Outcome
@@ -322,18 +324,22 @@ namespace SashaRX.UnityMeshLab
         {
             var chosen = new List<Site>();
             var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
-            float bucket = Mathf.Max(structure.RimSpacing, structure.FillSpacing);
+            // The wide penumbra spacing is a radius Near looks up, so the buckets have to reach it. At the penumbra's own
+            // spacing or under, the run keeps the ordinary radius and the buckets stay as they were.
+            float wide = structure.ShadowHighSpacing > structure.PenumbraSpacing ? structure.ShadowHighSpacing : 0f;
+            float bucket = Mathf.Max(structure.RimSpacing, Mathf.Max(structure.FillSpacing, wide));
             var order = sites.OrderByDescending(site => site.weight).ThenBy(site => site.position.x).ThenBy(site => site.position.z).ThenBy(site => site.position.y);
             foreach (var site in order)
             {
                 cancel.ThrowIfCancellationRequested();
                 float spacing = Spacing(site.role, structure);
-                // A run of the shadow's volume above the ground's layers yields to another pair of that run within
-                // ShadowHighSpacing. The top at the thing's edge is a corner and stays beside the nearest pair: on a
-                // tower the whole slant above the floor is shorter than that spacing.
-                bool highRun = site.aloft && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > spacing;
+                // A penumbra pair above ShadowHigh yields to another pair of that run within ShadowHighSpacing. Below the
+                // threshold, and when that spacing is no wider than the penumbra's own, the ordinary radius stands. The top
+                // is a corner and stays beside the nearest pair.
+                bool highRun = site.high && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > structure.PenumbraSpacing;
+                float reach = highRun ? Mathf.Max(spacing, structure.ShadowHighSpacing) : spacing;
                 if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
-                    || Near(chosen, buckets, bucket, site.position, highRun ? structure.ShadowHighSpacing : spacing,
+                    || Near(chosen, buckets, bucket, site.position, reach,
                         other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun)))
                     continue;
                 Add(chosen, buckets, bucket, site);
