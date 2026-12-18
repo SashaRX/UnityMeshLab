@@ -1266,8 +1266,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(tops.All(probe => ProbeRoles.Outdoor(probe) == ProbeRole.ShadowVertex), All());
             // Both sides of the top survive the selection, which takes no site within the merge distance of a chosen one (Codex P2).
             Assert.IsTrue(tops.Any(probe => probe.reason.EndsWith("in the shadow")) && tops.Any(probe => probe.reason.EndsWith("in the sun")), "the top's pair: " + All());
-            var feet = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.FootWords)).ToList();
-            Assert.IsTrue(feet.Any(probe => probe.position.y < 1f && probe.position.x > 16f && probe.position.x < 18f), "the foot by the tower: " + All());
+            // The foot, where the shadow touches what throws it: a probe low by the tower's shadow side at either far edge. Its
+            // own site or the outline's vertex at the tower's base, whichever the selection took (the two stand within the
+            // merge distance); a foot that is taken stands there, low or high.
+            bool AtFoot(ProbeCandidate probe) => probe.position.y < 1f && probe.position.x > 16f && probe.position.x < 18f
+                && (Mathf.Abs(probe.position.z - 18f) < 1.5f || Mathf.Abs(probe.position.z - 22f) < 1.5f);
+            Assert.IsTrue(probes.Any(AtFoot), "the foot by the tower: " + string.Join("; ", probes.Where(probe => probe.position.x > 14f && probe.position.y < 3f)
+                .Select(probe => $"{probe.position:F1} {probe.reason}")));
+            Assert.IsTrue(volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.FootWords)).All(probe => probe.position.x > 16f && probe.position.x < 18f && probe.position.y < settings.HighHeight + 1f), All());
             var penumbra = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.PenumbraWords)).ToList();
             Assert.IsTrue(penumbra.Any(probe => probe.reason.EndsWith("in the shadow")) && penumbra.Any(probe => probe.reason.EndsWith("in the sun")),
                 "both sides of the slanted side: " + All());
