@@ -111,6 +111,8 @@ namespace SashaRX.UnityMeshLab
                 case ProbeCandidatePurpose.Isolation: return new Color(1f, .3f, .6f);
                 case ProbeCandidatePurpose.Fill: return new Color(.55f, .75f, 1f);
                 case ProbeCandidatePurpose.Lamp: return new Color(1f, .95f, .45f);
+                case ProbeCandidatePurpose.LightEdgeLow: return new Color(1f, .7f, .25f);
+                case ProbeCandidatePurpose.LightEdgeHigh: return new Color(1f, .82f, .5f);
                 default: return new Color(.8f, .8f, .8f);
             }
         }
