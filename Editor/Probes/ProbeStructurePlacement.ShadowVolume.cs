@@ -57,10 +57,13 @@ namespace SashaRX.UnityMeshLab
                 spread = Mathf.Tan(Mathf.Max(0f, settings.SunAngle) * .5f * Mathf.Deg2Rad),
             };
             float inset = structure.Inset;
+            // The two sides of a pair stand as far apart as the ground's (an inset each side of the edge), and never within
+            // the merge distance: the selection takes no site that close to a chosen one, whatever its light (Codex P2).
+            float apart = Mathf.Max(2f * inset, structure.MergeDistance * 1.05f);
             // The top: just under the edge of what throws the shadow, and over it in the sun.
             var edge = top.point - toSun * inset;
             Aloft(wedge, edge, false, ProbeRole.ShadowVertex, TopWords, tip.weight);
-            Aloft(wedge, edge + wedge.sky * inset, true, ProbeRole.ShadowVertex, TopWords, tip.weight);
+            Aloft(wedge, edge + wedge.sky * apart, true, ProbeRole.ShadowVertex, TopWords, tip.weight);
             // Along the slanted side over the high layer: a pair past the penumbra, as wide there as the sun's disc looks from
             // the edge of what throws the shadow.
             float over = settings.HighHeight + air.Settings.LayerStep;
@@ -72,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 float half = (top.distance - along) * wedge.spread;
                 Aloft(wedge, point - wedge.sky * half, false, ProbeRole.ShadowRun, PenumbraWords, weight);
-                Aloft(wedge, point + wedge.sky * (inset + half), true, ProbeRole.ShadowRun, PenumbraWords, weight);
+                Aloft(wedge, point + wedge.sky * (apart + half), true, ProbeRole.ShadowRun, PenumbraWords, weight);
             }
             Foot(wedge, slice, top.point - flat.normalized * inset, top.point.y - floor);
         }

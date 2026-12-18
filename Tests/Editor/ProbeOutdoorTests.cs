@@ -1261,6 +1261,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var tops = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.TopWords)).ToList();
             Assert.IsTrue(tops.Any(probe => probe.position.y > 7f && probe.position.x > 15f && probe.position.x < 18f), "the top on the tower's shadow side: " + All());
             Assert.IsTrue(tops.All(probe => ProbeRoles.Outdoor(probe) == ProbeRole.ShadowVertex), All());
+            // Both sides of the top survive the selection, which takes no site within the merge distance of a chosen one (Codex P2).
+            Assert.IsTrue(tops.Any(probe => probe.reason.EndsWith("in the shadow")) && tops.Any(probe => probe.reason.EndsWith("in the sun")), "the top's pair: " + All());
             var feet = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.FootWords)).ToList();
             Assert.IsTrue(feet.Any(probe => probe.position.y < 1f && probe.position.x > 16f && probe.position.x < 18f), "the foot by the tower: " + All());
             var penumbra = volume.Where(probe => probe.reason.Contains(ProbeStructurePlacement.PenumbraWords)).ToList();
