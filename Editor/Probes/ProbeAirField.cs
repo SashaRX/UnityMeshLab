@@ -111,10 +111,10 @@ namespace SashaRX.UnityMeshLab
             bool sunny = settings.SunDirection.sqrMagnitude >= 1e-6f;
             var reading = new Reading { geometry = geometry, casts = casts, settings = settings, air = air, sunny = sunny, toSun = sunny ? settings.SunDirection.normalized : Vector3.up };
             int layers = 0;
-            // The floors a cell of the grid holds already: its own column's first (spans go column by column, the cell's
-            // own column first in its row), then a floor no column of the cell read before, so a walkway narrower than a
-            // cell keeps its air (Codex P2 on PR 969).
-            var taken = new Dictionary<int, List<float>>();
+            // The air a cell of the grid holds already, floor to ceiling: its own column's first (spans go column by column,
+            // the cell's own column first in its row), then a place whose air no place of the cell read before shares, so a
+            // walkway narrower than a cell and the ground under a thin platform keep their air (Codex P2s on PR 969).
+            var taken = new Dictionary<int, List<(float floor, float ceiling)>>();
             for (int span = 0; span < surface.Spans.Length; span++)
             {
                 if ((span & 0x3FF) == 0)
@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab
                 int column = columnOf[span];
                 // A place whose first layer does not fit under its ceiling holds no air: it takes no floor of its cell.
                 if (!place.reachable || place.floor + field.LayerHeight(0) > place.ceiling - .1f
-                    || !Represents(surface, stride, column, place.floor, settings.LevelGap, taken))
+                    || !Represents(surface, stride, column, place, settings.LevelGap, taken))
                     continue;
                 layers = Mathf.Max(layers, field.ReadColumn(place, surface.ColumnCenter(column), span, reading, cells, centers));
             }
@@ -163,19 +163,22 @@ namespace SashaRX.UnityMeshLab
             return layer;
         }
 
-        // Whether a place reads air for its cell of the grid: no floor of another column of the cell within the level gap read yet.
-        private static bool Represents(ProbeOutdoorSurface surface, int stride, int column, float floor, float levelGap, Dictionary<int, List<float>> taken)
+        // Whether a place reads air for its cell of the grid: no place of the cell read yet shares its air, floor to ceiling,
+        // from a floor within the level gap. Two floors with a slab between are two airs however close; a step from one
+        // column to the next is one; a floor far over another under the open sky is its own.
+        private static bool Represents(ProbeOutdoorSurface surface, int stride, int column, ProbeOutdoorSpan place, float levelGap,
+            Dictionary<int, List<(float floor, float ceiling)>> taken)
         {
             int x = column % surface.SizeX / stride, z = column / surface.SizeX / stride;
             int key = x + z * (surface.SizeX / stride + 1);
-            if (!taken.TryGetValue(key, out var floors))
+            if (!taken.TryGetValue(key, out var airs))
             {
-                floors = new List<float>();
-                taken.Add(key, floors);
+                airs = new List<(float floor, float ceiling)>();
+                taken.Add(key, airs);
             }
-            if (floors.Any(other => Mathf.Abs(other - floor) < levelGap))
+            if (airs.Exists(other => other.floor < place.ceiling && place.floor < other.ceiling && Mathf.Abs(other.floor - place.floor) < levelGap))
                 return false;
-            floors.Add(floor);
+            airs.Add((place.floor, place.ceiling));
             return true;
         }
 
