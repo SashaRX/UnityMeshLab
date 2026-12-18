@@ -78,6 +78,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.LessOrEqual(report.MaxLeak, settings.LeakThreshold, $"{report.Leaking} use points leak; " + string.Join("\n", report.Notes));
         }
 
+        // Sasha, 2026-12-18: probes on a stairwell's steps, the check's isolation columns for leaks of 0.15 to 0.3 under the
+        // flight above. Past the structure placement the room's check meets only a heavy leak: the rest is measured, reported
+        // and left to the blend.
+        [TestCaseSource(nameof(Worlds))]
+        public void ALeakUnderTheFixThresholdGetsNoIsolationProbes(Matrix4x4 world)
+        {
+            var (scene, space, candidates, geometry) = Generate(world, "Area_A", "Area_B");
+            var settings = new ProbeLayoutSettings { FixLeak = 2f };
+            var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, new ProbeCandidateSettings(), settings, Lightmapping.Tetrahedralize);
+
+            Assert.IsFalse(candidates.Any(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation), string.Join("\n", report.Notes));
+            Assert.AreEqual(0, report.AddedIsolation);
+        }
+
+        // The threshold itself at the structure placement's settings: a light leak (.2, as under the stair's flight) is left
+        // to the blend, a heavy one (.6) is fixed, coverage always is; the old way fixes both leaks.
+        [Test]
+        public void TheStructuresCheckFixesOnlyHeavyLeaks()
+        {
+            var structure = new ProbeRunSettings { StructurePlacement = true }.Layout();
+            Assert.IsFalse(structure.Fixes(true, .2f));
+            Assert.IsTrue(structure.Fixes(true, .6f));
+            Assert.IsTrue(structure.Fixes(false, 0f));
+            var old = new ProbeRunSettings().Layout();
+            Assert.IsTrue(old.Fixes(true, .2f) && old.Fixes(true, .6f));
+            Assert.IsFalse(old.Fixes(true, .05f));
+        }
+
         [Test]
         public void BarycentricWeightsSumToOneInside()
         {

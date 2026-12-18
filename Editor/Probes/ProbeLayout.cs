@@ -13,6 +13,14 @@ namespace SashaRX.UnityMeshLab
         public float MergeHeightBand = .35f;
         // Isolation: weight of probes behind a wall allowed at a use point (§9.1).
         public float LeakThreshold = .1f;
+        // A point gets isolation probes only past this weight from behind a wall (0: LeakThreshold): under it the leak is
+        // measured and reported, and left to the blend. The structure placement puts its probes at the air's structure and
+        // asks the check only for heavy errors (ProbeRunSettings.Layout: the open ground's HeavyLeak); the check's columns
+        // under a stair's flight filled a stairwell's steps (Level_Plan, 18.12: 16 of Area_0_01_Staircase's 54 probes).
+        public float FixLeak;
+        public float FixFrom => Mathf.Max(LeakThreshold, FixLeak);
+        // Whether the check fixes a problem point: coverage always, isolation only past FixFrom.
+        public bool Fixes(bool isolation, float leak) => !isolation || leak > FixFrom;
         // Glass separates light like a wall (a tinted or frosted pane); off: clear glass, the light on both sides is one, so
         // a probe behind it is no light from behind a wall and needs no column of its own.
         public bool GlassIsolates = true;
@@ -341,6 +349,8 @@ namespace SashaRX.UnityMeshLab
             int added = 0;
             var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
             var givenUp = new List<ProbeUsePoint>();
+            // Points whose light from behind a wall stays under FixFrom in some pass: left to the blend, counted once.
+            var lightPoints = new HashSet<ProbeUsePoint>();
             // Points outside the hull no probe could be placed for (an object's point by the ceiling, in a corner of furniture):
             // left to the report, so they do not take the round's fixes from the points a probe can help.
             var noPlace = new HashSet<ProbeUsePoint>();
@@ -351,9 +361,16 @@ namespace SashaRX.UnityMeshLab
                 if (TakeBackUseless(pending, givenUp, report, settings))
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
-                problems = problems.Where(problem => !noPlace.Contains(problem.point)
+                int light = 0;
+                foreach (var problem in problems)
+                    if (!settings.Fixes(problem.isolation, problem.point.leak))
+                    {
+                        light++;
+                        lightPoints.Add(problem.point);
+                    }
+                problems = problems.Where(problem => !noPlace.Contains(problem.point) && settings.Fixes(problem.isolation, problem.point.leak)
                     && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
-                yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}";
+                yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}" + (light > 0 ? $", {light} light ones left to the blend" : "");
                 if (problems.Count == 0 || added >= maxAdded)
                     break;
                 int fixedNow = 0, fixes = 0, tries = 0, noPlaceBefore = noPlace.Count;
@@ -426,6 +443,8 @@ namespace SashaRX.UnityMeshLab
                 Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 TakeBackUseless(pending, givenUp, report, settings);
             }
+            if (lightPoints.Count > 0)
+                report.Notes.Add($"Light from behind a wall under {settings.FixFrom:0.##} of a use point's light: {lightPoints.Count} points left to the blend of the probes, no isolation probes for them.");
             if (givenUp.Count > 0)
                 report.Notes.Add($"Isolation is not fixed by probes at {givenUp.Count} points: the added probes hardly lowered the weight from behind the wall and were removed (the points are in the list of problems).");
             if (added >= maxAdded)
@@ -1040,14 +1059,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Isolation fixes of the last round measured at their points: one that did not lower the weight by `MinFixGain` (and left
-        // it above the threshold) is taken back; its point is given up. True when anything was taken back.
+        // it above FixFrom, the weight the check fixes from) is taken back; its point is given up. True when anything was taken back.
         private static bool TakeBackUseless(List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)> pending, List<ProbeUsePoint> givenUp, ProbeLayoutReport report,
             ProbeLayoutSettings settings)
         {
             bool any = false;
             foreach (var (point, before, probes) in pending)
             {
-                if (!point.inside || point.leak <= settings.LeakThreshold || point.leak <= before * (1f - settings.MinFixGain))
+                if (!point.inside || point.leak <= settings.FixFrom || point.leak <= before * (1f - settings.MinFixGain))
                     continue;
                 foreach (var probe in probes)
                 {
