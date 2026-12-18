@@ -114,10 +114,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 optimizer.ReadPlaces();
                 optimizer.Measure(probes);
 
-                // The shadow's far edge at a height: the wall's west face less what is left of the wall over that height.
+                // The shadow's far edge at a height: the wall's west face less what is left of the wall over that height. Over
+                // the wall's top there is no shadow and no edge: a point up there (on the wall's top) is none of the edge's.
                 float north = WallCentre.z + WallSize.z * .5f - EndsOff, south = WallCentre.z - WallSize.z * .5f + EndsOff;
                 float Edge(float height) => WallCentre.x - WallSize.x * .5f - (WallSize.y - height);
-                bool ByTheMiddle(Vector3 point) => point.z >= south && point.z <= north && Mathf.Abs(point.x - Edge(point.y)) <= Aside;
+                bool ByTheMiddle(Vector3 point) => point.y < WallSize.y && point.z >= south && point.z <= north && Mathf.Abs(point.x - Edge(point.y)) <= Aside;
 
                 var places = optimizer.Places.Where(place => place.user == null && ByTheMiddle(place.position)).ToList();
                 var inside = places.Where(place => place.inside).ToList();
