@@ -238,7 +238,11 @@ them.
    `ProbeSites` from them + one selection for the open space, behind a switch
    beside the present placement; compared on Level_Plan by count, failing
    places and time.
-5. The same for rooms; the room as a label.
+5. The same for rooms; the room as a label. Done: `ProbeRoomStructure` (the
+   room's reachable voxel air as places, `ProbeOutdoorSurface.FromSpace`, the
+   same `ProbeAirField` and `ProbeStructurePlacement` at a room's scale; the
+   lamps and the room's check after it), behind **Rooms: placement**, on by
+   default. Kept for now: the room's layout (coverage, thinning) after it.
 6. The last pass with the last refinement (4.7) and the referee check with local measurement; `Prune` / `Trim` / `Compose` /
    `SunGaps` out.
 7. The old stages removed, settings in the tab cut to what is left.

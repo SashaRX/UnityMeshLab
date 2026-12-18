@@ -73,6 +73,9 @@ namespace SashaRX.UnityMeshLab
                     return ProbeRole.Repair;
                 case ProbeCandidatePurpose.Lamp:
                     return ProbeRole.Lamp;
+                case ProbeCandidatePurpose.LightEdgeLow:
+                case ProbeCandidatePurpose.LightEdgeHigh:
+                    return ProbeRole.ShadowVertex;
                 default:
                     return ProbeRole.Fill;
             }

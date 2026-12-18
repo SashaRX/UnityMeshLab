@@ -28,6 +28,7 @@ namespace SashaRX.UnityMeshLab
         public float EdgeSpacing = 2.5f;
         public float RimSpacing = 8f;
         // A large volume gets a probe wherever it stands further than this from every probe of its own: the blend's support.
+        // 0: no support fill.
         public float FillSpacing = 12f;
         // The last pass: a probe looks this far for a place inside its own light, and merges with one of its light this close.
         public float RefineReach = 1.5f;
@@ -82,7 +83,7 @@ namespace SashaRX.UnityMeshLab
             foreach (int layer in layers)
                 ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
             var chosen = Select(structure, outcome.Sites, cancel);
-            outcome.Fill = Support(air, structure, layers, chosen, cancel);
+            outcome.Fill = structure.FillSpacing > 0f ? Support(air, structure, layers, chosen, cancel) : 0;
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
                 outcome.Candidates.Add(Candidate(site, air, geometry));

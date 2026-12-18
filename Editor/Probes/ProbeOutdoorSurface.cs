@@ -417,6 +417,75 @@ namespace SashaRX.UnityMeshLab
             return surface;
         }
 
+        // A room's air as a surface, for the rooms' structure placement (ProbeRoomStructure): in the voxel grid's own frame (the
+        // world's for a grid along its axes, else turned with the room, so the columns run along its walls), the columns over the
+        // grid's box on the multiples of the column size, each read up through the grid; a run of the player's reachable cells is
+        // a place, its floor at the run's foot, its ceiling at the first blocked cell over it (the grid's top where none is). A
+        // room's place is covered and no interior: its light is read as the open ground's is, the sun through a window a volume
+        // of its own. On a worker.
+        internal static ProbeOutdoorSurface FromSpace(ProbeSpaceAnalysis space, float columnSize, CancellationToken cancel)
+        {
+            var grid = space.Grid;
+            var size = new Vector3(grid.SizeX, grid.SizeY, grid.SizeZ) * grid.CellSize;
+            var region = new ProbeBox(grid.Origin, grid.Origin + size);
+            var surface = new ProbeOutdoorSurface { Region = region, ColumnSize = columnSize, Seeded = true };
+            surface._originX = Mathf.Ceil(region.min.x / columnSize) * columnSize;
+            surface._originZ = Mathf.Ceil(region.min.z / columnSize) * columnSize;
+            surface.SizeX = Mathf.Max(0, Mathf.FloorToInt((region.max.x - surface._originX) / columnSize) + 1);
+            surface.SizeZ = Mathf.Max(0, Mathf.FloorToInt((region.max.z - surface._originZ) / columnSize) + 1);
+            var start = new int[surface.ColumnCount + 1];
+            var spans = new List<ProbeOutdoorSpan>();
+            var column = new List<ProbeOutdoorSpan>();
+            for (int c = 0; c < surface.ColumnCount; c++)
+            {
+                if (c % surface.SizeX == 0)
+                    cancel.ThrowIfCancellationRequested();
+                start[c] = spans.Count;
+                RoomColumn(space, region.min.y, surface.ColumnCenter(c), column);
+                // Top first, as the open ground's columns.
+                for (int i = column.Count - 1; i >= 0; i--)
+                    spans.Add(column[i]);
+            }
+            start[surface.ColumnCount] = spans.Count;
+            surface.Start = start;
+            surface.Spans = spans.ToArray();
+            surface.ReachableCount = spans.Count;
+            return surface;
+        }
+
+        // The places of one column of a room's grid (`at` in the grid's frame), lowest first: each run of reachable cells, up to
+        // the first blocked cell.
+        private static void RoomColumn(ProbeSpaceAnalysis space, float bottom, Vector3 at, List<ProbeOutdoorSpan> column)
+        {
+            column.Clear();
+            var grid = space.Grid;
+            float step = grid.CellSize;
+            int levels = grid.SizeY;
+            bool CellAt(int level, out int index)
+            {
+                var local = new Vector3(at.x, bottom + (level + .5f) * step, at.z);
+                return grid.TryCell(grid.Aligned ? local : grid.Rotation * local, out index);
+            }
+            bool below = false;
+            for (int k = 0; k < levels; k++)
+            {
+                bool reach = CellAt(k, out int index) && space.Has(index, ProbeCellStates.Reachable);
+                if (!reach || below)
+                {
+                    below = reach;
+                    continue;
+                }
+                below = true;
+                int top = k + 1;
+                while (top < levels && CellAt(top, out int above) && !space.Blocked(above))
+                    top++;
+                column.Add(new ProbeOutdoorSpan
+                {
+                    floor = bottom + k * step, ceiling = bottom + top * step, normal = Vector3.up, reachable = true, covered = true, kind = ProbePlaceKind.Room,
+                });
+            }
+        }
+
         // A place in a room's box with nothing over it, no collider and nothing seen up to OpenSkyHeight, is under the open sky:
         // a roof or a courtyard filed as a room, which the room's calculation gives no probes. It is the open space's.
         private void OpenUnderTheSky(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
