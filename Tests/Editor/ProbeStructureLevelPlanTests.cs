@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     readJob.Advance();
                     Assert.Less(watch.Elapsed.TotalSeconds, timeout, "The areas/rooms read timed out.");
-                    if (readJob.IsRunning) Thread.Sleep(1);
+                    if (readJob.IsRunning) Thread.Yield();
                 }
                 var running = Get<ProbeRun>(tool, "run");
                 Assert.IsNotNull(running, Get<string>(tool, "status"));
@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     Invoke(tool, "Tick");
                     Assert.Less(watch.Elapsed.TotalSeconds, timeout, "Calculate timed out at " + running.Stage);
-                    if (Get<ProbeRun>(tool, "run") != null) Thread.Sleep(1);
+                    if (Get<ProbeRun>(tool, "run") != null) Thread.Yield();
                 }
                 Assert.IsNull(running.Error, running.Error);
                 Assert.IsFalse(running.Cancelled);

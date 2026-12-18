@@ -669,13 +669,14 @@ namespace SashaRX.UnityMeshLab
             string fill = structure.FillSpacing > 0f
                 ? $"the large volumes' support (no probe further than {structure.FillSpacing:0.#} m within one light): {outcome.Fill}"
                 : "the large volumes' support off";
-            string volumes = structure.PenumbraSpacing > 0f
-                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m"
-                    + (structure.ShadowHighSpacing > structure.PenumbraSpacing
-                        ? $", every {structure.ShadowHighSpacing:0.#} m above {structure.ShadowHigh:0.#} m over the floor"
-                        : "")
-                    + $"): {outcome.ShadowVolumes}"
-                : "the shadows' volumes off";
+            string volumes = "the shadows' volumes off";
+            if (structure.PenumbraSpacing > 0f)
+            {
+                volumes = $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m";
+                if (structure.ShadowHighSpacing > structure.PenumbraSpacing)
+                    volumes += $", every {structure.ShadowHighSpacing:0.#} m above {structure.ShadowHigh:0.#} m over the floor";
+                volumes += $"): {outcome.ShadowVolumes}";
+            }
             outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
                 + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); {fill}; {volumes}.");
             outcome.Notes.Add($"The last pass: {outcome.Moved} probes moved inside their own light past its edge or off a surface (within {structure.RefineReach:0.#} m), "

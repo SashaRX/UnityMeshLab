@@ -308,7 +308,7 @@ namespace SashaRX.UnityMeshLab.Tests
             while (fixture.Running != null && !cancelled.Waiting && clock.Elapsed.TotalSeconds < 30)
             {
                 fixture.StepRun();
-                System.Threading.Thread.Sleep(1);
+                System.Threading.Thread.Yield();
             }
             Assert.IsTrue(cancelled.Waiting, "Cancel must reach a real worker stage, not an unstarted ProbeRun.");
             cancelled.Cancel();
