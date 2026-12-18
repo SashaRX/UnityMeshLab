@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
                 if (Out(cell, cell + new Vector2Int(0, 1))) edges.Add(cell + new Vector2Int(1, 1), 2);
                 if (Out(cell, cell + new Vector2Int(-1, 0))) edges.Add(cell + new Vector2Int(0, 1), 3);
             }
-            return edges.Loops();
+            return edges.WalkLoops();
         }
 
         // The directed edges of an outline by their start points, walked into loops.
@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
                 _directions.Add(direction);
             }
 
-            public List<List<Vector2Int>> Loops()
+            public List<List<Vector2Int>> WalkLoops()
             {
                 _used = new bool[_starts.Count];
                 var loops = new List<List<Vector2Int>>();
