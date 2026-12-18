@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         private const string UnderCoverReason = CoverEdgePrefix + ", the side under it";
         private const string UnderSkyReason = CoverEdgePrefix + ", the side under the sky";
         internal const string EntranceReason = "By the way into a room";
-        private const string RimReason = "Rim of the ground the player reaches";
+        internal const string RimReason = "Rim of the ground the player reaches";
         internal const string FillPrefix = "Open ground";
         private const string FillReason = FillPrefix + " between the places where the light changes";
         private const string SunReason = SunEdgePrefix + ", the side in the sun";
@@ -53,12 +53,13 @@ namespace SashaRX.UnityMeshLab
         // triangles); null skips the check. A rejected candidate is kept where a place got the low probe of its pair only.
         // walls: the sources a corner's faces may be (walls, not furniture or props); null: every triangle.
         public static List<ProbeCandidate> Place(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null, ProbeSourceFilter casts = null)
+            CancellationToken cancel, out Counts counts, Func<int, bool> walls = null, ProbeSourceFilter casts = null,
+            IReadOnlyList<ProbeGeometrySource> objects = null)
         {
             counts = default;
             var columnOf = surface.ColumnOfSpans();
             surface.CornerPoints.Clear();
-            var order = Order(surface, columnOf, geometry, settings, cancel, walls);
+            var order = Order(surface, columnOf, geometry, settings, cancel, walls, objects);
             var sites = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
             // Places where a model took every spot: one rejected probe marks each, no nearer than its kind's spacing.
             var blocked = new Dictionary<Vector2Int, List<Site>>(GridKeyComparer.Cell2);
@@ -202,7 +203,7 @@ namespace SashaRX.UnityMeshLab
         // by a hash of where the place stands in the world. The corners' places come after the doorsteps', each with its own
         // reason; the points walked round the corners go to the surface (CornerPoints).
         private static List<(int span, Kind kind, string reason)> Order(ProbeOutdoorSurface surface, int[] columnOf, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, CancellationToken cancel, Func<int, bool> walls)
+            ProbeOutdoorSettings settings, CancellationToken cancel, Func<int, bool> walls, IReadOnlyList<ProbeGeometrySource> objects)
         {
             var order = new List<(int span, Kind kind, uint key, string reason)>();
             // The corners go into the sparse start of the choice by the error too (EdgeSpacing 0): the error is not measured
@@ -216,6 +217,13 @@ namespace SashaRX.UnityMeshLab
                 var taken = new HashSet<int>(order.Select(place => place.span));
                 foreach (var (span, reason) in ProbeWallCorners.Corners(surface, columnOf, geometry, settings,
                     walls == null ? null : new ProbeSourceFilter(walls), taken, cancel))
+                    order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
+            }
+            // The corners of what stands on the ground and is no wall; a place a wall's corner has is the wall's.
+            if (settings.Corners && settings.ObjectCorners)
+            {
+                var taken = new HashSet<int>(order.Select(place => place.span));
+                foreach (var (span, reason) in ProbeObjectCorners.Corners(surface, geometry, objects, settings, walls, taken, cancel))
                     order.Add((span, Kind.Corner, Key(surface, columnOf, span), reason));
             }
             for (int span = 0; span < surface.Spans.Length; span++)
@@ -235,28 +243,17 @@ namespace SashaRX.UnityMeshLab
         internal const string SupportMark = ", the pair on the place's side of the wall";
 
         // A probe the budget does not take out unchecked: at a corner, by the way into a room, or a support of a repair.
-        internal static bool Pinned(ProbeCandidate probe) => probe.reason != null
-            && (probe.reason.StartsWith(OuterCornerPrefix, StringComparison.Ordinal) || probe.reason.StartsWith(InnerCornerPrefix, StringComparison.Ordinal)
-                || probe.reason.StartsWith(EntranceReason, StringComparison.Ordinal) || probe.reason.Contains(SupportMark)
-                || probe.reason.StartsWith(SunEdgePrefix + ProbeShadowEdges.CornerMark, StringComparison.Ordinal));
+        internal static bool Pinned(ProbeCandidate probe) => ProbeRoles.Turn(ProbeRoles.Outdoor(probe));
 
         // What an open-space probe was put for, as its priority: the factor of its weight in a merge (ProbeWeights), and what
         // the clean-up may take. A corner (of walls, of the sun's shadow), a way into a room and a support stand where the
         // shape of the light turns; a probe along the edge of a shadow or of a cover where the light changes; one the check
-        // added, where a place of the player's failed; the open ground's fill, where nothing else stood.
-        internal const float CornerPriority = 4f, EdgePriority = 2.5f, RepairPriority = 1.5f, FillPriority = 1f;
+        // added, where a place of the player's failed; the open ground's fill, where nothing else stood. The role and its
+        // numbers are ProbeRoles'.
+        internal const float CornerPriority = ProbeRoles.TurnPriority, EdgePriority = ProbeRoles.ChangePriority,
+            RepairPriority = ProbeRoles.RepairPriority, FillPriority = ProbeRoles.FillPriority;
 
-        internal static float Priority(ProbeCandidate probe)
-        {
-            if (probe.reason == null)
-                return FillPriority;
-            if (Pinned(probe))
-                return CornerPriority;
-            if (probe.reason.StartsWith(SunEdgePrefix, StringComparison.Ordinal) || probe.reason.StartsWith(CoverEdgePrefix, StringComparison.Ordinal))
-                return EdgePriority;
-            return probe.reason.StartsWith(FillPrefix, StringComparison.Ordinal) || probe.reason.StartsWith(RimReason, StringComparison.Ordinal)
-                ? FillPriority : RepairPriority;
-        }
+        internal static float Priority(ProbeCandidate probe) => ProbeRoles.OutdoorPriority(ProbeRoles.Outdoor(probe));
 
         // Put for a change of the light, not for a place of the player's: the measure at the places does not see what such a
         // probe is for (the light between the places), so the clean-up by that measure leaves it.

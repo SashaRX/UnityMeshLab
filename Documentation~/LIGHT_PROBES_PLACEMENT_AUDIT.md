@@ -129,17 +129,20 @@ a source of probes and becomes a referee.
 
 ### 4.1 `ProbeRole`: one typed importance (refactor, no change of result)
 
-`ProbeCandidate.role` set where the probe is made:
+A probe's role:
 
 `Manual`, `MovingCentre`, `Opening` (portal, entrance, window), `Corner`
-(walls, protrusions), `ShadowVertex`, `ShadowRun`, `CoverEdge`, `ObjectCorner`
-(furniture, props), `Support`, `Lamp`, `Fill`, `Repair`.
+(walls, protrusions), `ShadowVertex`, `ShadowRun`, `CoverEdge`, `ObjectCorner`,
+`ObjectEdge` (furniture, props), `Support`, `Lamp`, `Rim`, `Fill`, `Repair`.
 
-`ProbeRoles` holds the one table: weight, whether a clean-up may take it, its
-spacing. `Removable`, `OfPurpose`, `Priority`, `Pinned`, `ForTheLightsChange`
-and the final pass's rank read it; no decision reads a reason again (the reason
-stays as words for the report). First PR: the same numbers as today, so the
-tests stand; then the table is the only place a priority is tuned.
+`ProbeRoles` is the one reader (`Room(purpose)`, `Outdoor(reason)`) and the one
+table: weight, the open ground's priority, whether a clean-up may take it.
+`Removable`, `OfPurpose`, `Priority`, `Pinned`, `ForTheLightsChange` and the
+budget's order read it; no stage reads a reason itself (the reason stays as
+words for the report). The first PR keeps today's numbers, so the tests stand
+and the result is the same; the table still has two columns (a corner is 3 in a
+room's merge and 4 on the open ground) that become one with 4.2–4.3, when a
+site carries its role from where it is made.
 
 ### 4.2 `ProbeSites`: structure once
 
@@ -192,6 +195,34 @@ measurements the open space's 335 s should fall under a minute; the rooms' use
 points and candidates run for all rooms on the workers at once, not one room
 read ahead. To be measured on Level_Plan, not promised.
 
+### 4.7 The air as one volume: slices, light volumes, the last pass (Sasha, 18.12)
+
+What 4.2 to 4.4 stand on. Today the rooms have a voxel grid of their air and
+the open space has columns of floors; the sun's shadow is an outline on the
+ground at two heights. The next scheme reads the level's free air once:
+
+- **The air in voxels.** One grid of the free air over the whole level, rooms
+  and open space alike (`ProbeVoxelGrid` grown to the level in tiles), each
+  cell with what it stands in: the room's label or none, how much of the sky
+  it sees, whether the sun reaches it, how far the nearest surface is.
+- **Slices.** The grid is read a layer at a time, at the heights the probes
+  stand at and between them: a layer's free outline gives the corners of walls
+  and objects, the openings and the passages as polygons, the same way for a
+  room and for a yard. The slices are also what the debug view shows.
+- **Light volumes.** Cells of one light (sun / shadow, open sky / covered, a
+  room's light) joined into volumes in 3D. A shadow is a volume with faces and
+  vertices, not a line on the ground: a probe stands at a volume's vertices and
+  along the edges where three volumes meet, low and high by the volume's own
+  height (the top of a van's shadow, the pool of light under an arch).
+- **Sites.** The vertices of the slices' outlines and of the light volumes are
+  the sites of 4.2, weighed by role and by how much the light differs across.
+- **The last pass and the last refinement.** After the selection, one pass over
+  the whole set: each probe moved within its own light volume to where the
+  blend's error over the places round it is least (never across a volume's
+  face), pairs that the move brought together merged by weight, and only then
+  the check's additions for heavy errors, measured locally. Shown in the
+  report as its own stage with what moved and what it gained.
+
 ## 5. Order of work
 
 Each step a PR that leaves the tab working; a run report of Level_Plan between
@@ -202,9 +233,12 @@ them.
 2. Openings joined: one probe set per opening for the room and the open space.
 3. Object corners in the open space (top and bottom), room windows' outer face
    left to the open space where it has probes.
-4. `ProbeSites` + one selection for the open space, behind a switch beside the
-   present placement; compared on Level_Plan by count, failing places and time.
+4. The air as one volume (4.7): the level's voxel air with its light, the
+   slices and the light volumes, shown in the debug view first; then
+   `ProbeSites` from them + one selection for the open space, behind a switch
+   beside the present placement; compared on Level_Plan by count, failing
+   places and time.
 5. The same for rooms; the room as a label.
-6. The referee check with local measurement; `Prune` / `Trim` / `Compose` /
+6. The last pass with the last refinement (4.7) and the referee check with local measurement; `Prune` / `Trim` / `Compose` /
    `SunGaps` out.
 7. The old stages removed, settings in the tab cut to what is left.

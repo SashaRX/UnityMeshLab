@@ -433,6 +433,18 @@ faces, from 3 m before the turn to 3 m after it, are measured with the open
 ground's places, and the check repairs a failing one on the near side of the
 wall it takes light through.
 
+What stands on the open ground and is no wall has corners too: a van, a
+container, a stall, a stack of crates. A static, opaque object at least 1.2 m
+across its narrow side and 1.2 m tall, and no wider than 12 m, gets a pair of
+probes at each of the four corners of its box in its own axes (so parked aslant
+it has the same four), 0.5 m off both faces, on the ground it stands on: the
+low probe at the foot of the corner, the high one at the height of its top or
+over the player's head. A corner counts only where the object itself is met
+within half a metre of its box's corner, so a tree, whose box holds air at its
+corners, gets none. These probes weigh as the probes at a shadow's or a cover's
+edge do: the clean-up by the places' measure leaves them, and in a merge they
+give way to a wall's corner.
+
 With a budget (the most probes) the check spends it where it still gains: it may
 go a quarter over it while adding, then takes out the probes the places lean on
 least, measuring again each time, until the budget holds.

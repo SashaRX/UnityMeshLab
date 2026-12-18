@@ -1296,6 +1296,8 @@ namespace SashaRX.UnityMeshLab
                     queue.Enqueue(start);
                     while (queue.Count > 0)
                     {
+                        if ((piece.Count & 65535) == 0)
+                            token.ThrowIfCancellationRequested();
                         int index = queue.Dequeue();
                         Grid.Coordinates(index, out int x, out int y, out int z);
                         Join(x + 1, y, z);

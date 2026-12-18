@@ -1341,7 +1341,7 @@ namespace SashaRX.UnityMeshLab
             int over = Positions(candidates).Count - _settings.MaxProbes, removed = 0;
             if (over <= 0)
                 return 0;
-            foreach (var unit in Units(candidates).OrderBy(unit => unit[0].reason.StartsWith(ProbeOutdoorPlacement.FillPrefix, StringComparison.Ordinal) ? 0 : 1)
+            foreach (var unit in Units(candidates).OrderBy(unit => ProbeRoles.Outdoor(unit[0]) == ProbeRole.Fill ? 0 : 1)
                 .ThenBy(unit => Hash(unit[0].position)))
             {
                 if (removed >= over)
@@ -1912,7 +1912,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // A support against light through a wall is not held off by the round spacing (it is pinned, as a support is).
                 if (probe.status == ProbeCandidateStatus.Accepted && (added >= budget || existing.Near(probe.position) || _takenBack.Near(probe.position)
-                    || (NearRoundPair(probe.position) && !probe.reason.Contains(ProbeOutdoorPlacement.SupportMark))))
+                    || (NearRoundPair(probe.position) && ProbeRoles.Outdoor(probe) != ProbeRole.Support)))
                     continue;
                 candidates.Add(probe);
                 if (probe.status != ProbeCandidateStatus.Accepted)
@@ -1942,7 +1942,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             var standing = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
             foreach (var probe in candidates)
-                if (probe.status == ProbeCandidateStatus.Accepted && probe.reason != null && probe.reason.Contains(ProbeOutdoorPlacement.SupportMark))
+                if (probe.status == ProbeCandidateStatus.Accepted && ProbeRoles.Outdoor(probe) == ProbeRole.Support)
                     Keep(standing, probe.position, _settings.SupportSpacing);
             return standing;
         }
@@ -2843,7 +2843,7 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a unit holds a probe put at the edge of the sun's shadow (ProbeShadowEdges), a corner of it or a straight run.
         internal static bool AtShadowEdge(IEnumerable<ProbeCandidate> unit) =>
-            unit.Any(probe => probe.reason != null && probe.reason.StartsWith(ProbeOutdoorPlacement.SunEdgePrefix, StringComparison.Ordinal));
+            unit.Any(probe => ProbeRoles.ShadowEdge(ProbeRoles.Outdoor(probe)));
 
         private static uint Hash(Vector3 position)
         {
