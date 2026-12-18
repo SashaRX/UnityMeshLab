@@ -59,11 +59,15 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Ok, StructureSummary(report, taken, set.StructureByDefaultPending));
             foreach (string note in StructureNotes(report, ProjectRules.zonePrefix))
                 UiStatus.Note(note);
-            var problems = StructureProblemsShown(report, taken || set.StructureByDefaultPending);
-            for (int i = 0; i < problems.Count && i < StructureProblemsListed; i++)
-                DrawStructureProblem(problems[i]);
-            if (problems.Count > StructureProblemsListed)
-                UiStatus.Note($"and {problems.Count - StructureProblemsListed} more.");
+            DrawStructureProblems(StructureProblemsShown(report, taken || set.StructureByDefaultPending));
+        }
+
+        void DrawStructureProblems(List<ProbeStructureProblem> shown)
+        {
+            for (int i = 0; i < shown.Count && i < StructureProblemsListed; i++)
+                DrawStructureProblem(shown[i]);
+            if (shown.Count > StructureProblemsListed)
+                UiStatus.Note($"and {shown.Count - StructureProblemsListed} more.");
         }
 
         void DrawStructureProblem(ProbeStructureProblem problem)
@@ -87,6 +91,17 @@ namespace SashaRX.UnityMeshLab
             report.Problems.Where(problem => !calculated || problem.kind != ProbeStructureProblemKind.Unnamed
                 || problem.severity != ProbeStructureSeverity.Warning).ToList();
 
+        // Whether the rooms read from the structure are calculated: taken, taken at the next calculation, or not (the area that
+        // reads them switched off or deleted).
+        static string FoundRoomsWords(bool taken, bool takenAtCalculation)
+        {
+            if (taken)
+                return "";
+            if (takenAtCalculation)
+                return " (calculated as rooms from the next calculation)";
+            return " (not calculated: no Rooms area on reads the structure)";
+        }
+
         // The rooms in a line: how many, who names them, and what holds them.
         internal static string StructureSummary(ProbeStructureReport report, bool taken, bool takenAtCalculation = false)
         {
@@ -94,8 +109,7 @@ namespace SashaRX.UnityMeshLab
             if (report.Named > 0)
                 parts.Add($"{report.Named} named by the rules and the areas");
             if (report.Found > 0)
-                parts.Add($"{report.Found} read from the structure"
-                    + (taken ? "" : takenAtCalculation ? " (calculated as rooms from the next calculation)" : " (not calculated: the Rooms by structure area is off)"));
+                parts.Add($"{report.Found} read from the structure" + FoundRoomsWords(taken, takenAtCalculation));
             string text = $"{RoomCount(report.Rooms.Count)}: {string.Join(", ", parts)}.";
             if (report.Groups.Count > 0)
                 text += $" {MeshValidation.Plural(report.Groups.Count, "object holds", "objects hold")} rooms (a level, a building, a floor).";

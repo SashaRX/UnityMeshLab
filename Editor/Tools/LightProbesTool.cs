@@ -483,22 +483,20 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // The rooms the structure reads and no rule names are calculated as rooms from the first calculation on: put in, the
-            // structure's area is read with the others, and its rooms are ticked once, as the list's own rooms were.
+            // structure's area is read with the others, and its rooms are ticked at the first start that goes ahead, as the list's
+            // own rooms were (a read cancelled, failed or dropped, or a start refused, leaves them to the next one).
             var set = Areas();
-            bool added = set.StructureByDefaultPending;
-            if (!set.TakeStructureByDefault())
+            bool adding = set.StructureByDefaultPending;
+            if (set.TakeStructureByDefault())
             {
-                RefreshBeforeRun(StartCalculationNow);
-                return;
+                tickStructureRooms |= adding;
+                AreasChanged();
             }
-            AreasChanged();
-            RefreshBeforeRun(() =>
-            {
-                if (added)
-                    TickStructureRooms();
-                StartCalculationNow();
-            });
+            RefreshBeforeRun(StartCalculationNow);
         }
+
+        // The structure's area was put in by default and its rooms are not ticked yet: the next start that goes ahead ticks them.
+        bool tickStructureRooms;
 
         // Ticks the rooms only the structure reads, by the keys the last read of the rooms gave them.
         void TickStructureRooms()
@@ -509,12 +507,9 @@ namespace SashaRX.UnityMeshLab
             var listed = Zones();
             var read = zoneRead != null && ReferenceEquals(zoneRead.scope, scope) ? zoneRead : null;
             int ticked = 0;
-            foreach (var room in scope.StructureRooms)
+            foreach (var room in scope.StructureRooms.Where(room => room != null))
             {
-                if (room == null)
-                    continue;
-                string key = read != null && read.boxes.Any(box => box.zone == room) ? read.keyed.KeyOf(room)
-                    : listed.ContainsKey(room.name) ? room.name : ProbeSceneCapture.PathOf(room);
+                string key = StructureRoomKey(room, read, listed);
                 if (listed.ContainsKey(key) && !state.zones.Contains(key))
                 {
                     state.zones.Add(key);
@@ -524,6 +519,16 @@ namespace SashaRX.UnityMeshLab
             if (ticked > 0)
                 UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked, "room", "rooms")} read from the scene's structure (no rule names them) "
                     + "calculated as rooms from now on: the Rooms by structure area was added. Switch it off in the Areas step to leave them to the open space.");
+        }
+
+        // A room's key in the list: as the read of the rooms keyed it, else by its name, else by its path (two rooms of one name).
+        static string StructureRoomKey(Transform room, ZoneRead read, Dictionary<string, Bounds> listed)
+        {
+            if (read != null && read.boxes.Any(box => box.zone == room))
+                return read.keyed.KeyOf(room);
+            if (listed.ContainsKey(room.name))
+                return room.name;
+            return ProbeSceneCapture.PathOf(room);
         }
 
         // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
@@ -545,6 +550,11 @@ namespace SashaRX.UnityMeshLab
         {
             if (!MayStartNow())
                 return;
+            if (tickStructureRooms)
+            {
+                tickStructureRooms = false;
+                TickStructureRooms();
+            }
             if (state.roomsFromGeometry)
             {
                 StartSpaceRunNow(true);
