@@ -35,7 +35,11 @@ namespace SashaRX.UnityMeshLab
 
         public ProbeCandidateSettings Candidates() => new ProbeCandidateSettings { MinSpacing = MinSpacing, GlassIsolates = GlassIsolates, FillSpacing = FillSpacing };
 
-        public ProbeLayoutSettings Layout() => new ProbeLayoutSettings { RedundancyError = RedundancyError, GlassIsolates = GlassIsolates };
+        // The structure placement asks the room's check for heavy leaks only, as the open ground's referee (HeavyLeak).
+        public ProbeLayoutSettings Layout() => new ProbeLayoutSettings
+        {
+            RedundancyError = RedundancyError, GlassIsolates = GlassIsolates, FixLeak = StructurePlacement ? new ProbeOutdoorSettings().HeavyLeak : 0f,
+        };
 
         public ProbeRunSettings Copy() => new ProbeRunSettings
         {
