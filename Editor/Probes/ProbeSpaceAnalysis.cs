@@ -1294,9 +1294,11 @@ namespace SashaRX.UnityMeshLab
                     var piece = new List<int> { start };
                     bool rendered = false;
                     queue.Enqueue(start);
+                    int steps = 0;
                     while (queue.Count > 0)
                     {
-                        if ((piece.Count & 65535) == 0)
+                        // By the cells taken from the queue, one at a time: a look at the cancel every 65536 of them.
+                        if ((++steps & 65535) == 0)
                             token.ThrowIfCancellationRequested();
                         int index = queue.Dequeue();
                         Grid.Coordinates(index, out int x, out int y, out int z);
