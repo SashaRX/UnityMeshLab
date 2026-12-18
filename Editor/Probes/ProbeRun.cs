@@ -1216,6 +1216,7 @@ namespace SashaRX.UnityMeshLab
                 settings.CheckProbeUsers ? objects : null, _openingProbes, _roomUsePoints, _roomDoorLeaves, _roomProbes)
             {
                 Solid = solid,
+                Started = Track,
             };
             if (settings.StructurePlacement && geometry != null)
             {
@@ -1240,6 +1241,7 @@ namespace SashaRX.UnityMeshLab
                     var air = _air;
                     var token = _cancel.Token;
                     var refereeing = Task.Run(() => ProbeStructurePlacement.Referee(measured, air, geometry, settings, settings.Structure, extra, OutdoorZone, token), token);
+                    Track(refereeing);
                     while (!refereeing.IsCompleted)
                         yield return "the referee: heavy errors";
                     Rethrow(refereeing);
@@ -1743,6 +1745,14 @@ namespace SashaRX.UnityMeshLab
                 ahead.Failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
             }
             return ahead;
+        }
+
+        // A worker the run's own steps started: Waiting, Leave and Drain see it until it has ended, as the rooms' (Codex P2
+        // on PR 969: the referee and the read of the places ran unseen, so a closed window could let the run go under them).
+        private void Track(Task task)
+        {
+            _started.RemoveAll(other => other.IsCompleted);
+            _started.Add(task);
         }
 
         // Every worker a room-by-room run started, the next room's included, registered the moment it starts: Waiting, Leave
