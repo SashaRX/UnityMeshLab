@@ -1172,6 +1172,15 @@ namespace SashaRX.UnityMeshLab
             + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
+        // A worker's task that is over, its failure or its cancel thrown here as it was there.
+        private static void Finished(Task task)
+        {
+            if (task.IsCanceled)
+                throw new OperationCanceledException();
+            if (task.Exception != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(task.Exception.InnerException ?? task.Exception).Throw();
+        }
+
         // The layout's points of the open space from the whole set's last measure, as the rounds fill them from their own: every
         // ground place, outside or leaking as that measure found it (a place it found no fault at stands inside with no leak).
         private static void GroundPoints(ProbeLayoutReport report, ProbeOutdoorOptimizer optimizer, ProbeQualityReport quality)
@@ -1181,7 +1190,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var problem in quality.Problems)
                     if (!problem.receiver.IsObject && problem.receiver.zone == OutdoorZone)
                         faults[problem.receiver.position] = (problem.inside, problem.leak);
-            report.Points = optimizer.Places.Select(place =>
+            report.Points = optimizer.Places.Where(place => place.user == null).Select(place =>
             {
                 var fault = faults.TryGetValue(place.position, out var found) ? found : (inside: true, leak: 0f);
                 return new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = fault.inside, leak = fault.leak };
@@ -1224,7 +1233,19 @@ namespace SashaRX.UnityMeshLab
                 var probe = new ProbeLayoutReport();
                 foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, first, candidates, fixedProbes, solid, probe, (quality, against) => measured = quality, surface))
                     yield return step;
-                int added = _air != null ? ProbeStructurePlacement.Referee(measured, _air, geometry, settings, settings.Structure, candidates, OutdoorZone) : 0;
+                // The referee on a worker over the measure: the probes it puts, joined to the set once it is over.
+                var extra = new List<ProbeCandidate>();
+                if (_air != null)
+                {
+                    var air = _air;
+                    var token = _cancel.Token;
+                    var refereeing = Task.Run(() => ProbeStructurePlacement.Referee(measured, air, geometry, settings, settings.Structure, extra, OutdoorZone, token), token);
+                    while (!refereeing.IsCompleted)
+                        yield return "the referee: heavy errors";
+                    Finished(refereeing);
+                }
+                candidates.AddRange(extra);
+                int added = extra.Count;
                 report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, added, settings));
                 if (added > 0)
                     foreach (string step in optimizer.Clear(candidates))

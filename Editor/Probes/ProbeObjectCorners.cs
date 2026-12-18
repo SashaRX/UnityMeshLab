@@ -90,7 +90,8 @@ namespace SashaRX.UnityMeshLab
                 return other => other == index;
             // Two objects of one name stand apart: the group's box tells them.
             return other => other >= 0 && other < sources.Count && sources[other] != null && sources[other].group == source.group
-                && sources[other].groupCenter == source.groupCenter;
+                && sources[other].groupCenter == source.groupCenter && sources[other].groupExtents == source.groupExtents
+                && sources[other].groupRotation == source.groupRotation;
         }
 
         private static string Name(ProbeGeometrySource source)

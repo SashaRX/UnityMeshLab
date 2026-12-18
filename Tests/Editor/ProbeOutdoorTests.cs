@@ -1182,6 +1182,19 @@ namespace SashaRX.UnityMeshLab.Tests
                     stairs.Add(new Vector2Int(x, z));
             var triangle = ProbeOutline.Simplify(ProbeOutline.Loops(stairs.Contains, stairs).Single(), .8f);
             Assert.AreEqual(3, ProbeOutline.Vertices(triangle, 30f, 1f).Count, "the steps of a slanting edge are no corners");
+            // A wall standing free inside one set (the air joined round both its ends): its two ends are vertices.
+            var yard = new HashSet<Vector2Int>();
+            for (int x = 0; x < 8; x++)
+                for (int z = 0; z < 8; z++)
+                    yard.Add(new Vector2Int(x, z));
+            bool Wall(Vector2Int a, Vector2Int b) => Mathf.Min(a.x, b.x) == 2 && Mathf.Max(a.x, b.x) == 3 && a.y == b.y && a.y >= 2 && a.y <= 5;
+            var yardLoops = ProbeOutline.Loops(yard.Contains, Wall, yard);
+            Assert.AreEqual(2, yardLoops.Count, "the yard's outline and the wall's");
+            var ends = yardLoops.SelectMany(loop => ProbeOutline.Vertices(ProbeOutline.Simplify(loop, .3f), 30f, 1f))
+                .Where(vertex => vertex.point.x > 1f && vertex.point.x < 5f && vertex.point.y > 1f && vertex.point.y < 7f).ToList();
+            Assert.AreEqual(2, ends.Count, "the wall's two ends: " + string.Join("; ", ends.Select(vertex => vertex.point.ToString())));
+            Assert.IsTrue(ends.Any(vertex => vertex.point == new Vector2(3f, 2f) && vertex.inward.y < -.9f), "the lower end, facing away along the wall");
+            Assert.IsTrue(ends.Any(vertex => vertex.point == new Vector2(3f, 6f) && vertex.inward.y > .9f), "the upper end");
         }
 
         // Sasha, 2026-12-18: the new system, probes from the structure. A tower in the sun: its shadow's corners get probes

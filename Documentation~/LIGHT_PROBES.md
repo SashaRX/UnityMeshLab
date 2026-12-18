@@ -878,7 +878,9 @@ rounds:
 2. **The outlines.** Each volume is outlined in the low layer and in the layer
    of the high probes: the cells' edge traced, straightened to 0.75 m, and its
    turns of 30° or more between faces of 1.5 m or more are its vertices. A
-   staircase of cells along a slanting edge is no corner.
+   staircase of cells along a slanting edge is no corner. A wall standing free
+   inside one light (the air joined round both its ends) is outline too: its
+   two ends are vertices.
 3. **The sites.** Each vertex gives a site 0.75 m inside its light. What stands
    outside it names it: the other side of the sun's shadow, a cover's edge, a
    room (a way in), a wall's corner, a thing standing in the air up to 12 m
@@ -897,8 +899,9 @@ rounds:
 
 The set is then cleared from the colliders and measured once. **The referee**
 gives a probe only to a heavy error: a player's place outside the probes, or
-one taking more than half its light from behind a wall, at the place itself,
-no two within 4 m. The set is then measured whole with the final pass. The settings 1 to 6 of the open ground are not used.
+one taking more than half its light from behind a wall: an outside place a
+pair, low and high over its floor, a leaking one a probe at the place itself,
+no two within 4 m. The set is then measured whole with the final pass. The settings 1 to 7 of the open ground (the rounds and their merge) are not used.
 
 With Show Debug UI on, **Air layers in Scene view** in the Debug fold draws one
 layer under the result, the cells round the view's pivot, each in its light's

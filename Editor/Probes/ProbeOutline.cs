@@ -211,15 +211,49 @@ namespace SashaRX.UnityMeshLab
             return (point - (a + line * t)).magnitude;
         }
 
+        // A loop straightened to one segment (no area) is a wall standing free inside the set (walked down one side and back up the
+        // other): its two ends are its vertices, each facing away from the wall along it, a full turn.
+        private static List<Vertex> Ends(IReadOnlyList<Vector2> polygon, float minFace)
+        {
+            var vertices = new List<Vertex>();
+            var a = Farthest(polygon, polygon[0]);
+            var b = Farthest(polygon, a);
+            var along = b - a;
+            if (along.magnitude < minFace)
+                return vertices;
+            along.Normalize();
+            vertices.Add(new Vertex { point = a, inward = -along, turn = 180f, hole = false, area = 0f });
+            vertices.Add(new Vertex { point = b, inward = along, turn = 180f, hole = false, area = 0f });
+            return vertices;
+        }
+
+        private static Vector2 Farthest(IReadOnlyList<Vector2> polygon, Vector2 from)
+        {
+            var far = from;
+            float farthest = -1f;
+            foreach (var point in polygon)
+            {
+                float distance = (point - from).sqrMagnitude;
+                if (distance > farthest)
+                {
+                    farthest = distance;
+                    far = point;
+                }
+            }
+            return far;
+        }
+
         // The vertices of a straightened loop that turn by at least `minTurn` degrees, with the faces on both sides at least
         // `minFace` long (grid units): a corner, not a step of the cells.
         public static List<Vertex> Vertices(IReadOnlyList<Vector2> polygon, float minTurn, float minFace)
         {
             var vertices = new List<Vertex>();
             int count = polygon.Count;
-            if (count < 3)
+            if (count < 2)
                 return vertices;
             float area = Area(polygon);
+            if (count == 2 || Mathf.Abs(area) < 1e-3f)
+                return Ends(polygon, minFace);
             bool hole = area < 0f;
             for (int i = 0; i < count; i++)
             {

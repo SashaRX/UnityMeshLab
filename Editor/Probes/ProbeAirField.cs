@@ -122,7 +122,9 @@ namespace SashaRX.UnityMeshLab
                 first[span] = cells.Count;
                 var place = surface.Spans[span];
                 int column = columnOf[span];
-                if (!place.reachable || !Represents(surface, stride, column, place.floor, settings.LevelGap, taken))
+                // A place whose first layer does not fit under its ceiling holds no air: it takes no floor of its cell.
+                if (!place.reachable || place.floor + field.LayerHeight(0) > place.ceiling - .1f
+                    || !Represents(surface, stride, column, place.floor, settings.LevelGap, taken))
                     continue;
                 layers = Mathf.Max(layers, field.ReadColumn(place, surface.ColumnCenter(column), span, reading, cells, centers));
             }
@@ -242,7 +244,8 @@ namespace SashaRX.UnityMeshLab
                     for (int other = Surface.Start[next]; other < Surface.Start[next + 1]; other++)
                     {
                         float rise = Mathf.Abs(Surface.Spans[other].floor - floor);
-                        if (rise > nearest || First[other + 1] == First[other])
+                        // Only a floor that has the cell's layer: a nearer one under a low ceiling does not hide it.
+                        if (rise > nearest || CellOf(other, Cells[cell].layer) < 0)
                             continue;
                         nearest = rise;
                         best = other;

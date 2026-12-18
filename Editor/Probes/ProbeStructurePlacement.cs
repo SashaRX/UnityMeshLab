@@ -341,8 +341,8 @@ namespace SashaRX.UnityMeshLab
         private static bool AnyNear(List<Site> chosen, List<int> list, Vector3 position, float reach, Func<Site, bool> counts) =>
             list.Exists(index => chosen[index].layer >= 0 && (chosen[index].position - position).sqrMagnitude < reach * reach && counts(chosen[index]));
 
-        // The blend's support in the large volumes: in each layer of probes, the cell of a volume farthest from every chosen
-        // probe of that volume gets one, while it stands further than FillSpacing.
+        // The blend's support in the large volumes: in each layer of probes, a cell of a volume further than FillSpacing from
+        // every probe of that volume gets one.
         private static int Support(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
         {
             int added = 0;
@@ -361,50 +361,60 @@ namespace SashaRX.UnityMeshLab
             return added;
         }
 
-        // A volume's support in a layer: its cell farthest from every chosen probe of it, while further than FillSpacing.
+        // A volume's support in a layer: every cell ends within FillSpacing of a probe of it.
         private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen,
             CancellationToken cancel)
         {
-            var distance = new float[cells.Length];
-            for (int i = 0; i < cells.Length; i++)
-                distance[i] = float.MaxValue;
+            // A cover of the volume in one pass: a cell with no probe of the volume within FillSpacing gets one. The probes are
+            // filed by squares of FillSpacing, so a cell asks the nine around it only; a large flat ground costs a pass over its
+            // cells, not a pass per probe.
+            float spacing = structure.FillSpacing;
+            var near = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
             foreach (var site in chosen.Where(other => other.volume == volume && other.layer == layer))
-                Closer(air, cells, distance, site.position);
+                File(near, spacing, site.position);
             int added = 0;
-            float least = structure.FillSpacing * structure.FillSpacing;
-            while (true)
+            for (int i = 0; i < cells.Length; i++)
             {
-                // Each pass scans the volume's cells twice: a large one takes many, so the cancel is read every pass.
-                cancel.ThrowIfCancellationRequested();
-                int far = -1;
-                float farthest = least;
-                for (int i = 0; i < cells.Length; i++)
-                    if (distance[i] > farthest)
-                    {
-                        farthest = distance[i];
-                        far = i;
-                    }
-                if (far < 0)
-                    return added;
-                var site = new Site
+                if ((i & 0xFFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var at = air.Centers[cells[i]];
+                if (Covered(near, spacing, at))
+                    continue;
+                chosen.Add(new Site
                 {
-                    position = air.Centers[cells[far]], cell = cells[far], volume = volume, layer = layer, role = ProbeRole.Fill,
+                    position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill,
                     reason = ProbeOutdoorPlacement.FillPrefix + ": the support of a large volume of one light", weight = ProbeRoles.OutdoorPriority(ProbeRole.Fill),
-                };
-                chosen.Add(site);
+                });
+                File(near, spacing, at);
                 added++;
-                Closer(air, cells, distance, site.position);
             }
+            return added;
         }
 
-        private static void Closer(ProbeAirField air, int[] cells, float[] distance, Vector3 position)
+        private static Vector2Int Square(float spacing, Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / spacing), Mathf.FloorToInt(at.z / spacing));
+
+        private static void File(Dictionary<Vector2Int, List<Vector3>> near, float spacing, Vector3 at)
         {
-            for (int i = 0; i < cells.Length; i++)
+            var key = Square(spacing, at);
+            if (!near.TryGetValue(key, out var list))
             {
-                var c = air.Centers[cells[i]];
-                float dx = c.x - position.x, dz = c.z - position.z;
-                distance[i] = Mathf.Min(distance[i], dx * dx + dz * dz);
+                list = new List<Vector3>();
+                near.Add(key, list);
             }
+            list.Add(at);
+        }
+
+        // A probe filed in `near` stands within the spacing of a place, across the ground.
+        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, Vector3 at)
+        {
+            var key = Square(spacing, at);
+            float reach = spacing * spacing;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if (near.TryGetValue(key + new Vector2Int(dx, dz), out var list)
+                        && list.Exists(other => (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach))
+                        return true;
+            return false;
         }
 
         // The last pass. A probe whose cell has a neighbour of another light moves to the nearest cell of its own light with
@@ -418,7 +428,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((i & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                chosen[i] = Settle(air, geometry, settings, chosen[i], reach, outcome);
+                chosen[i] = Settle(air, geometry, settings, chosen[i], (reach, structure.RefineReach), outcome);
             }
             var order = Enumerable.Range(0, chosen.Count).Where(i => chosen[i].layer >= 0).OrderByDescending(i => chosen[i].weight).ToList();
             var kept = new List<Site>();
@@ -439,14 +449,16 @@ namespace SashaRX.UnityMeshLab
 
         // A probe past its light's edge and off the surfaces: where it stands if it is, else the nearest cell of its light
         // that is within reach; one left in a surface with no such cell is dropped (layer -1).
-        private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, Site site, int reach, Outcome outcome)
+        // reach: the cells looked through each way, and how far the probe may move (m).
+        private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, Site site, (int cells, float metres) reach, Outcome outcome)
         {
             bool free = geometry == null || geometry.IsFree(site.position, settings.MinClearance);
             if (free && Whole(air, settings, site.cell))
                 return site;
             int best = -1;
-            float nearest = float.MaxValue;
-            foreach (int cell in Around(air, settings, site.cell, reach))
+            // A cell further than the reach (a corner of the cells looked through) is no place to move to.
+            float nearest = reach.metres * reach.metres;
+            foreach (int cell in Around(air, settings, site.cell, reach.cells))
             {
                 float distance = (air.Centers[cell] - site.position).sqrMagnitude;
                 if (distance >= nearest || air.Cells[cell].volume != site.volume || !Whole(air, settings, cell)
@@ -518,32 +530,44 @@ namespace SashaRX.UnityMeshLab
         // of air, no two places within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
         // at the place itself. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone)
+            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
         {
             if (quality == null)
                 return 0;
             structure = structure ?? new ProbeStructurePlacementSettings();
             var heavy = Heavy(quality, settings, zone);
-            var put = new List<Vector3>();
+            var put = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
             int before = candidates.Count;
-            float spacing = structure.RefereeSpacing * structure.RefereeSpacing;
-            foreach (var problem in heavy)
+            float spacing = structure.RefereeSpacing;
+            for (int i = 0; i < heavy.Count; i++)
             {
+                if ((i & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var problem = heavy[i];
                 var at = problem.receiver.position;
-                if (put.Any(other => (other - at).sqrMagnitude < spacing))
+                if (Covered(put, spacing, at))
                     continue;
-                // An outside place gets the column's pair, low and high, so the hull reaches over its own height; a leaking
-                // place one probe at the place itself, its own height (Codex P2 on PR 969).
-                bool placed = false;
-                if (problem.inside)
-                    placed = RefereeProbe(problem, air, geometry, settings, candidates, -1);
-                else
-                    foreach (float height in new[] { settings.LowHeight, settings.HighHeight })
-                        placed |= RefereeProbe(problem, air, geometry, settings, candidates, CellFor(air, settings, at, height));
-                if (placed)
-                    put.Add(at);
+                if (RefereeProbes(problem, air, geometry, settings, candidates))
+                    File(put, spacing, at);
             }
             return candidates.Count - before;
+        }
+
+        // An outside place gets the column's pair, low and high over its floor, so the hull reaches over its own height; a
+        // leaking place one probe at the place itself, its own height (Codex P2s on PR 969). Whether any was put.
+        private static bool RefereeProbes((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates)
+        {
+            var at = problem.receiver.position;
+            if (problem.inside)
+                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow));
+            float low = HeightFor(air, settings, at, settings.LowHeight);
+            float high = HeightFor(air, settings, at, settings.HighHeight);
+            bool placed = RefereeProbe(problem, air, geometry, settings, candidates, (low, ProbeCandidatePurpose.OutdoorLow));
+            // Under a ceiling too low for two, the one probe stands for both.
+            if (high - low > .3f)
+                placed |= RefereeProbe(problem, air, geometry, settings, candidates, (high, ProbeCandidatePurpose.OutdoorHigh));
+            return placed;
         }
 
         // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first.
@@ -552,31 +576,35 @@ namespace SashaRX.UnityMeshLab
                 .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
                 .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
 
-        // One referee's probe at a cell of air over the problem place (-1: at the place itself); false where the spot is excluded or in a surface.
+        // One referee's probe over the problem place at a height; false where the spot is excluded or in a surface.
         private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, int cell)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at)
         {
-            var at = problem.receiver.position;
-            var position = cell >= 0 ? new Vector3(at.x, air.Centers[cell].y, at.z) : at;
+            var place = problem.receiver.position;
+            var position = new Vector3(place.x, at.y, place.z);
             if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
                 return false;
             candidates.Add(new ProbeCandidate
             {
-                position = position, found = at, status = ProbeCandidateStatus.Accepted,
-                purpose = cell >= 0 && air.Cells[cell].layer > 0 ? ProbeCandidatePurpose.OutdoorHigh : ProbeCandidatePurpose.OutdoorLow,
+                position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
                 reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
                 check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
             });
             return true;
         }
 
-        // The air's cell over a place at a probe's height over its floor; -1: none.
-        private static int CellFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
+        // The height of a probe over a place: its cell of air at that height over the floor where the air holds one, else the
+        // height over the place's own floor under its ceiling (a column the air was not read on); the place's own with no floor.
+        private static float HeightFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
         {
             int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
             if (span < 0)
-                return -1;
-            return air.CellAt(span, air.Surface.Spans[span].floor + height);
+                return at.y;
+            var floor = air.Surface.Spans[span];
+            int cell = air.CellAt(span, floor.floor + height);
+            if (cell >= 0)
+                return air.Centers[cell].y;
+            return Mathf.Max(floor.floor + .1f, Mathf.Min(floor.floor + height, floor.ceiling - .1f));
         }
 
         internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
