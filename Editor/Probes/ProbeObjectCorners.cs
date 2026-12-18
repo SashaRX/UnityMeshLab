@@ -20,7 +20,8 @@ namespace SashaRX.UnityMeshLab
 
         private static readonly (int x, int z)[] Signs = { (-1, -1), (1, -1), (1, 1), (-1, 1) };
 
-        // The corners' places with their reasons, less those in `taken` (the places the walls' corners have).
+        // The corners' places with their reasons, less those in `taken` (the places the walls' corners have); each place
+        // given is added to `taken`, so the caller's next source of corners leaves it alone (the set is the caller's own).
         // walls: the sources that are walls (their corners are read from the walls); null: none is.
         // geometry: what the corner must be made of (null: the box is taken at its word).
         public static List<(int span, string reason)> Corners(ProbeOutdoorSurface surface, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
@@ -29,13 +30,13 @@ namespace SashaRX.UnityMeshLab
             var places = new List<(int span, string reason)>();
             if (sources == null)
                 return places;
-            var seen = new HashSet<(string group, float x, float y, float z)>();
+            var seen = new HashSet<(string group, Vector3 center, Vector3 extents, Quaternion rotation)>();
             for (int index = 0; index < sources.Count; index++)
             {
                 if ((index & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 var source = sources[index];
-                if ((walls != null && walls(index)) || !Stands(source, settings) || !seen.Add((source.group, source.groupCenter.x, source.groupCenter.y, source.groupCenter.z)))
+                if ((walls != null && walls(index)) || !Stands(source, settings) || !seen.Add((source.group, source.groupCenter, source.groupExtents, source.groupRotation)))
                     continue;
                 float foot = source.groupCenter.y - source.groupExtents.y;
                 foreach (var (x, z) in Signs)
@@ -84,10 +85,12 @@ namespace SashaRX.UnityMeshLab
         // The sources of one object: those of its group, or the source alone where it has none.
         private static Func<int, bool> Own(IReadOnlyList<ProbeGeometrySource> sources, int index)
         {
-            string group = sources[index].group;
-            if (group == null)
+            var source = sources[index];
+            if (source.group == null)
                 return other => other == index;
-            return other => other >= 0 && other < sources.Count && sources[other] != null && sources[other].group == group;
+            // Two objects of one name stand apart: the group's box tells them.
+            return other => other >= 0 && other < sources.Count && sources[other] != null && sources[other].group == source.group
+                && sources[other].groupCenter == source.groupCenter;
         }
 
         private static string Name(ProbeGeometrySource source)
