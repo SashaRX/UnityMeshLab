@@ -1865,7 +1865,7 @@ namespace SashaRX.UnityMeshLab
                     // The furniture's sizes, as the generator measures them: the spacing's walls and the layout's barriers read them.
                     ProbeCandidateGenerator.MeasureFurniture(triangles, sources, candidateSettings, token);
                     var casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
-                    found = ProbeRoomStructure.Place(analysis, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token);
+                    found = ProbeRoomStructure.Place(analysis, triangles, index, sources, candidateSettings, roomLight, casts, scene.Lamps, notes, token);
                 }
                 else
                 {

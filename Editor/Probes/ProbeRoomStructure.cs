@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
         // sources: measured (ProbeCandidateGenerator.MeasureFurniture) before: the spacing's walls read a piece of furniture's size.
         // light: the room's light settings with the sun filled in (LightSettings, ProbeRun.Sun); null: no sun. casts: what throws the
         // sun's shadow. lamps: the baked lamps over the rooms (null: none). Notes: what the reading found, for the run's report.
-        public static List<ProbeCandidate> Place(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+        public static List<ProbeCandidate> Place(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
             ProbeCandidateSettings settings, ProbeOutdoorSettings light, ProbeSourceFilter casts, IReadOnlyList<ProbeLamp> lamps, List<string> notes,
             CancellationToken cancel)
         {
@@ -51,7 +51,11 @@ namespace SashaRX.UnityMeshLab
             var outcome = ProbeStructurePlacement.Place(air, geometry, light, Structure(settings.FillSpacing), cancel);
             notes?.AddRange(outcome.Notes.Select(note => NotePrefix + note));
 
+            // The openings first, as the generator's: the pair across a door between rooms and a window's pair on both its faces
+            // (the outer one stands outside the reachable air, where no site of it is); the air's probes after them give way to
+            // them in the spacing below.
             var candidates = new List<ProbeCandidate>(outcome.Candidates.Count);
+            ProbeCandidateGenerator.AddOpenings(space, triangles, geometry, sources, settings, candidates, cancel);
             foreach (var probe in outcome.Candidates)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -69,7 +73,7 @@ namespace SashaRX.UnityMeshLab
                     candidate.status = ProbeCandidateStatus.Context;
             }
             // A lamp's pool on a corner's probe: one of the two, and lamps sharing a pool (LampSpacing) one probe, as the generator
-            // keeps them; the structure's probes come first in the list, so a lamp gives way to them.
+            // keeps them; the openings' and the structure's probes come first in the list, so a lamp gives way to them.
             ProbeCandidateGenerator.MarkDuplicates(candidates, settings);
             ProbeCandidateGenerator.ApplySpacing(geometry, candidates, settings, ProbeCandidateGenerator.SpacingWallFilter(sources, settings));
             return candidates;

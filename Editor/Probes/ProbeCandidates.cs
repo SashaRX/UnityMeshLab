@@ -247,6 +247,17 @@ namespace SashaRX.UnityMeshLab
         // floor under a ceiling lamp, the wall a spot is aimed at), or half way to it when the lamp hangs lower. There the light
         // is at its strongest and falls off towards the corners' probes; by the lamp itself a probe would light everything
         // around as if it hung at the bulb.
+        // The openings' probes alone, as Run puts them first: a pair across each opening between rooms and the window pairs on
+        // both faces of an opening to the outside, for a placement that reads the rest from the air (ProbeRoomStructure).
+        internal static void AddOpenings(ProbeSpaceAnalysis space, ProbeTriangle[] triangles, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources,
+            ProbeCandidateSettings settings, List<ProbeCandidate> candidates, CancellationToken cancel)
+        {
+            var leaves = new HashSet<(string group, Vector3 center)>();
+            var spans = new ProbeGroupSpans(triangles, sources);
+            AddPortalPairs(space, geometry, sources, settings, candidates, leaves, spans, cancel);
+            AddOutsideOpenings(space, geometry, sources, settings, candidates, spans);
+        }
+
         internal static void AddLamps(ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyList<ProbeLamp> lamps, ProbeCandidateSettings settings, List<ProbeCandidate> candidates)
         {
             if (lamps == null)

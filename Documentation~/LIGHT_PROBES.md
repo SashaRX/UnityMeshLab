@@ -928,7 +928,10 @@ openings, furniture and fill:
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
    1.5 m at an edge, the fill **Fill every** apart (3 m by default), a probe
    moved at most 0.6 m into its own light, two within 0.5 m merged.
-4. **The lamps' pools** as before, each probe checked against the room's grid
+4. **The openings** as before, put first: the pair across a door between
+   rooms and a window's pair on both its faces (the outer one outside the
+   room's air, the blend's support through the window).
+5. **The lamps' pools** as before, each probe checked against the room's grid
    and filed under the room it stands in; the air past a door is the
    neighbour's.
 
