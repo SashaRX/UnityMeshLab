@@ -78,11 +78,11 @@ namespace SashaRX.UnityMeshLab
             var layers = high > 0 ? new[] { 0, high } : new[] { 0 };
             foreach (int layer in layers)
                 Sites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
-            var chosen = Select(air, structure, outcome.Sites, cancel);
+            var chosen = Select(structure, outcome.Sites, cancel);
             outcome.Fill = Fill(air, structure, layers, chosen, cancel);
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
-                outcome.Candidates.Add(Candidate(site, air, geometry, settings));
+                outcome.Candidates.Add(Candidate(site, air, geometry));
             Note(outcome, structure);
             return outcome;
         }
@@ -107,7 +107,7 @@ namespace SashaRX.UnityMeshLab
             }
             float side = air.CellSize;
             float minHole = structure.MinHole / (side * side);
-            foreach (var pair in byVolume.OrderBy(pair => pair.Key))
+            foreach (var pair in byVolume.OrderBy(entry => entry.Key))
             {
                 cancel.ThrowIfCancellationRequested();
                 var volume = air.Volumes[pair.Key];
@@ -226,7 +226,7 @@ namespace SashaRX.UnityMeshLab
 
         // One selection by weight: the heaviest site first; a site gives way to a chosen one of its own light and layer within
         // its role's spacing, and to any chosen one closer than the merge distance.
-        private static List<Site> Select(ProbeAirField air, ProbeStructureSettings structure, List<Site> sites, CancellationToken cancel)
+        private static List<Site> Select(ProbeStructureSettings structure, List<Site> sites, CancellationToken cancel)
         {
             var chosen = new List<Site>();
             var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
@@ -424,7 +424,7 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
-        private static ProbeCandidate Candidate(Site site, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings)
+        private static ProbeCandidate Candidate(Site site, ProbeAirField air, ProbeGeometryIndex geometry)
         {
             var candidate = new ProbeCandidate
             {
