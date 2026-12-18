@@ -47,10 +47,24 @@ namespace SashaRX.UnityMeshLab
             CancellationToken cancel)
         {
             light = light ?? LightSettings();
+            // The air is read in the grid's frame, so a room turned to the world's axes has its walls along the columns and its
+            // corners as the outline's vertices (on the world's columns its walls would be stairs straightened into a slope).
+            // The geometry and the sun are turned into that frame with it, and the probes back.
+            var grid = space.Grid;
+            var local = grid.Aligned ? geometry : new ProbeGeometryIndex(ToFrame(triangles, grid.Inverse), cancel);
+            var localLight = light;
+            if (!grid.Aligned)
+            {
+                localLight = light.Copy();
+                localLight.SunDirection = grid.Inverse * light.SunDirection;
+            }
             var surface = ProbeOutdoorSurface.FromSpace(space, ColumnSize, cancel);
-            var air = ProbeAirField.Build(surface, geometry, casts, light, Air(), cancel);
+            var air = ProbeAirField.Build(surface, local, casts, localLight, Air(), cancel);
             notes?.AddRange(air.Notes.Select(note => NotePrefix + note));
-            var outcome = ProbeStructurePlacement.Place(air, geometry, light, Structure(settings.FillSpacing), cancel);
+            var outcome = ProbeStructurePlacement.Place(air, local, localLight, Structure(settings.FillSpacing), cancel);
+            if (!grid.Aligned)
+                foreach (var probe in outcome.Candidates)
+                    probe.position = grid.Rotation * probe.position;
             notes?.AddRange(outcome.Notes.Select(note => NotePrefix + note));
 
             // The openings first, as the generator's: the pair across a door between rooms and a window's pair on both its faces
@@ -79,6 +93,18 @@ namespace SashaRX.UnityMeshLab
             ProbeCandidateGenerator.MarkDuplicates(candidates, settings);
             ProbeCandidateGenerator.ApplySpacing(geometry, candidates, settings, ProbeCandidateGenerator.SpacingWallFilter(sources, settings));
             return candidates;
+        }
+
+        // The triangles turned by `turn` (into a turned grid's frame).
+        private static ProbeTriangle[] ToFrame(ProbeTriangle[] triangles, Quaternion turn)
+        {
+            var turned = new ProbeTriangle[triangles.Length];
+            for (int i = 0; i < triangles.Length; i++)
+            {
+                var t = triangles[i];
+                turned[i] = new ProbeTriangle(turn * t.a, turn * t.b, turn * t.c, turn * t.normal, t.source, t.architecture);
+            }
+            return turned;
         }
 
         // An open ground's probe of the structure as a room's: its purpose by what it stands for and its layer, its zone left to
