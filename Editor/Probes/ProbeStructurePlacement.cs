@@ -114,19 +114,22 @@ namespace SashaRX.UnityMeshLab
         private static void Sites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
             List<Site> sites, CancellationToken cancel)
         {
-            var byGrid = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
-            var byVolume = new Dictionary<int, List<Vector2Int>>();
+            // Each volume outlined on its own: two floors over one column (a bridge over a road) are two volumes, each with its
+            // outline; `all` holds every floor's cell of a column for what stands beyond a vertex.
+            var all = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
+            var byVolume = new Dictionary<int, Dictionary<Vector2Int, int>>();
             foreach (int cell in Slice(air, layer))
             {
                 var grid = air.GridOf(cell);
-                // Two floors over one column: the lower one's cell stands for it in the slice.
-                if (byGrid.ContainsKey(grid))
-                    continue;
-                byGrid.Add(grid, cell);
+                if (!all.TryGetValue(grid, out var column))
+                    all.Add(grid, column = new List<int>());
+                column.Add(cell);
                 int volume = air.Cells[cell].volume;
-                if (!byVolume.TryGetValue(volume, out var list))
-                    byVolume.Add(volume, list = new List<Vector2Int>());
-                list.Add(grid);
+                if (!byVolume.TryGetValue(volume, out var own))
+                    byVolume.Add(volume, own = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2));
+                // Two floors of one volume over one column (a ramp under a walkway): the lower one's cell stands for it.
+                if (!own.ContainsKey(grid))
+                    own.Add(grid, cell);
             }
             float side = air.CellSize;
             float minHole = structure.MinHole / (side * side);
@@ -136,28 +139,36 @@ namespace SashaRX.UnityMeshLab
                 var volume = air.Volumes[pair.Key];
                 if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                     continue;
-                foreach (var vertex in VerticesOf(byGrid, air, pair.Key, pair.Value, structure, side))
-                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, byGrid, pair.Key, layer, vertex, out var site))
+                var slice = new Slices { own = pair.Value, all = all };
+                foreach (var vertex in VerticesOf(pair.Value, pair.Value.Keys.ToList(), structure, side))
+                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, pair.Key, layer, vertex, out var site))
                         sites.Add(site);
             }
         }
 
+        // A volume's cells in a slice by column, and every floor's cells of the slice by column.
+        private struct Slices
+        {
+            public Dictionary<Vector2Int, int> own;
+            public Dictionary<Vector2Int, List<int>> all;
+        }
+
         // The vertices of a volume's outline in a slice.
-        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(Dictionary<Vector2Int, int> byGrid, ProbeAirField air, int volume, List<Vector2Int> cells,
+        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(Dictionary<Vector2Int, int> own, List<Vector2Int> cells,
             ProbeStructurePlacementSettings structure, float side)
         {
-            foreach (var loop in ProbeOutline.Loops(grid => byGrid.TryGetValue(grid, out int other) && air.Cells[other].volume == volume, cells))
+            foreach (var loop in ProbeOutline.Loops(own.ContainsKey, cells))
                 foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(loop, structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
                     yield return vertex;
         }
 
         private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
-            Dictionary<Vector2Int, int> byGrid, int volume, int layer, ProbeOutline.Vertex vertex, out Site site)
+            Slices slice, int volume, int layer, ProbeOutline.Vertex vertex, out Site site)
         {
             site = default;
             // Grid points are cell corners; a cell's centre is at +.5.
             var into = vertex.point + vertex.inward * (structure.Inset / air.CellSize);
-            int cell = Nearest(air, byGrid, into, volume);
+            int cell = Nearest(slice.own, into);
             if (cell < 0)
                 return false;
             var light = air.Cells[cell].light;
@@ -165,7 +176,8 @@ namespace SashaRX.UnityMeshLab
             var beyond = vertex.point - vertex.inward * .75f;
             var outside = Vector2Int.FloorToInt(beyond);
             ProbeAirLight? other = null;
-            if (byGrid.TryGetValue(outside, out int there) && air.Cells[there].volume != volume)
+            int there = Beside(air, settings, slice.all, outside, air.Centers[cell].y);
+            if (there >= 0 && air.Cells[there].volume != volume)
                 other = air.Cells[there].light;
             var world = air.WorldOf(into);
             var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
@@ -209,7 +221,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A cell of the volume nearest a grid point, within two cells; -1: none.
-        private static int Nearest(ProbeAirField air, Dictionary<Vector2Int, int> byGrid, Vector2 point, int volume)
+        private static int Nearest(Dictionary<Vector2Int, int> own, Vector2 point)
         {
             var at = Vector2Int.FloorToInt(point);
             int best = -1;
@@ -218,7 +230,7 @@ namespace SashaRX.UnityMeshLab
                 for (int dx = -2; dx <= 2; dx++)
                 {
                     var grid = at + new Vector2Int(dx, dz);
-                    if (!byGrid.TryGetValue(grid, out int cell) || air.Cells[cell].volume != volume)
+                    if (!own.TryGetValue(grid, out int cell))
                         continue;
                     float distance = (grid + new Vector2(.5f, .5f) - point).sqrMagnitude;
                     if (distance < nearest)
@@ -227,6 +239,25 @@ namespace SashaRX.UnityMeshLab
                         best = cell;
                     }
                 }
+            return best;
+        }
+
+        // The cell of a column at the floor nearest a height, no further than a step between levels; -1: none.
+        private static int Beside(ProbeAirField air, ProbeOutdoorSettings settings, Dictionary<Vector2Int, List<int>> all, Vector2Int grid, float height)
+        {
+            if (!all.TryGetValue(grid, out var column))
+                return -1;
+            int best = -1;
+            float nearest = settings.LevelGap;
+            foreach (int cell in column)
+            {
+                float gap = Mathf.Abs(air.Centers[cell].y - height);
+                if (gap <= nearest)
+                {
+                    nearest = gap;
+                    best = cell;
+                }
+            }
             return best;
         }
 
@@ -466,7 +497,7 @@ namespace SashaRX.UnityMeshLab
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
         // of air, no two places within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
-        // at its height. The probes added.
+        // at the place itself. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone)
         {
@@ -485,10 +516,13 @@ namespace SashaRX.UnityMeshLab
                 if (put.Any(other => (other - at).sqrMagnitude < spacing))
                     continue;
                 // An outside place gets the column's pair, low and high, so the hull reaches over its own height; a leaking
-                // place one probe at its height.
+                // place one probe at the place itself, its own height (Codex P2 on PR 969).
                 bool placed = false;
-                foreach (float height in problem.inside ? new[] { float.NaN } : new[] { settings.LowHeight, settings.HighHeight })
-                    placed |= RefereeProbe(problem, air, geometry, settings, candidates, CellFor(air, settings, at, height));
+                if (problem.inside)
+                    placed = RefereeProbe(problem, air, geometry, settings, candidates, -1);
+                else
+                    foreach (float height in new[] { settings.LowHeight, settings.HighHeight })
+                        placed |= RefereeProbe(problem, air, geometry, settings, candidates, CellFor(air, settings, at, height));
                 if (placed)
                     put.Add(at);
             }
@@ -513,17 +547,13 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // The air's cell over a place at a probe's height over its floor (NaN: the probe's height nearest the place's own, low
-        // or high); -1: none.
+        // The air's cell over a place at a probe's height over its floor; -1: none.
         private static int CellFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
         {
             int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
             if (span < 0)
                 return -1;
-            float floor = air.Surface.Spans[span].floor;
-            if (float.IsNaN(height))
-                height = at.y - floor < (settings.LowHeight + settings.HighHeight) * .5f ? settings.LowHeight : settings.HighHeight;
-            return air.CellAt(span, floor + height);
+            return air.CellAt(span, air.Surface.Spans[span].floor + height);
         }
 
         internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
