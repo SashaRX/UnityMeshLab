@@ -62,6 +62,10 @@ namespace SashaRX.UnityMeshLab
         public int reachableCells;
         public int standingCells;
         public int leakCells;
+        // The player stands nowhere in it (no collider to stand on, or no room for the pose: a stall, a locked garage) and its
+        // enclosed air was taken as its volume instead (OpenClosedRooms); its floor found on furniture when no architecture holds it.
+        public bool closedToPlayer;
+        public bool floorOnFurniture;
     }
 
     // Connected unenclosed cells: one opening in the geometry (missing glass, hole in a ceiling, gap between modules).
@@ -199,6 +203,7 @@ namespace SashaRX.UnityMeshLab
             analysis.MarkStanding(distance, settings, cancel);
             analysis.FloodReachable(settings, cancel);
             analysis.ReachAir(settings, cancel);
+            analysis.OpenClosedRooms(cancel);
             analysis.Lap("Reachable volume", watch);
             analysis.FindPortals(settings, cancel);
             analysis.CountZones();
@@ -391,6 +396,15 @@ namespace SashaRX.UnityMeshLab
                 int seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
                     && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Architecture) != 0
                     && HeightAboveFloor(index) == seedLayer);
+                // A room whose floor is a prop (a stall's boards, a garage's slab filed with its props) has no architecture under its
+                // air: its floor is then any solid but glass, so the room is not left without a volume.
+                if (seed < 0)
+                {
+                    seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
+                        && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Furniture) != 0
+                        && FreeDownTo(index, floorOffset));
+                    Zones[zone].floorOnFurniture = seed >= 0;
+                }
                 Zones[zone].hasFreeSeed = seed >= 0;
                 if (seed >= 0 && !Has(seed, ProbeCellStates.Free))
                 {
@@ -1196,6 +1210,142 @@ namespace SashaRX.UnityMeshLab
             return portalCells;
         }
 
+        // The least enclosed air, m³, a room the player never stands in must hold to be taken by its air; and the most of its
+        // shell, the surface of the box round that air, that may stand open to the outside: a window or a counter, not a
+        // missing wall (a facade's gap is no room). The open cells are one layer where the air ends, so they are measured as
+        // an area against the shell's, never as a count against the volume.
+        internal const float ClosedRoomMinVolume = 1f, ClosedRoomMaxOpen = .1f;
+
+        // A selected room where the player stands nowhere (Level_Plan's FairStall and the garage: no collider inside, or no room
+        // for the pose among the props) still has its interior lit by the probes: the objects in it, what is seen through its
+        // windows. Its enclosed free air with no collider is taken as its volume, so its corners, its furniture and its fill get
+        // probes as a room the player walks in does. A room that opens to the outside, or holds too little air, is left as it is.
+        private void OpenClosedRooms(CancellationToken cancel)
+        {
+            int count = Zones.Count;
+            var reached = new bool[count];
+            for (int index = 0; index < Grid.Count; index++)
+            {
+                short reach = ReachZone[index];
+                if (reach >= 0 && Has(index, ProbeCellStates.Reachable))
+                    reached[reach] = true;
+            }
+            var open = new List<int>();
+            for (int zone = 0; zone < count; zone++)
+                if (Zones[zone].selected && Zones[zone].hasFreeSeed && !reached[zone])
+                    open.Add(zone);
+            if (open.Count == 0)
+                return;
+            float cellVolume = Grid.CellSize * Grid.CellSize * Grid.CellSize;
+            foreach (int zone in open)
+            {
+                var cells = new List<int>();
+                int free = 0, openFaces = 0;
+                // In the grid's own cells: the box stands with the room however it is turned in the world.
+                Vector3Int min = new Vector3Int(int.MaxValue, int.MaxValue, int.MaxValue), max = new Vector3Int(int.MinValue, int.MinValue, int.MinValue);
+                for (int index = 0; index < Grid.Count; index++)
+                {
+                    if ((index & 65535) == 0)
+                        cancel.ThrowIfCancellationRequested();
+                    if (!Has(index, ProbeCellStates.Free) || Has(index, ProbeCellStates.Leak) || !InRoom(index, zone))
+                        continue;
+                    free++;
+                    Grid.Coordinates(index, out int x, out int y, out int z);
+                    var cell = new Vector3Int(x, y, z);
+                    min = Vector3Int.Min(min, cell);
+                    max = Vector3Int.Max(max, cell);
+                    openFaces += OpenFaces(index);
+                    if (Collision[index] == 0)
+                        cells.Add(index);
+                }
+                if (free * cellVolume < ClosedRoomMinVolume)
+                    continue;
+                var size = max - min + Vector3Int.one;
+                int shellFaces = 2 * (size.x * size.y + size.y * size.z + size.z * size.x);
+                // All of its air inside colliders: nothing to take, and the room is not said to be taken.
+                if (openFaces > ClosedRoomMaxOpen * shellFaces || cells.Count == 0)
+                    continue;
+                cells = RoomsPieces(cells, cancel);
+                if (cells.Count == 0)
+                    continue;
+                Zones[zone].closedToPlayer = true;
+                foreach (int index in cells)
+                {
+                    State[index] |= (byte)ProbeCellStates.Reachable;
+                    ReachZone[index] = (short)zone;
+                }
+            }
+
+            // The colliders are rasterized as surfaces, so the inside of a closed one with no model (a blocker, a box collider)
+            // is air with no collider in it too, cut off from the room's by the collider's own cells. The air is taken piece
+            // by piece, joined face to face: a piece that touches what is rendered (a wall, the floor, a prop's model) is the
+            // room's, however the colliders part it (shelves from wall to wall, a partition); one that touches nothing but
+            // colliders is the inside of one and is left out.
+            List<int> RoomsPieces(List<int> air, CancellationToken token)
+            {
+                var left = new HashSet<int>(air);
+                var kept = new List<int>();
+                var queue = new Queue<int>();
+                foreach (int start in air)
+                {
+                    if (!left.Remove(start))
+                        continue;
+                    token.ThrowIfCancellationRequested();
+                    var piece = new List<int> { start };
+                    bool rendered = false;
+                    queue.Enqueue(start);
+                    while (queue.Count > 0)
+                    {
+                        int index = queue.Dequeue();
+                        Grid.Coordinates(index, out int x, out int y, out int z);
+                        Join(x + 1, y, z);
+                        Join(x - 1, y, z);
+                        Join(x, y + 1, z);
+                        Join(x, y - 1, z);
+                        Join(x, y, z + 1);
+                        Join(x, y, z - 1);
+                    }
+                    if (rendered)
+                        kept.AddRange(piece);
+
+                    void Join(int x, int y, int z)
+                    {
+                        if (x < 0 || y < 0 || z < 0 || x >= Grid.SizeX || y >= Grid.SizeY || z >= Grid.SizeZ)
+                            return;
+                        int next = Grid.Index(x, y, z);
+                        if (Grid.Solid[next] != 0)
+                            rendered = true;
+                        if (!left.Remove(next))
+                            return;
+                        piece.Add(next);
+                        queue.Enqueue(next);
+                    }
+                }
+                return kept;
+            }
+
+            // The faces of an enclosed cell that open to the outside: a neighbour the flood stopped at.
+            int OpenFaces(int index)
+            {
+                Grid.Coordinates(index, out int x, out int y, out int z);
+                return Open(x + 1, y, z) + Open(x - 1, y, z) + Open(x, y + 1, z) + Open(x, y - 1, z) + Open(x, y, z + 1) + Open(x, y, z - 1);
+            }
+
+            int Open(int x, int y, int z) =>
+                x >= 0 && y >= 0 && z >= 0 && x < Grid.SizeX && y < Grid.SizeY && z < Grid.SizeZ && Has(Grid.Index(x, y, z), ProbeCellStates.Leak) ? 1 : 0;
+
+            // The room's air: over its own floor, or, for a room whose floor is a prop, in its box over no other selected room's floor.
+            bool InRoom(int index, int zone)
+            {
+                short below = ZoneBelow[index];
+                if (below == zone)
+                    return true;
+                if (below >= 0 && below < count && Zones[below].selected)
+                    return false;
+                return Zones[zone].bounds.Contains(Grid.Center(index));
+            }
+        }
+
         private void CountZones()
         {
             for (int index = 0; index < Grid.Count; index++)
@@ -1213,6 +1363,18 @@ namespace SashaRX.UnityMeshLab
                     if (Has(index, ProbeCellStates.ReachableStanding)) Zones[reach].standingCells++;
                 }
             }
+        }
+
+        // Nothing solid between the cell and the floor cell floorOffset below it: the cell stands the seed's height over that
+        // floor, whatever the floor is (HeightAboveFloor reads architecture only).
+        private bool FreeDownTo(int index, int floorOffset)
+        {
+            for (int below = index - Grid.LayerStride; below > index - floorOffset; below -= Grid.LayerStride)
+            {
+                if (Grid.Solid[below] != 0)
+                    return false;
+            }
+            return true;
         }
 
         private int HeightAboveFloor(int index)
