@@ -471,6 +471,13 @@ namespace SashaRX.UnityMeshLab
 
         void DrawOutdoorTuning()
         {
+            UiSection.Draw("Open ground: 0 Placement", () =>
+            {
+                state.outdoorStructure = UiFields.Check("From the air's structure",
+                    "Probes at the vertices of the air's volumes of one light (the sun's shadow, what is overhead, the ways into rooms) and of its outline "
+                    + "(walls, things standing in the air), chosen by weight, a sparse support in large volumes, and a last pass that keeps each probe in its own light. "
+                    + "The settings 1 to 6 below are then not used. Off: the placement by the check's rounds", state.outdoorStructure);
+            }, "Where the open ground's probes come from");
             UiSection.Draw("Open ground: 1 Start", () =>
             {
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);

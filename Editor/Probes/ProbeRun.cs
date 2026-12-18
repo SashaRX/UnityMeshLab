@@ -976,7 +976,7 @@ namespace SashaRX.UnityMeshLab
                 _stage = "the kinds of places";
                 surface.Classify(geometry, snapshot.Sources, settings, token);
                 surface.MarkRoomWalls(stops, settings, token);
-                if (settings.AirLayers && !_spaceOnly)
+                if ((settings.AirLayers || settings.StructurePlacement) && !_spaceOnly)
                 {
                     _stage = "the air in layers and its light";
                     var shadows = snapshot.Sources;
@@ -986,6 +986,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (_spaceOnly)
                     return (geometry: geometry, surface: surface, candidates: new List<ProbeCandidate>(), placed: default(ProbeOutdoorPlacement.Counts));
+                if (settings.StructurePlacement)
+                {
+                    _stage = "probes at the vertices of the air's structure";
+                    var structure = ProbeStructurePlacement.Place(_air, geometry, settings, settings.Structure, token);
+                    surface.Notes.AddRange(structure.Notes);
+                    return (geometry: geometry, surface: surface, candidates: structure.Candidates, placed: default(ProbeOutdoorPlacement.Counts));
+                }
                 _stage = "probes where the light changes";
                 // Optimized: a sparse start (the rim and the open ground), the light's changes are found by the error.
                 // Without geometry nothing is measured: the probes where the light changes stay.
@@ -1039,7 +1046,8 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
             layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
-                + "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall.");
+                + (settings.StructurePlacement ? "Probes at the vertices of the air's volumes of one light and of its outline, chosen by weight, the large volumes' support, the last pass."
+                    : "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall."));
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
@@ -1048,7 +1056,8 @@ namespace SashaRX.UnityMeshLab
                     + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             layout.Notes.Add(sun);
-            layout.Notes.Add(PlacedNote(found.placed, settings));
+            if (!settings.StructurePlacement)
+                layout.Notes.Add(PlacedNote(found.placed, settings));
             layout.Notes.AddRange(measured.Notes);
             layout.Points = measured.Points;
             layout.Outside = measured.Outside;
@@ -1096,7 +1105,7 @@ namespace SashaRX.UnityMeshLab
             settings.SunDirection = Vector3.zero;
             settings.SunAngle = 0f;
             // The probes along the shadow's edge need the sun with the other light's changes off too.
-            if (settings.EdgeSpacing <= 0f && settings.ShadowEdgeSpacing <= 0f)
+            if (settings.EdgeSpacing <= 0f && settings.ShadowEdgeSpacing <= 0f && !settings.StructurePlacement)
                 return "The sun's shadow is not looked at: the light's changes are off.";
             if (settings.BakeryLightSources && ProbeBakeryLights.TrySun(scene, rules ?? new ProbeSceneRules(), out string bakeryName, out var bakeryDirection, out float bakeryAngle))
             {
@@ -1179,6 +1188,17 @@ namespace SashaRX.UnityMeshLab
             {
                 Solid = solid,
             };
+            if (settings.StructurePlacement && geometry != null)
+            {
+                // The structure placed the probes: the places are read for the measure, the probes cleared from the colliders,
+                // and the whole set measured; no round adds and no clean-up takes.
+                optimizer.ReadPlaces();
+                foreach (string step in optimizer.Clear(candidates))
+                    yield return step;
+                foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole, surface))
+                    yield return step;
+                yield break;
+            }
             if (geometry == null)
             {
                 foreach (string step in optimizer.Clear(candidates))

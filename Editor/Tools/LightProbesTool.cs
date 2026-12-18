@@ -101,6 +101,8 @@ namespace SashaRX.UnityMeshLab
             public float outdoorCoverEdge = 3f;
             // A round's pairs only for an error this many times the tolerance: probes stand at the light's structure, the rest is their blend.
             public float outdoorRepairFrom = 2f;
+            // The open ground's probes from the structure of its air (ProbeStructurePlacement); off: by the check's rounds.
+            public bool outdoorStructure = true;
             public bool outdoorPrune = new ProbeOutdoorSettings().Prune;
             public float outdoorPruneWorsen = new ProbeOutdoorSettings().PruneWorsen;
             public float outdoorMerge = new ProbeOutdoorSettings().MergeDistance;
@@ -146,7 +148,7 @@ namespace SashaRX.UnityMeshLab
                     && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
                     && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
                     && Mathf.Approximately(outdoorShadowEdge, fresh.outdoorShadowEdge) && Mathf.Approximately(outdoorCoverEdge, fresh.outdoorCoverEdge)
-                    && Mathf.Approximately(outdoorRepairFrom, fresh.outdoorRepairFrom)
+                    && Mathf.Approximately(outdoorRepairFrom, fresh.outdoorRepairFrom) && outdoorStructure == fresh.outdoorStructure
                     && outdoorPrune == fresh.outdoorPrune
                     && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
             }
@@ -174,6 +176,7 @@ namespace SashaRX.UnityMeshLab
                 OutlineCorners = true,
                 ObjectCorners = true,
                 AirLayers = DebugUi.Enabled,
+                StructurePlacement = outdoorStructure,
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
@@ -208,6 +211,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorCoverEdge = fresh.outdoorCoverEdge;
                 outdoorRepairFrom = fresh.outdoorRepairFrom;
+                outdoorStructure = fresh.outdoorStructure;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
                 outdoorMerge = fresh.outdoorMerge;
@@ -242,6 +246,7 @@ namespace SashaRX.UnityMeshLab
                 outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorCoverEdge = fresh.outdoorCoverEdge;
                 outdoorRepairFrom = fresh.outdoorRepairFrom;
+                outdoorStructure = fresh.outdoorStructure;
                 outdoorPrune = fresh.outdoorPrune;
                 outdoorPruneWorsen = fresh.outdoorPruneWorsen;
                 outdoorMerge = fresh.outdoorMerge;

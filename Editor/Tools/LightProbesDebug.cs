@@ -112,7 +112,7 @@ namespace SashaRX.UnityMeshLab
                 + "The layers follow the floors; the cells round the view's pivot are drawn.", debugAir);
             using (new EditorGUI.DisabledScope(!debugAir))
             {
-                airLayer = UiFields.IntSlider($"Layer ({air.Settings.FirstLayer + airLayer * air.Settings.LayerStep:0.00} m over the floor)",
+                airLayer = UiFields.IntSlider($"Layer ({air.LayerHeight(airLayer):0.00} m over the floor)",
                     "The height of the slice over the floors, in layers", airLayer, 0, Mathf.Max(0, air.Layers.Length - 1));
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -303,7 +303,7 @@ namespace SashaRX.UnityMeshLab
             var vertices = new List<Vector3>();
             var colors = new List<Color>();
             var indices = new List<int>();
-            float half = air.ColumnSize * .46f;
+            float half = air.CellSize * .46f;
             foreach (int cell in air.Layers[layer])
             {
                 var at = air.Centers[cell];
