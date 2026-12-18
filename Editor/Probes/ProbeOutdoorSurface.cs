@@ -249,6 +249,18 @@ namespace SashaRX.UnityMeshLab
         public float MinCornerFace = 1.5f;
         // Also the corners of walls that stand aslant to the world's axes, read from the walls' outline (ProbeWallCorners).
         public bool OutlineCorners;
+        // Also the corners of what stands on the open ground and is no wall (ProbeObjectCorners): a van, a container, a
+        // stall. An object counts from ObjectMinSide across its narrow side and ObjectMinHeight tall up to ObjectMaxSide
+        // across; its places stand ObjectCornerOffset off both faces of a corner, on the ground within ObjectFootGap of
+        // its foot, and only where the object itself is met within ObjectCornerDepth of its box's corner (a tree's box has
+        // air there).
+        public bool ObjectCorners;
+        public float ObjectMinSide = 1.2f;
+        public float ObjectMinHeight = 1.2f;
+        public float ObjectMaxSide = 12f;
+        public float ObjectCornerOffset = .5f;
+        public float ObjectFootGap = .6f;
+        public float ObjectCornerDepth = .5f;
 
         // After the whole set's measure, the final pass over it (ProbeFinalPass): a probe closer than 0.6 m to another of
         // another part of the set, in sight, is merged into it, a probe in a collider is moved out, and whatever makes a place

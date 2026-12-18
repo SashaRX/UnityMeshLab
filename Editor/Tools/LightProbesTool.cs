@@ -172,6 +172,7 @@ namespace SashaRX.UnityMeshLab
                 CoverEdgeSpacing = Mathf.Max(0f, outdoorCoverEdge),
                 RepairFrom = Mathf.Max(1f, outdoorRepairFrom),
                 OutlineCorners = true,
+                ObjectCorners = true,
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
