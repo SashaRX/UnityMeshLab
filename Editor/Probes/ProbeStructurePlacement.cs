@@ -597,9 +597,13 @@ namespace SashaRX.UnityMeshLab
 
         // The height of a probe over a place: its cell of air at that height over the floor where the air holds one, else the
         // height over the place's own floor under its ceiling (a column the air was not read on); the place's own with no floor.
+        // The place's floor is the span holding it, not the floor nearest its height: under a low platform that is the
+        // platform's top (Codex P2 on PR 969).
         private static float HeightFor(ProbeAirField air, ProbeOutdoorSettings settings, Vector3 at, float height)
         {
-            int span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
+            int span = air.Surface.SpanHolding(at);
+            if (span < 0)
+                span = air.Surface.SpanAt(at, settings.HighHeight + 1f);
             if (span < 0)
                 return at.y;
             var floor = air.Surface.Spans[span];
