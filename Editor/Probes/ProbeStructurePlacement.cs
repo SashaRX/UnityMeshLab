@@ -340,14 +340,15 @@ namespace SashaRX.UnityMeshLab
                     var volume = air.Volumes[group.Key];
                     if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                         continue;
-                    added += FillVolume(air, structure, layer, group.Key, group.ToArray(), chosen);
+                    added += FillVolume(air, structure, layer, group.Key, group.ToArray(), chosen, cancel);
                 }
             }
             return added;
         }
 
         // A volume's support in a layer: its cell farthest from every chosen probe of it, while further than FillSpacing.
-        private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen)
+        private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen,
+            CancellationToken cancel)
         {
             var distance = new float[cells.Length];
             for (int i = 0; i < cells.Length; i++)
@@ -358,6 +359,8 @@ namespace SashaRX.UnityMeshLab
             float least = structure.FillSpacing * structure.FillSpacing;
             while (true)
             {
+                // Each pass scans the volume's cells twice: a large one takes many, so the cancel is read every pass.
+                cancel.ThrowIfCancellationRequested();
                 int far = -1;
                 float farthest = least;
                 for (int i = 0; i < cells.Length; i++)
