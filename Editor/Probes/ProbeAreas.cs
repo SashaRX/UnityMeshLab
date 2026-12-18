@@ -89,6 +89,9 @@ namespace SashaRX.UnityMeshLab
         // The Rooms area that reads the rooms from the scene's structure was put in once (TakeStructureByDefault): a scene's
         // areas saved before it was, or new ones, get it at their next calculation; switched off or deleted after that, it stays so.
         public bool structureByDefault;
+        // The area put in by default and its rooms not ticked in the room list yet: the first calculation that starts in this
+        // scene ticks them (a read cancelled or dropped, a start refused, another scene meanwhile, leave it to the next one).
+        public bool structureTickPending;
 
         // The name of the Rooms area that reads the rooms from the structure.
         public const string StructureAreaName = "Rooms by structure";
@@ -110,7 +113,10 @@ namespace SashaRX.UnityMeshLab
                 return false;
             structureByDefault = true;
             if (!areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure))
+            {
                 areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+                structureTickPending = true;
+            }
             return true;
         }
 
@@ -150,6 +156,16 @@ namespace SashaRX.UnityMeshLab
         internal void Save(string folder)
         {
             version++;
+            Write(folder);
+        }
+
+        // The file written with what the areas pick left as it is (version kept): a flag of the tab's, not an edit of the areas.
+        public void SaveFlags() => Write(Folder);
+
+        internal void SaveFlags(string folder) => Write(folder);
+
+        private void Write(string folder)
+        {
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = ProbeDraft.PathFor(folder, scenePath);

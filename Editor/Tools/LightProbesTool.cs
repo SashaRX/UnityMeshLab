@@ -485,18 +485,10 @@ namespace SashaRX.UnityMeshLab
             // The rooms the structure reads and no rule names are calculated as rooms from the first calculation on: put in, the
             // structure's area is read with the others, and its rooms are ticked at the first start that goes ahead, as the list's
             // own rooms were (a read cancelled, failed or dropped, or a start refused, leaves them to the next one).
-            var set = Areas();
-            bool adding = set.StructureByDefaultPending;
-            if (set.TakeStructureByDefault())
-            {
-                tickStructureRooms |= adding;
+            if (Areas().TakeStructureByDefault())
                 AreasChanged();
-            }
             RefreshBeforeRun(StartCalculationNow);
         }
-
-        // The structure's area was put in by default and its rooms are not ticked yet: the next start that goes ahead ticks them.
-        bool tickStructureRooms;
 
         // Ticks the rooms only the structure reads, by the keys the last read of the rooms gave them.
         void TickStructureRooms()
@@ -550,9 +542,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (!MayStartNow())
                 return;
-            if (tickStructureRooms)
+            // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it.
+            var set = Areas();
+            if (set.structureTickPending)
             {
-                tickStructureRooms = false;
+                set.structureTickPending = false;
+                set.SaveFlags();
                 TickStructureRooms();
             }
             if (state.roomsFromGeometry)

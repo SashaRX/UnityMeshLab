@@ -92,7 +92,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(added.enabled);
             Assert.AreEqual(ProbeAreaSet.StructureAreaName, added.name);
             Assert.IsFalse(set.StructureByDefaultPending);
+            Assert.IsTrue(set.structureTickPending, "Its rooms are ticked at the scene's first calculation that starts");
             Assert.IsFalse(set.TakeStructureByDefault(), "Once only");
+
+            set.Save(_folder);
+            int version = set.version;
+            var pending = ProbeAreaSet.Load(_folder, "Assets/Scenes/Level.unity");
+            Assert.IsTrue(pending.structureTickPending, "Kept with the scene's areas: another scene's start does not take it");
+            set.structureTickPending = false;
+            set.SaveFlags(_folder);
+            Assert.IsFalse(ProbeAreaSet.Load(_folder, "Assets/Scenes/Level.unity").structureTickPending);
+            Assert.AreEqual(version, set.version, "A flag is no edit of the areas: what they picked stays read");
 
             set.areas.Remove(added);
             set.Save(_folder);
@@ -105,6 +115,7 @@ namespace SashaRX.UnityMeshLab.Tests
             off.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, structure = true, enabled = false });
             Assert.IsFalse(off.StructureByDefaultPending, "Switched off by the user: left off");
             Assert.IsTrue(off.TakeStructureByDefault(), "The flag is set: the set is saved");
+            Assert.IsFalse(off.structureTickPending, "No area added: nothing to tick");
             Assert.AreEqual(1, off.areas.Count);
             Assert.IsFalse(off.areas[0].enabled);
         }
