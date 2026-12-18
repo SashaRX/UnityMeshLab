@@ -1192,7 +1192,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // The structure placed the probes: the places are read for the measure, the probes cleared from the colliders,
                 // and the whole set measured; no round adds and no clean-up takes.
-                optimizer.ReadPlaces();
+                foreach (string step in optimizer.ReadPlacesSteps())
+                    yield return step;
                 foreach (string step in optimizer.Clear(candidates))
                     yield return step;
                 // The referee: the set measured once as it stands; only a heavy error gets a probe, at its own place, then

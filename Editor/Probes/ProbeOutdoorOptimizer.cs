@@ -1090,7 +1090,8 @@ namespace SashaRX.UnityMeshLab
             new Vector3(1f, 0f, 1f).normalized, new Vector3(-1f, 0f, 1f).normalized, new Vector3(1f, 0f, -1f).normalized, new Vector3(-1f, 0f, -1f).normalized,
         };
 
-        private IEnumerable<string> Rounds(List<ProbeCandidate> candidates)
+        // ReadPlaces on a worker while the editor runs on: the steps a run yields until the places are read.
+        public IEnumerable<string> ReadPlacesSteps()
         {
             const string reading = "measuring the light at the player's places";
             yield return reading;
@@ -1098,6 +1099,12 @@ namespace SashaRX.UnityMeshLab
             while (!read.IsCompleted)
                 yield return reading;
             read.GetAwaiter().GetResult();
+        }
+
+        private IEnumerable<string> Rounds(List<ProbeCandidate> candidates)
+        {
+            foreach (string step in ReadPlacesSteps())
+                yield return step;
             if (!_settings.Optimize || Places.Count == 0)
             {
                 foreach (string step in MeasureSteps(Positions(candidates), "checking where the player stands", Curve.Add))
