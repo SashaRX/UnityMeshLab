@@ -19,6 +19,8 @@ namespace SashaRX.UnityMeshLab
         // under a stair's flight filled a stairwell's steps (Level_Plan, 18.12: 16 of Area_0_01_Staircase's 54 probes).
         public float FixLeak;
         public float FixFrom => Mathf.Max(LeakThreshold, FixLeak);
+        // Whether the check fixes a problem point: coverage always, isolation only past FixFrom.
+        public bool Fixes(bool isolation, float leak) => !isolation || leak > FixFrom;
         // Glass separates light like a wall (a tinted or frosted pane); off: clear glass, the light on both sides is one, so
         // a probe behind it is no light from behind a wall and needs no column of its own.
         public bool GlassIsolates = true;
@@ -357,8 +359,8 @@ namespace SashaRX.UnityMeshLab
                 if (TakeBackUseless(pending, givenUp, report, settings))
                     problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
                 // Next to a point given up the cause is the same wall: no new columns there either.
-                int light = problems.Count(problem => problem.isolation && problem.point.leak <= settings.FixFrom);
-                problems = problems.Where(problem => !noPlace.Contains(problem.point) && (!problem.isolation || problem.point.leak > settings.FixFrom)
+                int light = problems.Count(problem => !settings.Fixes(problem.isolation, problem.point.leak));
+                problems = problems.Where(problem => !noPlace.Contains(problem.point) && settings.Fixes(problem.isolation, problem.point.leak)
                     && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
                 if (report.Iterations == 1 && light > 0)
                     report.Notes.Add($"Light from behind a wall under {settings.FixFrom:0.##} of a use point's light: {light} points left to the blend of the probes, no isolation probes for them.");

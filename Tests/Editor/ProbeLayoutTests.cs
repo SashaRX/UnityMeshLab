@@ -90,8 +90,20 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsFalse(candidates.Any(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation), string.Join("\n", report.Notes));
             Assert.AreEqual(0, report.AddedIsolation);
-            Assert.AreEqual(.5f, new ProbeRunSettings { StructurePlacement = true }.Layout().FixFrom, 1e-6f, "the structure's check: heavy leaks only");
-            Assert.AreEqual(settings.LeakThreshold, new ProbeRunSettings().Layout().FixFrom, 1e-6f, "the old way: every leak over the threshold");
+        }
+
+        // The threshold itself at the structure placement's settings: a light leak (.2, as under the stair's flight) is left
+        // to the blend, a heavy one (.6) is fixed, coverage always is; the old way fixes both leaks.
+        [Test]
+        public void TheStructuresCheckFixesOnlyHeavyLeaks()
+        {
+            var structure = new ProbeRunSettings { StructurePlacement = true }.Layout();
+            Assert.IsFalse(structure.Fixes(true, .2f));
+            Assert.IsTrue(structure.Fixes(true, .6f));
+            Assert.IsTrue(structure.Fixes(false, 0f));
+            var old = new ProbeRunSettings().Layout();
+            Assert.IsTrue(old.Fixes(true, .2f) && old.Fixes(true, .6f));
+            Assert.IsFalse(old.Fixes(true, .05f));
         }
 
         [Test]
