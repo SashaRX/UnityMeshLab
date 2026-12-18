@@ -31,8 +31,13 @@ namespace SashaRX.UnityMeshLab
 
         // The loops round the cells `inside` holds, each a list of grid points in order with the inside on the left; a loop
         // round the set's outside goes counter-clockwise, a loop round a hole clockwise.
-        public static List<List<Vector2Int>> Loops(Func<Vector2Int, bool> inside, IEnumerable<Vector2Int> cells)
+        public static List<List<Vector2Int>> Loops(Func<Vector2Int, bool> inside, IEnumerable<Vector2Int> cells) => Loops(inside, null, cells);
+
+        // apart: two inside cells next to one another with a wall between (null: none); the edge between them is outline
+        // on both sides, a slit into the set.
+        public static List<List<Vector2Int>> Loops(Func<Vector2Int, bool> inside, Func<Vector2Int, Vector2Int, bool> apart, IEnumerable<Vector2Int> cells)
         {
+            bool Out(Vector2Int cell, Vector2Int next) => !inside(next) || (apart != null && apart(cell, next));
             // Every edge of an inside cell with outside beyond it, directed so the inside is on its left: from its start point.
             var edges = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
             var starts = new List<Vector2Int>();
@@ -40,10 +45,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var cell in cells)
             {
                 // Bottom (z), right (x + 1), top (z + 1), left (x): walked counter-clockwise round the cell.
-                if (!inside(cell + new Vector2Int(0, -1))) Add(cell, 0);
-                if (!inside(cell + new Vector2Int(1, 0))) Add(cell + new Vector2Int(1, 0), 1);
-                if (!inside(cell + new Vector2Int(0, 1))) Add(cell + new Vector2Int(1, 1), 2);
-                if (!inside(cell + new Vector2Int(-1, 0))) Add(cell + new Vector2Int(0, 1), 3);
+                if (Out(cell, cell + new Vector2Int(0, -1))) Add(cell, 0);
+                if (Out(cell, cell + new Vector2Int(1, 0))) Add(cell + new Vector2Int(1, 0), 1);
+                if (Out(cell, cell + new Vector2Int(0, 1))) Add(cell + new Vector2Int(1, 1), 2);
+                if (Out(cell, cell + new Vector2Int(-1, 0))) Add(cell + new Vector2Int(0, 1), 3);
             }
             var used = new bool[starts.Count];
             var loops = new List<List<Vector2Int>>();

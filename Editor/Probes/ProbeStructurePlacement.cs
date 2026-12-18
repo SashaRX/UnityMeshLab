@@ -140,7 +140,7 @@ namespace SashaRX.UnityMeshLab
                 if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                     continue;
                 var slice = new Slices { own = pair.Value, all = all };
-                foreach (var vertex in VerticesOf(pair.Value, pair.Value.Keys.ToList(), structure, side))
+                foreach (var vertex in VerticesOf(air, pair.Value, pair.Value.Keys.ToList(), structure, side))
                     if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, pair.Key, layer, vertex, out var site))
                         sites.Add(site);
             }
@@ -154,10 +154,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The vertices of a volume's outline in a slice.
-        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(Dictionary<Vector2Int, int> own, List<Vector2Int> cells,
+        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(ProbeAirField air, Dictionary<Vector2Int, int> own, List<Vector2Int> cells,
             ProbeStructurePlacementSettings structure, float side)
         {
-            foreach (var loop in ProbeOutline.Loops(own.ContainsKey, cells))
+            // A wall between two cells of the volume is outline too, though the volume joins round its end.
+            foreach (var loop in ProbeOutline.Loops(own.ContainsKey, (a, b) => air.Walled(own[a], own[b]), cells))
                 foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(loop, structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
                     yield return vertex;
         }

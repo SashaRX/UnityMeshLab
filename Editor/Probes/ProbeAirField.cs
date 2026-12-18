@@ -70,6 +70,8 @@ namespace SashaRX.UnityMeshLab
         public List<string> Notes { get; } = new List<string>();
         // Columns of the surface the field's cells stand on, per column of the surface (-1: none).
         private int[] _columnOf;
+        // Per cell: bit 0, the next cell along x of the same light stands behind something; bit 1, along z (Join's rays).
+        private byte[] _walls;
 
         public float CellVolume => CellSize * CellSize * Settings.LayerStep;
 
@@ -109,6 +111,10 @@ namespace SashaRX.UnityMeshLab
             bool sunny = settings.SunDirection.sqrMagnitude >= 1e-6f;
             var reading = new Reading { geometry = geometry, casts = casts, settings = settings, air = air, sunny = sunny, toSun = sunny ? settings.SunDirection.normalized : Vector3.up };
             int layers = 0;
+            // The floors a cell of the grid holds already: its own column's first (spans go column by column, the cell's
+            // own column first in its row), then a floor no column of the cell read before, so a walkway narrower than a
+            // cell keeps its air (Codex P2 on PR 969).
+            var taken = new Dictionary<int, List<float>>();
             for (int span = 0; span < surface.Spans.Length; span++)
             {
                 if ((span & 0x3FF) == 0)
@@ -116,7 +122,7 @@ namespace SashaRX.UnityMeshLab
                 first[span] = cells.Count;
                 var place = surface.Spans[span];
                 int column = columnOf[span];
-                if (!place.reachable || column % surface.SizeX % stride != 0 || column / surface.SizeX % stride != 0)
+                if (!place.reachable || !Represents(surface, stride, column, place.floor, settings.LevelGap, taken))
                     continue;
                 var at = surface.ColumnCenter(column);
                 float top = Mathf.Min(place.ceiling - .1f, place.floor + air.Height);
@@ -146,6 +152,19 @@ namespace SashaRX.UnityMeshLab
             field.Join(geometry, settings, cancel);
             field.Note();
             return field;
+        }
+
+        // Whether a place reads air for its cell of the grid: no floor of another column of the cell within the level gap read yet.
+        private static bool Represents(ProbeOutdoorSurface surface, int stride, int column, float floor, float levelGap, Dictionary<int, List<float>> taken)
+        {
+            int x = column % surface.SizeX / stride, z = column / surface.SizeX / stride;
+            int key = x + z * (surface.SizeX / stride + 1);
+            if (!taken.TryGetValue(key, out var floors))
+                taken.Add(key, floors = new List<float>());
+            if (floors.Any(other => Mathf.Abs(other - floor) < levelGap))
+                return false;
+            floors.Add(floor);
+            return true;
         }
 
         private static byte SkyOf(ProbeOutdoorSpan place, Vector3 at, Reading reading)
@@ -236,14 +255,17 @@ namespace SashaRX.UnityMeshLab
         private void Join(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             var sets = new DisjointSet(Cells.Length);
+            _walls = new byte[Cells.Length];
             for (int i = 0; i < Cells.Length; i++)
             {
                 if ((i & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 if (i + 1 < First[Cells[i].span + 1] && Cells[i + 1].light == Cells[i].light)
                     sets.Union(i, i + 1);
-                Across(geometry, sets, i, Neighbour(i, 1, 0, settings.LevelGap));
-                Across(geometry, sets, i, Neighbour(i, 0, 1, settings.LevelGap));
+                if (!Across(geometry, sets, i, Neighbour(i, 1, 0, settings.LevelGap)))
+                    _walls[i] |= 1;
+                if (!Across(geometry, sets, i, Neighbour(i, 0, 1, settings.LevelGap)))
+                    _walls[i] |= 2;
             }
             var index = new Dictionary<int, int>();
             for (int i = 0; i < Cells.Length; i++)
@@ -275,10 +297,30 @@ namespace SashaRX.UnityMeshLab
             return geometry == null || distance < 1e-4f || !geometry.Ray(from, to / distance, distance, out _);
         }
 
-        private void Across(ProbeGeometryIndex geometry, DisjointSet sets, int cell, int other)
+        // Joins a cell to the next of its light where nothing stands between; false where such a next cell stands behind something.
+        private bool Across(ProbeGeometryIndex geometry, DisjointSet sets, int cell, int other)
         {
-            if (other >= 0 && Cells[other].light == Cells[cell].light && Open(geometry, cell, other))
-                sets.Union(cell, other);
+            if (other < 0 || Cells[other].light != Cells[cell].light)
+                return true;
+            if (!Open(geometry, cell, other))
+                return false;
+            sets.Union(cell, other);
+            return true;
+        }
+
+        // Whether something stands between two cells next to one another in the grid, as Join found it (a wall between two
+        // cells of one light that the volume joins round its end): the outline keeps the wall.
+        public bool Walled(int cell, int other)
+        {
+            if (_walls == null || cell < 0 || other < 0)
+                return false;
+            var a = GridOf(cell);
+            var b = GridOf(other);
+            if (b == a + new Vector2Int(1, 0)) return (_walls[cell] & 1) != 0;
+            if (b == a + new Vector2Int(0, 1)) return (_walls[cell] & 2) != 0;
+            if (a == b + new Vector2Int(1, 0)) return (_walls[other] & 1) != 0;
+            if (a == b + new Vector2Int(0, 1)) return (_walls[other] & 2) != 0;
+            return false;
         }
 
         private void Note()
