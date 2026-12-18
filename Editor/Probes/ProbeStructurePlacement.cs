@@ -328,12 +328,13 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 float spacing = Spacing(site.role, structure);
-                // A run of the shadow's volume above the ground's layers (ProbeStructurePlacement.ShadowVolume): the corners
-                // stay, the pairs along the penumbra stand ShadowHighSpacing apart.
-                if (site.aloft && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > spacing)
-                    spacing = structure.ShadowHighSpacing;
+                // A run of the shadow's volume above the ground's layers yields to another pair of that run within
+                // ShadowHighSpacing. The top at the thing's edge is a corner and stays beside the nearest pair: on a
+                // tower the whole slant above the floor is shorter than that spacing.
+                bool highRun = site.aloft && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > spacing;
                 if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
-                    || Near(chosen, buckets, bucket, site.position, spacing, other => other.volume == site.volume && other.layer == site.layer))
+                    || Near(chosen, buckets, bucket, site.position, highRun ? structure.ShadowHighSpacing : spacing,
+                        other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun)))
                     continue;
                 Add(chosen, buckets, bucket, site);
             }
