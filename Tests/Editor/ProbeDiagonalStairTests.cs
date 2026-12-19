@@ -21,20 +21,28 @@ namespace SashaRX.UnityMeshLab.Tests
             var active = SceneManager.GetActiveScene();
             var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToArray();
             var dirty = scenes.Select(scene => scene.isDirty).ToArray();
-            var roots = scenes.Select(scene => scene.GetRootGameObjects().Select(root => root.GetInstanceID()).ToArray()).ToArray();
-            Assert.Throws<InvalidOperationException>(() =>
+            // A scene left unloaded in the hierarchy has no roots to read (GetRootGameObjects throws for it).
+            int[] Roots(Scene scene) => scene.isLoaded ? scene.GetRootGameObjects().Select(root => root.GetInstanceID()).ToArray() : new int[0];
+            var roots = scenes.Select(Roots).ToArray();
+            string folder = null;
+            // The very exception thrown inside the fixture's scope: a failure of the fixture's own setup or cleanup is no pass.
+            var failure = new InvalidOperationException("exercise cleanup after a failed stair check");
+            var thrown = Assert.Throws<InvalidOperationException>(() =>
             {
                 using var fixture = new ProbeDiagonalStairFixture(45f, .2f);
                 Assert.IsTrue(fixture.Scene.isLoaded);
-                throw new InvalidOperationException("exercise cleanup after a failed stair check");
+                folder = Path.GetDirectoryName(fixture.Scene.path).Replace('\\', '/');
+                throw failure;
             });
+            Assert.AreSame(failure, thrown, "the fixture's setup or cleanup threw in place of the check's own failure");
+            Assert.IsNotNull(folder);
+            Assert.IsFalse(AssetDatabase.IsValidFolder(folder), "the fixture's generated folder is left in the project");
             Assert.AreEqual(scenes.Length, SceneManager.sceneCount);
             Assert.AreEqual(active, SceneManager.GetActiveScene());
             for (int i = 0; i < scenes.Length; i++)
             {
                 Assert.AreEqual(dirty[i], scenes[i].isDirty, scenes[i].name + " dirty state changed");
-                CollectionAssert.AreEquivalent(roots[i], scenes[i].GetRootGameObjects().Select(root => root.GetInstanceID()).ToArray(),
-                    scenes[i].name + " roots changed");
+                CollectionAssert.AreEquivalent(roots[i], Roots(scenes[i]), scenes[i].name + " roots changed");
             }
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
@@ -11,14 +12,18 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // Real render meshes and colliders in an unsaved additive scene. The shell stays on the world axes; only the flight and
-    // its cheeks turn. Rotating the whole room would let ProbeVoxelGrid rotate with it and would not test a diagonal flight.
+    // Real render meshes and colliders in an additive scene of its own, opened from a generated scene asset and closed
+    // unsaved (the test runner's own scene is Untitled and unsaved, and Unity refuses NewScene(Additive) beside such a
+    // scene). The shell stays on the world axes; only the flight and its cheeks turn. Rotating the whole room would let
+    // ProbeVoxelGrid rotate with it and would not test a diagonal flight.
     internal sealed class ProbeDiagonalStairFixture : IDisposable
     {
         internal const string Zone = "Area_PR974_DiagonalStaircase";
         internal const int Steps = 12;
         internal const float Tread = .3f, Width = 1.8f, Slab = .3f, Landing = 1.2f;
         internal readonly Scene Scene;
+        // The generated folder under Assets that holds the fixture's scene asset; removed with the fixture.
+        private readonly string _folder;
         internal readonly float Yaw, Rise;
         internal readonly Quaternion Turn;
         internal readonly Vector3 Origin = new Vector3(123f, 30f, 257f);
@@ -41,9 +46,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Rise = rise;
             Turn = Quaternion.Euler(0f, yaw, 0f);
             _previous = SceneManager.GetActiveScene();
-            Scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            string name = "MeshLabDiagonalStair_" + Guid.NewGuid().ToString("N");
+            _folder = "Assets/" + name;
             try
             {
+                AssetDatabase.CreateFolder("Assets", name);
+                Scene = OpenGeneratedScene(_folder + "/Stair.unity");
                 SceneManager.SetActiveScene(Scene);
                 var root = new GameObject(Zone);
                 SceneManager.MoveGameObjectToScene(root, Scene);
@@ -82,6 +90,21 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (_previous.IsValid() && _previous.isLoaded)
                     SceneManager.SetActiveScene(_previous);
             }
+        }
+
+        // An empty scene opened beside the caller's scenes. The same helper as ProbeStructureIntegrationFixture and
+        // VisibilityNavMeshTests use: only a generated asset is opened, whatever scene the test runner holds.
+        private static Scene OpenGeneratedScene(string path)
+        {
+            var create = typeof(EditorSceneManager).GetMethod("CreateSceneAsset", BindingFlags.Static | BindingFlags.NonPublic,
+                null, new[] { typeof(string), typeof(bool) }, null);
+            Assert.IsNotNull(create, "The fixture requires Unity 6000.2.6f2's CreateSceneAsset(string, bool).");
+            Assert.IsTrue((bool)create.Invoke(null, new object[] { path, false }), "the fixture's scene asset was not created");
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+            Assert.IsTrue(scene.IsValid() && scene.isLoaded, "the fixture's scene did not open");
+            Assert.AreEqual(0, scene.rootCount);
+            return scene;
         }
 
         private BoxCollider Box(string name, Vector3 min, Vector3 max, bool flight = false)
@@ -228,6 +251,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Object.DestroyImmediate(_material);
             if (_slabMesh != null)
                 Object.DestroyImmediate(_slabMesh);
+            if (_folder != null && AssetDatabase.IsValidFolder(_folder))
+                AssetDatabase.DeleteAsset(_folder);
             Physics.SyncTransforms();
         }
     }
