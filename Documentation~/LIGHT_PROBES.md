@@ -878,7 +878,9 @@ rounds:
 2. **The outlines.** Each volume is outlined in the low layer and in the layer
    of the high probes: the cells' edge traced, straightened to 0.75 m, and its
    turns of 30° or more between faces of 1.5 m or more are its vertices. A
-   staircase of cells along a slanting edge is no corner. A wall standing free
+   staircase of cells along a slanting edge is no corner, at any angle of the
+   edge to the grid: a run of steps that fits one straight line is taken out
+   before the straightening. A wall standing free
    inside one light (the air joined round both its ends) is outline too: its
    two ends are vertices.
 3. **The sites.** Each vertex gives a site 0.75 m inside its light. What stands
