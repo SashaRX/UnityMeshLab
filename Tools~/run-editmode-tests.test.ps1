@@ -4,8 +4,9 @@
 Regression tests for run-editmode-tests.ps1, driven by a fake Unity: no Unity,
 no licence, a few seconds per case.
 .DESCRIPTION
-The fake Unity is a small PowerShell script behind a .cmd (Windows) or a shell
-shim (Linux/macOS). It reads the arguments the runner passes, records what it
+The fake Unity is a small PowerShell script behind an .exe (Windows, compiled
+with the installed .NET Framework compiler) or a shell shim (Linux/macOS).
+It reads the arguments the runner passes, records what it
 saw, writes the tests.xml / unity.log of the chosen scenario and exits with
 its code, or hangs. Each case checks the runner's exit code and message, that
 Output holds only this run's files, that no generated project is left, and
@@ -56,10 +57,24 @@ New-Item -ItemType Directory -Force -Path $work, $state | Out-Null
 # ---- the fake Unity ----
 $fake = Join-Path $bin 'fake-unity.ps1'
 Write-TextFile $fake @'
+$fakeArgs = $args
+if ($IsWindows) {
+    # The .exe bridge receives the real argv, then transports each value without
+    # putting arbitrary Unity filters through cmd.exe or a second command line.
+    $encoded = $env:FAKE_UNITY_ARGV -split ':', 0, 'SimpleMatch'
+    $count = 0
+    if ($encoded.Count -lt 1 -or ![int]::TryParse($encoded[0], [ref]$count) -or
+        $count -lt 0 -or $encoded.Count -ne $count + 1) {
+        throw 'Fake Unity launcher supplied an invalid argument vector.'
+    }
+    $fakeArgs = @(for ($a = 0; $a -lt $count; $a++) {
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded[$a + 1]))
+    })
+}
 $map = @{}
-for ($i = 0; $i -lt $args.Count; $i++) {
-    $name = "$($args[$i])"
-    if ($name.StartsWith('-') -and $i + 1 -lt $args.Count -and !"$($args[$i + 1])".StartsWith('-')) { $map[$name] = "$($args[$i + 1])"; $i++ }
+for ($i = 0; $i -lt $fakeArgs.Count; $i++) {
+    $name = "$($fakeArgs[$i])"
+    if ($name.StartsWith('-') -and $i + 1 -lt $fakeArgs.Count -and !"$($fakeArgs[$i + 1])".StartsWith('-')) { $map[$name] = "$($fakeArgs[$i + 1])"; $i++ }
     else { $map[$name] = $true }
 }
 $scenario = $env:FAKE_UNITY_SCENARIO
@@ -111,8 +126,55 @@ $code = switch ($scenario) { 'exit-nonzero' { 3 } 'no-xml-exit1' { 1 } 'pass-ign
 exit $code
 '@
 if ($IsWindows) {
-    $unity = Join-Path $bin 'Unity.cmd'
-    Write-TextFile $unity "@echo off`r`n`"$pwsh`" -NoProfile -ExecutionPolicy Bypass -File `"$fake`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+    # A .cmd would interpret the production filters' ^ | ! ( ) characters.
+    # Exercise the same native argv path as Unity.exe instead. This needs no
+    # download, Unity licence or runner configuration change.
+    $unity = Join-Path $bin 'Unity.exe'
+    $launcher = Join-Path $bin 'FakeUnityLauncher.cs'
+    Write-TextFile $launcher @'
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+
+internal static class FakeUnityLauncher
+{
+    public static int Main(string[] args)
+    {
+        string powershell = Environment.GetEnvironmentVariable("FAKE_UNITY_POWERSHELL");
+        string script = Environment.GetEnvironmentVariable("FAKE_UNITY_SCRIPT");
+        if (String.IsNullOrEmpty(powershell) || String.IsNullOrEmpty(script))
+            throw new InvalidOperationException("Fake Unity bridge paths are missing.");
+        string[] encoded = new string[args.Length];
+        for (int i = 0; i < args.Length; i++)
+            encoded[i] = Convert.ToBase64String(Encoding.UTF8.GetBytes(args[i]));
+        ProcessStartInfo start = new ProcessStartInfo(powershell);
+        start.UseShellExecute = false;
+        start.CreateNoWindow = true;
+        // This is our generated file path, which cannot contain a quote on
+        // Windows and ends in .ps1. No test argument enters this command line.
+        start.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"";
+        start.EnvironmentVariables["FAKE_UNITY_ARGV"] = args.Length.ToString(CultureInfo.InvariantCulture)
+            + (args.Length == 0 ? "" : ":" + String.Join(":", encoded));
+        using (Process child = Process.Start(start))
+        {
+            child.WaitForExit();
+            return child.ExitCode;
+        }
+    }
+}
+'@
+    $compiler = @(
+        (Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+        (Join-Path $env:WINDIR 'Microsoft.NET/Framework/v4.0.30319/csc.exe')
+    ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (!$compiler) { throw 'The Windows fake Unity requires the installed .NET Framework C# compiler (csc.exe).' }
+    & $compiler /nologo /target:exe /optimize+ "/out:$unity" $launcher
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $unity -PathType Leaf)) {
+        throw "Could not compile the Windows fake Unity launcher (exit code $LASTEXITCODE)."
+    }
+    $env:FAKE_UNITY_POWERSHELL = $pwsh
+    $env:FAKE_UNITY_SCRIPT = $fake
 } else {
     $unity = Join-Path $bin 'Unity'
     Write-TextFile $unity "#!/bin/sh`nexec '$pwsh' -NoProfile -File '$fake' `"`$@`"`n"
@@ -122,7 +184,7 @@ if ($IsWindows) {
 $templateHash = Get-TreeHash $template
 $sourceHash = Get-TreeHash $source
 
-function Invoke-Runner([string]$Scenario, [string]$Output, [int]$TimeoutSeconds = 120) {
+function Invoke-Runner([string]$Scenario, [string]$Output, [int]$TimeoutSeconds = 120, [string]$TestFilter) {
     $run = "$Scenario-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $env:FAKE_UNITY_SCENARIO = $Scenario
     $env:FAKE_UNITY_RUN = $run
@@ -131,6 +193,7 @@ function Invoke-Runner([string]$Scenario, [string]$Output, [int]$TimeoutSeconds 
     if ($IsWindows) { $arguments += @('-ExecutionPolicy', 'Bypass') }
     $arguments += @('-File', $Runner, '-Root', $source, '-TemplateProject', $template, '-UnityPath', $unity,
         '-Output', $Output, '-WorkRoot', $work, '-TimeoutSeconds', $TimeoutSeconds)
+    if ($TestFilter) { $arguments += @('-TestFilter', $TestFilter) }
     $watch = [Diagnostics.Stopwatch]::StartNew()
     # The runner reports a failure on stderr; collect it as text, never as an error of this script.
     $ErrorActionPreference = 'Continue'
@@ -182,7 +245,10 @@ function Expect-Pass($Result, [string]$Output) {
 
 function Expect-Fail($Result, [string]$Output, [string[]]$Messages) {
     Check ($Result.Code -ne 0) "runner exit code 0 (false success). Output:`n$($Result.Text)"
-    foreach ($message in $Messages) { Check ($Result.Text.Contains($message)) "output lacks '$message'. Output:`n$($Result.Text)" }
+    # PowerShell 7's concise error renderer wraps exception text using a leading
+    # '|'. Console width must not change whether the same diagnostic is accepted.
+    $diagnostic = $Result.Text -replace '\r?\n\s*\|\s*', ' '
+    foreach ($message in $Messages) { Check ($diagnostic.Contains($message)) "output lacks '$message'. Output:`n$($Result.Text)" }
     Check-Isolation $Result $Output
 }
 
@@ -210,7 +276,20 @@ try {
             foreach ($name in @('Editor', 'Editor.meta', 'Tests', 'package.json')) { Check ($entries -contains $name) "package copy lacks $name" }
             Check ($entries -notcontains 'Documentation~') 'package copy holds Documentation~'
             Check ($seen.args.'-testPlatform' -eq 'EditMode' -and $seen.args.'-runTests' -eq $true -and $seen.args.'-batchmode' -eq $true) 'Unity arguments'
+            Check (!$seen.args.PSObject.Properties['-testFilter']) 'an unfiltered run acquired a test filter'
         }
+    }
+    Test-Case 'an include shard filter reaches Unity as one unchanged argument' {
+        $filter = '^SashaRX\.UnityMeshLab\.Tests\.(?:RemeshClosureTests|ProbeDraftSceneTests)(?!\w);^SashaRX\.UnityMeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
+        $out = New-Output; $r = Invoke-Runner 'pass' $out -TestFilter $filter
+        Expect-Pass $r $out
+        Check ($r.Seen.args.'-testFilter' -ceq $filter) 'the include filter was split, escaped or changed'
+    }
+    Test-Case 'the complement shard exclusions reach Unity as one unchanged argument' {
+        $filter = '!^SashaRX\.UnityMeshLab\.Tests\.(?:RemeshClosureTests|ProbeCandidatesTests)(?!\w);!^SashaRX\.UnityMeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
+        $out = New-Output; $r = Invoke-Runner 'pass' $out -TestFilter $filter
+        Expect-Pass $r $out
+        Check ($r.Seen.args.'-testFilter' -ceq $filter) 'the exclusions lost their !, separator, regex or argument boundary'
     }
     Test-Case 'ignored tests do not fail a run' {
         $out = New-Output; $r = Invoke-Runner 'pass-ignored' $out; Expect-Pass $r $out
@@ -322,10 +401,12 @@ try {
         $second = Invoke-Runner 'exit-nonzero' $out; Expect-Fail $second $out @('Unity exited with code 3')
     }
 } finally {
-    Remove-Item Env:FAKE_UNITY_SCENARIO, Env:FAKE_UNITY_RUN, Env:FAKE_UNITY_STATE -ErrorAction SilentlyContinue
+    Remove-Item Env:FAKE_UNITY_SCENARIO, Env:FAKE_UNITY_RUN, Env:FAKE_UNITY_STATE,
+        Env:FAKE_UNITY_POWERSHELL, Env:FAKE_UNITY_SCRIPT -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Output ''
 Write-Output "$($script:caseCount - $script:failures.Count) of $script:caseCount run-editmode-tests cases passed"
 if ($script:failures.Count -ne 0) { exit 1 }
+exit 0
