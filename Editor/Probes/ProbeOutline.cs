@@ -621,6 +621,40 @@ namespace SashaRX.UnityMeshLab
             return vertices;
         }
 
+        // The free ends of the walls a loop walks round, by their place in the loop: where it comes to a point and goes back
+        // the way it came, along the wall's other face. Each faces away from the wall along its last cells, a full turn; a
+        // wall shorter than `minFace` (grid units) has none. A loop round a wall standing free in the set has two; a wall
+        // that branches, or that stands out of the set's rim into it, has one at each of its free ends.
+        public static List<(int index, Vertex vertex)> Tips(IReadOnlyList<Vector2Int> loop, float minFace)
+        {
+            var tips = new List<(int index, Vertex vertex)>();
+            int count = loop.Count;
+            if (count < 4)
+                return tips;
+            // How far back along the wall its direction is read: far enough for a wall aslant to the grid, a run of steps.
+            int run = Mathf.Max(4, Mathf.CeilToInt(minFace * 2f));
+            for (int i = 0; i < count; i++)
+            {
+                if (loop[(i + count - 1) % count] != loop[(i + 1) % count])
+                    continue;
+                Vector2 tip = loop[i];
+                Vector2 back = tip;
+                // While the two faces run together: where they part, the wall meets another.
+                for (int j = 1; j <= run && 2 * j <= count; j++)
+                {
+                    var before = loop[((i - j) % count + count) % count];
+                    if (before != loop[(i + j) % count])
+                        break;
+                    back = before;
+                }
+                var along = tip - back;
+                if (along.magnitude < minFace)
+                    continue;
+                tips.Add((i, new Vertex { point = tip, inward = along.normalized, turn = 180f, hole = false, area = 0f }));
+            }
+            return tips;
+        }
+
         private static Vector2 Farthest(IReadOnlyList<Vector2> polygon, Vector2 from)
         {
             var far = from;
