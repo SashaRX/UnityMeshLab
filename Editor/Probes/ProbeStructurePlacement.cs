@@ -39,6 +39,12 @@ namespace SashaRX.UnityMeshLab
         // top at the edge of what throws it, its foot where it meets that thing, and pairs along its slanted side past the
         // penumbra this far apart. 0: the shadow read on the ground's two layers only.
         public float PenumbraSpacing = 4f;
+        // Pairs of that slanted side that stand higher than this over the floor (the navmesh) are further apart: the light
+        // in the shadow changes slowly there. The ground's two layers, up to the high probes, keep their own spacing.
+        public float ShadowHigh = 3f;
+        // How far apart those high pairs stand, along the penumbra and between one shadow's corners. 0, or no more than
+        // PenumbraSpacing: the penumbra's own spacing at every height.
+        public float ShadowHighSpacing = 8f;
     }
 
     internal static partial class ProbeStructurePlacement
@@ -53,6 +59,8 @@ namespace SashaRX.UnityMeshLab
             public string reason;
             // Over the air's layers (the shadow's volume read by rays): no cell of its own to settle in.
             public bool aloft;
+            // A penumbra pair above ShadowHigh over the floor: it stands ShadowHighSpacing from the other pairs of its run.
+            public bool high;
         }
 
         internal sealed class Outcome
@@ -316,14 +324,23 @@ namespace SashaRX.UnityMeshLab
         {
             var chosen = new List<Site>();
             var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
-            float bucket = Mathf.Max(structure.RimSpacing, structure.FillSpacing);
+            // The wide penumbra spacing is a radius Near looks up, so the buckets have to reach it. At the penumbra's own
+            // spacing or under, the run keeps the ordinary radius and the buckets stay as they were.
+            float wide = structure.ShadowHighSpacing > structure.PenumbraSpacing ? structure.ShadowHighSpacing : 0f;
+            float bucket = Mathf.Max(structure.RimSpacing, Mathf.Max(structure.FillSpacing, wide));
             var order = sites.OrderByDescending(site => site.weight).ThenBy(site => site.position.x).ThenBy(site => site.position.z).ThenBy(site => site.position.y);
             foreach (var site in order)
             {
                 cancel.ThrowIfCancellationRequested();
                 float spacing = Spacing(site.role, structure);
+                // A penumbra pair above ShadowHigh yields to another pair of that run within ShadowHighSpacing. Below the
+                // threshold, and when that spacing is no wider than the penumbra's own, the ordinary radius stands. The top
+                // is a corner and stays beside the nearest pair.
+                bool highRun = site.high && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > structure.PenumbraSpacing;
+                float reach = highRun ? Mathf.Max(spacing, structure.ShadowHighSpacing) : spacing;
                 if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
-                    || Near(chosen, buckets, bucket, site.position, spacing, other => other.volume == site.volume && other.layer == site.layer))
+                    || Near(chosen, buckets, bucket, site.position, reach,
+                        other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun)))
                     continue;
                 Add(chosen, buckets, bucket, site);
             }
@@ -652,9 +669,14 @@ namespace SashaRX.UnityMeshLab
             string fill = structure.FillSpacing > 0f
                 ? $"the large volumes' support (no probe further than {structure.FillSpacing:0.#} m within one light): {outcome.Fill}"
                 : "the large volumes' support off";
-            string volumes = structure.PenumbraSpacing > 0f
-                ? $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m): {outcome.ShadowVolumes}"
-                : "the shadows' volumes off";
+            string volumes = "the shadows' volumes off";
+            if (structure.PenumbraSpacing > 0f)
+            {
+                volumes = $"at the shadows' volumes (top, foot, along the penumbra every {structure.PenumbraSpacing:0.#} m";
+                if (structure.ShadowHighSpacing > structure.PenumbraSpacing)
+                    volumes += $", every {structure.ShadowHighSpacing:0.#} m above {structure.ShadowHigh:0.#} m over the floor";
+                volumes += $"): {outcome.ShadowVolumes}";
+            }
             outcome.Notes.Add($"Structure placement: {outcome.Sites.Count:N0} vertices of the air's outlines in the low and the high layer, "
                 + $"{accepted.Count:N0} probes chosen by weight ({string.Join(", ", byRole)}); {fill}; {volumes}.");
             outcome.Notes.Add($"The last pass: {outcome.Moved} probes moved inside their own light past its edge or off a surface (within {structure.RefineReach:0.#} m), "
