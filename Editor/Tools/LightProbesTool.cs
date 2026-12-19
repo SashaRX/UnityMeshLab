@@ -482,7 +482,37 @@ namespace SashaRX.UnityMeshLab
                 SetStatus(blocked, true);
                 return;
             }
+            // The rooms the structure reads and no rule names are calculated as rooms from the first calculation on: put in, the
+            // structure's area is read with the others, and its rooms are ticked at the first start that goes ahead, as the list's
+            // own rooms were (a read cancelled, failed or dropped, or a start refused, leaves them to the next one).
+            if (Areas().TakeStructureByDefault())
+                AreasChanged();
             RefreshBeforeRun(StartCalculationNow);
+        }
+
+        // Ticks the rooms only the structure reads, by the keys the last read of the rooms gave them.
+        void TickStructureRooms()
+        {
+            var scope = areaScope;
+            if (scope == null || scope.StructureRooms.Count == 0)
+                return;
+            var listed = Zones();
+            // Zones consumes zoneRead and publishes the exact transform-to-key index. Paths alone cannot distinguish
+            // same-named siblings, and a bare-name fallback could tick a different room.
+            if (roomKeys == null || zonesScene != SceneManager.GetActiveScene())
+                return;
+            int ticked = 0;
+            foreach (var room in scope.StructureRooms.Where(room => room != null))
+            {
+                if (roomKeys.TryGetKey(room, out string key) && listed.ContainsKey(key) && !state.zones.Contains(key))
+                {
+                    state.zones.Add(key);
+                    ticked++;
+                }
+            }
+            if (ticked > 0)
+                UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked, "room", "rooms")} read from the scene's structure (no rule names them) "
+                    + "calculated as rooms from now on: the Rooms by structure area was added. Switch it off in the Areas step to leave them to the open space.");
         }
 
         // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
@@ -504,6 +534,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (!MayStartNow())
                 return;
+            // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it.
+            var set = Areas();
+            if (set.structureTickPending)
+            {
+                // Tick before the flag is cleared. SaveFlags writes the areas file and can throw; clearing the flag first
+                // would drop this scene's one tick until the areas were loaded again.
+                TickStructureRooms();
+                set.structureTickPending = false;
+                set.SaveFlags();
+            }
             if (state.roomsFromGeometry)
             {
                 StartSpaceRunNow(true);

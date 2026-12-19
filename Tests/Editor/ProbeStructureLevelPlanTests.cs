@@ -1,0 +1,363 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // Opt-in, real Level_Plan evidence. The runner supplies an isolated physical copy; no result is applied, no
+    // LightProbeGroup is edited, and no scene is saved. Both feature modes run the same StartCalculation entry point.
+    // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute; EditMode runs one test at a time.
+    public sealed class ProbeStructureLevelPlanTests
+    {
+        const string Prefix = "MESHLAB_STRUCTURE_";
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        [Test]
+        [Category("LevelPlanStructureCapture")]
+        public void NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene()
+        {
+            if (Environment.GetEnvironmentVariable(Prefix + "LEVEL_PLAN") != "1")
+                Assert.Ignore("Opt-in real Level_Plan capture: use Tools~/run-pr976-structure-ab.ps1.");
+            Assert.AreEqual("6000.2.6f2", Application.unityVersion);
+            Assert.IsTrue(Application.isBatchMode, "Use the isolated-project runner.");
+            string marker = Path.Combine(Application.dataPath, "../ProjectSettings/PR976-Isolated-Input.txt");
+            Assert.IsTrue(File.Exists(marker), "The project has no isolation marker.");
+            Assert.AreEqual(Required("ISOLATION_TOKEN"), File.ReadAllText(marker).Trim());
+            Assert.IsNull(UiJob.BusyReason, "Another job already owns the editor progress strip.");
+
+            string scenePath = Required("SCENE").Replace('\\', '/');
+            Assert.IsTrue(scenePath.StartsWith("Assets/", StringComparison.Ordinal)
+                && scenePath.EndsWith(".unity", StringComparison.Ordinal) && !scenePath.Split('/').Contains(".."));
+            Assert.IsTrue(File.Exists(scenePath), "The isolated copy has no requested scene.");
+            string mode = Required("MODE");
+            Assert.IsTrue(mode == "before" || mode == "after", "MODE is before or after.");
+            string output = Path.GetFullPath(Required("OUTPUT"));
+            int timeout = int.Parse(Required("TIMEOUT"), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Greater(timeout, 0);
+            Directory.CreateDirectory(output);
+
+            var originalActive = SceneManager.GetActiveScene();
+            string preferenceKey = MeshLabWindowPreferences.Key("LightProbes");
+            string preferences = EditorPrefs.HasKey(preferenceKey) ? EditorPrefs.GetString(preferenceKey) : null;
+            string areaPath = ProbeDraft.PathFor(ProbeAreaSet.Folder, scenePath);
+            byte[] areaBytes = File.Exists(areaPath) ? File.ReadAllBytes(areaPath) : null;
+            string sceneHash = HashFile(scenePath);
+            Scene scene = default;
+            LightProbesTool tool = null;
+            try
+            {
+                Assert.IsFalse(SceneManager.GetSceneByPath(scenePath).isLoaded, "The real scene must not already be open.");
+                scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+                if (SceneManager.GetActiveScene() != scene) Assert.IsTrue(SceneManager.SetActiveScene(scene));
+                Assert.IsFalse(scene.isDirty, "Loading dirtied Level_Plan; inspect editor callbacks first.");
+                Physics.SyncTransforms();
+                string groupsBefore = ProbeGroups(scene);
+                string dependenciesBefore = Dependencies(scenePath);
+                var rules = ProbeSceneRules.Project;
+                var reading = ProbeSceneStructureReader.Read(scene, rules);
+                var structureSettings = ProbeSceneStructureReader.SettingsFor(rules);
+                var report = ProbeSceneStructure.Analyse(reading.Nodes, structureSettings,
+                    ProbeSceneStructureReader.PlayerSpace(scene, rules, structureSettings));
+                var found = report.Rooms.Where(room => room.reason != ProbeStructureReason.Named)
+                    .Select(room => reading.Objects[room.node]).ToArray();
+                var expectedStaticModules = report.ShellNodes.Select(node => reading.Objects[node])
+                    .Where(shell => shell != null && shell.name == "StaticModules").Distinct().ToArray();
+                Assert.IsTrue(found.All(room => room != null), "A discovered room vanished during the read.");
+                var discoverySet = new ProbeAreaSet();
+                discoverySet.TakeStructureByDefault();
+                var discoveryScope = discoverySet.Resolve(scene);
+                var expectedKeys = ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, rules.WithAreas(discoveryScope)));
+                var discovered = found.Select(room => new RoomIdentity
+                {
+                    path = ProbeSceneCapture.PathOf(room), key = expectedKeys[room],
+                    objectId = GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(),
+                }).OrderBy(room => room.path, StringComparer.Ordinal).ToArray();
+                // Save the actual inventory even when the historical nine-room expectation fails.
+                File.WriteAllText(Path.Combine(output, "discovered-rooms.json"),
+                    JsonUtility.ToJson(new Inventory { rooms = discovered }, true), new UTF8Encoding(false));
+                Assert.AreEqual(9, discovered.Length, "Expected the nine-room snapshot reported in PR976; inspect discovered-rooms.json.");
+                Assert.AreEqual(9, discovered.Select(room => room.objectId).Distinct().Count(), "Nine distinct scene objects are required.");
+                Assert.IsNotEmpty(expectedStaticModules, "This snapshot contains no inferred StaticModules shell; its shell scenario was not exercised.");
+                foreach (string known in new[] { "Garage_A1_1", "GarageBlock_C", "FairStall", "Cafe", "Entrance", "Univer_Facade_BC" })
+                    Assert.IsTrue(found.Any(room => room.name == known), "The PR's known anchor room is absent: " + known);
+
+                // Named rooms are deliberately left unticked, so this diagnostic measures the newly adopted nine.
+                // Independent geometry-based room finding is off; otherwise it can mask a broken structure-area default.
+                // Both modes keep these identical inputs and both complete Calculate's real open-space phase.
+                var namedKeys = ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, rules));
+                var alreadyNamed = ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false)
+                    .Select(box => namedKeys[box.zone]).Distinct().ToList();
+                EditorPrefs.DeleteKey(preferenceKey);
+                var fresh = new ProbeAreaSet { scenePath = scenePath, structureByDefault = mode == "before" };
+                fresh.Save();
+                tool = new LightProbesTool();
+                tool.OnActivate(null, null);
+                var state = Get<object>(tool, "state");
+                SetState(state, "roomsFromGeometry", false);
+                SetState(state, "seenZones", alreadyNamed);
+                SetState(state, "zones", new List<string>());
+                string stateBefore = JsonUtility.ToJson(state);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Invoke(tool, "StartCalculation");
+                var readJob = UiJob.Current;
+                Assert.IsNotNull(readJob, "Calculate must schedule its area/room read.");
+                while (readJob.IsRunning)
+                {
+                    readJob.Advance();
+                    Assert.Less(watch.Elapsed.TotalSeconds, timeout, "The areas/rooms read timed out.");
+                    if (readJob.IsRunning) Thread.Yield();
+                }
+                var running = Get<ProbeRun>(tool, "run");
+                Assert.IsNotNull(running, Get<string>(tool, "status"));
+                var scope = tool.AreaScope();
+                string[] selected = Get<List<string>>(state, "zones", BindingFlags.Instance | BindingFlags.Public).ToArray();
+                while (Get<ProbeRun>(tool, "run") != null)
+                {
+                    Invoke(tool, "Tick");
+                    Assert.Less(watch.Elapsed.TotalSeconds, timeout, "Calculate timed out at " + running.Stage);
+                    if (Get<ProbeRun>(tool, "run") != null) Thread.Yield();
+                }
+                Assert.IsNull(running.Error, running.Error);
+                Assert.IsFalse(running.Cancelled);
+                var result = Get<ProbeRunResult>(tool, "result");
+                Assert.IsNotNull(result, Get<string>(tool, "status"));
+                Assert.IsFalse(result.Interrupted, "A partial calculation is not accepted as an A/B result.");
+                var resolvedRules = rules.WithAreas(scope).ForScene(scene);
+                var captured = Capture(result, found, discovered, expectedStaticModules, resolvedRules, scope, selected, mode);
+                captured.revision = Required("REVISION");
+                captured.unityVersion = Application.unityVersion;
+                captured.scenePath = scenePath;
+                captured.utc = DateTime.UtcNow.ToString("O");
+                captured.sceneSha256 = sceneHash;
+                captured.dependencySha256 = dependenciesBefore;
+                captured.rulesJson = JsonUtility.ToJson(rules);
+                captured.stateBeforeJson = stateBefore;
+                captured.stateAfterJson = JsonUtility.ToJson(state);
+                captured.areasJson = JsonUtility.ToJson(tool.Areas());
+                captured.sceneUnchanged = !scene.isDirty && sceneHash == HashFile(scenePath) && groupsBefore == ProbeGroups(scene);
+                captured.dependenciesUnchanged = dependenciesBefore == Dependencies(scenePath);
+                File.WriteAllText(Path.Combine(output, "metrics.json"), JsonUtility.ToJson(captured, true), new UTF8Encoding(false));
+                File.WriteAllLines(Path.Combine(output, "probe-report.txt"), ProbeRunReport.Lines(result, Get<ProbeRunSettings>(tool, "runSettings"), scene),
+                    new UTF8Encoding(false));
+                string lockfile = Path.Combine(Directory.GetParent(Application.dataPath).FullName, "Packages", "packages-lock.json");
+                Assert.IsTrue(File.Exists(lockfile), "The Unity project's Packages/packages-lock.json is missing: " + lockfile);
+                File.Copy(lockfile, Path.Combine(output, "resolved-packages-lock.json"), false);
+                TestContext.WriteLine(mode + ": " + captured.calculatedStructureRooms + "/9 rooms calculated, "
+                    + captured.rooms.Sum(room => room.acceptedOwn) + " interior probes, "
+                    + captured.rooms.Count(room => room.coverageMeasured) + "/9 rooms with measured player coverage. Evidence: " + output);
+                Assert.IsTrue(captured.sceneUnchanged, "Level_Plan or its LightProbeGroups changed.");
+                Assert.IsTrue(captured.dependenciesUnchanged, "Scene dependency bytes changed.");
+                if (mode == "before")
+                {
+                    Assert.Zero(captured.calculatedStructureRooms, "The feature-off control calculated a structure room as a named room.");
+                    Assert.IsEmpty(scope.StructureRooms);
+                }
+                else
+                {
+                    CollectionAssert.AreEquivalent(found, scope.StructureRooms, "The live Calculate scope must contain every discovered object.");
+                    CollectionAssert.AreEquivalent(discovered.Select(room => room.key), selected, "Calculate must select exactly the discovered nine.");
+                    Assert.AreEqual(9, captured.calculatedStructureRooms);
+                    Assert.IsTrue(captured.rooms.All(room => room.acceptedOwn > 0), "A discovered room has no own accepted interior probes; see metrics.json.");
+                    Assert.IsTrue(captured.rooms.All(room => room.acceptedInsideBounds > 0), "A discovered room has no own probe inside its bounds.");
+                    Assert.IsTrue(captured.rooms.All(room => room.playerSamples > 0), "A discovered room has no measured player samples; see metrics.json.");
+                    Assert.Zero(captured.rooms.Sum(room => room.outside), "Some room player samples remain outside the probe hull; see per-room metrics.");
+                    Assert.IsTrue(captured.rooms.All(room => room.opaqueShellSources > 0), "A discovered room has no opaque architecture in capture.");
+                    Assert.IsTrue(expectedStaticModules.All(scope.ShellObjects.Contains),
+                        "An inferred StaticModules object was lost between structure discovery and the actual calculation scope.");
+                    Assert.IsTrue(captured.staticModuleShellDetails.All(shell => shell.opaqueSources > 0
+                        && shell.architectureSources == shell.opaqueSources), "An inferred StaticModules shell still contains opaque furniture sources.");
+                }
+            }
+            finally
+            {
+                // Try every restoration even when an earlier shutdown step throws or cancellation exceeds its timeout.
+                Cleanup(
+                    () => tool?.OnDeactivate(),
+                    () => tool?.OnWindowClosing(),
+                    () =>
+                    {
+                        var job = UiJob.Current;
+                        if (job != null && job.IsRunning) { job.Cancel(); CollisionGenerateJobTests.Pump(job); }
+                    },
+                    () =>
+                    {
+                        if (preferences == null) EditorPrefs.DeleteKey(preferenceKey);
+                        else EditorPrefs.SetString(preferenceKey, preferences);
+                    },
+                    () =>
+                    {
+                        if (areaBytes != null) File.WriteAllBytes(areaPath, areaBytes);
+                        else if (File.Exists(areaPath)) File.Delete(areaPath);
+                    },
+                    () => { if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true); },
+                    () =>
+                    {
+                        if (originalActive.IsValid() && originalActive.isLoaded && SceneManager.GetActiveScene() != originalActive)
+                            SceneManager.SetActiveScene(originalActive);
+                    },
+                    () => Assert.AreEqual(sceneHash, HashFile(scenePath), "The capture changed the scene file."));
+            }
+        }
+
+        static CaptureResult Capture(ProbeRunResult result, Transform[] found, RoomIdentity[] identities, Transform[] expectedStaticModules,
+            ProbeSceneRules rules, ProbeAreaScope scope, string[] selected, string mode)
+        {
+            var roomResult = result.RoomsHalf ?? (result.Outdoor == null ? result : null);
+            var accepted = roomResult?.Accepted.ToList() ?? new List<ProbeCandidate>();
+            var allAccepted = result.Accepted.ToList();
+            var points = roomResult?.Layout.Points ?? new List<ProbeUsePoint>();
+            var byId = found.ToDictionary(room => GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(), StringComparer.Ordinal);
+            var boxes = ProbeSceneCapture.ZoneBoxes(SceneManager.GetActiveScene(), rules, withinVolume: false)
+                .ToDictionary(box => box.zone, box => box.bounds);
+            var rows = new List<RoomMetric>();
+            foreach (var identity in identities)
+            {
+                var room = byId[identity.objectId];
+                // The structure report supplies a box even in feature-off mode, when this room is absent from ZoneBoxes.
+                var renderers = room.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+                Assert.IsNotEmpty(renderers, identity.path);
+                Bounds bounds = renderers[0].bounds;
+                foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
+                if (boxes.TryGetValue(room, out var resolvedBox)) bounds = resolvedBox;
+                var geometry = ProbeSceneCapture.Capture(SceneManager.GetActiveScene(), bounds, rules);
+                var renderIds = new HashSet<int>(renderers.Select(renderer => renderer.GetInstanceID()));
+                var sources = geometry.Sources.Where(source => renderIds.Contains(source.rendererId)).ToList();
+                var player = points.Where(point => point.zone == identity.key && string.IsNullOrEmpty(point.name)).ToArray();
+                var own = accepted.Where(probe => probe.zone == identity.key).ToList();
+                rows.Add(new RoomMetric
+                {
+                    path = identity.path, key = identity.key, objectId = identity.objectId,
+                    selected = selected.Contains(identity.key),
+                    calculated = roomResult != null && roomResult.Zones != null && roomResult.Zones.Contains(identity.key),
+                    acceptedOwn = own.Count, acceptedInsideBounds = own.Count(probe => bounds.Contains(probe.position)),
+                    allAcceptedInsideBounds = allAccepted.Count(probe => bounds.Contains(probe.position)),
+                    coverageMeasured = player.Length > 0, playerSamples = player.Length,
+                    outside = player.Length == 0 ? -1 : player.Count(point => !point.inside),
+                    coveredShare = player.Length == 0 ? -1f : player.Count(point => point.inside) / (float)player.Length,
+                    maxLeak = player.Length == 0 ? -1f : player.Max(point => point.leak),
+                    opaqueShellSources = sources.Count(source => source.kind == ProbeGeometryClass.Architecture && !source.transparent),
+                    furnitureSources = sources.Count(source => source.kind == ProbeGeometryClass.Furniture),
+                    shellPaths = scope.ShellObjects.Where(shell => shell != null && (shell == room || shell.IsChildOf(room)))
+                        .Select(ProbeSceneCapture.PathOf).OrderBy(path => path, StringComparer.Ordinal).ToArray(),
+                    probes = own.Select(probe => probe.position).ToArray(),
+                });
+            }
+            return new CaptureResult
+            {
+                mode = mode, comparison = "Same code: structure default disabled versus fresh default; geometry-room discovery disabled",
+                calculatedStructureRooms = rows.Count(room => room.calculated), totalAccepted = result.Accepted.Count(),
+                seconds = result.Seconds, rooms = rows.ToArray(), selected = selected,
+                staticModuleShells = scope.ShellObjects.Where(shell => shell != null && shell.name == "StaticModules")
+                    .Select(ProbeSceneCapture.PathOf).OrderBy(path => path, StringComparer.Ordinal).ToArray(),
+                staticModuleShellDetails = expectedStaticModules.Select(shell => CaptureShell(shell, rules, scope)).ToArray(),
+                notes = result.Layout.Notes.ToArray(),
+            };
+        }
+
+        static ShellMetric CaptureShell(Transform shell, ProbeSceneRules rules, ProbeAreaScope scope)
+        {
+            var renderers = shell.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
+            Assert.IsNotEmpty(renderers, "An inferred shell has no active renderer: " + ProbeSceneCapture.PathOf(shell));
+            Bounds bounds = renderers[0].bounds;
+            foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
+            var ids = new HashSet<int>(renderers.Select(renderer => renderer.GetInstanceID()));
+            var opaque = ProbeSceneCapture.Capture(SceneManager.GetActiveScene(), bounds, rules).Sources
+                .Where(source => ids.Contains(source.rendererId) && !source.transparent).ToArray();
+            return new ShellMetric
+            {
+                path = ProbeSceneCapture.PathOf(shell), objectId = GlobalObjectId.GetGlobalObjectIdSlow(shell).ToString(),
+                inActualScope = scope.ShellObjects.Contains(shell), renderers = renderers.Length, opaqueSources = opaque.Length,
+                architectureSources = opaque.Count(source => source.architecture && source.kind == ProbeGeometryClass.Architecture),
+            };
+        }
+
+        static string Required(string name)
+        {
+            string value = Environment.GetEnvironmentVariable(Prefix + name);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(value), "Missing " + Prefix + name + "; use the isolated runner.");
+            return value;
+        }
+
+        static T Get<T>(object owner, string name, BindingFlags flags = Private) => (T)owner.GetType().GetField(name, flags).GetValue(owner);
+        static void SetState(object state, string name, object value) => state.GetType().GetField(name).SetValue(state, value);
+        static void Invoke(object owner, string name) => owner.GetType().GetMethod(name, Private).Invoke(owner, null);
+
+        static void Cleanup(params Action[] steps)
+        {
+            var errors = new List<Exception>();
+            foreach (var step in steps)
+            {
+                try { step(); }
+                catch (Exception error) { errors.Add(error); }
+            }
+            if (errors.Count > 0) throw new AggregateException("Level_Plan capture cleanup failed.", errors);
+        }
+
+        static string HashFile(string path)
+        {
+            using (var stream = File.OpenRead(path))
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+        }
+
+        static string Dependencies(string scenePath)
+        {
+            var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (string path in AssetDatabase.GetDependencies(scenePath, true))
+            {
+                if (path.StartsWith("Packages/com.sasharx.unitymeshlab/", StringComparison.Ordinal)) continue;
+                string physical = AssetFilePath.Physical(path);
+                if (File.Exists(physical)) files[path] = physical;
+                if (File.Exists(physical + ".meta")) files[path + ".meta"] = physical + ".meta";
+            }
+            foreach (string path in Directory.GetFiles("ProjectSettings", "*", SearchOption.AllDirectories))
+                files[path.Replace('\\', '/')] = path;
+            string inventory = string.Join("\n", files.Select(file => file.Key + " " + HashFile(file.Value)));
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(inventory))).Replace("-", "").ToLowerInvariant();
+        }
+
+        static string ProbeGroups(Scene scene) => string.Join("\n", scene.GetRootGameObjects()
+            .SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true)).OrderBy(group => group.GetInstanceID())
+            .Select(group => group.GetInstanceID() + " " + EditorJsonUtility.ToJson(group)));
+
+        [Serializable] sealed class RoomIdentity { public string path, key, objectId; }
+        [Serializable] sealed class Inventory { public RoomIdentity[] rooms; }
+        [Serializable] sealed class ShellMetric
+        {
+            public string path, objectId;
+            public bool inActualScope;
+            public int renderers, opaqueSources, architectureSources;
+        }
+        [Serializable] sealed class RoomMetric
+        {
+            public string path, key, objectId;
+            public bool selected, calculated, coverageMeasured;
+            public int acceptedOwn, acceptedInsideBounds, allAcceptedInsideBounds, playerSamples, outside, opaqueShellSources, furnitureSources;
+            public float maxLeak, coveredShare;
+            public string[] shellPaths;
+            public Vector3[] probes;
+        }
+        [Serializable] sealed class CaptureResult
+        {
+            public string mode, comparison, revision, unityVersion, scenePath, utc, sceneSha256, dependencySha256;
+            public string rulesJson, stateBeforeJson, stateAfterJson, areasJson;
+            public bool sceneUnchanged, dependenciesUnchanged;
+            public int calculatedStructureRooms, totalAccepted;
+            public double seconds;
+            public RoomMetric[] rooms;
+            public ShellMetric[] staticModuleShellDetails;
+            public string[] selected, staticModuleShells, notes;
+        }
+    }
+}

@@ -60,6 +60,9 @@ namespace SashaRX.UnityMeshLab
 
         public string this[Transform zone] => keys.TryGetValue(zone, out var key) ? key : zone.name;
 
+        // Selection needs an exact object from this scene's read, never another room with the same bare name.
+        public bool TryGetKey(Transform zone, out string key) => keys.TryGetValue(zone, out key);
+
         // Reserve both formats already on disk (bare names and the first path/ordinal format). A spelling that
         // meant two different rooms must never pass the exact-key fast path for either of them.
         public static ProbeZoneKeys Of(IReadOnlyList<Transform> zones)
