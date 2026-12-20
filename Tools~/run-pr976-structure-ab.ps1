@@ -5,7 +5,9 @@ Run real Rooms by structure OFF/ON captures on physical copies of Level_Plan.
 .DESCRIPTION
 Both modes use the current package sources and the actual LightProbesTool.Calculate lifecycle. The control consumes
 the default without a structure area; the after mode starts with fresh areas. Independent geometry room discovery is
-disabled, and already named rooms are unticked in both modes, isolating the nine structure-discovered rooms.
+disabled, and already named rooms are unticked in both modes, isolating the structure-discovered rooms.
+-ExpectedRooms is their number in the copied scene: 9 as PR976 reported. It depends on the scene and the rules, so a run that finds
+another number stops before calculating and leaves discovered-rooms.json to check first.
 Source Assets, ProjectSettings and Packages are hashed before/after and never opened in Unity. The existing isolated
 runner creates and deletes only its own consumer project. Probe metrics are written to this run's output directory.
 No source scene is saved, no probe result is applied, no lighting is baked, and no Git remote is changed.
@@ -17,6 +19,7 @@ param(
     [string]$ScenePath,
     [string]$UnityEditor = "$env:ProgramFiles\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe",
     [string]$ExpectedInventory,
+    [ValidateRange(1, 1000)][int]$ExpectedRooms = 9,
     [string]$ArtifactsPath = (Join-Path ([IO.Path]::GetTempPath()) 'UnityMeshLab-PR976'),
     [switch]$KeepInputSnapshot,
     [ValidateRange(120, 14400)][int]$TimeoutSeconds = 7200
@@ -78,10 +81,14 @@ function Inventory-Key($room) { return $room.objectId + '|' + $room.key + '|' + 
 foreach ($kept in @($root, $source)) {
     if (Test-Overlap $ArtifactsPath $kept) { throw 'ArtifactsPath must be outside the source project and package checkout.' }
 }
-$run = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) ('structure-ab-' + [Guid]::NewGuid().ToString('N'))
-$template = Join-Path $run 'input-project'
+$run = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) ('ab-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+# Eight hex digits keep the path short; a folder that already exists is another run's, never shared or cleaned up here.
+if (Test-Path -LiteralPath $run) { throw "Run folder $run already exists; start again for a new one." }
+$template = Join-Path $run 'input'
+# Short on purpose: each mode opens its copy under this folder, and Unity cannot read files past 260 characters.
+$work = Join-Path $run 'w'
 $token = [Guid]::NewGuid().ToString('N')
-$names = @('LEVEL_PLAN','ISOLATION_TOKEN','SCENE','MODE','OUTPUT','REVISION','TIMEOUT')
+$names = @('LEVEL_PLAN','ISOLATION_TOKEN','SCENE','MODE','OUTPUT','REVISION','TIMEOUT','EXPECTED_ROOMS')
 $previousEnvironment = @{}
 foreach ($name in $names) { $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable('MESHLAB_STRUCTURE_' + $name, 'Process') }
 $sourceHashes = [ordered]@{}
@@ -91,6 +98,13 @@ $packageHashes = [ordered]@{}
 foreach ($folder in @('Editor','Tests','Runtime','Plugins','Shaders','package.json','package.json.meta')) {
     $path = Join-Path $root $folder
     if (Test-Path -LiteralPath $path) { $packageHashes[$folder] = Tree-Fingerprint $path }
+}
+# run-editmode-tests.ps1 opens <work>/<32 hex digits>/consumer/<project file>. Checked before the long copy and import.
+$longest = Get-ChildItem -LiteralPath (Join-Path $source 'Assets') -Recurse -File -Force |
+    ForEach-Object { [IO.Path]::GetRelativePath($source, $_.FullName) } | Sort-Object Length -Descending | Select-Object -First 1
+$openedLength = $work.Length + 1 + 32 + '/consumer/'.Length + $longest.Length
+if ($openedLength -ge 260) {
+    throw "ArtifactsPath is too long by $($openedLength - 259) characters: the Unity copy of '$longest' would pass the 260-character path limit. Use a shorter -ArtifactsPath."
 }
 try {
     New-Item -ItemType Directory -Path $template -Force | Out-Null
@@ -138,10 +152,10 @@ try {
         scene = $ScenePath; comparison = 'Same package code, structure default OFF versus ON; not an earlier commit'
         settings = 'Fresh tab defaults, roomsFromGeometry=false, all already-named rooms seen but unticked'
         knownHistoricalNames = @('Garage_A1_1','GarageBlock_C','FairStall','Cafe','Entrance','Univer_Facade_BC')
-        exactInventoryProvided = [bool]$ExpectedInventory; expectedInventory = $ExpectedInventory
+        expectedRooms = $ExpectedRooms; exactInventoryProvided = [bool]$ExpectedInventory; expectedInventory = $ExpectedInventory
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'run-info.json') -Encoding utf8NoBOM
     foreach ($setting in @{
-        LEVEL_PLAN='1'; ISOLATION_TOKEN=$token; SCENE=$ScenePath; REVISION=$revision; TIMEOUT=([string]($TimeoutSeconds - 60))
+        LEVEL_PLAN='1'; ISOLATION_TOKEN=$token; SCENE=$ScenePath; REVISION=$revision; TIMEOUT=([string]($TimeoutSeconds - 60)); EXPECTED_ROOMS=([string]$ExpectedRooms)
     }.GetEnumerator()) {
         [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_' + $setting.Key, $setting.Value, 'Process')
     }
@@ -152,7 +166,7 @@ try {
         [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_OUTPUT', $output, 'Process')
         & $runner -Root $root -TemplateProject $template -UnityPath $unity -Output $output `
             -TestFilter 'SashaRX.UnityMeshLab.Tests.ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene' `
-            -TimeoutSeconds $TimeoutSeconds -WorkRoot (Join-Path $run 'unity-work')
+            -TimeoutSeconds $TimeoutSeconds -WorkRoot $work
         [xml]$xml = Get-Content -LiteralPath (Join-Path $output 'tests.xml') -Raw
         $cases = @($xml.SelectNodes('//test-case'))
         if ($cases.Count -ne 1 -or $cases[0].result -ne 'Passed') { throw "$mode requires exactly one passing requested capture; skips are not accepted." }
@@ -176,17 +190,17 @@ try {
     if ($locks.before -cne $locks.after) { $reasons.Add('Resolved dependency graphs differ') }
     $beforeIds = @($before.rooms | ForEach-Object { Inventory-Key $_ } | Sort-Object)
     $afterIds = @($after.rooms | ForEach-Object { Inventory-Key $_ } | Sort-Object)
-    if ($beforeIds.Count -ne 9 -or $afterIds.Count -ne 9 -or ($beforeIds -join "`n") -cne ($afterIds -join "`n")) {
-        $reasons.Add('The nine exact object/key/path identities differ between feature modes')
+    if ($beforeIds.Count -ne $ExpectedRooms -or $afterIds.Count -ne $ExpectedRooms -or ($beforeIds -join "`n") -cne ($afterIds -join "`n")) {
+        $reasons.Add('The exact object/key/path identities differ between feature modes')
     }
     if ($ExpectedInventory) {
         $expected = Get-Content -LiteralPath (Resolve-Path -LiteralPath $ExpectedInventory).ProviderPath -Raw | ConvertFrom-Json
         $expectedIds = @($expected.rooms | ForEach-Object { Inventory-Key $_ } | Sort-Object)
-        if ($expectedIds.Count -ne 9 -or ($expectedIds -join "`n") -cne ($afterIds -join "`n")) {
-            $reasons.Add('The measured rooms differ from the supplied exact nine-room inventory')
+        if ($expectedIds.Count -ne $ExpectedRooms -or ($expectedIds -join "`n") -cne ($afterIds -join "`n")) {
+            $reasons.Add('The measured rooms differ from the supplied exact inventory')
         }
     }
-    if ($before.calculatedStructureRooms -ne 0 -or $after.calculatedStructureRooms -ne 9) { $reasons.Add('Expected room participation is 0/9 before and 9/9 after') }
+    if ($before.calculatedStructureRooms -ne 0 -or $after.calculatedStructureRooms -ne $ExpectedRooms) { $reasons.Add("Expected room participation is 0/$ExpectedRooms before and $ExpectedRooms/$ExpectedRooms after") }
     $rows = @($after.rooms | ForEach-Object {
         $room = $_; $old = @($before.rooms | Where-Object { $_.objectId -ceq $room.objectId })[0]
         [ordered]@{ path=$room.path; key=$room.key; objectId=$room.objectId; probesBefore=$old.acceptedOwn; probesAfter=$room.acceptedOwn
@@ -201,7 +215,7 @@ try {
         suppliedExactInventoryVerified=[bool]$ExpectedInventory; staticModuleShellPaths=$after.staticModuleShells
         staticModuleShellDetails=$after.staticModuleShellDetails
         rooms=$rows; secondsBefore=$before.seconds; secondsAfter=$after.seconds
-        note='All observed identities are exported. Without a supplied authoritative inventory, only the six documented names and nine-room count identify the historical snapshot. Own room probes and all probes physically in bounds are separate metrics. Coverage is measured on room-phase player samples; with no samples it is undefined (-1), and the OFF/ON sample populations differ.'
+        note='All observed identities are exported. Without a supplied authoritative inventory, only the six documented names and the expected room count identify the historical snapshot. Own room probes and all probes physically in bounds are separate metrics. Coverage is measured on room-phase player samples; with no samples it is undefined (-1), and the OFF/ON sample populations differ.'
     } | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $run 'comparison.json') -Encoding utf8NoBOM
     $rows | ForEach-Object { [pscustomobject]$_ } | Format-Table path,probesBefore,probesAfter,playerSamples,outside -AutoSize
     if ($reasons.Count -gt 0) { throw ('Structure A/B requires investigation: ' + ($reasons -join '; ')) }
@@ -222,7 +236,7 @@ try {
     } finally {
         if (!$KeepInputSnapshot) {
             # Only this GUID-owned copy is deleted. Evidence under before/after and the JSON receipts is retained.
-            foreach ($owned in @($template, (Join-Path $run 'local-dependencies'), (Join-Path $run 'unity-work'))) {
+            foreach ($owned in @($template, (Join-Path $run 'local-dependencies'), $work)) {
                 if (![IO.Path]::GetFullPath($owned).StartsWith($run + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
                     throw 'Refusing cleanup outside the owned structure capture directory.'
                 }
