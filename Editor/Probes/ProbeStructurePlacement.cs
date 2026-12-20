@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab
             // Whether a wall stands between two places' cells of the slice, read at the lower cell's layer: under a low
             // ceiling the place's top cell has no cell across the wall at the other's height, and a wall is found between two
             // cells of one layer only (ProbeAirField.Walled).
-            private bool WallBetween(int cell, int other)
+            public bool WallBetween(int cell, int other)
             {
                 var (a, b) = (Air.Cells[cell], Air.Cells[other]);
                 int layer = Mathf.Min(a.layer, b.layer);
@@ -378,7 +378,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     // The sides that meet at the end run along the two faces of what ends there.
                     int before = sides[(index + sides.Count - 1) % sides.Count], after = sides[index];
-                    yield return new Turning { vertex = vertex, cells = new[] { before, after }, end = true, wall = floors.Air.Walled(before, after) };
+                    yield return new Turning { vertex = vertex, cells = new[] { before, after }, end = true, wall = floors.WallBetween(before, after) };
                 }
                 // The place in the loop of each point of the loop straightened: the loop passes a point twice where it
                 // walks round a wall or along two floors, and a corner is on the floor of the pass it turns on.
