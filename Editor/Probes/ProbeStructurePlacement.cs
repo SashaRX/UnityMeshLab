@@ -364,26 +364,26 @@ namespace SashaRX.UnityMeshLab
                     int before = sides[(index + sides.Count - 1) % sides.Count], after = sides[index];
                     yield return new Turning { vertex = vertex, cells = new[] { before, after }, end = true, wall = floors.Air.Walled(before, after) };
                 }
-                var polygon = ProbeOutline.Simplify(ProbeOutline.Destair(points, true), structure.OutlineTolerance / side);
+                // The place in the loop of each point of the loop straightened: the loop passes a point twice where it
+                // walks round a wall or along two floors, and a corner is on the floor of the pass it turns on.
+                var places = new List<int>();
+                var left = new List<int>();
+                var polygon = ProbeOutline.Simplify(ProbeOutline.Destair(points, true, places), structure.OutlineTolerance / side, left);
+                for (int i = 0; i < left.Count; i++)
+                    left[i] = places[left[i]];
                 // A loop with no area is walls and drops standing free in the floor: its ends are all it has.
                 if (polygon.Count < 3 || Mathf.Abs(ProbeOutline.Area(polygon)) < 1e-3f)
                     continue;
-                var places = PlacesOf(points, polygon);
-                int corner = 0;
                 foreach (var vertex in ProbeOutline.Vertices(polygon, structure.MinTurn, minFace))
                 {
-                    // The vertices come in the polygon's order, each at a point of it.
-                    while (corner < polygon.Count - 1 && (polygon[corner] - vertex.point).sqrMagnitude > 1e-6f)
-                        corner++;
-                    int at = places[corner];
-                    corner = Mathf.Min(corner + 1, polygon.Count - 1);
                     // An end the loop keeps as a vertex of its own is the end above.
                     if (Mathf.Abs(vertex.turn) >= EndTurn && ends.Exists(tip => (tip.vertex.point - vertex.point).sqrMagnitude < 2.25f))
                         continue;
+                    int at = left[vertex.index];
                     yield return new Turning { vertex = vertex, cells = new[] { sides[(at + sides.Count - 1) % sides.Count], sides[at] } };
                 }
                 if (structure.RiseSpacing > 0f)
-                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, places), structure.RiseSpacing))
+                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, left), structure.RiseSpacing))
                         yield return rise;
             }
         }
@@ -393,8 +393,8 @@ namespace SashaRX.UnityMeshLab
         // landing before it are held between these and the landing's own corners). Each a straight stretch of the outline,
         // facing into the floor across the straightened edge it lies on.
         // loop: its points and the cell of the side that starts at each; straight: the loop straightened and the place in
-        // the loop of each of its vertices (PlacesOf).
-        private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, int[] places) straight,
+        // the loop of each of its vertices.
+        private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
             float spacing)
         {
             var rises = new List<Turning>();
@@ -470,65 +470,8 @@ namespace SashaRX.UnityMeshLab
         private const float LevelStep = .05f;
         private const int LevelRun = 4;
 
-        // The place in a loop of each vertex of the loop straightened. The straightened loop keeps the loop's order but
-        // not its start, and a loop round a wall or along two floors passes a point twice: of the places of its first
-        // vertex, the one the rest follow from within the fewest steps (one round of the loop where it is the right one;
-        // from another the walk runs on into a second round, and a vertex is read on the wrong floor).
-        private static int[] PlacesOf(List<Vector2Int> points, List<Vector2> polygon)
-        {
-            int count = points.Count;
-            int[] best = null;
-            int least = int.MaxValue;
-            for (int start = 0; start < count; start++)
-            {
-                if (best != null && ((Vector2)points[start] - polygon[0]).sqrMagnitude > 1e-6f)
-                    continue;
-                var places = new int[polygon.Count];
-                int from = start, walked = 0;
-                for (int i = 0; i < polygon.Count; i++)
-                {
-                    places[i] = IndexOf(points, polygon[i], ref from);
-                    walked += ((places[i] - (i == 0 ? start : places[i - 1])) % count + count) % count;
-                }
-                walked += ((start - places[polygon.Count - 1]) % count + count) % count;
-                if (walked >= least)
-                    continue;
-                least = walked;
-                best = places;
-            }
-            return best ?? new int[polygon.Count];
-        }
-
         // A vertex that turns this far back is a wall's or a drop's end, degrees.
         private const float EndTurn = 150f;
-
-        // The place in a loop of a point of it straightened: the next one at the point from `from` on (the straightened
-        // loop keeps the loop's order, and a loop round a wall passes a point twice), the nearest where none is at it.
-        private static int IndexOf(List<Vector2Int> points, Vector2 point, ref int from)
-        {
-            int count = points.Count;
-            for (int i = 0; i < count; i++)
-            {
-                int index = (from + i) % count;
-                if (((Vector2)points[index] - point).sqrMagnitude < 1e-6f)
-                {
-                    from = (index + 1) % count;
-                    return index;
-                }
-            }
-            int nearest = 0;
-            float best = float.MaxValue;
-            for (int i = 0; i < count; i++)
-            {
-                float distance = ((Vector2)points[i] - point).sqrMagnitude;
-                if (distance < best)
-                {
-                    best = distance;
-                    nearest = i;
-                }
-            }
-            return nearest;
-        }
 
         private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
             Slices slice, Turning corner, out Site site)
