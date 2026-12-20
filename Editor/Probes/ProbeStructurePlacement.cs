@@ -23,6 +23,17 @@ namespace SashaRX.UnityMeshLab
         public float MinFace = 1.5f;
         // A site stands this far into its own light from the vertex.
         public float Inset = .75f;
+        // A corner's site stands this far from each wall found straight out of the corner's faces, whatever the cells'
+        // outline makes of the walls (it runs up to a cell off them). 0: the site by the outline alone.
+        public float WallOffset;
+        // Along an edge of a floor that rises (a flight of stairs between its walls, a ramp), a site wherever the floor
+        // stands this much higher or lower than at the last one: the probes follow the floor up, and a place on the
+        // flight is held by probes of the flight, not by those of the floors it joins. 0: none.
+        public float RiseSpacing;
+        // Along an edge of a floor, a site where the ceiling over one ground comes down by this much or more under a slab (a
+        // stair landing over the ground, a gallery): the air under the slab has probes at its mouth, by the walls that carry
+        // it, and is not held by the probes on the walls' other side. 0: none.
+        public float CoverStep;
         // No two probes of one light and layer closer than this for a turn of the light or the walls, an edge, the rim.
         public float TurnSpacing = 1.5f;
         public float EdgeSpacing = 2.5f;
@@ -98,7 +109,7 @@ namespace SashaRX.UnityMeshLab
             foreach (int layer in layers)
                 ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
             var chosen = Select(structure, outcome.Sites, cancel);
-            outcome.Fill = structure.FillSpacing > 0f ? Support(air, structure, layers, chosen, cancel) : 0;
+            outcome.Fill = structure.FillSpacing > 0f ? Support(air, geometry, structure, layers, chosen, cancel) : 0;
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
                 outcome.Candidates.Add(Candidate(site, air, geometry));
@@ -135,9 +146,11 @@ namespace SashaRX.UnityMeshLab
         private static void ReadSites(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure, int layer,
             List<Site> sites, CancellationToken cancel)
         {
-            // Each volume outlined on its own: two floors over one column (a bridge over a road) are two volumes, each with its
-            // outline; `all` holds every floor's cell of a column for what stands beyond a vertex.
+            // Each volume outlined on its own, floor by floor: two floors over one column (a bridge over a road, a landing
+            // over the ground under it) each have their outline; `all` holds every floor's cell of a column for what stands
+            // beyond a vertex.
             var (all, byVolume) = Columns(air, layer);
+            var floors = new Floors(air, settings.LevelGap, Slice(air, layer));
             float side = air.CellSize;
             float minHole = structure.MinHole / (side * side);
             foreach (var pair in byVolume.OrderBy(entry => entry.Key))
@@ -146,22 +159,29 @@ namespace SashaRX.UnityMeshLab
                 var volume = air.Volumes[pair.Key];
                 if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                     continue;
-                var slice = new Slices { own = pair.Value, all = all, volume = pair.Key, layer = layer };
-                foreach (var vertex in VerticesOf(air, pair.Value, pair.Value.Keys.ToList(), structure, side))
-                    if ((!vertex.hole || vertex.area >= minHole) && TrySite(air, geometry, settings, structure, slice, vertex, out var site))
-                    {
-                        sites.Add(site);
-                        // A corner of the sun's shadow on the ground, its shadow side: the tip of the shadow's volume.
-                        if (layer == 0 && site.role == ProbeRole.ShadowVertex && site.light == ProbeAirLight.Shadow)
-                            ShadowVolume(air, geometry, settings, structure, slice, site, sites);
-                    }
+                foreach (var corner in CornersOf(floors, pair.Value, structure, side))
+                {
+                    if (corner.vertex.hole && corner.vertex.area < minHole)
+                        continue;
+                    // The cells by the vertex on its own floor: the site stands on that floor, not on one over or under it.
+                    var slice = new Slices { own = floors.Nearby(corner.cells, SiteReach), all = all, volume = pair.Key, layer = layer };
+                    if (!TrySite(air, geometry, settings, structure, slice, corner, out var site))
+                        continue;
+                    sites.Add(site);
+                    // A corner of the sun's shadow on the ground, its shadow side: the tip of the shadow's volume.
+                    if (layer == 0 && site.role == ProbeRole.ShadowVertex && site.light == ProbeAirLight.Shadow)
+                        ShadowVolume(air, geometry, settings, structure, slice, site, sites);
+                }
             }
         }
 
-        private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, Dictionary<Vector2Int, int>> byVolume) Columns(ProbeAirField air, int layer)
+        // How many cells round a vertex's own, over the floor's links, a site looks for its cell in.
+        private const int SiteReach = 3;
+
+        private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, List<int>> byVolume) Columns(ProbeAirField air, int layer)
         {
             var all = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
-            var byVolume = new Dictionary<int, Dictionary<Vector2Int, int>>();
+            var byVolume = new Dictionary<int, List<int>>();
             foreach (int cell in Slice(air, layer))
             {
                 var grid = air.GridOf(cell);
@@ -174,17 +194,15 @@ namespace SashaRX.UnityMeshLab
                 int volume = air.Cells[cell].volume;
                 if (!byVolume.TryGetValue(volume, out var own))
                 {
-                    own = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
+                    own = new List<int>();
                     byVolume.Add(volume, own);
                 }
-                // Two floors of one volume over one column (a ramp under a walkway): the lower one's cell stands for it.
-                if (!own.ContainsKey(grid))
-                    own.Add(grid, cell);
+                own.Add(cell);
             }
             return (all, byVolume);
         }
 
-        // A volume's cells in a slice by column, and every floor's cells of the slice by column.
+        // The cells by a vertex on its own floor by column, and every floor's cells of the slice by column.
         private struct Slices
         {
             public Dictionary<Vector2Int, int> own;
@@ -192,20 +210,347 @@ namespace SashaRX.UnityMeshLab
             public int volume, layer;
         }
 
-        // The vertices of a volume's outline in a slice.
-        private static IEnumerable<ProbeOutline.Vertex> VerticesOf(ProbeAirField air, Dictionary<Vector2Int, int> own, List<Vector2Int> cells,
-            ProbeStructurePlacementSettings structure, float side)
+        // A slice's cells as floors: a cell opens onto the next one of its volume where the two stand on one floor (each the
+        // other's neighbour within the level gap, ProbeAirField.Neighbour) with nothing between them. Where it does not, the
+        // floor ends: at the volume's edge, at a wall, and at a drop or a floor over another (a landing's open end, the
+        // ground under it), which the cells' columns alone do not show.
+        private sealed class Floors
         {
-            // A wall between two cells of the volume is outline too, though the volume joins round its end.
-            foreach (var loop in ProbeOutline.Loops(own.ContainsKey, (a, b) => air.Walled(own[a], own[b]), cells))
-                foreach (var vertex in ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(loop), structure.OutlineTolerance / side), structure.MinTurn, structure.MinFace / side))
-                    yield return vertex;
+            // The sides of a cell, walked counter-clockwise round it with the cell on the left: the bottom (along +x), the
+            // right (+z), the top (-x), the left (-z); each by the grid step out of the cell across it.
+            public static readonly Vector2Int[] Out = { new Vector2Int(0, -1), new Vector2Int(1, 0), new Vector2Int(0, 1), new Vector2Int(-1, 0) };
+            private static readonly Vector2Int[] Start = { new Vector2Int(0, 0), new Vector2Int(1, 0), new Vector2Int(1, 1), new Vector2Int(0, 1) };
+            private const int Unread = -2;
+
+            public readonly ProbeAirField Air;
+            private readonly float _levelGap;
+            // The slice's cell of a place; -1: none.
+            private readonly int[] _cellOf;
+            // Per cell and side: the cell it opens onto (-1: none), read once.
+            private readonly int[] _links;
+
+            public Floors(ProbeAirField air, float levelGap, IEnumerable<int> slice)
+            {
+                Air = air;
+                _levelGap = levelGap;
+                _cellOf = new int[air.Surface.Spans.Length];
+                for (int i = 0; i < _cellOf.Length; i++)
+                    _cellOf[i] = -1;
+                foreach (int cell in slice)
+                    _cellOf[air.Cells[cell].span] = cell;
+                _links = new int[air.Cells.Length * 4];
+                for (int i = 0; i < _links.Length; i++)
+                    _links[i] = Unread;
+            }
+
+            // The slice's cell a cell opens onto across a side; -1: the floor ends there.
+            public int Link(int cell, int side)
+            {
+                int key = cell * 4 + side;
+                if (_links[key] == Unread)
+                    _links[key] = Read(cell, Out[side]);
+                return _links[key];
+            }
+
+            private int Read(int cell, Vector2Int step)
+            {
+                var air = Air;
+                // One floor: the places' low cells are each other's neighbours, whatever layer the slice reads them at.
+                int from = air.First[air.Cells[cell].span];
+                int next = air.Neighbour(from, step.x, step.y, _levelGap);
+                if (next < 0 || air.Neighbour(next, -step.x, -step.y, _levelGap) != from)
+                    return -1;
+                int other = _cellOf[air.Cells[next].span];
+                if (other < 0 || air.Cells[other].volume != air.Cells[cell].volume || WallBetween(cell, other))
+                    return -1;
+                return other;
+            }
+
+            // Whether a wall stands between two places' cells of the slice, read at the lower cell's layer: under a low
+            // ceiling the place's top cell has no cell across the wall at the other's height, and a wall is found between two
+            // cells of one layer only (ProbeAirField.Walled).
+            private bool WallBetween(int cell, int other)
+            {
+                var (a, b) = (Air.Cells[cell], Air.Cells[other]);
+                int layer = Mathf.Min(a.layer, b.layer);
+                return Air.Walled(Air.CellOf(a.span, layer), Air.CellOf(b.span, layer));
+            }
+
+            // The grid point a cell's side starts at.
+            public Vector2Int StartOf(int cell, int side) => Air.GridOf(cell) + Start[side];
+
+            // The side that goes on from the end of a cell's side along the floor's edge: round the end point from the
+            // cell's own next side (a left turn) through the cells it opens onto (straight on, a right turn, back along a
+            // wall's other face), the first side the floor ends at. (-1, 0): none, the floors do not close round the point.
+            public (int cell, int side) Next(int cell, int side)
+            {
+                int at = cell;
+                for (int turn = 1; turn >= -2; turn--)
+                {
+                    int next = (side + turn + 4) % 4;
+                    int beyond = Link(at, next);
+                    if (beyond < 0)
+                        return (at, next);
+                    at = beyond;
+                }
+                return (-1, 0);
+            }
+
+            // The cells within `reach` links of the given ones by column, the nearest first: a floor's own cells by a place.
+            public Dictionary<Vector2Int, int> Nearby(IReadOnlyList<int> cells, int reach)
+            {
+                var found = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
+                var seen = new HashSet<int>();
+                var ring = new List<int>();
+                foreach (int cell in cells)
+                    if (seen.Add(cell))
+                        ring.Add(cell);
+                for (int step = 0; step <= reach && ring.Count > 0; step++)
+                {
+                    var next = new List<int>();
+                    foreach (int cell in ring)
+                    {
+                        var grid = Air.GridOf(cell);
+                        if (!found.ContainsKey(grid))
+                            found.Add(grid, cell);
+                        for (int side = 0; side < 4 && step < reach; side++)
+                        {
+                            int other = Link(cell, side);
+                            if (other >= 0 && seen.Add(other))
+                                next.Add(other);
+                        }
+                    }
+                    ring = next;
+                }
+                return found;
+            }
         }
 
+        // A vertex of a floor's outline with the cells of the floor beside it, and what is known of what it stands against.
+        private struct Turning
+        {
+            public ProbeOutline.Vertex vertex;
+            // The cells of the outline's sides that meet at the vertex.
+            public int[] cells;
+            // A free end of a wall or of a drop (a full turn back along its other face); `wall`: a wall's.
+            public bool end, wall;
+            // No turn of the outline: a place along an edge where the floor has risen (RiseSpacing).
+            public bool rise;
+            // No turn either: a place along an edge where the floor goes in under a slab (CoverStep).
+            public bool cover;
+        }
+
+        // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left (as
+        // ProbeOutline.Loops gives them for cells in one plane) and the cell of the side that starts at each point.
+        private static List<(List<Vector2Int> points, List<int> cells)> LoopsOf(Floors floors, List<int> cells)
+        {
+            var loops = new List<(List<Vector2Int> points, List<int> cells)>();
+            var used = new HashSet<long>();
+            foreach (int first in cells)
+                for (int side = 0; side < 4; side++)
+                {
+                    if (floors.Link(first, side) >= 0 || used.Contains((long)first * 4 + side))
+                        continue;
+                    var points = new List<Vector2Int>();
+                    var sides = new List<int>();
+                    var at = (cell: first, side: side);
+                    while (at.cell >= 0 && used.Add((long)at.cell * 4 + at.side))
+                    {
+                        points.Add(floors.StartOf(at.cell, at.side));
+                        sides.Add(at.cell);
+                        at = floors.Next(at.cell, at.side);
+                    }
+                    if (points.Count >= 4)
+                        loops.Add((points, sides));
+                }
+            return loops;
+        }
+
+        // The vertices of a volume's outlines in a slice: the corners of each loop straightened, and the free ends of the
+        // walls and drops it walks round.
+        private static IEnumerable<Turning> CornersOf(Floors floors, List<int> cells, ProbeStructurePlacementSettings structure, float side)
+        {
+            float minFace = structure.MinFace / side;
+            foreach (var (points, sides) in LoopsOf(floors, cells))
+            {
+                var ends = ProbeOutline.Tips(points, minFace);
+                foreach (var (index, vertex) in ends)
+                {
+                    // The sides that meet at the end run along the two faces of what ends there.
+                    int before = sides[(index + sides.Count - 1) % sides.Count], after = sides[index];
+                    yield return new Turning { vertex = vertex, cells = new[] { before, after }, end = true, wall = floors.Air.Walled(before, after) };
+                }
+                // The place in the loop of each point of the loop straightened: the loop passes a point twice where it
+                // walks round a wall or along two floors, and a corner is on the floor of the pass it turns on.
+                var places = new List<int>();
+                var left = new List<int>();
+                var polygon = ProbeOutline.Simplify(ProbeOutline.Destair(points, true, places), structure.OutlineTolerance / side, left);
+                for (int i = 0; i < left.Count; i++)
+                    left[i] = places[left[i]];
+                // A loop with no area is walls and drops standing free in the floor: its ends are all it has.
+                if (polygon.Count < 3 || Mathf.Abs(ProbeOutline.Area(polygon)) < 1e-3f)
+                    continue;
+                foreach (var vertex in ProbeOutline.Vertices(polygon, structure.MinTurn, minFace))
+                {
+                    // An end the loop keeps as a vertex of its own is the end above.
+                    if (Mathf.Abs(vertex.turn) >= EndTurn && ends.Exists(tip => (tip.vertex.point - vertex.point).sqrMagnitude < 2.25f))
+                        continue;
+                    int at = left[vertex.index];
+                    yield return new Turning { vertex = vertex, cells = new[] { sides[(at + sides.Count - 1) % sides.Count], sides[at] } };
+                }
+                if (structure.RiseSpacing > 0f)
+                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, left), structure.RiseSpacing))
+                        yield return rise;
+                if (structure.CoverStep > 0f)
+                    foreach (var mouth in Mouths(floors.Air, (points, sides), (polygon, left), structure.CoverStep))
+                        yield return mouth;
+            }
+        }
+
+        // Along a loop, a point wherever the floor of the cells beside it stands `spacing` higher or lower than at the last
+        // one, and where the floor leaves a level stretch or comes to one (a flight's foot and head: the places on the
+        // landing before it are held between these and the landing's own corners). Each a straight stretch of the outline,
+        // facing into the floor across the straightened edge it lies on.
+        // loop: its points and the cell of the side that starts at each; straight: the loop straightened and the place in
+        // the loop of each of its vertices.
+        private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
+            float spacing)
+        {
+            var rises = new List<Turning>();
+            var (points, sides) = loop;
+            var (polygon, places) = straight;
+            int count = points.Count;
+            float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
+            var level = Level(count, Floor);
+            float last = Floor(places[0]);
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                int next = (i + 1) % polygon.Count;
+                var along = polygon[next] - polygon[i];
+                if (along.sqrMagnitude < 1e-6f)
+                    continue;
+                var inward = Vector2.Perpendicular(along.normalized);
+                int length = ((places[next] - places[i]) % count + count) % count;
+                for (int step = 0; step < length; step++)
+                {
+                    int at = (places[i] + step) % count, back = (at + count - 1) % count;
+                    float floor = Floor(at);
+                    // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
+                    bool end = level[at] != level[back];
+                    if (!end && Mathf.Abs(floor - last) < spacing)
+                        continue;
+                    last = end && !level[at] ? Floor(back) : floor;
+                    rises.Add(new Turning
+                    {
+                        vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
+                        cells = new[] { sides[at], sides[(at + count - 1) % count] }, rise = true,
+                    });
+                }
+            }
+            return rises;
+        }
+
+        // Along a loop, a place under a slab wherever one ground goes in under it: the ceiling over the cell beside the loop
+        // stands `step` or more under the one before or after it, within the height the air is read to, and the two floors
+        // are level. The loop follows the walls that carry the slab, so each of them gets its place at the mouth of the air
+        // under it: one side of the loop further in than the first under the slab, clear of the corner the wall's end has
+        // outside, and facing as the wall there does. Loop and straight as Rises takes them.
+        private static List<Turning> Mouths(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
+            float step)
+        {
+            var mouths = new List<Turning>();
+            var (points, sides) = loop;
+            int count = points.Count;
+            ProbeOutdoorSpan Place(int at) => air.Surface.Spans[air.Cells[sides[at]].span];
+            bool Level(ProbeOutdoorSpan a, ProbeOutdoorSpan b) => Mathf.Abs(a.floor - b.floor) < LevelStep;
+            bool Under(ProbeOutdoorSpan slab, ProbeOutdoorSpan open) => Level(slab, open)
+                && open.ceiling - slab.ceiling >= step && slab.ceiling - slab.floor < air.Settings.Height;
+            for (int at = 0; at < count; at++)
+                foreach (int inwards in new[] { 1, -1 })
+                {
+                    var open = Place((at - inwards + count) % count);
+                    if (!Under(Place(at), open))
+                        continue;
+                    int place = (at + inwards + count) % count;
+                    if (!Under(Place(place), open))
+                        place = at;
+                    var along = EdgeAt(straight, count, place);
+                    if (along.sqrMagnitude < 1e-6f)
+                        continue;
+                    mouths.Add(new Turning
+                    {
+                        vertex = new ProbeOutline.Vertex
+                        {
+                            point = (Vector2)(points[place] + points[(place + 1) % count]) * .5f, inward = Vector2.Perpendicular(along.normalized),
+                            turn = 0f, hole = false, area = 0f,
+                        },
+                        cells = new[] { sides[place] }, cover = true,
+                    });
+                }
+            return mouths;
+        }
+
+        // The edge of the straightened loop a side of the loop lies along: `at` its place in the loop, of `count`.
+        private static Vector2 EdgeAt((List<Vector2> polygon, List<int> places) straight, int count, int at)
+        {
+            var (polygon, places) = straight;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                int next = (i + 1) % polygon.Count;
+                int length = ((places[next] - places[i]) % count + count) % count;
+                if (((at - places[i]) % count + count) % count < length)
+                    return polygon[next] - polygon[i];
+            }
+            return Vector2.zero;
+        }
+
+        // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row on one floor. A side on a
+        // flight is none (a cell at a step of the outline gives two or three sides on its one floor, no more).
+        private static bool[] Level(int count, Func<int, float> floor)
+        {
+            var level = new bool[count];
+            // From a side where the floor changes, so that no stretch is cut by the loop's start.
+            int first = -1;
+            for (int i = 0; i < count && first < 0; i++)
+                if (Mathf.Abs(floor(i) - floor((i + count - 1) % count)) >= LevelStep)
+                    first = i;
+            if (first < 0)
+            {
+                for (int i = 0; i < count; i++)
+                    level[i] = true;
+                return level;
+            }
+            int run = 0;
+            for (int i = 0; i <= count; i++)
+            {
+                int at = (first + i) % count;
+                bool same = i > 0 && i < count && Mathf.Abs(floor(at) - floor((at + count - 1) % count)) < LevelStep;
+                if (same)
+                {
+                    run++;
+                    continue;
+                }
+                // The stretch that ended at the side before: `run` sides after its first.
+                if (run + 1 >= LevelRun)
+                    for (int j = 1; j <= run + 1; j++)
+                        level[(first + i - j) % count] = true;
+                run = 0;
+            }
+            return level;
+        }
+
+        // Floors this near are one level, metres; and how many sides of a loop in a row make a level stretch.
+        private const float LevelStep = .05f;
+        private const int LevelRun = 4;
+
+        // A vertex that turns this far back is a wall's or a drop's end, degrees.
+        private const float EndTurn = 150f;
+
         private static bool TrySite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
-            Slices slice, ProbeOutline.Vertex vertex, out Site site)
+            Slices slice, Turning corner, out Site site)
         {
             site = default;
+            var vertex = corner.vertex;
             int volume = slice.volume, layer = slice.layer;
             // Grid points are cell corners; a cell's centre is at +.5.
             var into = vertex.point + vertex.inward * (structure.Inset / air.CellSize);
@@ -220,13 +565,23 @@ namespace SashaRX.UnityMeshLab
             int there = Beside(air, settings, slice.all, outside, air.Centers[cell].y);
             if (there >= 0 && air.Cells[there].volume != volume)
                 other = air.Cells[there].light;
+            // A cell is read at its own column (its light, the wall between it and the next), so what the outline marks
+            // stands midway between two cells' columns: half a cell off the cell's.
             var world = air.WorldOf(into);
             var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
             (ProbeRole role, string reason, float contrast) kind;
             if (other.HasValue && other.Value != light)
                 kind = ByLight(light, other.Value);
+            // A wall's free end is a corner of the wall by what the outline is, whatever a ray from beside it meets; a
+            // drop's is the rim.
+            else if (corner.end)
+                kind = corner.wall ? ByWall(air, settings, vertex) : (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
             else if (Walled(air, geometry, position, vertex))
-                kind = ByWall(air, settings, vertex);
+            {
+                kind = corner.rise || corner.cover
+                    ? (ProbeRole.Corner, ProbeOutdoorPlacement.InnerCornerPrefix + (corner.rise ? RiseWords : CoverWords), 1f) : ByWall(air, settings, vertex);
+                position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), position, air.Centers[cell], vertex);
+            }
             else
                 kind = (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
             var (role, reason, contrast) = kind;
@@ -238,6 +593,11 @@ namespace SashaRX.UnityMeshLab
             };
             return true;
         }
+
+        // What follows a corner's words for a site along a wall where the floor rises (RiseSpacing).
+        internal const string RiseWords = ", where the floor rises along the wall";
+        // And for one where the floor goes in under a slab (CoverStep).
+        internal const string CoverWords = ", where the floor goes in under a slab";
 
         // A vertex between two lights: the sun's shadow's, a cover's, a way into a room; with how much the light changes.
         private static (ProbeRole role, string reason, float contrast) ByLight(ProbeAirLight light, ProbeAirLight other)
@@ -283,6 +643,41 @@ namespace SashaRX.UnityMeshLab
             return best;
         }
 
+        // A cell of the slice's volume nearest a grid point, within two cells, on a floor within the level gap of `floor`
+        // (two floors over one column are told apart by it); -1: none.
+        private static int NearestOn(ProbeAirField air, ProbeOutdoorSettings settings, Slices slice, Vector2 point, float floor)
+        {
+            var at = Vector2Int.FloorToInt(point);
+            int best = -1;
+            float nearest = float.MaxValue;
+            for (int dz = -2; dz <= 2; dz++)
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    var grid = at + new Vector2Int(dx, dz);
+                    if (!slice.all.TryGetValue(grid, out var column))
+                        continue;
+                    float distance = (grid + new Vector2(.5f, .5f) - point).sqrMagnitude;
+                    if (distance >= nearest)
+                        continue;
+                    // Of two floors of the column within the gap, the one nearer the height.
+                    int cell = -1;
+                    float gap = settings.LevelGap;
+                    foreach (int other in column)
+                    {
+                        float rise = Mathf.Abs(air.Centers[other].y - air.LayerHeight(air.Cells[other].layer) - floor);
+                        if (air.Cells[other].volume != slice.volume || rise > gap)
+                            continue;
+                        gap = rise;
+                        cell = other;
+                    }
+                    if (cell < 0)
+                        continue;
+                    nearest = distance;
+                    best = cell;
+                }
+            return best;
+        }
+
         // The cell of a column at the floor nearest a height, no further than a step between levels; -1: none.
         private static int Beside(ProbeAirField air, ProbeOutdoorSettings settings, Dictionary<Vector2Int, List<int>> all, Vector2Int grid, float height)
         {
@@ -302,13 +697,64 @@ namespace SashaRX.UnityMeshLab
             return best;
         }
 
-        // A wall or a thing stands outside the vertex within two cells: a ray along the outward bisector meets it.
+        // A wall or a thing stands outside the vertex: a ray along the outward bisector meets it within two cells and a
+        // half, or a ray straight out of either face that meets at the vertex does within a cell and a half. The bisector
+        // alone passes the end of a wall that stands along one face only (a landing's open end between its side walls).
         private static bool Walled(ProbeAirField air, ProbeGeometryIndex geometry, Vector3 position, ProbeOutline.Vertex vertex)
         {
             if (geometry == null)
                 return true;
             var outward = new Vector3(-vertex.inward.x, 0f, -vertex.inward.y);
-            return geometry.Ray(position, outward, air.CellSize * 2.5f, out _);
+            if (geometry.Ray(position, outward, air.CellSize * 2.5f, out _))
+                return true;
+            var (first, second) = FacesOut(vertex);
+            return geometry.Ray(position, first, air.CellSize * 1.5f, out _) || geometry.Ray(position, second, air.CellSize * 1.5f, out _);
+        }
+
+        // Straight out of the two faces that meet at a vertex: half the turn to either side of the outward bisector.
+        private static (Vector3 first, Vector3 second) FacesOut(ProbeOutline.Vertex vertex)
+        {
+            var outward = new Vector3(-vertex.inward.x, 0f, -vertex.inward.y);
+            float half = vertex.turn * .5f * Mathf.Deg2Rad;
+            float cos = Mathf.Cos(half), sin = Mathf.Sin(half);
+            return (new Vector3(outward.x * cos + outward.z * sin, 0f, outward.z * cos - outward.x * sin),
+                new Vector3(outward.x * cos - outward.z * sin, 0f, outward.z * cos + outward.x * sin));
+        }
+
+        // A corner's site by the walls themselves: WallOffset from each wall a ray from the site's cell (free air) meets
+        // straight out of the corner's faces. The cells' outline runs up to a cell off the walls, so a site by the outline
+        // alone stands now in a wall, now deeper in the room than the player gets; the probes of a room's corners then do
+        // not hold the places by its walls between them. Kept by the outline where no wall is met, where the place by the
+        // walls is not free, and where it is over a cell away (a ray that met something else).
+        // limits: the clearance a probe keeps, and the offset from the walls (0: by the outline).
+        private static Vector3 ByWalls(ProbeAirField air, ProbeGeometryIndex geometry, (float clearance, float offset) limits, Vector3 position, Vector3 centre,
+            ProbeOutline.Vertex vertex)
+        {
+            if (geometry == null || limits.offset <= 0f)
+                return position;
+            var (first, second) = FacesOut(vertex);
+            float reach = air.CellSize * 2.5f;
+            bool one = geometry.Ray(centre, first, reach, out var hitFirst), two = geometry.Ray(centre, second, reach, out var hitSecond);
+            if (!one && !two)
+                return position;
+            // The site is moved along the faces' normals: by a along the first and b along the second, so that it ends
+            // the offset short of each wall met.
+            var from = position - centre;
+            float wantFirst = hitFirst.distance - limits.offset - Vector3.Dot(from, first), wantSecond = hitSecond.distance - limits.offset - Vector3.Dot(from, second);
+            float across = Vector3.Dot(first, second), spread = 1f - across * across;
+            float a = 0f, b = 0f;
+            if (one && two && spread > .1f)
+            {
+                a = (wantFirst - across * wantSecond) / spread;
+                b = (wantSecond - across * wantFirst) / spread;
+            }
+            else if (one)
+                a = wantFirst;
+            else
+                b = wantSecond;
+            var moved = position + first * a + second * b;
+            bool near = (moved - position).sqrMagnitude <= air.CellSize * air.CellSize;
+            return near && geometry.IsFree(moved, Mathf.Min(limits.clearance, limits.offset * .5f)) ? moved : position;
         }
 
         private static float Spacing(ProbeRole role, ProbeStructurePlacementSettings structure)
@@ -378,7 +824,8 @@ namespace SashaRX.UnityMeshLab
 
         // The blend's support in the large volumes: in each layer of probes, a cell of a volume further than FillSpacing from
         // every probe of that volume gets one.
-        private static int Support(ProbeAirField air, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen, CancellationToken cancel)
+        private static int Support(ProbeAirField air, ProbeGeometryIndex geometry, ProbeStructurePlacementSettings structure, int[] layers, List<Site> chosen,
+            CancellationToken cancel)
         {
             int added = 0;
             foreach (int layer in layers)
@@ -390,19 +837,21 @@ namespace SashaRX.UnityMeshLab
                     var volume = air.Volumes[group.Key];
                     if (volume.light == ProbeAirLight.Room || air.Cubic(volume) < air.Settings.MinVolume)
                         continue;
-                    added += FillVolume(air, structure, layer, group.Key, group.ToArray(), chosen, cancel);
+                    added += FillVolume(air, geometry, structure, (layer, group.Key), group.ToArray(), chosen, cancel);
                 }
             }
             return added;
         }
 
-        // A volume's support in a layer: every cell ends within FillSpacing of a probe of it.
-        private static int FillVolume(ProbeAirField air, ProbeStructurePlacementSettings structure, int layer, int volume, int[] cells, List<Site> chosen,
-            CancellationToken cancel)
+        // A volume's support in a layer: every cell ends within FillSpacing of a probe of it that it sees.
+        private static int FillVolume(ProbeAirField air, ProbeGeometryIndex geometry, ProbeStructurePlacementSettings structure, (int layer, int volume) part,
+            int[] cells, List<Site> chosen, CancellationToken cancel)
         {
-            // A cover of the volume in one pass: a cell with no probe of the volume within FillSpacing gets one. The probes are
-            // filed by squares of FillSpacing, so a cell asks the nine around it only; a large flat ground costs a pass over its
-            // cells, not a pass per probe.
+            // A cover of the volume in one pass: a cell with no probe of the volume in sight within FillSpacing gets one. The
+            // probes are filed by squares of FillSpacing, so a cell asks the nine around it only; a large flat ground costs a
+            // pass over its cells, not a pass per probe. A probe behind a slab or a wall is no support: the ground under a
+            // landing, between the walls that carry it, has its own.
+            int layer = part.layer, volume = part.volume;
             float spacing = structure.FillSpacing;
             var near = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
             foreach (var site in chosen.Where(other => other.volume == volume && other.layer == layer))
@@ -413,7 +862,7 @@ namespace SashaRX.UnityMeshLab
                 if ((i & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 var at = air.Centers[cells[i]];
-                if (Covered(near, spacing, air.Settings.Height, at))
+                if (Covered(near, spacing, air.Settings.Height, at, geometry))
                     continue;
                 chosen.Add(new Site
                 {
@@ -440,8 +889,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A probe filed in `near` stands within the spacing of a place, across the ground, and within `rise` of its height:
-        // a bridge's floor and the road under it are covered apart (Codex P2 on PR 969).
-        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, float rise, Vector3 at)
+        // a bridge's floor and the road under it are covered apart (Codex P2 on PR 969). geometry: what may stand between
+        // the place and the probe, which then does not count (null: nothing is looked for).
+        private static bool Covered(Dictionary<Vector2Int, List<Vector3>> near, float spacing, float rise, Vector3 at, ProbeGeometryIndex geometry = null)
         {
             var key = Square(spacing, at);
             float reach = spacing * spacing;
@@ -449,9 +899,19 @@ namespace SashaRX.UnityMeshLab
                 for (int dx = -1; dx <= 1; dx++)
                     if (near.TryGetValue(key + new Vector2Int(dx, dz), out var list)
                         && list.Exists(other => Mathf.Abs(other.y - at.y) <= rise
-                            && (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach))
+                            && (other.x - at.x) * (other.x - at.x) + (other.z - at.z) * (other.z - at.z) <= reach && Sees(geometry, at, other)))
                         return true;
             return false;
+        }
+
+        // Nothing stands between two points.
+        private static bool Sees(ProbeGeometryIndex geometry, Vector3 from, Vector3 to)
+        {
+            if (geometry == null)
+                return true;
+            var way = to - from;
+            float distance = way.magnitude;
+            return distance < 1e-4f || !geometry.Ray(from, way / distance, distance, out _);
         }
 
         // The last pass. A probe whose cell has a neighbour of another light moves to the nearest cell of its own light with
@@ -473,7 +933,9 @@ namespace SashaRX.UnityMeshLab
             foreach (int i in order)
             {
                 var site = chosen[i];
-                if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance, other => other.volume == site.volume && other.layer == site.layer))
+                // Two with something between them are no pair to merge: a support put where no probe was in sight stays.
+                if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance,
+                        other => other.volume == site.volume && other.layer == site.layer && Sees(geometry, site.position, other.position)))
                 {
                     outcome.Merged++;
                     continue;

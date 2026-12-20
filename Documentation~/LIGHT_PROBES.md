@@ -882,12 +882,23 @@ rounds:
    edge to the grid: a run of steps that fits one straight line is taken out
    before the straightening. A wall standing free
    inside one light (the air joined round both its ends) is outline too: its
-   two ends are vertices.
+   free ends are vertices, each of them where it branches. The outline follows
+   the floors: a cell goes on to the next only where the two stand on one
+   floor, each the other's nearest within the step between levels. So two
+   floors over one column (a landing and the ground under it, a bridge and the
+   road) each have their outline, and a drop higher than that step is an edge
+   (a landing's open end, a podium's side). An outline that passes a place
+   twice (both faces of a thin wall, a landing and the ground under it) has its
+   steps taken out run by run all the same.
 3. **The sites.** Each vertex gives a site 0.75 m inside its light. What stands
    outside it names it: the other side of the sun's shadow, a cover's edge, a
    room (a way in), a wall's corner, a thing standing in the air up to 12 m
    across (a van, a kiosk), or the rim of the ground. Holes under 1.5 m² (a
-   post, a trunk) have no corners.
+   post, a trunk) have no corners. A wall is looked for along the vertex's
+   bisector and straight out of both its faces (a landing's end between its
+   side walls has a wall along one face only); a wall's free end is the wall's
+   corner by the outline itself, a drop's end the rim. The site stands on its
+   vertex's own floor.
    **The shadow's volume.** Cut along the sun, a thing's shadow is a wedge: its
    tip on the ground, its foot where it meets the thing, its top at the thing's
    edge, the slanted side between. Each corner of a shadow on the ground (its
@@ -904,7 +915,8 @@ rounds:
    way to a chosen one of its own light and layer within its role's spacing
    (1.5 m at a turn, 2.5 m at an edge, 8 m on the rim) and to any chosen one
    within 1 m. A large volume then gets a probe wherever none of its own stands
-   within 12 m: the blend's support, sparse on purpose.
+   in sight within 12 m: the blend's support, sparse on purpose. A probe behind
+   a wall or a slab is no support (the ground under a landing has its own).
 5. **The last pass.** A probe whose cell touches another light moves to the
    nearest cell of its own light that does not, within 1.5 m (past the edge's
    half light), and one in a surface to the nearest free cell of its light; two
@@ -928,7 +940,9 @@ read and what the last pass moved and merged.
 room's probes the same way, in place of the candidate generator's corners,
 openings, furniture and fill:
 
-1. **The air.** The room's voxel grid gives the air: on columns 0.25 m apart,
+1. **The air.** The room's voxel grid gives the air (the grid stands along the
+   room's main walls: the direction most of the wall area has, within 5°, so a
+   flight of stairs or a partition aslant does not turn it): on columns 0.25 m apart,
    each run of cells the player reaches is a place, from its foot up to the
    first solid cell (the ceiling). Its cells of 0.5 m in layers a quarter of a
    metre apart, each with its light: under the ceiling, or in the sun that
@@ -936,9 +950,17 @@ openings, furniture and fill:
    read up to 40 m towards the sun, so a building across the street shades it).
 2. **The outlines and sites.** As in the open ground, at a room's scale: the
    outline straightened to 0.3 m, faces of 0.6 m, a site 0.35 m inside its
-   light; a room's corner, a door's jamb where the air goes on through it, a
-   thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
-   and the high (2.2 m) layer.
+   light, and a corner's site 0.2 m from each of its walls (found by rays
+   straight out of the corner's faces: the cells' outline runs up to a cell off
+   the walls, and the corners' probes have to hold the places by the walls
+   between them); along a wall where the floor rises (a flight of stairs, a
+   ramp), a site at every 0.75 m of rise and at its foot and head (where the
+   floor leaves a level stretch or comes to one); where one ground goes in
+   under a slab a metre or more lower than the ceiling beside it (a stair
+   landing, a gallery), a site by each wall that carries the slab; a room's corner, a door's jamb where the air goes on through it, a
+   thing standing in the room, the edge of the sun's pool, in the low (0.45 m,
+   a little under the lowest height the check reads the light at) and the high
+   (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
    1.5 m at an edge, the fill **Fill every** apart (3 m by default), a probe
    moved at most 0.6 m into its own light, two within 0.5 m merged.
