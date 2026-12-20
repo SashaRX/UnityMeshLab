@@ -174,9 +174,10 @@ namespace SashaRX.UnityMeshLab
         // How many cells round a vertex's own, over the floor's links, a site looks for its cell in.
         private const int SiteReach = 3;
 
-        // A slab's edge over a floor (Floors.CoverEdge): the ceilings on its two sides at least this far apart, metres, and the
-        // lower one at most this far over the high probe of the other side.
-        private const float CoverStep = 1f, CoverClearance = .3f;
+        // A slab's edge over a floor (Floors.CoverEdge): the ceilings on its two sides at least this far apart, metres, the
+        // lower one at most this far over the high probe of the other side, and the floors on the two sides level within
+        // CoverLevel (one ground: a flight's tread beside the ground under the flight is no slab's edge).
+        private const float CoverStep = 1f, CoverClearance = .3f, CoverLevel = .1f;
 
         private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, List<int>> byVolume) Columns(ProbeAirField air, int layer)
         {
@@ -270,7 +271,7 @@ namespace SashaRX.UnityMeshLab
                 return other;
             }
 
-            // Whether the floor ends between two places under a slab's edge: one's ceiling stands CoverStep or more under the
+            // Whether the floor ends between two places of one ground under a slab's edge: one's ceiling stands CoverStep or more under the
             // other's (a landing over the ground, the underside of a flight) and no higher than CoverClearance over the high
             // probe of the other. The ground under the slab and the ground beside it are one floor, but a high probe beside
             // the slab stands at the slab's own height, and the air under it would take its light through the slab: the slab's
@@ -279,7 +280,8 @@ namespace SashaRX.UnityMeshLab
             private bool CoverEdge(int a, int b)
             {
                 float ceilingA = Air.Surface.Spans[a].ceiling, ceilingB = Air.Surface.Spans[b].ceiling;
-                if (float.IsInfinity(ceilingA) || float.IsInfinity(ceilingB) || Mathf.Abs(ceilingA - ceilingB) < CoverStep)
+                if (float.IsInfinity(ceilingA) || float.IsInfinity(ceilingB) || Mathf.Abs(ceilingA - ceilingB) < CoverStep
+                    || Mathf.Abs(Air.Surface.Spans[a].floor - Air.Surface.Spans[b].floor) > CoverLevel)
                     return false;
                 int under = ceilingA < ceilingB ? a : b, beside = under == a ? b : a;
                 return Air.Surface.Spans[under].ceiling < HighOf(beside) + CoverClearance;
