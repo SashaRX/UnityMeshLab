@@ -10,7 +10,8 @@ name: Unity Tests
 # The suite runs as vars.UNITY_TESTS_SHARDS (default 4) shards side by side, one
 # per runner: Tools~/editmode_shards.py splits the fixtures by the seconds they
 # took (Tools~/editmode-shard-weights.txt), the last shard taking every fixture
-# the others do not, so each test runs exactly once. "EditMode tests" sums them up.
+# the others do not. "EditMode tests" checks the actual XML partition and full
+# discovered test count, as well as the result of every shard and script self-test.
 on:
   push:
     branches: [main]
@@ -40,6 +41,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: Tools~
 
+      - name: Check the shard planner and result verifier
+        run: python3 -m unittest discover -s 'Tools~' -p 'test_editmode_shards.py' -v
+
       - id: plan
         name: Split the fixtures into shards
         env:
@@ -47,7 +51,37 @@ jobs:
         run: |
           set -euo pipefail
           python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt' --summary
-          echo "matrix=$(python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt')" >> "$GITHUB_OUTPUT"
+          python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt' > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Save the exact matrix used by this run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unity-editmode-plan
+          path: matrix.json
+          if-no-files-found: error
+          retention-days: 14
+
+  selftest:
+    name: EditMode script self-tests (Windows)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # A fake Unity needs neither a licence nor the workstation's memory gate.
+    # Run alongside the matrix; the final check requires this job to pass too.
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: Tools~
+
+      - name: Check the EditMode runner script
+        shell: pwsh
+        run: ./Tools~/run-editmode-tests.test.ps1
+
+      - name: Check the memory hook without changing any runner
+        shell: pwsh
+        run: ./Tools~/wait-for-memory.test.ps1
 
   editmode:
     name: EditMode shard ${{ matrix.index }}/${{ matrix.count }}
@@ -70,16 +104,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-
-      # The runner script's own regression tests (a fake Unity, about a minute):
-      # a broken pass/fail verdict must not reach the real run below. Once per run.
-      - name: Check the EditMode runner script
-        if: matrix.index == 1
-        shell: bash
-        run: |
-          set -euo pipefail
-          winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
-          "${MESHLAB_POWERSHELL:-$POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.test.ps1")"
 
       - name: Run this shard's EditMode tests
         shell: bash
@@ -109,25 +133,64 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unity-editmode-results-${{ matrix.index }}
+          overwrite: true
           path: ${{ runner.temp }}/unity-editmode
           if-no-files-found: warn
           retention-days: 14
 
-  # One check for the whole suite, whatever the number of shards.
+  # One check for the whole suite, including evidence that the selected tests
+  # form a complete partition of the suite Unity discovered on every runner.
   result:
     name: EditMode tests
-    needs: [plan, editmode]
+    needs: [plan, selftest, editmode]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every shard passed
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: Tools~
+
+      - name: Download the planned matrix
+        if: needs.plan.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unity-editmode-plan
+          path: plan
+
+      - name: Download each shard's results separately
+        if: always() && needs.plan.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: unity-editmode-results-*
+          path: results
+
+      - id: verify
+        name: Check complete and unique test coverage
+        if: always() && needs.plan.result == 'success'
+        run: python3 'Tools~/editmode_shards.py' verify --matrix plan/matrix.json --results-root results --json shard-audit.json
+
+      - name: Every required check passed
+        if: always()
         env:
           PLAN: ${{ needs.plan.result }}
+          SELFTEST: ${{ needs.selftest.result }}
           SHARDS: ${{ needs.editmode.result }}
+          COVERAGE: ${{ steps.verify.outcome }}
         run: |
-          echo "plan: $PLAN, shards: $SHARDS"
-          [ "$PLAN" = success ] && [ "$SHARDS" = success ]
+          echo "plan: $PLAN, self-test: $SELFTEST, shards: $SHARDS, coverage: $COVERAGE"
+          [ "$PLAN" = success ] && [ "$SELFTEST" = success ] && [ "$SHARDS" = success ] && [ "$COVERAGE" = success ]
+
+      - name: Upload the shard coverage audit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unity-editmode-audit
+          overwrite: true
+          path: shard-audit.json
+          if-no-files-found: warn
+          retention-days: 14
