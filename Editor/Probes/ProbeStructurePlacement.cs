@@ -261,7 +261,7 @@ namespace SashaRX.UnityMeshLab
                 if (next < 0 || air.Neighbour(next, -step.x, -step.y, _levelGap) != from)
                     return -1;
                 int other = _cellOf[air.Cells[next].span];
-                if (other < 0 || air.Cells[other].volume != air.Cells[cell].volume || Walled(cell, other))
+                if (other < 0 || air.Cells[other].volume != air.Cells[cell].volume || WallBetween(cell, other))
                     return -1;
                 return other;
             }
@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab
             // Whether a wall stands between two places' cells of the slice, read at the lower cell's layer: under a low
             // ceiling the place's top cell has no cell across the wall at the other's height, and a wall is found between two
             // cells of one layer only (ProbeAirField.Walled).
-            private bool Walled(int cell, int other)
+            private bool WallBetween(int cell, int other)
             {
                 var (a, b) = (Air.Cells[cell], Air.Cells[other]);
                 int layer = Mathf.Min(a.layer, b.layer);
