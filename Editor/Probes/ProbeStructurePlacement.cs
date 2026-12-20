@@ -388,10 +388,13 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Along a loop, a point wherever the floor of the cells beside it stands `spacing` higher or lower than at the last
-        // one, and where the floor leaves a level stretch or comes to one (a flight's foot and head: the places on the
-        // landing before it are held between these and the landing's own corners). Each a straight stretch of the outline,
-        // facing into the floor across the straightened edge it lies on.
+        // Along a loop, a point wherever the cells beside it stand `spacing` higher or lower than at the last one, and
+        // where they leave a level stretch or come to one (a flight's foot and head: the places on the landing before it
+        // are held between these and the landing's own corners). Where two cells in a row stand that far apart, a point
+        // on either (a tall step along a wall; a niche's mouth under a landing). The height is the slice's own: the floor
+        // in the low layer, and in the high one the ceiling too where it stands lower than the high probes (under a
+        // flight the probes of the high layer follow its underside). Each a straight stretch of the outline, facing
+        // into the floor across the straightened edge it lies on.
         // loop: its points and the cell of the side that starts at each; straight: the loop straightened and the place in
         // the loop of each of its vertices.
         private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
@@ -401,38 +404,57 @@ namespace SashaRX.UnityMeshLab
             var (points, sides) = loop;
             var (polygon, places) = straight;
             int count = points.Count;
-            float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
-            var level = Level(count, Floor);
-            float last = Floor(places[0]);
+            // Each side faces into the floor across the straightened edge it lies on.
+            var inward = new Vector2[count];
             for (int i = 0; i < polygon.Count; i++)
             {
                 int next = (i + 1) % polygon.Count;
                 var along = polygon[next] - polygon[i];
                 if (along.sqrMagnitude < 1e-6f)
                     continue;
-                var inward = Vector2.Perpendicular(along.normalized);
                 int length = ((places[next] - places[i]) % count + count) % count;
                 for (int step = 0; step < length; step++)
+                    inward[(places[i] + step) % count] = Vector2.Perpendicular(along.normalized);
+            }
+            float Height(int at) => air.Centers[sides[at]].y;
+            // A point of the loop on the side `side`, with the cells of its two sides.
+            void Add(int point, int side, int other)
+            {
+                if (inward[side].sqrMagnitude < .5f)
+                    return;
+                rises.Add(new Turning
                 {
-                    int at = (places[i] + step) % count, back = (at + count - 1) % count;
-                    float floor = Floor(at);
-                    // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
-                    bool end = level[at] != level[back];
-                    if (!end && Mathf.Abs(floor - last) < spacing)
-                        continue;
-                    last = end && !level[at] ? Floor(back) : floor;
-                    rises.Add(new Turning
-                    {
-                        vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
-                        cells = new[] { sides[at], sides[(at + count - 1) % count] }, rise = true,
-                    });
+                    vertex = new ProbeOutline.Vertex { point = points[point], inward = inward[side], turn = 0f, hole = false, area = 0f },
+                    cells = new[] { sides[side], sides[other] }, rise = true,
+                });
+            }
+            var level = Level(count, Height);
+            int first = places[0];
+            float last = Height(first);
+            for (int i = 0; i < count; i++)
+            {
+                int at = (first + i) % count, back = (at + count - 1) % count;
+                float height = Height(at), before = Height(back);
+                if (Mathf.Abs(height - before) >= spacing)
+                {
+                    // On either side of the jump: where the side before it starts and where the side after it ends.
+                    Add(back, back, back);
+                    Add((at + 1) % count, at, at);
+                    last = height;
+                    continue;
                 }
+                // Where the cells leave a level stretch or come to one: a flight's foot and its head.
+                bool end = level[at] != level[back];
+                if (!end && Mathf.Abs(height - last) < spacing)
+                    continue;
+                last = end && !level[at] ? before : height;
+                Add(at, at, back);
             }
             return rises;
         }
 
-        // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row on one floor. A side on a
-        // flight is none (a cell at a step of the outline gives two or three sides on its one floor, no more).
+        // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row at one height. A side on a
+        // flight is none (a cell at a step of the outline gives two or three sides at its one height, no more).
         private static bool[] Level(int count, Func<int, float> floor)
         {
             var level = new bool[count];
@@ -520,8 +542,8 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // What follows a corner's words for a site along a wall where the floor rises (RiseSpacing).
-        internal const string RiseWords = ", where the floor rises along the wall";
+        // What follows a corner's words for a site along a wall where the floor rises or the ceiling comes down (RiseSpacing).
+        internal const string RiseWords = ", where the floor or the ceiling steps along the wall";
 
         // A vertex between two lights: the sun's shadow's, a cover's, a way into a room; with how much the light changes.
         private static (ProbeRole role, string reason, float contrast) ByLight(ProbeAirLight light, ProbeAirLight other)

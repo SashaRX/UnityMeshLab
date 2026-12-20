@@ -955,7 +955,10 @@ openings, furniture and fill:
    the walls, and the corners' probes have to hold the places by the walls
    between them); along a wall where the floor rises (a flight of stairs, a
    ramp), a site at every 0.75 m of rise and at its foot and head (where the
-   floor leaves a level stretch or comes to one); a room's corner, a door's jamb where the air goes on through it, a
+   floor leaves a level stretch or comes to one), and one on either side of a
+   step that high; the high layer reads the ceiling the same way where it is
+   lower than the high probes (under a flight, at the mouth of the niche under
+   a landing); a room's corner, a door's jamb where the air goes on through it, a
    thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
    and the high (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
