@@ -22,6 +22,8 @@ namespace SashaRX.UnityMeshLab
             public bool hole;
             // The loop's area in cells (positive).
             public float area;
+            // Its place in the polygon it was read off (Vertices).
+            public int index;
         }
 
         // A turn's rank at a point where loops touch, by the turn (straight, left, back, right): left first.
@@ -134,16 +136,34 @@ namespace SashaRX.UnityMeshLab
         // Remove raster steps only where an alternating, monotone chain can be the boundary of a straight line.
         // A diagonal at any angle can have different horizontal/vertical run lengths; requiring unit turns only worked
         // at 45 degrees. Do not raise the general outline tolerance: it also controls real corners, notches and holes.
-        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop)
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop) => Destair(loop, false);
+
+        // folded: the loop may pass a point more than once, round a wall standing in the set or along two floors one over
+        // the other (ProbeStructurePlacement walks a stairwell so). Its runs are straightened one by one all the same: a
+        // run ends where the loop turns back, so the two faces of a wall are never cut into each other. Such a loop meets
+        // itself by what it is, so of the checks at the end it keeps the winding alone: it is good for reading corners
+        // off, not for telling what lies inside it.
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop, bool folded) => Destair(loop, folded, null);
+
+        // places: filled with the place in `loop` of each point returned (a folded loop passes a point twice, so the
+        // point alone does not say which pass a corner is on).
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop, bool folded, List<int> places)
         {
             var points = new List<Vector2Int>();
+            var at = new List<int>();
             int count = loop.Count;
             for (int i = 0; i < count; i++)
                 if (loop[i] - loop[(i + count - 1) % count] != loop[(i + 1) % count] - loop[i])
+                {
                     points.Add(loop[i]);
+                    at.Add(i);
+                }
+            places?.Clear();
+            places?.AddRange(at);
             int n = points.Count;
             // A slit may walk the same point twice. Its two sides must not be shortcut into each other.
-            if (n < 6 || new HashSet<Vector2Int>(points, GridKeyComparer.Cell2).Count != n)
+            bool repeats = new HashSet<Vector2Int>(points, GridKeyComparer.Cell2).Count != n;
+            if (n < 6 || (repeats && !folded))
                 return points;
             var turns = new int[n];
             for (int i = 0; i < n; i++)
@@ -199,21 +219,49 @@ namespace SashaRX.UnityMeshLab
                     remove[(i + n - 1) % n] = true;
             }
             var kept = new List<Vector2Int>(n);
+            var keptAt = new List<int>(n);
             for (int i = 0; i < n; i++)
             {
                 if (remove[i] && !endpoint[i])
                     continue;
-                var point = junctions.TryGetValue(i, out var junction) ? junction : path[i + 1];
-                if (kept.Count == 0 || kept[kept.Count - 1] != point)
-                    kept.Add(point);
+                bool moved = junctions.TryGetValue(i, out var junction);
+                var point = moved ? junction : path[i + 1];
+                if (kept.Count > 0 && kept[kept.Count - 1] == point)
+                    continue;
+                kept.Add(point);
+                // A corner moved along a side of the loop is at the pass of its point nearest the one it was moved from.
+                int from = at[(start + i) % n];
+                keptAt.Add(moved ? PlaceNear(loop, from, point) : from);
             }
             if (kept.Count > 1 && kept[0] == kept[kept.Count - 1])
+            {
                 kept.RemoveAt(kept.Count - 1);
+                keptAt.RemoveAt(keptAt.Count - 1);
+            }
             // Individual digital straight lines can still cross at a narrow or irregular neck. Never turn a region
             // into a zero-area wall, reverse a hole, or introduce a touch/crossing between nonadjacent sides.
-            return kept.Count >= 3 && Winding(kept) == Winding(points)
-                && new HashSet<Vector2Int>(kept, GridKeyComparer.Cell2).Count == kept.Count
-                && !OutlineCrosses(kept) ? kept : points;
+            if (kept.Count < 3 || Winding(kept) != Winding(points))
+                return points;
+            if (!repeats && (new HashSet<Vector2Int>(kept, GridKeyComparer.Cell2).Count != kept.Count || OutlineCrosses(kept)))
+                return points;
+            places?.Clear();
+            places?.AddRange(keptAt);
+            return kept;
+        }
+
+        // The place in a loop of a point of it, the nearest to `from` either way; `from` where the loop has no such point.
+        private static int PlaceNear(IReadOnlyList<Vector2Int> loop, int from, Vector2Int point)
+        {
+            int count = loop.Count;
+            for (int step = 0; step * 2 <= count; step++)
+            {
+                int ahead = (from + step) % count, behind = ((from - step) % count + count) % count;
+                if (loop[ahead] == point)
+                    return ahead;
+                if (loop[behind] == point)
+                    return behind;
+            }
+            return from;
         }
 
         private static int Winding(List<Vector2Int> points)
@@ -527,11 +575,17 @@ namespace SashaRX.UnityMeshLab
 
         // A closed loop straightened: no point of it further than `tolerance` from the polygon left (grid units). Cut at its
         // two farthest points, each half simplified on its own.
-        public static List<Vector2> Simplify(IReadOnlyList<Vector2Int> loop, float tolerance)
+        public static List<Vector2> Simplify(IReadOnlyList<Vector2Int> loop, float tolerance) => Simplify(loop, tolerance, null);
+
+        // places: filled with the place in `loop` of each point left.
+        public static List<Vector2> Simplify(IReadOnlyList<Vector2Int> loop, float tolerance, List<int> places)
         {
             var points = new List<Vector2>(loop.Count);
             foreach (var point in loop)
                 points.Add(point);
+            places?.Clear();
+            for (int i = 0; places != null && i < points.Count; i++)
+                places.Add(i);
             if (points.Count < 4)
                 return points;
             int far = 0;
@@ -550,16 +604,22 @@ namespace SashaRX.UnityMeshLab
             Mark(points, 0, far, tolerance, keep);
             Mark(points, far, points.Count, tolerance, keep);
             var result = new List<Vector2>();
+            places?.Clear();
             for (int i = 0; i < points.Count; i++)
                 if (keep[i])
+                {
                     result.Add(points[i]);
+                    places?.Add(i);
+                }
             // The cut's own points stay only where the outline turns there.
             for (int i = result.Count - 1; i >= 0 && result.Count > 3; i--)
             {
                 var previous = result[(i + result.Count - 1) % result.Count];
                 var next = result[(i + 1) % result.Count];
-                if (Distance(result[i], previous, next) <= tolerance)
-                    result.RemoveAt(i);
+                if (Distance(result[i], previous, next) > tolerance)
+                    continue;
+                result.RemoveAt(i);
+                places?.RemoveAt(i);
             }
             return result;
         }
@@ -621,6 +681,40 @@ namespace SashaRX.UnityMeshLab
             return vertices;
         }
 
+        // The free ends of the walls a loop walks round, by their place in the loop: where it comes to a point and goes back
+        // the way it came, along the wall's other face. Each faces away from the wall along its last cells, a full turn; a
+        // wall shorter than `minFace` (grid units) has none. A loop round a wall standing free in the set has two; a wall
+        // that branches, or that stands out of the set's rim into it, has one at each of its free ends.
+        public static List<(int index, Vertex vertex)> Tips(IReadOnlyList<Vector2Int> loop, float minFace)
+        {
+            var tips = new List<(int index, Vertex vertex)>();
+            int count = loop.Count;
+            if (count < 4)
+                return tips;
+            // How far back along the wall its direction is read: far enough for a wall aslant to the grid, a run of steps.
+            int run = Mathf.Max(4, Mathf.CeilToInt(minFace * 2f));
+            for (int i = 0; i < count; i++)
+            {
+                if (loop[(i + count - 1) % count] != loop[(i + 1) % count])
+                    continue;
+                Vector2 tip = loop[i];
+                Vector2 back = tip;
+                // While the two faces run together: where they part, the wall meets another.
+                for (int j = 1; j <= run && 2 * j <= count; j++)
+                {
+                    var before = loop[((i - j) % count + count) % count];
+                    if (before != loop[(i + j) % count])
+                        break;
+                    back = before;
+                }
+                var along = tip - back;
+                if (along.magnitude < minFace)
+                    continue;
+                tips.Add((i, new Vertex { point = tip, inward = along.normalized, turn = 180f, hole = false, area = 0f }));
+            }
+            return tips;
+        }
+
         private static Vector2 Farthest(IReadOnlyList<Vector2> polygon, Vector2 from)
         {
             var far = from;
@@ -668,7 +762,7 @@ namespace SashaRX.UnityMeshLab
                 var left = Vector2.Perpendicular(into) + Vector2.Perpendicular(outOf);
                 if (left.sqrMagnitude < 1e-6f)
                     left = Vector2.Perpendicular(into);
-                vertices.Add(new Vertex { point = point, inward = left.normalized, turn = cross >= 0f ? Mathf.Abs(turn) : -Mathf.Abs(turn), hole = hole, area = Mathf.Abs(area) });
+                vertices.Add(new Vertex { point = point, inward = left.normalized, turn = cross >= 0f ? Mathf.Abs(turn) : -Mathf.Abs(turn), hole = hole, area = Mathf.Abs(area), index = i });
             }
             return vertices;
         }

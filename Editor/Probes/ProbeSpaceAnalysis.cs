@@ -211,22 +211,65 @@ namespace SashaRX.UnityMeshLab
             return analysis;
         }
 
+        // The walls' directions modulo 90° are filed in this many bins (a quarter of a degree each), and a room's main
+        // direction gathers the walls within this many bins of it either way (5°).
+        private const int WallBins = 360;
+        private const int WallSpread = 20;
+
+        // The main direction of the walls filed by direction (four times the angle, sums of area by sine and cosine): the
+        // mean of the window of bins holding the most area, the first such window where two hold as much.
+        private static double MainDirection(double[] sin, double[] cos, double[] area)
+        {
+            int bins = area.Length;
+            double window = 0d;
+            for (int i = -WallSpread; i <= WallSpread; i++)
+                window += area[(i + bins) % bins];
+            int best = 0;
+            double most = window;
+            for (int centre = 1; centre < bins; centre++)
+            {
+                window += area[(centre + WallSpread) % bins] - area[(centre - WallSpread - 1 + bins) % bins];
+                // Over the rounding of the sums: an equal window further on does not take the place of the first.
+                if (window > most * (1d + 1e-9) + 1e-9)
+                {
+                    most = window;
+                    best = centre;
+                }
+            }
+            double s = 0d, c = 0d;
+            for (int i = -WallSpread; i <= WallSpread; i++)
+            {
+                int bin = (best + i + bins) % bins;
+                s += sin[bin];
+                c += cos[bin];
+            }
+            return Math.Atan2(s, c);
+        }
+
         // The grid turned to the walls of the selected zones and its lattice anchored at their corner, so the same room turned
         // in the world gives the same cells relative to its walls (and the same probes up to the turn). The wall direction is
-        // the area-weighted mean of the horizontal normals of their vertical architecture faces, modulo 90°.
+        // the room's main one, modulo 90°: the direction the most wall area stands within WallSpread of, and the area-weighted
+        // mean of the horizontal normals of those faces. Walls at another angle (a flight of stairs across the room, a
+        // partition aslant) do not pull the grid off the room's own walls to an angle between the two.
         private static ProbeVoxelGrid AlignedGrid(ProbeTriangle[] triangles, List<short> sourceZones, List<ProbeSpaceZone> zones, Bounds region, ProbeSpaceSettings settings)
         {
-            double sin = 0d, cos = 0d;
+            var sin = new double[WallBins];
+            var cos = new double[WallBins];
+            var area = new double[WallBins];
             foreach (var triangle in triangles)
             {
                 short zone = sourceZones[triangle.source];
                 if (!triangle.architecture || zone < 0 || !zones[zone].selected || Mathf.Abs(triangle.normal.y) > .3f)
                     continue;
                 double angle = 4d * Math.Atan2(triangle.normal.z, triangle.normal.x);
-                sin += triangle.Area * Math.Sin(angle);
-                cos += triangle.Area * Math.Cos(angle);
+                // The direction modulo 90° as a bin of the full turn that four times the angle makes.
+                double turns = (angle + Math.PI) / (2d * Math.PI);
+                int bin = Math.Min(WallBins - 1, Math.Max(0, (int)Math.Floor((turns - Math.Floor(turns)) * WallBins)));
+                sin[bin] += triangle.Area * Math.Sin(angle);
+                cos[bin] += triangle.Area * Math.Cos(angle);
+                area[bin] += triangle.Area;
             }
-            float turn = (float)(Math.Atan2(sin, cos) / 4d * (180d / Math.PI));
+            float turn = (float)(MainDirection(sin, cos, area) / 4d * (180d / Math.PI));
             // Unity's yaw turns +x towards -z; the wall normal at `turn` degrees from +x towards +z is the grid's +x.
             // Under half a degree the walls are taken as axis-aligned: their mean angle is noisy by tenths of a degree.
             var rotation = Mathf.Abs(turn) < .5f ? Quaternion.identity : Quaternion.Euler(0f, -turn, 0f);
