@@ -82,6 +82,8 @@ foreach ($kept in @($root, $source)) {
     if (Test-Overlap $ArtifactsPath $kept) { throw 'ArtifactsPath must be outside the source project and package checkout.' }
 }
 $run = Join-Path ([IO.Path]::GetFullPath($ArtifactsPath)) ('ab-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+# Eight hex digits keep the path short; a folder that already exists is another run's, never shared or cleaned up here.
+if (Test-Path -LiteralPath $run) { throw "Run folder $run already exists; start again for a new one." }
 $template = Join-Path $run 'input'
 # Short on purpose: each mode opens its copy under this folder, and Unity cannot read files past 260 characters.
 $work = Join-Path $run 'w'
