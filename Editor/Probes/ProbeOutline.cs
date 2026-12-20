@@ -134,7 +134,14 @@ namespace SashaRX.UnityMeshLab
         // Remove raster steps only where an alternating, monotone chain can be the boundary of a straight line.
         // A diagonal at any angle can have different horizontal/vertical run lengths; requiring unit turns only worked
         // at 45 degrees. Do not raise the general outline tolerance: it also controls real corners, notches and holes.
-        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop)
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop) => Destair(loop, false);
+
+        // folded: the loop may pass a point more than once, round a wall standing in the set or along two floors one over
+        // the other (ProbeStructurePlacement walks a stairwell so). Its runs are straightened one by one all the same: a
+        // run ends where the loop turns back, so the two faces of a wall are never cut into each other. Such a loop meets
+        // itself by what it is, so of the checks at the end it keeps the winding alone: it is good for reading corners
+        // off, not for telling what lies inside it.
+        public static List<Vector2Int> Destair(IReadOnlyList<Vector2Int> loop, bool folded)
         {
             var points = new List<Vector2Int>();
             int count = loop.Count;
@@ -143,7 +150,8 @@ namespace SashaRX.UnityMeshLab
                     points.Add(loop[i]);
             int n = points.Count;
             // A slit may walk the same point twice. Its two sides must not be shortcut into each other.
-            if (n < 6 || new HashSet<Vector2Int>(points, GridKeyComparer.Cell2).Count != n)
+            bool repeats = new HashSet<Vector2Int>(points, GridKeyComparer.Cell2).Count != n;
+            if (n < 6 || (repeats && !folded))
                 return points;
             var turns = new int[n];
             for (int i = 0; i < n; i++)
@@ -211,9 +219,11 @@ namespace SashaRX.UnityMeshLab
                 kept.RemoveAt(kept.Count - 1);
             // Individual digital straight lines can still cross at a narrow or irregular neck. Never turn a region
             // into a zero-area wall, reverse a hole, or introduce a touch/crossing between nonadjacent sides.
-            return kept.Count >= 3 && Winding(kept) == Winding(points)
-                && new HashSet<Vector2Int>(kept, GridKeyComparer.Cell2).Count == kept.Count
-                && !OutlineCrosses(kept) ? kept : points;
+            if (kept.Count < 3 || Winding(kept) != Winding(points))
+                return points;
+            if (repeats)
+                return kept;
+            return new HashSet<Vector2Int>(kept, GridKeyComparer.Cell2).Count == kept.Count && !OutlineCrosses(kept) ? kept : points;
         }
 
         private static int Winding(List<Vector2Int> points)

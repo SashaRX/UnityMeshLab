@@ -887,7 +887,9 @@ rounds:
    floor, each the other's nearest within the step between levels. So two
    floors over one column (a landing and the ground under it, a bridge and the
    road) each have their outline, and a drop higher than that step is an edge
-   (a landing's open end, a podium's side).
+   (a landing's open end, a podium's side). An outline that passes a place
+   twice (both faces of a thin wall, a landing and the ground under it) has its
+   steps taken out run by run all the same.
 3. **The sites.** Each vertex gives a site 0.75 m inside its light. What stands
    outside it names it: the other side of the sun's shadow, a cover's edge, a
    room (a way in), a wall's corner, a thing standing in the air up to 12 m

@@ -364,7 +364,7 @@ namespace SashaRX.UnityMeshLab
                     int before = sides[(index + sides.Count - 1) % sides.Count], after = sides[index];
                     yield return new Turning { vertex = vertex, cells = new[] { before, after }, end = true, wall = floors.Air.Walled(before, after) };
                 }
-                var polygon = ProbeOutline.Simplify(ProbeOutline.Destair(points), structure.OutlineTolerance / side);
+                var polygon = ProbeOutline.Simplify(ProbeOutline.Destair(points, true), structure.OutlineTolerance / side);
                 // A loop with no area is walls and drops standing free in the floor: its ends are all it has.
                 if (polygon.Count < 3 || Mathf.Abs(ProbeOutline.Area(polygon)) < 1e-3f)
                     continue;
