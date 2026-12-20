@@ -33,7 +33,7 @@ namespace SashaRX.UnityMeshLab
         // at (ProbeLayoutSettings.UseClearance), so the corners' probes hold those places between them, and off the wall by
         // more than the candidates' own offset (ProbeCandidateSettings.Offset).
         public const float WallOffset = .2f;
-        // Along a flight of stairs or a ramp between walls, a probe by the wall at every this much of rise: half the step
+        // Along a flight of stairs or a ramp between walls, a probe by the wall at every this much of rise, and at its foot and head: half the step
         // between levels (LightSettings' LevelGap), so a place on the flight has the flight's own probes round it.
         public const float RiseSpacing = .75f;
 

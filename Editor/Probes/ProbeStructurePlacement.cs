@@ -368,33 +368,41 @@ namespace SashaRX.UnityMeshLab
                 // A loop with no area is walls and drops standing free in the floor: its ends are all it has.
                 if (polygon.Count < 3 || Mathf.Abs(ProbeOutline.Area(polygon)) < 1e-3f)
                     continue;
-                int from = 0;
+                var places = PlacesOf(points, polygon);
+                int corner = 0;
                 foreach (var vertex in ProbeOutline.Vertices(polygon, structure.MinTurn, minFace))
                 {
+                    // The vertices come in the polygon's order, each at a point of it.
+                    while (corner < polygon.Count - 1 && (polygon[corner] - vertex.point).sqrMagnitude > 1e-6f)
+                        corner++;
+                    int at = places[corner];
+                    corner = Mathf.Min(corner + 1, polygon.Count - 1);
                     // An end the loop keeps as a vertex of its own is the end above.
                     if (Mathf.Abs(vertex.turn) >= EndTurn && ends.Exists(tip => (tip.vertex.point - vertex.point).sqrMagnitude < 2.25f))
                         continue;
-                    int at = IndexOf(points, vertex.point, ref from);
                     yield return new Turning { vertex = vertex, cells = new[] { sides[(at + sides.Count - 1) % sides.Count], sides[at] } };
                 }
                 if (structure.RiseSpacing > 0f)
-                    foreach (var rise in Rises(floors.Air, points, sides, polygon, structure.RiseSpacing))
+                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, places), structure.RiseSpacing))
                         yield return rise;
             }
         }
 
         // Along a loop, a point wherever the floor of the cells beside it stands `spacing` higher or lower than at the last
-        // one: a straight stretch of the outline, facing into the floor across the straightened edge it lies on.
-        private static List<Turning> Rises(ProbeAirField air, List<Vector2Int> points, List<int> sides, List<Vector2> polygon, float spacing)
+        // one, and where the floor leaves a level stretch or comes to one (a flight's foot and head: the places on the
+        // landing before it are held between these and the landing's own corners). Each a straight stretch of the outline,
+        // facing into the floor across the straightened edge it lies on.
+        // loop: its points and the cell of the side that starts at each; straight: the loop straightened and the place in
+        // the loop of each of its vertices (PlacesOf).
+        private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, int[] places) straight,
+            float spacing)
         {
             var rises = new List<Turning>();
+            var (points, sides) = loop;
+            var (polygon, places) = straight;
             int count = points.Count;
-            // The place in the loop of each vertex of the straightened one, in the loop's order.
-            var places = new int[polygon.Count];
-            int from = 0;
-            for (int i = 0; i < polygon.Count; i++)
-                places[i] = IndexOf(points, polygon[i], ref from);
             float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
+            var level = Level(count, Floor);
             float last = Floor(places[0]);
             for (int i = 0; i < polygon.Count; i++)
             {
@@ -406,11 +414,13 @@ namespace SashaRX.UnityMeshLab
                 int length = ((places[next] - places[i]) % count + count) % count;
                 for (int step = 0; step < length; step++)
                 {
-                    int at = (places[i] + step) % count;
+                    int at = (places[i] + step) % count, back = (at + count - 1) % count;
                     float floor = Floor(at);
-                    if (Mathf.Abs(floor - last) < spacing)
+                    // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
+                    bool end = level[at] != level[back];
+                    if (!end && Mathf.Abs(floor - last) < spacing)
                         continue;
-                    last = floor;
+                    last = end && !level[at] ? Floor(back) : floor;
                     rises.Add(new Turning
                     {
                         vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
@@ -419,6 +429,74 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return rises;
+        }
+
+        // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row on one floor. A side on a
+        // flight is none (a cell at a step of the outline gives two or three sides on its one floor, no more).
+        private static bool[] Level(int count, Func<int, float> floor)
+        {
+            var level = new bool[count];
+            // From a side where the floor changes, so that no stretch is cut by the loop's start.
+            int first = -1;
+            for (int i = 0; i < count && first < 0; i++)
+                if (Mathf.Abs(floor(i) - floor((i + count - 1) % count)) >= LevelStep)
+                    first = i;
+            if (first < 0)
+            {
+                for (int i = 0; i < count; i++)
+                    level[i] = true;
+                return level;
+            }
+            int run = 0;
+            for (int i = 0; i <= count; i++)
+            {
+                int at = (first + i) % count;
+                bool same = i > 0 && i < count && Mathf.Abs(floor(at) - floor((at + count - 1) % count)) < LevelStep;
+                if (same)
+                {
+                    run++;
+                    continue;
+                }
+                // The stretch that ended at the side before: `run` sides after its first.
+                if (run + 1 >= LevelRun)
+                    for (int j = 1; j <= run + 1; j++)
+                        level[(first + i - j) % count] = true;
+                run = 0;
+            }
+            return level;
+        }
+
+        // Floors this near are one level, metres; and how many sides of a loop in a row make a level stretch.
+        private const float LevelStep = .05f;
+        private const int LevelRun = 4;
+
+        // The place in a loop of each vertex of the loop straightened. The straightened loop keeps the loop's order but
+        // not its start, and a loop round a wall or along two floors passes a point twice: of the places of its first
+        // vertex, the one the rest follow from within the fewest steps (one round of the loop where it is the right one;
+        // from another the walk runs on into a second round, and a vertex is read on the wrong floor).
+        private static int[] PlacesOf(List<Vector2Int> points, List<Vector2> polygon)
+        {
+            int count = points.Count;
+            int[] best = null;
+            int least = int.MaxValue;
+            for (int start = 0; start < count; start++)
+            {
+                if (best != null && ((Vector2)points[start] - polygon[0]).sqrMagnitude > 1e-6f)
+                    continue;
+                var places = new int[polygon.Count];
+                int from = start, walked = 0;
+                for (int i = 0; i < polygon.Count; i++)
+                {
+                    places[i] = IndexOf(points, polygon[i], ref from);
+                    walked += ((places[i] - (i == 0 ? start : places[i - 1])) % count + count) % count;
+                }
+                walked += ((start - places[polygon.Count - 1]) % count + count) % count;
+                if (walked >= least)
+                    continue;
+                least = walked;
+                best = places;
+            }
+            return best ?? new int[polygon.Count];
         }
 
         // A vertex that turns this far back is a wall's or a drop's end, degrees.

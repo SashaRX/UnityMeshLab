@@ -954,7 +954,8 @@ openings, furniture and fill:
    straight out of the corner's faces: the cells' outline runs up to a cell off
    the walls, and the corners' probes have to hold the places by the walls
    between them); along a wall where the floor rises (a flight of stairs, a
-   ramp), a site at every 0.75 m of rise; a room's corner, a door's jamb where the air goes on through it, a
+   ramp), a site at every 0.75 m of rise and at its foot and head (where the
+   floor leaves a level stretch or comes to one); a room's corner, a door's jamb where the air goes on through it, a
    thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
    and the high (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
