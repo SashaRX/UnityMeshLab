@@ -261,13 +261,14 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (string line in Lines("layout-outside of " + result.Layout.Points.Count, result.Layout.Points.Where(point => !point.inside)
                          .Select(point => At(point.position)), 1))
                 yield return line;
+            float threshold = ProbeDiagonalStairFixture.Settings().Layout().LeakThreshold;
             var failing = new List<string>();
             for (int i = 0; i < heldOut.Points.Count; i++)
             {
                 var point = heldOut.Points[i];
                 if (!point.inside)
                     failing.Add(i + ":out");
-                else if (point.leak > .1f)
+                else if (point.leak > threshold)
                     failing.Add(i + ":" + point.leak.ToString("0.00", invariant));
             }
             foreach (string line in Lines("held-out", failing, 2))
