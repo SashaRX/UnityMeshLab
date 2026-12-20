@@ -951,7 +951,8 @@ openings, furniture and fill:
    light, and a corner's site 0.2 m from each of its walls (found by rays
    straight out of the corner's faces: the cells' outline runs up to a cell off
    the walls, and the corners' probes have to hold the places by the walls
-   between them); a room's corner, a door's jamb where the air goes on through it, a
+   between them); along a wall where the floor rises (a flight of stairs, a
+   ramp), a site at every 0.75 m of rise; a room's corner, a door's jamb where the air goes on through it, a
    thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
    and the high (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,

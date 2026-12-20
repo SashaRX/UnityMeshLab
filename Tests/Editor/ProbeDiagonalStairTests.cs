@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -252,7 +253,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return line;
             // What the room's own checks turned down of the structure's probes, each with the first words of why.
             foreach (string line in Lines("refused", result.Candidates.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted && Structure(candidate))
-                         .Select(candidate => Mark(candidate.purpose) + At(candidate.position) + "=" + Start(candidate.check, 36)), 3))
+                         .Select(candidate => Mark(candidate.purpose) + At(candidate.position) + "=" + Start(candidate.check, 36)), 1))
                 yield return line;
             foreach (string line in Lines("added", accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation
                          || candidate.purpose == ProbeCandidatePurpose.Coverage).Select(candidate => Mark(candidate.purpose) + At(candidate.position)), 2))
@@ -271,8 +272,32 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             foreach (string line in Lines("held-out", failing, 2))
                 yield return line;
-            foreach (string note in result.Layout.Notes.Where(note => note.Contains("limit") || note.Contains("cannot") || note.Contains("The last pass")).Take(2))
-                yield return "note " + note;
+            foreach (string line in Lines("upper-end sites", UpperEndSites(fixture, result).Select(site => site.words + At(site.position)), 1))
+                yield return line;
+            yield return string.Format(invariant, "layout leak max {0:0.00}, {1} of {2} leaking | ", result.Layout.MaxLeak, result.Layout.Leaking, result.Layout.Points.Count)
+                + string.Join(" | ", result.Layout.Notes.Where(note => note.Contains("limit") || note.Contains("cannot") || note.Contains("Isolation is not")
+                    || note.Contains("left to the blend") || note.Contains("Optimisation") || note.Contains("undone")).Select(note => Start(note, 90)));
+        }
+
+        // The structure's reading run again apart, for the sites it finds before it selects among them: those on the upper
+        // landing, each with its role, its layer and its weight.
+        private static IEnumerable<(string words, Vector3 position)> UpperEndSites(ProbeDiagonalStairFixture fixture, ProbeRunResult result)
+        {
+            if (!result.Analysis.Grid.Aligned)
+                yield break;
+            var light = ProbeRoomStructure.LightSettings();
+            var surface = ProbeOutdoorSurface.FromSpace(result.Analysis, ProbeRoomStructure.ColumnSize, CancellationToken.None);
+            var air = ProbeAirField.Build(surface, result.Geometry, null, light, ProbeRoomStructure.Air(), CancellationToken.None);
+            var outcome = ProbeStructurePlacement.Place(air, result.Geometry, light,
+                ProbeRoomStructure.Structure(ProbeDiagonalStairFixture.Settings().Candidates().FillSpacing), CancellationToken.None);
+            foreach (var site in outcome.Sites)
+            {
+                var local = fixture.Local(site.position);
+                if (local.z < fixture.Length - .3f || local.y < fixture.Height + .2f || Mathf.Abs(local.x) > 1.5f)
+                    continue;
+                bool kept = outcome.Candidates.Any(candidate => (candidate.position - site.position).sqrMagnitude < .36f && Mathf.Abs(candidate.position.y - site.position.y) < .1f);
+                yield return ($"{site.role}{site.layer}{(kept ? "+" : "-")}{site.weight.ToString("0.0", CultureInfo.InvariantCulture)}@", site.position);
+            }
         }
 
         private static string Start(string text, int length) =>

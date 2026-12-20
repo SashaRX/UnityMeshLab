@@ -266,21 +266,18 @@ namespace SashaRX.UnityMeshLab
             return new Vector2Int(column % Surface.SizeX / Stride, column / Surface.SizeX / Stride);
         }
 
-        // The world's x, z of a point of the cells' outline, where a cell (x, z) spans x..x+1, z..z+1 over the ground of the
-        // columns it holds (each column half its size either way of its centre).
-        public Vector2 OutlineToWorld(Vector2 point)
+        // The world's x, z of a grid point (a corner between cells when given halves).
+        public Vector2 WorldOf(Vector2 grid)
         {
             var origin = Surface.ColumnCenter(0);
-            float half = Surface.ColumnSize * .5f;
-            return new Vector2(origin.x - half + point.x * CellSize, origin.z - half + point.y * CellSize);
+            return new Vector2(origin.x + grid.x * CellSize, origin.z + grid.y * CellSize);
         }
 
-        // The point of the cells' outline a world position stands at: OutlineToWorld turned back.
-        public Vector2 WorldToOutline(Vector3 world)
+        // The grid point (in cells, a cell's corners whole) a world position stands at: WorldOf turned back.
+        public Vector2 GridPoint(Vector3 world)
         {
             var origin = Surface.ColumnCenter(0);
-            float half = Surface.ColumnSize * .5f;
-            return new Vector2((world.x - origin.x + half) / CellSize, (world.z - origin.z + half) / CellSize);
+            return new Vector2((world.x - origin.x) / CellSize, (world.z - origin.z) / CellSize);
         }
 
         // Cells of one light join into a volume: over and under one another, and to the next cell of their layer where the

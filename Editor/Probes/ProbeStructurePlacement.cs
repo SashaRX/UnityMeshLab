@@ -26,6 +26,10 @@ namespace SashaRX.UnityMeshLab
         // A corner's site stands this far from each wall found straight out of the corner's faces, whatever the cells'
         // outline makes of the walls (it runs up to a cell off them). 0: the site by the outline alone.
         public float WallOffset;
+        // Along an edge of a floor that rises (a flight of stairs between its walls, a ramp), a site wherever the floor
+        // stands this much higher or lower than at the last one: the probes follow the floor up, and a place on the
+        // flight is held by probes of the flight, not by those of the floors it joins. 0: none.
+        public float RiseSpacing;
         // No two probes of one light and layer closer than this for a turn of the light or the walls, an edge, the rim.
         public float TurnSpacing = 1.5f;
         public float EdgeSpacing = 2.5f;
@@ -316,6 +320,8 @@ namespace SashaRX.UnityMeshLab
             public int[] cells;
             // A free end of a wall or of a drop (a full turn back along its other face); `wall`: a wall's.
             public bool end, wall;
+            // No turn of the outline: a place along an edge where the floor has risen (RiseSpacing).
+            public bool rise;
         }
 
         // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left (as
@@ -371,7 +377,48 @@ namespace SashaRX.UnityMeshLab
                     int at = IndexOf(points, vertex.point, ref from);
                     yield return new Turning { vertex = vertex, cells = new[] { sides[(at + sides.Count - 1) % sides.Count], sides[at] } };
                 }
+                if (structure.RiseSpacing > 0f)
+                    foreach (var rise in Rises(floors.Air, points, sides, polygon, structure.RiseSpacing))
+                        yield return rise;
             }
+        }
+
+        // Along a loop, a point wherever the floor of the cells beside it stands `spacing` higher or lower than at the last
+        // one: a straight stretch of the outline, facing into the floor across the straightened edge it lies on.
+        private static List<Turning> Rises(ProbeAirField air, List<Vector2Int> points, List<int> sides, List<Vector2> polygon, float spacing)
+        {
+            var rises = new List<Turning>();
+            int count = points.Count;
+            // The place in the loop of each vertex of the straightened one, in the loop's order.
+            var places = new int[polygon.Count];
+            int from = 0;
+            for (int i = 0; i < polygon.Count; i++)
+                places[i] = IndexOf(points, polygon[i], ref from);
+            float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
+            float last = Floor(places[0]);
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                int next = (i + 1) % polygon.Count;
+                var along = polygon[next] - polygon[i];
+                if (along.sqrMagnitude < 1e-6f)
+                    continue;
+                var inward = Vector2.Perpendicular(along.normalized);
+                int length = ((places[next] - places[i]) % count + count) % count;
+                for (int step = 0; step < length; step++)
+                {
+                    int at = (places[i] + step) % count;
+                    float floor = Floor(at);
+                    if (Mathf.Abs(floor - last) < spacing)
+                        continue;
+                    last = floor;
+                    rises.Add(new Turning
+                    {
+                        vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
+                        cells = new[] { sides[at], sides[(at + count - 1) % count] }, rise = true,
+                    });
+                }
+            }
+            return rises;
         }
 
         // A vertex that turns this far back is a wall's or a drop's end, degrees.
@@ -424,8 +471,10 @@ namespace SashaRX.UnityMeshLab
             int there = Beside(air, settings, slice.all, outside, air.Centers[cell].y);
             if (there >= 0 && air.Cells[there].volume != volume)
                 other = air.Cells[there].light;
-            var world = air.OutlineToWorld(into);
-            var position = new Vector3(world.x, air.Centers[cell].y, world.y);
+            // A cell is read at its own column (its light, the wall between it and the next), so what the outline marks
+            // stands midway between two cells' columns: half a cell off the cell's.
+            var world = air.WorldOf(into);
+            var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
             (ProbeRole role, string reason, float contrast) kind;
             if (other.HasValue && other.Value != light)
                 kind = ByLight(light, other.Value);
@@ -435,7 +484,7 @@ namespace SashaRX.UnityMeshLab
                 kind = corner.wall ? ByWall(air, settings, vertex) : (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
             else if (Walled(air, geometry, position, vertex))
             {
-                kind = ByWall(air, settings, vertex);
+                kind = corner.rise ? (ProbeRole.Corner, ProbeOutdoorPlacement.InnerCornerPrefix + RiseWords, 1f) : ByWall(air, settings, vertex);
                 position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), position, air.Centers[cell], vertex);
             }
             else
@@ -449,6 +498,9 @@ namespace SashaRX.UnityMeshLab
             };
             return true;
         }
+
+        // What follows a corner's words for a site along a wall where the floor rises (RiseSpacing).
+        internal const string RiseWords = ", where the floor rises along the wall";
 
         // A vertex between two lights: the sun's shadow's, a cover's, a way into a room; with how much the light changes.
         private static (ProbeRole role, string reason, float contrast) ByLight(ProbeAirLight light, ProbeAirLight other)

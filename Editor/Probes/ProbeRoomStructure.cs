@@ -33,11 +33,14 @@ namespace SashaRX.UnityMeshLab
         // at (ProbeLayoutSettings.UseClearance), so the corners' probes hold those places between them, and off the wall by
         // more than the candidates' own offset (ProbeCandidateSettings.Offset).
         public const float WallOffset = .2f;
+        // Along a flight of stairs or a ramp between walls, a probe by the wall at every this much of rise: half the step
+        // between levels (LightSettings' LevelGap), so a place on the flight has the flight's own probes round it.
+        public const float RiseSpacing = .75f;
 
         // fillSpacing: the room's Fill every (ProbeCandidateSettings.FillSpacing); 0: no fill, as the candidate generator's.
         public static ProbeStructurePlacementSettings Structure(float fillSpacing) => new ProbeStructurePlacementSettings
         {
-            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, WallOffset = WallOffset, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
+            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, WallOffset = WallOffset, RiseSpacing = RiseSpacing, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
             FillSpacing = Mathf.Max(0f, fillSpacing), RefineReach = .6f, MergeDistance = .5f, MinHole = .25f,
         };
 
