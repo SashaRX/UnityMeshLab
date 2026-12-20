@@ -19,9 +19,12 @@ namespace SashaRX.UnityMeshLab
 
         // The light of a room's air as the open ground's settings carry it: the sun (its direction, as ProbeRun.Sun reads it), the
         // two heights of the probes and the room's scale, a room's corners being closer than a street's.
+        // The low probes stand a little under the lowest height the room's check reads the light at (ProbeLayoutSettings.UseHeights,
+        // half a metre): at that very height the places by the floor lie in the bottom face of the probes' hull, and the spread
+        // of half a millimetre every probe is given (ProbeCandidateGenerator.Jitter) decides which of them are inside it.
         public static ProbeOutdoorSettings LightSettings() => new ProbeOutdoorSettings
         {
-            StructurePlacement = true, LowHeight = .5f, HighHeight = 2.2f, LevelGap = 1.5f, ObjectMaxSide = 3f, MinClearance = .12f, CoverHeight = 6f,
+            StructurePlacement = true, LowHeight = .45f, HighHeight = 2.2f, LevelGap = 1.5f, ObjectMaxSide = 3f, MinClearance = .12f, CoverHeight = 6f,
             // What shades a window: the building across the street, not a hill a kilometre off; the run reads the scene this far
             // towards the sun for each room.
             SunReach = 40f, SunFetch = 40f,
