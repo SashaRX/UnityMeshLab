@@ -948,7 +948,10 @@ openings, furniture and fill:
    read up to 40 m towards the sun, so a building across the street shades it).
 2. **The outlines and sites.** As in the open ground, at a room's scale: the
    outline straightened to 0.3 m, faces of 0.6 m, a site 0.35 m inside its
-   light; a room's corner, a door's jamb where the air goes on through it, a
+   light, and a corner's site 0.2 m from each of its walls (found by rays
+   straight out of the corner's faces: the cells' outline runs up to a cell off
+   the walls, and the corners' probes have to hold the places by the walls
+   between them); a room's corner, a door's jamb where the air goes on through it, a
    thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
    and the high (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,

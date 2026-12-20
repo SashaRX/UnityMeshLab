@@ -29,10 +29,15 @@ namespace SashaRX.UnityMeshLab
 
         public static ProbeAirSettings Air() => new ProbeAirSettings { CellSize = .5f, LayerStep = .25f, Height = 3f, SkyReach = 12f, MinVolume = .5f };
 
+        // A room's corner probe stands this far from its walls: no further than the places the room's check reads the light
+        // at (ProbeLayoutSettings.UseClearance), so the corners' probes hold those places between them, and off the wall by
+        // more than the candidates' own offset (ProbeCandidateSettings.Offset).
+        public const float WallOffset = .2f;
+
         // fillSpacing: the room's Fill every (ProbeCandidateSettings.FillSpacing); 0: no fill, as the candidate generator's.
         public static ProbeStructurePlacementSettings Structure(float fillSpacing) => new ProbeStructurePlacementSettings
         {
-            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
+            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, WallOffset = WallOffset, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
             FillSpacing = Mathf.Max(0f, fillSpacing), RefineReach = .6f, MergeDistance = .5f, MinHole = .25f,
         };
 

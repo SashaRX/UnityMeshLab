@@ -107,7 +107,7 @@ namespace SashaRX.UnityMeshLab
             var settings = wedge.settings;
             if (!wedge.geometry.Ray(beside, Vector3.down, rise + settings.LevelGap, out var ground))
                 return;
-            int low = NearestOn(air, settings, slice, air.GridPoint(ground.point) + new Vector2(.5f, .5f), ground.point.y);
+            int low = NearestOn(air, settings, slice, air.WorldToOutline(ground.point), ground.point.y);
             if (low < 0 || Mathf.Abs(air.Centers[low].y - settings.LowHeight - ground.point.y) > settings.LevelGap)
                 return;
             int span = air.Cells[low].span;

@@ -23,6 +23,9 @@ namespace SashaRX.UnityMeshLab
         public float MinFace = 1.5f;
         // A site stands this far into its own light from the vertex.
         public float Inset = .75f;
+        // A corner's site stands this far from each wall found straight out of the corner's faces, whatever the cells'
+        // outline makes of the walls (it runs up to a cell off them). 0: the site by the outline alone.
+        public float WallOffset;
         // No two probes of one light and layer closer than this for a turn of the light or the walls, an edge, the rim.
         public float TurnSpacing = 1.5f;
         public float EdgeSpacing = 2.5f;
@@ -153,7 +156,7 @@ namespace SashaRX.UnityMeshLab
                     if (corner.vertex.hole && corner.vertex.area < minHole)
                         continue;
                     // The cells by the vertex on its own floor: the site stands on that floor, not on one over or under it.
-                    var slice = new Slices { own = floors.Around(corner.cells, SiteReach), all = all, volume = pair.Key, layer = layer };
+                    var slice = new Slices { own = floors.Nearby(corner.cells, SiteReach), all = all, volume = pair.Key, layer = layer };
                     if (!TrySite(air, geometry, settings, structure, slice, corner, out var site))
                         continue;
                     sites.Add(site);
@@ -276,7 +279,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // The cells within `reach` links of the given ones by column, the nearest first: a floor's own cells by a place.
-            public Dictionary<Vector2Int, int> Around(IReadOnlyList<int> cells, int reach)
+            public Dictionary<Vector2Int, int> Nearby(IReadOnlyList<int> cells, int reach)
             {
                 var found = new Dictionary<Vector2Int, int>(GridKeyComparer.Cell2);
                 var seen = new HashSet<int>();
@@ -421,15 +424,20 @@ namespace SashaRX.UnityMeshLab
             int there = Beside(air, settings, slice.all, outside, air.Centers[cell].y);
             if (there >= 0 && air.Cells[there].volume != volume)
                 other = air.Cells[there].light;
-            var world = air.WorldOf(into);
-            var position = new Vector3(world.x - air.CellSize * .5f, air.Centers[cell].y, world.y - air.CellSize * .5f);
+            var world = air.OutlineToWorld(into);
+            var position = new Vector3(world.x, air.Centers[cell].y, world.y);
             (ProbeRole role, string reason, float contrast) kind;
             if (other.HasValue && other.Value != light)
                 kind = ByLight(light, other.Value);
             // A wall's free end is a corner of the wall by what the outline is, whatever a ray from beside it meets; a
             // drop's is the rim.
-            else if (corner.end ? corner.wall : Walled(air, geometry, position, vertex))
+            else if (corner.end)
+                kind = corner.wall ? ByWall(air, settings, vertex) : (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
+            else if (Walled(air, geometry, position, vertex))
+            {
                 kind = ByWall(air, settings, vertex);
+                position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), position, air.Centers[cell], vertex);
+            }
             else
                 kind = (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
             var (role, reason, contrast) = kind;
@@ -502,12 +510,21 @@ namespace SashaRX.UnityMeshLab
                     float distance = (grid + new Vector2(.5f, .5f) - point).sqrMagnitude;
                     if (distance >= nearest)
                         continue;
-                    int cell = column.FindIndex(other => air.Cells[other].volume == slice.volume
-                        && Mathf.Abs(air.Centers[other].y - air.LayerHeight(air.Cells[other].layer) - floor) <= settings.LevelGap);
+                    // Of two floors of the column within the gap, the one nearer the height.
+                    int cell = -1;
+                    float gap = settings.LevelGap;
+                    foreach (int other in column)
+                    {
+                        float rise = Mathf.Abs(air.Centers[other].y - air.LayerHeight(air.Cells[other].layer) - floor);
+                        if (air.Cells[other].volume != slice.volume || rise > gap)
+                            continue;
+                        gap = rise;
+                        cell = other;
+                    }
                     if (cell < 0)
                         continue;
                     nearest = distance;
-                    best = column[cell];
+                    best = cell;
                 }
             return best;
         }
@@ -541,12 +558,54 @@ namespace SashaRX.UnityMeshLab
             var outward = new Vector3(-vertex.inward.x, 0f, -vertex.inward.y);
             if (geometry.Ray(position, outward, air.CellSize * 2.5f, out _))
                 return true;
-            // The faces' own normals stand half the turn to either side of the bisector.
+            var (first, second) = FacesOut(vertex);
+            return geometry.Ray(position, first, air.CellSize * 1.5f, out _) || geometry.Ray(position, second, air.CellSize * 1.5f, out _);
+        }
+
+        // Straight out of the two faces that meet at a vertex: half the turn to either side of the outward bisector.
+        private static (Vector3 first, Vector3 second) FacesOut(ProbeOutline.Vertex vertex)
+        {
+            var outward = new Vector3(-vertex.inward.x, 0f, -vertex.inward.y);
             float half = vertex.turn * .5f * Mathf.Deg2Rad;
             float cos = Mathf.Cos(half), sin = Mathf.Sin(half);
-            var first = new Vector3(outward.x * cos + outward.z * sin, 0f, outward.z * cos - outward.x * sin);
-            var second = new Vector3(outward.x * cos - outward.z * sin, 0f, outward.z * cos + outward.x * sin);
-            return geometry.Ray(position, first, air.CellSize * 1.5f, out _) || geometry.Ray(position, second, air.CellSize * 1.5f, out _);
+            return (new Vector3(outward.x * cos + outward.z * sin, 0f, outward.z * cos - outward.x * sin),
+                new Vector3(outward.x * cos - outward.z * sin, 0f, outward.z * cos + outward.x * sin));
+        }
+
+        // A corner's site by the walls themselves: WallOffset from each wall a ray from the site's cell (free air) meets
+        // straight out of the corner's faces. The cells' outline runs up to a cell off the walls, so a site by the outline
+        // alone stands now in a wall, now deeper in the room than the player gets; the probes of a room's corners then do
+        // not hold the places by its walls between them. Kept by the outline where no wall is met, where the place by the
+        // walls is not free, and where it is over a cell away (a ray that met something else).
+        // limits: the clearance a probe keeps, and the offset from the walls (0: by the outline).
+        private static Vector3 ByWalls(ProbeAirField air, ProbeGeometryIndex geometry, (float clearance, float offset) limits, Vector3 position, Vector3 centre,
+            ProbeOutline.Vertex vertex)
+        {
+            if (geometry == null || limits.offset <= 0f)
+                return position;
+            var (first, second) = FacesOut(vertex);
+            float reach = air.CellSize * 2.5f;
+            bool one = geometry.Ray(centre, first, reach, out var hitFirst), two = geometry.Ray(centre, second, reach, out var hitSecond);
+            if (!one && !two)
+                return position;
+            // The site is moved along the faces' normals: by a along the first and b along the second, so that it ends
+            // the offset short of each wall met.
+            var from = position - centre;
+            float wantFirst = hitFirst.distance - limits.offset - Vector3.Dot(from, first), wantSecond = hitSecond.distance - limits.offset - Vector3.Dot(from, second);
+            float across = Vector3.Dot(first, second), spread = 1f - across * across;
+            float a = 0f, b = 0f;
+            if (one && two && spread > .1f)
+            {
+                a = (wantFirst - across * wantSecond) / spread;
+                b = (wantSecond - across * wantFirst) / spread;
+            }
+            else if (one)
+                a = wantFirst;
+            else
+                b = wantSecond;
+            var moved = position + first * a + second * b;
+            bool near = (moved - position).sqrMagnitude <= air.CellSize * air.CellSize;
+            return near && geometry.IsFree(moved, Mathf.Min(limits.clearance, limits.offset * .5f)) ? moved : position;
         }
 
         private static float Spacing(ProbeRole role, ProbeStructurePlacementSettings structure)
@@ -725,7 +784,9 @@ namespace SashaRX.UnityMeshLab
             foreach (int i in order)
             {
                 var site = chosen[i];
-                if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance, other => other.volume == site.volume && other.layer == site.layer))
+                // Two with something between them are no pair to merge: a support put where no probe was in sight stays.
+                if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance,
+                        other => other.volume == site.volume && other.layer == site.layer && Sees(geometry, site.position, other.position)))
                 {
                     outcome.Merged++;
                     continue;

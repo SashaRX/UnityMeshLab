@@ -247,12 +247,18 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return "corners " + string.Join(" ", corners.Select(distance => distance > 99f ? "none" : distance.ToString("0.00", invariant)))
                 + " | " + string.Join(" ", accepted.GroupBy(candidate => candidate.purpose).OrderBy(group => group.Key.ToString(), StringComparer.Ordinal)
                     .Select(group => group.Key + ":" + group.Count()));
-            foreach (string line in Lines("structure", accepted.Where(candidate => candidate.reason != null
-                         && candidate.reason.StartsWith(ProbeRoomStructure.Prefix, StringComparison.Ordinal))
-                         .Select(candidate => Mark(candidate.purpose) + At(candidate.position)), 4))
+            bool Structure(ProbeCandidate candidate) => candidate.reason != null && candidate.reason.StartsWith(ProbeRoomStructure.Prefix, StringComparison.Ordinal);
+            foreach (string line in Lines("structure", accepted.Where(Structure).Select(candidate => Mark(candidate.purpose) + At(candidate.position)), 3))
+                yield return line;
+            // What the room's own checks turned down of the structure's probes, each with the first words of why.
+            foreach (string line in Lines("refused", result.Candidates.Where(candidate => candidate.status != ProbeCandidateStatus.Accepted && Structure(candidate))
+                         .Select(candidate => Mark(candidate.purpose) + At(candidate.position) + "=" + Start(candidate.check, 36)), 3))
                 yield return line;
             foreach (string line in Lines("added", accepted.Where(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation
-                         || candidate.purpose == ProbeCandidatePurpose.Coverage).Select(candidate => Mark(candidate.purpose) + At(candidate.position)), 3))
+                         || candidate.purpose == ProbeCandidatePurpose.Coverage).Select(candidate => Mark(candidate.purpose) + At(candidate.position)), 2))
+                yield return line;
+            foreach (string line in Lines("layout-outside of " + result.Layout.Points.Count, result.Layout.Points.Where(point => !point.inside)
+                         .Select(point => At(point.position)), 1))
                 yield return line;
             var failing = new List<string>();
             for (int i = 0; i < heldOut.Points.Count; i++)
@@ -263,11 +269,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 else if (point.leak > .1f)
                     failing.Add(i + ":" + point.leak.ToString("0.00", invariant));
             }
-            foreach (string line in Lines("held-out", failing, 3))
+            foreach (string line in Lines("held-out", failing, 2))
                 yield return line;
-            foreach (string note in result.Layout.Notes.Where(note => note.Contains("limit") || note.Contains("cannot") || note.Contains("Structure placement")).Take(3))
+            foreach (string note in result.Layout.Notes.Where(note => note.Contains("limit") || note.Contains("cannot") || note.Contains("The last pass")).Take(2))
                 yield return "note " + note;
         }
+
+        private static string Start(string text, int length) =>
+            string.IsNullOrEmpty(text) ? "?" : (text.Length <= length ? text : text.Substring(0, length)).Replace(' ', '_');
 
         private static string Mark(ProbeCandidatePurpose purpose)
         {
