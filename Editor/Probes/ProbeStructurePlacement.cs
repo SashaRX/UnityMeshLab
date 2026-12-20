@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
             // over the ground under it) each have their outline; `all` holds every floor's cell of a column for what stands
             // beyond a vertex.
             var (all, byVolume) = Columns(air, layer);
-            var floors = new Floors(air, settings.LevelGap, Slice(air, layer));
+            var floors = new Floors(air, settings.LevelGap, HighLayer(air, settings), Slice(air, layer));
             float side = air.CellSize;
             float minHole = structure.MinHole / (side * side);
             foreach (var pair in byVolume.OrderBy(entry => entry.Key))
@@ -173,6 +173,10 @@ namespace SashaRX.UnityMeshLab
 
         // How many cells round a vertex's own, over the floor's links, a site looks for its cell in.
         private const int SiteReach = 3;
+
+        // A slab's edge over a floor (Floors.CoverEdge): the ceilings on its two sides at least this far apart, metres, and the
+        // lower one at most this far over the high probe of the other side.
+        private const float CoverStep = 1f, CoverClearance = .3f;
 
         private static (Dictionary<Vector2Int, List<int>> all, Dictionary<int, List<int>> byVolume) Columns(ProbeAirField air, int layer)
         {
@@ -208,8 +212,8 @@ namespace SashaRX.UnityMeshLab
 
         // A slice's cells as floors: a cell opens onto the next one of its volume where the two stand on one floor (each the
         // other's neighbour within the level gap, ProbeAirField.Neighbour) with nothing between them. Where it does not, the
-        // floor ends: at the volume's edge, at a wall, and at a drop or a floor over another (a landing's open end, the
-        // ground under it), which the cells' columns alone do not show.
+        // floor ends: at the volume's edge, at a wall, at a drop or a floor over another (a landing's open end, the ground
+        // under it), which the cells' columns alone do not show, and at the edge of a slab over the floor (CoverEdge).
         private sealed class Floors
         {
             // The sides of a cell, walked counter-clockwise round it with the cell on the left: the bottom (along +x), the
@@ -220,15 +224,18 @@ namespace SashaRX.UnityMeshLab
 
             public readonly ProbeAirField Air;
             private readonly float _levelGap;
+            // The layer of the high probes over a place's floor (HighLayer).
+            private readonly int _high;
             // The slice's cell of a place; -1: none.
             private readonly int[] _cellOf;
             // Per cell and side: the cell it opens onto (-1: none), read once.
             private readonly int[] _links;
 
-            public Floors(ProbeAirField air, float levelGap, IEnumerable<int> slice)
+            public Floors(ProbeAirField air, float levelGap, int high, IEnumerable<int> slice)
             {
                 Air = air;
                 _levelGap = levelGap;
+                _high = high;
                 _cellOf = new int[air.Surface.Spans.Length];
                 for (int i = 0; i < _cellOf.Length; i++)
                     _cellOf[i] = -1;
@@ -257,9 +264,34 @@ namespace SashaRX.UnityMeshLab
                 if (next < 0 || air.Neighbour(next, -step.x, -step.y, _levelGap) != from)
                     return -1;
                 int other = _cellOf[air.Cells[next].span];
-                if (other < 0 || air.Cells[other].volume != air.Cells[cell].volume || air.Walled(cell, other))
+                if (other < 0 || air.Cells[other].volume != air.Cells[cell].volume || air.Walled(cell, other)
+                    || CoverEdge(air.Cells[cell].span, air.Cells[other].span))
                     return -1;
                 return other;
+            }
+
+            // Whether the floor ends between two places under a slab's edge: one's ceiling stands CoverStep or more under the
+            // other's (a landing over the ground, the underside of a flight) and no higher than CoverClearance over the high
+            // probe of the other. The ground under the slab and the ground beside it are one floor, but a high probe beside
+            // the slab stands at the slab's own height, and the air under it would take its light through the slab: the slab's
+            // edge is the edge of the floor under it, with corners on both of its sides. A step of a ceiling in a room, a
+            // door's lintel, keeps the floor whole; so does the sky (no ceiling).
+            private bool CoverEdge(int a, int b)
+            {
+                float ceilingA = Air.Surface.Spans[a].ceiling, ceilingB = Air.Surface.Spans[b].ceiling;
+                if (float.IsInfinity(ceilingA) || float.IsInfinity(ceilingB) || Mathf.Abs(ceilingA - ceilingB) < CoverStep)
+                    return false;
+                int under = ceilingA < ceilingB ? a : b, beside = under == a ? b : a;
+                return Air.Surface.Spans[under].ceiling < HighOf(beside) + CoverClearance;
+            }
+
+            // The height of a place's high probe: its cell at the high layer, or its top one under a lower ceiling (Slice).
+            private float HighOf(int span)
+            {
+                int first = Air.First[span], end = Air.First[span + 1];
+                if (end <= first)
+                    return Air.Surface.Spans[span].floor;
+                return Air.Centers[Mathf.Min(first + _high, end - 1)].y;
             }
 
             // The grid point a cell's side starts at.
