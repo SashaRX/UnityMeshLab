@@ -214,10 +214,22 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Label(new GUIContent($"Rooms: {state.zones.Count(all.ContainsKey)} of {all.Count} ticked",
                 $"The rooms are the objects named {rules.zonePrefix}* (Scene Rules). The ticked ones are calculated."), EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
             if (UiActions.Row("All shown", "Tick every room in the list below", TickShownWidth))
-                foreach (string zone in Shown(all).Where(zone => !state.zones.Contains(zone)))
-                    state.zones.Add(zone);
+                foreach (string zone in Shown(all).ToList())
+                    SetTick(zone, true);
             if (UiActions.Row("None", "Untick every room", UiTheme.RowButtonWidth))
+            {
                 state.zones.Clear();
+                foreach (string zone in all.Keys)
+                    SetTick(zone, false);
+            }
+        }
+
+        // The user's own tick: it stands, also for a room of the structure no calculation has decided on yet.
+        void SetTick(string zone, bool on)
+        {
+            if (!on) state.zones.Remove(zone);
+            else if (!state.zones.Contains(zone)) state.zones.Add(zone);
+            if (!state.seenZones.Contains(zone)) state.seenZones.Add(zone);
         }
 
         // The rooms the list keeps: each chip in the colour of the rooms it lets through.
@@ -301,10 +313,7 @@ namespace SashaRX.UnityMeshLab
             if (now == all)
                 return;
             foreach (string zone in under)
-            {
-                if (!now) state.zones.Remove(zone);
-                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
-            }
+                SetTick(zone, now);
         }
 
         // A room's row: the eye, the tick (the room's own, or drawTick for a room that holds rooms), the name (a click selects its
@@ -331,10 +340,7 @@ namespace SashaRX.UnityMeshLab
             {
                 bool ticked = state.zones.Contains(zone);
                 if (EditorGUI.Toggle(tick, ticked) != ticked)
-                {
-                    if (ticked) state.zones.Remove(zone);
-                    else state.zones.Add(zone);
-                }
+                    SetTick(zone, !ticked);
             }
 
             int reference = zoneReference != null && zoneReference.TryGetValue(zone, out int count) ? count : 0;
@@ -447,10 +453,7 @@ namespace SashaRX.UnityMeshLab
             var ticked = group ? ProbeZoneTree.ZonesUnder(node) : new List<string> { node.zone };
             bool all = ticked.All(state.zones.Contains);
             foreach (string zone in ticked)
-            {
-                if (all) state.zones.Remove(zone);
-                else if (!state.zones.Contains(zone)) state.zones.Add(zone);
-            }
+                SetTick(zone, !all);
         }
 
         void ToggleHidden(string path)

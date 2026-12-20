@@ -129,14 +129,20 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        internal GameObject CreateRoom(string name, Vector3 at, string shellName = "StaticModules")
+        // drawnFloor false: the floor is a collider with nothing drawn.
+        internal GameObject CreateRoom(string name, Vector3 at, string shellName = "StaticModules", bool drawnFloor = true)
         {
             var room = new GameObject(name);
             SceneManager.MoveGameObjectToScene(room, Scene);
             room.transform.position = at;
             var shell = new GameObject(shellName);
             shell.transform.SetParent(room.transform, false);
-            Piece(shell.transform, "Floor", new Vector3(0f, -.15f, 0f), new Vector3(4.4f, .3f, 4.4f));
+            var floorPiece = Piece(shell.transform, "Floor", new Vector3(0f, -.15f, 0f), new Vector3(4.4f, .3f, 4.4f));
+            if (!drawnFloor)
+            {
+                UnityEngine.Object.DestroyImmediate(floorPiece.GetComponent<MeshRenderer>());
+                UnityEngine.Object.DestroyImmediate(floorPiece.GetComponent<MeshFilter>());
+            }
             Piece(shell.transform, "Roof", new Vector3(0f, 3.15f, 0f), new Vector3(4.4f, .3f, 4.4f));
             Piece(shell.transform, "NorthWall", new Vector3(0f, 1.5f, 2.15f), new Vector3(4.4f, 3f, .3f));
             Piece(shell.transform, "SouthWall", new Vector3(0f, 1.5f, -2.15f), new Vector3(4.4f, 3f, .3f));
@@ -146,7 +152,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return room;
         }
 
-        void Piece(Transform parent, string name, Vector3 at, Vector3 size)
+        GameObject Piece(Transform parent, string name, Vector3 at, Vector3 size)
         {
             var piece = GameObject.CreatePrimitive(PrimitiveType.Cube);
             piece.name = name;
@@ -155,6 +161,7 @@ namespace SashaRX.UnityMeshLab.Tests
             piece.transform.localScale = size;
             piece.GetComponent<MeshRenderer>().sharedMaterial = material;
             GameObjectUtility.SetStaticEditorFlags(piece, StaticEditorFlags.ContributeGI);
+            return piece;
         }
 
         internal UiJob StartRead()

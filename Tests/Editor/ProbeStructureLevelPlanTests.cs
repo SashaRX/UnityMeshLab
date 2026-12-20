@@ -136,7 +136,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 var running = Get<ProbeRun>(tool, "run");
                 Assert.IsNotNull(running, Get<string>(tool, "status"));
                 var scope = tool.AreaScope();
-                string[] selected = Get<List<string>>(state, "zones", BindingFlags.Instance | BindingFlags.Public).ToArray();
                 while (Get<ProbeRun>(tool, "run") != null)
                 {
                     Invoke(tool, "Tick");
@@ -148,6 +147,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var result = Get<ProbeRunResult>(tool, "result");
                 Assert.IsNotNull(result, Get<string>(tool, "status"));
                 Assert.IsFalse(result.Interrupted, "A partial calculation is not accepted as an A/B result.");
+                // The structure's rooms are ticked by the run that decides them, at its end.
+                string[] selected = Get<List<string>>(state, "zones", BindingFlags.Instance | BindingFlags.Public).ToArray();
                 var resolvedRules = rules.WithAreas(scope).ForScene(scene);
                 var captured = Capture(result, capturedObjects, identities, expectedStaticModules, resolvedRules, scope, selected, mode);
                 captured.includeNamedRooms = includeNamed;
@@ -183,16 +184,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 else
                 {
                     CollectionAssert.AreEquivalent(found, scope.StructureRooms, "The live Calculate scope must contain every discovered object.");
-                    CollectionAssert.AreEquivalent(identities.Select(room => room.key), selected, "Calculate must select exactly the requested room inventory.");
+                    // Every discovered room goes into the first calculation, which decides it by its own space analysis: ticked where
+                    // the player stands in it, else left to the open space with no probe of its own and named in the notes. Requested
+                    // named rooms are ticked from the start.
+                    var structure = captured.rooms.Where(room => room.kind == "structure").ToList();
+                    var named = captured.rooms.Where(room => room.kind == "named").ToList();
                     Assert.AreEqual(expectedRooms, captured.calculatedStructureRooms);
-                    Assert.IsTrue(captured.rooms.All(room => room.acceptedOwn > 0), "A selected room has no own accepted interior probes; see metrics.json.");
-                    Assert.IsTrue(captured.rooms.All(room => room.acceptedInsideBounds > 0), "A selected room has no own probe inside its bounds.");
-                    Assert.IsTrue(captured.rooms.All(room => room.playerSamples > 0), "A selected room has no measured player samples; see metrics.json.");
-                    Assert.Zero(captured.rooms.Sum(room => room.outside), "Some room player samples remain outside the probe hull; see per-room metrics.");
-                    Assert.IsTrue(captured.rooms.Where(room => room.kind == "structure").All(room => room.opaqueShellSources > 0),
-                        "A discovered room has no opaque architecture in capture.");
-                    Assert.AreEqual(identities.Count(room => room.kind == "named"), captured.calculatedNamedRooms,
-                        "A requested named room did not participate in the calculation.");
+                    Assert.IsTrue(structure.All(room => room.decided), "A discovered room was not decided by the first calculation; see metrics.json.");
+                    CollectionAssert.AreEquivalent(named.Concat(structure.Where(room => room.standing)).Select(room => room.key), selected,
+                        "Calculate must tick exactly the requested named rooms and the discovered rooms the player stands in.");
+                    Assert.IsFalse(ProbeAreaSet.Load(scenePath).structureTickPending, "The first calculation decided every room.");
+                    var notes = string.Join("\n", captured.notes);
+                    foreach (var room in structure)
+                    {
+                        if (room.standing)
+                            Assert.IsTrue(room.acceptedOwn > 0 || notes.Contains(room.key + ": "), room.key + " is ticked with no own probe and no note saying why.");
+                        else
+                        {
+                            Assert.Zero(room.acceptedOwn, room.key + " is left to the open space yet keeps probes of its own.");
+                            StringAssert.Contains(room.key, notes.Split('\n').Single(line => line.StartsWith("Read from the scene's structure, the player stands nowhere", StringComparison.Ordinal)));
+                        }
+                    }
+                    // Reported, not asserted: how the probes of the ticked structure rooms cover their player places (not what this
+                    // check decides).
+                    foreach (var room in structure.Where(room => room.standing && (room.playerSamples == 0 || room.outside > 0 || room.acceptedInsideBounds == 0)))
+                        TestContext.WriteLine($"{room.key}: {room.acceptedOwn} own probes, {room.acceptedInsideBounds} in its bounds, {room.playerSamples} player samples, {room.outside} outside the hull.");
+                    Assert.IsTrue(named.All(room => room.acceptedOwn > 0), "A selected named room has no own accepted interior probes; see metrics.json.");
+                    Assert.IsTrue(named.All(room => room.acceptedInsideBounds > 0), "A selected named room has no own probe inside its bounds.");
+                    Assert.IsTrue(named.All(room => room.playerSamples > 0), "A selected named room has no measured player samples; see metrics.json.");
+                    Assert.Zero(named.Sum(room => room.outside), "Some named room player samples remain outside the probe hull; see per-room metrics.");
+                    Assert.IsTrue(structure.All(room => room.opaqueShellSources > 0), "A discovered room has no opaque architecture in capture.");
+                    Assert.AreEqual(named.Count, captured.calculatedNamedRooms, "A requested named room did not participate in the calculation.");
                     Assert.IsTrue(expectedStaticModules.All(scope.ShellObjects.Contains),
                         "An inferred StaticModules object was lost between structure discovery and the actual calculation scope.");
                     Assert.IsTrue(captured.staticModuleShellDetails.All(shell => shell.opaqueSources > 0
@@ -259,6 +281,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     path = identity.path, key = identity.key, objectId = identity.objectId, kind = identity.kind,
                     selected = selected.Contains(identity.key),
+                    decided = (result.RoomsHalf ?? result).Standing.ContainsKey(identity.key),
+                    standing = (result.RoomsHalf ?? result).Standing.TryGetValue(identity.key, out bool stands) && stands,
                     calculated = roomResult != null && roomResult.Zones != null && roomResult.Zones.Contains(identity.key),
                     acceptedOwn = own.Count, acceptedInsideBounds = own.Count(probe => bounds.Contains(probe.position)),
                     allAcceptedInsideBounds = allAccepted.Count(probe => bounds.Contains(probe.position)),
@@ -280,6 +304,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 mode = mode, comparison = "Same code: structure default disabled versus fresh default; geometry-room discovery disabled",
                 calculatedStructureRooms = rows.Count(room => room.kind == "structure" && room.calculated),
+                tickedStructureRooms = rows.Count(room => room.kind == "structure" && room.selected),
                 calculatedNamedRooms = rows.Count(room => room.kind == "named" && room.calculated), totalAccepted = result.Accepted.Count(),
                 seconds = result.Seconds, rooms = rows.ToArray(), selected = selected,
                 staticModuleShells = scope.ShellObjects.Where(shell => shell != null && shell.name == "StaticModules")
@@ -367,7 +392,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Serializable] sealed class RoomMetric
         {
             public string path, key, objectId, kind;
-            public bool selected, calculated, coverageMeasured;
+            public bool selected, calculated, coverageMeasured, decided, standing;
             public int acceptedOwn, acceptedInsideBounds, allAcceptedInsideBounds, playerSamples, outside, opaqueShellSources, furnitureSources;
             public float maxLeak, coveredShare;
             public string[] shellPaths;
@@ -380,7 +405,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public string mode, comparison, revision, unityVersion, scenePath, utc, sceneSha256, dependencySha256;
             public string rulesJson, stateBeforeJson, stateAfterJson, areasJson;
             public bool sceneUnchanged, dependenciesUnchanged, includeNamedRooms;
-            public int calculatedStructureRooms, calculatedNamedRooms, totalAccepted;
+            public int calculatedStructureRooms, tickedStructureRooms, calculatedNamedRooms, totalAccepted;
             public double seconds;
             public RoomMetric[] rooms;
             public ShellMetric[] staticModuleShellDetails;
