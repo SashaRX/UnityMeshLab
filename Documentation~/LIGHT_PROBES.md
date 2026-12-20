@@ -955,9 +955,12 @@ openings, furniture and fill:
    the walls, and the corners' probes have to hold the places by the walls
    between them); along a wall where the floor rises (a flight of stairs, a
    ramp), a site at every 0.75 m of rise and at its foot and head (where the
-   floor leaves a level stretch or comes to one); a room's corner, a door's jamb where the air goes on through it, a
-   thing standing in the room, the edge of the sun's pool, in the low (0.5 m)
-   and the high (2.2 m) layer.
+   floor leaves a level stretch or comes to one); where one ground goes in
+   under a slab a metre or more lower than the ceiling beside it (a stair
+   landing, a gallery), a site by each wall that carries the slab; a room's corner, a door's jamb where the air goes on through it, a
+   thing standing in the room, the edge of the sun's pool, in the low (0.45 m,
+   a little under the lowest height the check reads the light at) and the high
+   (2.2 m) layer.
 3. **One selection and the last pass**, with the spacings 0.8 m at a turn,
    1.5 m at an edge, the fill **Fill every** apart (3 m by default), a probe
    moved at most 0.6 m into its own light, two within 0.5 m merged.

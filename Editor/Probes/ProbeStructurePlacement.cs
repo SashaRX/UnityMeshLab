@@ -30,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         // stands this much higher or lower than at the last one: the probes follow the floor up, and a place on the
         // flight is held by probes of the flight, not by those of the floors it joins. 0: none.
         public float RiseSpacing;
+        // Along an edge of a floor, a site where the ceiling over one ground comes down by this much or more under a slab (a
+        // stair landing over the ground, a gallery): the air under the slab has probes at its mouth, by the walls that carry
+        // it, and is not held by the probes on the walls' other side. 0: none.
+        public float CoverStep;
         // No two probes of one light and layer closer than this for a turn of the light or the walls, an edge, the rim.
         public float TurnSpacing = 1.5f;
         public float EdgeSpacing = 2.5f;
@@ -332,6 +336,8 @@ namespace SashaRX.UnityMeshLab
             public bool end, wall;
             // No turn of the outline: a place along an edge where the floor has risen (RiseSpacing).
             public bool rise;
+            // No turn either: a place along an edge where the floor goes in under a slab (CoverStep).
+            public bool cover;
         }
 
         // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left (as
@@ -395,6 +401,9 @@ namespace SashaRX.UnityMeshLab
                 if (structure.RiseSpacing > 0f)
                     foreach (var rise in Rises(floors.Air, (points, sides), (polygon, left), structure.RiseSpacing))
                         yield return rise;
+                if (structure.CoverStep > 0f)
+                    foreach (var mouth in Mouths(floors.Air, (points, sides), (polygon, left), structure.CoverStep))
+                        yield return mouth;
             }
         }
 
@@ -439,6 +448,60 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return rises;
+        }
+
+        // Along a loop, a place under a slab wherever one ground goes in under it: the ceiling over the cell beside the loop
+        // stands `step` or more under the one before or after it, within the height the air is read to, and the two floors
+        // are level. The loop follows the walls that carry the slab, so each of them gets its place at the mouth of the air
+        // under it: one side of the loop further in than the first under the slab, clear of the corner the wall's end has
+        // outside, and facing as the wall there does. Loop and straight as Rises takes them.
+        private static List<Turning> Mouths(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
+            float step)
+        {
+            var mouths = new List<Turning>();
+            var (points, sides) = loop;
+            int count = points.Count;
+            ProbeOutdoorSpan Place(int at) => air.Surface.Spans[air.Cells[sides[at]].span];
+            bool Level(ProbeOutdoorSpan a, ProbeOutdoorSpan b) => Mathf.Abs(a.floor - b.floor) < LevelStep;
+            bool Under(ProbeOutdoorSpan slab, ProbeOutdoorSpan open) => Level(slab, open)
+                && open.ceiling - slab.ceiling >= step && slab.ceiling - slab.floor < air.Settings.Height;
+            for (int at = 0; at < count; at++)
+                foreach (int inwards in new[] { 1, -1 })
+                {
+                    var open = Place((at - inwards + count) % count);
+                    if (!Under(Place(at), open))
+                        continue;
+                    int place = (at + inwards + count) % count;
+                    if (!Under(Place(place), open))
+                        place = at;
+                    var along = EdgeAt(straight, count, place);
+                    if (along.sqrMagnitude < 1e-6f)
+                        continue;
+                    mouths.Add(new Turning
+                    {
+                        vertex = new ProbeOutline.Vertex
+                        {
+                            point = (Vector2)(points[place] + points[(place + 1) % count]) * .5f, inward = Vector2.Perpendicular(along.normalized),
+                            turn = 0f, hole = false, area = 0f,
+                        },
+                        cells = new[] { sides[place] }, cover = true,
+                    });
+                }
+            return mouths;
+        }
+
+        // The edge of the straightened loop a side of the loop lies along: `at` its place in the loop, of `count`.
+        private static Vector2 EdgeAt((List<Vector2> polygon, List<int> places) straight, int count, int at)
+        {
+            var (polygon, places) = straight;
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                int next = (i + 1) % polygon.Count;
+                int length = ((places[next] - places[i]) % count + count) % count;
+                if (((at - places[i]) % count + count) % count < length)
+                    return polygon[next] - polygon[i];
+            }
+            return Vector2.zero;
         }
 
         // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row on one floor. A side on a
@@ -515,7 +578,8 @@ namespace SashaRX.UnityMeshLab
                 kind = corner.wall ? ByWall(air, settings, vertex) : (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
             else if (Walled(air, geometry, position, vertex))
             {
-                kind = corner.rise ? (ProbeRole.Corner, ProbeOutdoorPlacement.InnerCornerPrefix + RiseWords, 1f) : ByWall(air, settings, vertex);
+                kind = corner.rise || corner.cover
+                    ? (ProbeRole.Corner, ProbeOutdoorPlacement.InnerCornerPrefix + (corner.rise ? RiseWords : CoverWords), 1f) : ByWall(air, settings, vertex);
                 position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), position, air.Centers[cell], vertex);
             }
             else
@@ -532,6 +596,8 @@ namespace SashaRX.UnityMeshLab
 
         // What follows a corner's words for a site along a wall where the floor rises (RiseSpacing).
         internal const string RiseWords = ", where the floor rises along the wall";
+        // And for one where the floor goes in under a slab (CoverStep).
+        internal const string CoverWords = ", where the floor goes in under a slab";
 
         // A vertex between two lights: the sun's shadow's, a cover's, a way into a room; with how much the light changes.
         private static (ProbeRole role, string reason, float contrast) ByLight(ProbeAirLight light, ProbeAirLight other)

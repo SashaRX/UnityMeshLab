@@ -39,11 +39,13 @@ namespace SashaRX.UnityMeshLab
         // Along a flight of stairs or a ramp between walls, a probe by the wall at every this much of rise, and at its foot and head: half the step
         // between levels (LightSettings' LevelGap), so a place on the flight has the flight's own probes round it.
         public const float RiseSpacing = .75f;
+        // A ceiling this much lower over the same ground is a slab with air of its own under it: probes by the walls at its mouth.
+        public const float CoverStep = 1f;
 
         // fillSpacing: the room's Fill every (ProbeCandidateSettings.FillSpacing); 0: no fill, as the candidate generator's.
         public static ProbeStructurePlacementSettings Structure(float fillSpacing) => new ProbeStructurePlacementSettings
         {
-            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, WallOffset = WallOffset, RiseSpacing = RiseSpacing, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
+            OutlineTolerance = .3f, MinTurn = 30f, MinFace = .6f, Inset = .35f, WallOffset = WallOffset, RiseSpacing = RiseSpacing, CoverStep = CoverStep, TurnSpacing = .8f, EdgeSpacing = 1.5f, RimSpacing = 4f,
             FillSpacing = Mathf.Max(0f, fillSpacing), RefineReach = .6f, MergeDistance = .5f, MinHole = .25f,
         };
 
