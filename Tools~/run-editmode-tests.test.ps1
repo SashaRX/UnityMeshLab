@@ -304,10 +304,11 @@ try {
     Test-Case 'exit code 2 with a failed case beside ignored ones still fails' {
         $out = New-Output; $r = Invoke-Runner 'case-failed-ignored-exit2' $out
         Expect-Fail $r $out @('Unity exited with code 2', '1 test case(s) failed')
+        Check (!$r.Text.Contains('unity.log, last')) "the log's last lines were printed for an ordinary failed run. Output:`n$($r.Text)"
     }
     Test-Case 'non-zero Unity exit code fails even with a passing tests.xml' {
         $out = New-Output; $r = Invoke-Runner 'exit-nonzero' $out
-        Expect-Fail $r $out @('Unity exited with code 3')
+        Expect-Fail $r $out @('Unity exited with code 3', 'unity.log, last 1 line(s):', "> fake Unity log for $($r.Run) (exit-nonzero)")
         Check (Test-Path -LiteralPath (Join-Path $out 'tests.xml')) 'tests.xml not kept for the failed run'
     }
     Test-Case 'a failed test case fails the run and is named' {

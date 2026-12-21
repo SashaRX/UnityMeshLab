@@ -27,6 +27,16 @@ Identical parameterized display names with distinct IDs in one shard retain
 their multiplicity. A same-commit/template unfiltered reference can additionally
 check exact identity multiplicities.
 
+## A crash, also one on exit
+
+`Tools~/run-editmode-tests.ps1` fails a run whose Unity process ends with any
+code other than 0, or 2 for cases not passed, even when `tests.xml` is complete
+and every case passed (a crash while the Editor shuts down). For such a code it
+prints the last 200 lines of `unity.log` into the job's output, each cut at 400
+characters, so the crash's own account can be read from the job log without
+the `unity-editmode-results-N` artifact. An ordinary failed run (code 2) prints
+its failed cases as before and no log lines.
+
 ## Fixture weights
 
 The checked-in weights were refreshed from all twelve shard XMLs of successful
