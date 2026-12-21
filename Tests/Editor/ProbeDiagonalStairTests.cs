@@ -61,16 +61,66 @@ namespace SashaRX.UnityMeshLab.Tests
         public void DiagonalFlightsCoverEveryTreadKeepCornersAndSeparateFloors(float yaw, float rise)
         {
             using var fixture = new ProbeDiagonalStairFixture(yaw, rise);
-            var samples = fixture.Samples();
-            AssertPhysicalSamples(fixture, samples);
+            CheckFlight(fixture, false);
+        }
+
+        // PR #980's extra angles were only diagnostic. Make the three published step heights acceptance cases as well.
+        // The earlier report does not identify its fourth variant per angle, so these 12 cases do not claim to be its 16.
+        [TestCase(25f, .15f)]
+        [TestCase(38f, .15f)]
+        [TestCase(52f, .15f)]
+        [TestCase(65f, .15f)]
+        [TestCase(25f, .2f)]
+        [TestCase(38f, .2f)]
+        [TestCase(52f, .2f)]
+        [TestCase(65f, .2f)]
+        [TestCase(25f, .25f)]
+        [TestCase(38f, .25f)]
+        [TestCase(52f, .25f)]
+        [TestCase(65f, .25f)]
+        public void RemainingDiagonalAnglesCoverTheFlightAndSlabMouth(float yaw, float rise)
+        {
+            using var fixture = new ProbeDiagonalStairFixture(yaw, rise);
+            CheckFlight(fixture, true);
+        }
+
+        private static IEnumerable<TestCaseData> PhaseAndSlabCases()
+        {
+            foreach (float yaw in new[] { 25f, 38f, 52f, 65f })
+            {
+                // Half a .25 m structure column (and 2.5 .05 m voxels): neither lattice repeats. Each factor changes alone.
+                yield return Variant(yaw, .125f, 0f, .3f, "PhaseX");
+                yield return Variant(yaw, 0f, .125f, .3f, "PhaseZ");
+                yield return Variant(yaw, 0f, 0f, .15f, "ThinSlab");
+                yield return Variant(yaw, 0f, 0f, .45f, "ThickSlab");
+            }
+        }
+
+        private static TestCaseData Variant(float yaw, float phaseX, float phaseZ, float slab, string name) =>
+            new TestCaseData(yaw, phaseX, phaseZ, slab).SetName(nameof(GridPhaseAndSlabThicknessKeepTheLandingIsolated)
+                + "_" + yaw.ToString("0", CultureInfo.InvariantCulture) + "_" + name);
+
+        [TestCaseSource(nameof(PhaseAndSlabCases))]
+        public void GridPhaseAndSlabThicknessKeepTheLandingIsolated(float yaw, float phaseX, float phaseZ, float slab)
+        {
+            using var fixture = new ProbeDiagonalStairFixture(yaw, .2f, phaseX, phaseZ, slab);
+            CheckFlight(fixture, true);
+        }
+
+        private static void CheckFlight(ProbeDiagonalStairFixture fixture, bool includeMouth)
+        {
+            var samples = fixture.Samples(includeMouth);
+            AssertPhysicalSamples(fixture, samples, includeMouth);
             var result = fixture.Calculate();
             var settings = ProbeDiagonalStairFixture.Settings().Layout();
+            Assert.AreEqual(.1f, settings.LeakThreshold, "keep the room/slab acceptance threshold");
+            Assert.AreEqual(.5f, settings.FixFrom, "keep the production heavy-leak repair threshold");
             var heldOut = Measure(result, result.Candidates, samples.Select(sample => sample.Point), settings);
-            var slabSamples = samples.Where(sample => sample.Kind == "under upper slab" || sample.Kind == "upper landing").Select(sample => sample.Point).ToArray();
+            var slabSamples = samples.Where(sample => IsSlabSample(sample.Kind)).Select(sample => sample.Point).ToArray();
             var slab = Measure(result, result.Candidates, slabSamples, settings);
             var accepted = result.Accepted.ToList();
             var cornerDistances = CornerDistances(fixture, accepted);
-            var metrics = Metrics.For(fixture, result, heldOut, slab, cornerDistances);
+            var metrics = Metrics.For(fixture, result, heldOut, slab, cornerDistances, samples);
             Save(metrics);
             foreach (string line in Summary(fixture, result, heldOut, cornerDistances))
                 TestContext.WriteLine(line);
@@ -199,9 +249,13 @@ namespace SashaRX.UnityMeshLab.Tests
             ProbeLayout.MeasureAt(positions.Select(point => new ProbeUsePoint { position = point, zone = ProbeDiagonalStairFixture.Zone }),
                 result.Geometry, result.Sources, result.Layout.DoorLeaves, candidates, settings, Lightmapping.Tetrahedralize);
 
-        private static void AssertPhysicalSamples(ProbeDiagonalStairFixture fixture, List<ProbeDiagonalStairFixture.Sample> samples)
+        private static bool IsSlabSample(string kind) => kind == "under upper slab" || kind == "upper landing"
+            || kind == "under slab mouth" || kind == "upper slab mouth";
+
+        private static void AssertPhysicalSamples(ProbeDiagonalStairFixture fixture, List<ProbeDiagonalStairFixture.Sample> samples, bool includeMouth)
         {
-            Assert.AreEqual(99, samples.Count, "this fixture must exercise treads, both landings and the air below the flight");
+            Assert.AreEqual(includeMouth ? 117 : 99, samples.Count,
+                "retain the original 99 tread/landing/under-flight points, plus 18 independent mouth points in new cases");
             foreach (var sample in samples)
             {
                 Assert.IsFalse(fixture.InSolid(sample.Point), sample.Kind + " starts inside geometry");
@@ -209,12 +263,21 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(hits, sample.Kind + " has no physical supporting surface");
                 Assert.AreEqual(fixture.Origin.y + sample.Floor, hits[0].point.y, .005f, sample.Kind + " hits a different floor");
             }
-            foreach (var sample in samples.Where(sample => sample.Kind == "under flight" || sample.Kind == "under upper slab"))
+            foreach (var sample in samples.Where(sample => sample.Kind == "under flight" || sample.Kind == "under upper slab" || sample.Kind == "under slab mouth"))
             {
                 Vector3 local = fixture.Local(sample.Point);
-                float above = sample.Kind == "under upper slab" ? fixture.Height + .7f : (Mathf.FloorToInt(local.z / ProbeDiagonalStairFixture.Tread) + 1) * fixture.Rise + .7f;
-                Assert.Greater(fixture.Cast(sample.Point, fixture.At(local.x, above, local.z)).Length, 0,
-                    sample.Kind + " must be physically separated from the upper layer");
+                float above = sample.Kind == "under flight" ? (Mathf.FloorToInt(local.z / ProbeDiagonalStairFixture.Tread) + 1) * fixture.Rise + .7f : fixture.Height + .7f;
+                var hits = fixture.Cast(sample.Point, fixture.At(local.x, above, local.z));
+                Assert.IsNotEmpty(hits, sample.Kind + " must be physically separated from the upper layer");
+                if (sample.Kind != "under flight")
+                    Assert.AreEqual(fixture.Origin.y + fixture.Height - fixture.LandingThickness, hits[0].point.y, .005f,
+                        "the physical underside must exercise the declared slab thickness");
+            }
+            foreach (var sample in samples.Where(sample => sample.Kind == "outside slab mouth"))
+            {
+                Vector3 local = fixture.Local(sample.Point);
+                Assert.IsEmpty(fixture.Cast(sample.Point, fixture.At(local.x, fixture.Height + .7f, local.z)),
+                    "the outside-mouth control must be open at the same heights that the slab blocks inside");
             }
         }
 
@@ -339,36 +402,75 @@ namespace SashaRX.UnityMeshLab.Tests
         private sealed class Metrics
         {
             public string test, unity, metricKind = "geometric coverage and barycentric weight behind geometry; not baked irradiance";
-            public float yaw, rise, pitch, cell, flightYawInGrid, leakMean, leakP95, leakMax, slabLeakMax;
-            public int probes, isolation, addedIsolation, probesInSolid, heldOutPoints, outside, aboveRoomTolerance, heavyLeaks, physicsRays;
+            public float yaw, rise, pitch, cell, flightYawInGrid, landingThickness, landingHeight, leakMean, leakP95, leakMax, slabLeakMax;
+            public float originalLeakMax, originalSlabLeakMax, leakThreshold, heavyLeakThreshold, cornerRadius = .9f;
+            public int probes, candidates, structureProbes, coverage, isolation, addedCoverage, addedIsolation, probesInSolid, heldOutPoints;
+            public int outside, originalOutside, layoutOutside, layoutPoints, aboveRoomTolerance, heavyLeaks, physicsRays, layoutBudgetMaxAdded;
+            public int merged, thinned, optimized;
+            public double seconds;
+            public Vector2 gridShift, voxelPhase, structurePhase;
+            public Vector3 gridAnchor, gridOrigin;
             public float[] endCornerDistances;
             public Vector3[] sampledPositions, acceptedProbePositions;
             public float[] sampledLeaks;
             public bool[] sampledInside;
-            public string[] acceptedProbePurposes;
-            public static Metrics For(ProbeDiagonalStairFixture fixture, ProbeRunResult result, ProbeLayoutReport heldOut, ProbeLayoutReport slab, float[] corners)
+            public string[] sampledKinds, acceptedProbePurposes;
+            public KindMetrics[] sampleKinds;
+            public static Metrics For(ProbeDiagonalStairFixture fixture, ProbeRunResult result, ProbeLayoutReport heldOut, ProbeLayoutReport slab,
+                float[] corners, IReadOnlyList<ProbeDiagonalStairFixture.Sample> samples)
             {
                 var settings = ProbeDiagonalStairFixture.Settings().Layout();
                 var leaks = heldOut.Points.Where(point => point.inside).Select(point => point.leak).OrderBy(value => value).ToArray();
-                var flightInGrid = result.Analysis.Grid.Inverse * fixture.Forward;
+                var grid = result.Analysis.Grid;
+                var flightInGrid = grid.Inverse * fixture.Forward;
+                var foot = grid.ToLocal(fixture.At(0f, 0f, 0f));
+                var voxel = foot - grid.Anchor;
+                var accepted = result.Accepted.ToArray();
+                var original = heldOut.Points.Take(99).ToArray();
+                var originalSlab = original.Where((point, index) => IsSlabSample(samples[index].Kind)).ToArray();
                 return new Metrics
                 {
-                    test = nameof(DiagonalFlightsCoverEveryTreadKeepCornersAndSeparateFloors), unity = Application.unityVersion,
+                    test = TestContext.CurrentContext.Test.Name, unity = Application.unityVersion,
                     yaw = fixture.Yaw, rise = fixture.Rise, pitch = Mathf.Atan2(fixture.Rise, ProbeDiagonalStairFixture.Tread) * Mathf.Rad2Deg,
+                    landingThickness = fixture.LandingThickness, landingHeight = fixture.Height, gridShift = fixture.GridShift,
+                    gridAnchor = grid.Anchor, gridOrigin = grid.Origin,
+                    voxelPhase = new Vector2(Mathf.Repeat(voxel.x, grid.CellSize), Mathf.Repeat(voxel.z, grid.CellSize)),
+                    structurePhase = new Vector2(Mathf.Repeat(foot.x, ProbeRoomStructure.ColumnSize), Mathf.Repeat(foot.z, ProbeRoomStructure.ColumnSize)),
                     flightYawInGrid = Mathf.Atan2(flightInGrid.x, flightInGrid.z) * Mathf.Rad2Deg,
-                    cell = result.Analysis.Grid.CellSize, probes = result.Accepted.Count(),
-                    isolation = result.Accepted.Count(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation), addedIsolation = result.Layout.AddedIsolation,
-                    probesInSolid = result.Accepted.Count(candidate => fixture.InSolid(candidate.position)), heldOutPoints = heldOut.Points.Count,
+                    cell = grid.CellSize, probes = accepted.Length, candidates = result.Candidates.Count,
+                    structureProbes = accepted.Count(candidate => candidate.reason != null && candidate.reason.StartsWith(ProbeRoomStructure.Prefix, StringComparison.Ordinal)),
+                    isolation = accepted.Count(candidate => candidate.purpose == ProbeCandidatePurpose.Isolation), addedIsolation = result.Layout.AddedIsolation,
+                    coverage = accepted.Count(candidate => candidate.purpose == ProbeCandidatePurpose.Coverage), addedCoverage = result.Layout.AddedCoverage,
+                    layoutBudgetMaxAdded = ProbeLayout.Budget(result.Layout.Points.Count, settings).maxAdded,
+                    merged = result.Layout.Merged, thinned = result.Layout.Thinned, optimized = result.Layout.Optimized, seconds = result.Seconds,
+                    probesInSolid = accepted.Count(candidate => fixture.InSolid(candidate.position)), heldOutPoints = heldOut.Points.Count,
+                    layoutOutside = result.Layout.Outside, layoutPoints = result.Layout.Points.Count,
                     outside = heldOut.Outside, aboveRoomTolerance = heldOut.Points.Count(point => point.inside && point.leak > settings.LeakThreshold),
                     heavyLeaks = heldOut.Points.Count(point => point.inside && point.leak > settings.FixFrom), leakMean = leaks.Length == 0 ? 0f : leaks.Average(),
                     leakP95 = leaks.Length == 0 ? 0f : leaks[Mathf.CeilToInt(.95f * leaks.Length) - 1], leakMax = heldOut.MaxLeak,
                     slabLeakMax = slab.MaxLeak, endCornerDistances = corners, physicsRays = fixture.PhysicsRays,
+                    originalLeakMax = original.Max(point => point.leak), originalSlabLeakMax = originalSlab.Max(point => point.leak),
+                    originalOutside = original.Count(point => !point.inside), leakThreshold = settings.LeakThreshold, heavyLeakThreshold = settings.FixFrom,
                     sampledPositions = heldOut.Points.Select(point => point.position).ToArray(), sampledLeaks = heldOut.Points.Select(point => point.leak).ToArray(),
-                    sampledInside = heldOut.Points.Select(point => point.inside).ToArray(), acceptedProbePositions = result.Accepted.Select(candidate => candidate.position).ToArray(),
-                    acceptedProbePurposes = result.Accepted.Select(candidate => candidate.purpose.ToString()).ToArray(),
+                    sampledInside = heldOut.Points.Select(point => point.inside).ToArray(), sampledKinds = samples.Select(sample => sample.Kind).ToArray(),
+                    acceptedProbePositions = accepted.Select(candidate => candidate.position).ToArray(), acceptedProbePurposes = accepted.Select(candidate => candidate.purpose.ToString()).ToArray(),
+                    sampleKinds = samples.Select((sample, index) => (sample, index)).GroupBy(item => item.sample.Kind.StartsWith("tread ", StringComparison.Ordinal) ? "tread" : item.sample.Kind)
+                        .Select(group => KindMetrics.For(group.Key, group.Select(item => heldOut.Points[item.index]).ToArray())).ToArray(),
                 };
             }
             internal string Describe() => JsonUtility.ToJson(this, true);
+        }
+
+        [Serializable]
+        private sealed class KindMetrics
+        {
+            public string kind;
+            public int points, outside;
+            public float leakMax;
+            public static KindMetrics For(string kind, IReadOnlyCollection<ProbeUsePoint> points) => new KindMetrics
+            {
+                kind = kind, points = points.Count, outside = points.Count(point => !point.inside), leakMax = points.Max(point => point.leak),
+            };
         }
 
         [Serializable]
@@ -381,7 +483,9 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         private static void Save(Metrics metrics) => Save(metrics, "flight-" + metrics.yaw.ToString("0.000", CultureInfo.InvariantCulture)
-            + "-rise-" + metrics.rise.ToString("0.00", CultureInfo.InvariantCulture));
+            + "-rise-" + metrics.rise.ToString("0.00", CultureInfo.InvariantCulture)
+            + "-phase-" + metrics.gridShift.x.ToString("0.000", CultureInfo.InvariantCulture) + "-" + metrics.gridShift.y.ToString("0.000", CultureInfo.InvariantCulture)
+            + "-slab-" + metrics.landingThickness.ToString("0.00", CultureInfo.InvariantCulture));
 
         private static void Save(object metrics, string name)
         {

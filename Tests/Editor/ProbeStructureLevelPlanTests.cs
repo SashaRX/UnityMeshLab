@@ -44,6 +44,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(File.Exists(scenePath), "The isolated copy has no requested scene.");
             string mode = Required("MODE");
             Assert.IsTrue(mode == "before" || mode == "after", "MODE is before or after.");
+            bool includeNamed = Environment.GetEnvironmentVariable(Prefix + "INCLUDE_NAMED") == "1";
             string output = Path.GetFullPath(Required("OUTPUT"));
             int timeout = int.Parse(Required("TIMEOUT"), System.Globalization.CultureInfo.InvariantCulture);
             Assert.Greater(timeout, 0);
@@ -86,7 +87,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var discovered = found.Select(room => new RoomIdentity
                 {
                     path = ProbeSceneCapture.PathOf(room), key = expectedKeys[room],
-                    objectId = GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(),
+                    objectId = GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(), kind = "structure",
                 }).OrderBy(room => room.path, StringComparer.Ordinal).ToArray();
                 // Save the actual inventory even when the expected room count fails.
                 File.WriteAllText(Path.Combine(output, "discovered-rooms.json"),
@@ -97,12 +98,21 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (string known in new[] { "Garage_A1_1", "GarageBlock_C", "FairStall", "Cafe", "Entrance", "Univer_Facade_BC" })
                     Assert.IsTrue(found.Any(room => room.name == known), "The PR's known anchor room is absent: " + known);
 
-                // Named rooms are deliberately left unticked, so this diagnostic measures the newly adopted rooms.
+                // The original feature OFF/ON capture leaves named rooms unticked. Revision A/B opts them in so stairs
+                // in a named room participate too; the calculation still starts from fresh, identical tab settings.
                 // Independent geometry-based room finding is off; otherwise it can mask a broken structure-area default.
                 // Both modes keep these identical inputs and both complete Calculate's real open-space phase.
                 var namedKeys = ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, rules));
-                var alreadyNamed = ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false)
-                    .Select(box => namedKeys[box.zone]).Distinct().ToList();
+                var namedRooms = ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false).Select(box => box.zone).Distinct().ToArray();
+                var alreadyNamed = namedRooms.Select(room => includeNamed ? expectedKeys[room] : namedKeys[room]).Distinct().ToList();
+                var capturedObjects = includeNamed ? found.Concat(namedRooms).Distinct().ToArray() : found;
+                var identities = includeNamed ? capturedObjects.Select(room => new RoomIdentity
+                {
+                    path = ProbeSceneCapture.PathOf(room), key = expectedKeys[room],
+                    objectId = GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(), kind = found.Contains(room) ? "structure" : "named",
+                }).OrderBy(room => room.path, StringComparer.Ordinal).ToArray() : discovered;
+                File.WriteAllText(Path.Combine(output, "selected-rooms.json"),
+                    JsonUtility.ToJson(new Inventory { rooms = identities }, true), new UTF8Encoding(false));
                 EditorPrefs.DeleteKey(preferenceKey);
                 var fresh = new ProbeAreaSet { scenePath = scenePath, structureByDefault = mode == "before" };
                 fresh.Save();
@@ -111,7 +121,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var state = Get<object>(tool, "state");
                 SetState(state, "roomsFromGeometry", false);
                 SetState(state, "seenZones", alreadyNamed);
-                SetState(state, "zones", new List<string>());
+                SetState(state, "zones", includeNamed ? new List<string>(alreadyNamed) : new List<string>());
                 string stateBefore = JsonUtility.ToJson(state);
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 Invoke(tool, "StartCalculation");
@@ -139,7 +149,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotNull(result, Get<string>(tool, "status"));
                 Assert.IsFalse(result.Interrupted, "A partial calculation is not accepted as an A/B result.");
                 var resolvedRules = rules.WithAreas(scope).ForScene(scene);
-                var captured = Capture(result, found, discovered, expectedStaticModules, resolvedRules, scope, selected, mode);
+                var captured = Capture(result, capturedObjects, identities, expectedStaticModules, resolvedRules, scope, selected, mode);
+                captured.includeNamedRooms = includeNamed;
+                if (includeNamed) captured.comparison = "Revision capture with structure and named rooms selected; geometry-room discovery disabled";
                 captured.revision = Required("REVISION");
                 captured.unityVersion = Application.unityVersion;
                 captured.scenePath = scenePath;
@@ -160,7 +172,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 File.Copy(lockfile, Path.Combine(output, "resolved-packages-lock.json"), false);
                 TestContext.WriteLine(mode + ": " + captured.calculatedStructureRooms + "/" + expectedRooms + " rooms calculated, "
                     + captured.rooms.Sum(room => room.acceptedOwn) + " interior probes, "
-                    + captured.rooms.Count(room => room.coverageMeasured) + "/" + expectedRooms + " rooms with measured player coverage. Evidence: " + output);
+                    + captured.rooms.Count(room => room.coverageMeasured) + "/" + identities.Length + " rooms with measured player coverage. Evidence: " + output);
                 Assert.IsTrue(captured.sceneUnchanged, "Level_Plan or its LightProbeGroups changed.");
                 Assert.IsTrue(captured.dependenciesUnchanged, "Scene dependency bytes changed.");
                 if (mode == "before")
@@ -171,13 +183,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 else
                 {
                     CollectionAssert.AreEquivalent(found, scope.StructureRooms, "The live Calculate scope must contain every discovered object.");
-                    CollectionAssert.AreEquivalent(discovered.Select(room => room.key), selected, "Calculate must select exactly the discovered rooms.");
+                    CollectionAssert.AreEquivalent(identities.Select(room => room.key), selected, "Calculate must select exactly the requested room inventory.");
                     Assert.AreEqual(expectedRooms, captured.calculatedStructureRooms);
-                    Assert.IsTrue(captured.rooms.All(room => room.acceptedOwn > 0), "A discovered room has no own accepted interior probes; see metrics.json.");
-                    Assert.IsTrue(captured.rooms.All(room => room.acceptedInsideBounds > 0), "A discovered room has no own probe inside its bounds.");
-                    Assert.IsTrue(captured.rooms.All(room => room.playerSamples > 0), "A discovered room has no measured player samples; see metrics.json.");
+                    Assert.IsTrue(captured.rooms.All(room => room.acceptedOwn > 0), "A selected room has no own accepted interior probes; see metrics.json.");
+                    Assert.IsTrue(captured.rooms.All(room => room.acceptedInsideBounds > 0), "A selected room has no own probe inside its bounds.");
+                    Assert.IsTrue(captured.rooms.All(room => room.playerSamples > 0), "A selected room has no measured player samples; see metrics.json.");
                     Assert.Zero(captured.rooms.Sum(room => room.outside), "Some room player samples remain outside the probe hull; see per-room metrics.");
-                    Assert.IsTrue(captured.rooms.All(room => room.opaqueShellSources > 0), "A discovered room has no opaque architecture in capture.");
+                    Assert.IsTrue(captured.rooms.Where(room => room.kind == "structure").All(room => room.opaqueShellSources > 0),
+                        "A discovered room has no opaque architecture in capture.");
+                    Assert.AreEqual(identities.Count(room => room.kind == "named"), captured.calculatedNamedRooms,
+                        "A requested named room did not participate in the calculation.");
                     Assert.IsTrue(expectedStaticModules.All(scope.ShellObjects.Contains),
                         "An inferred StaticModules object was lost between structure discovery and the actual calculation scope.");
                     Assert.IsTrue(captured.staticModuleShellDetails.All(shell => shell.opaqueSources > 0
@@ -242,7 +257,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var own = accepted.Where(probe => probe.zone == identity.key).ToList();
                 rows.Add(new RoomMetric
                 {
-                    path = identity.path, key = identity.key, objectId = identity.objectId,
+                    path = identity.path, key = identity.key, objectId = identity.objectId, kind = identity.kind,
                     selected = selected.Contains(identity.key),
                     calculated = roomResult != null && roomResult.Zones != null && roomResult.Zones.Contains(identity.key),
                     acceptedOwn = own.Count, acceptedInsideBounds = own.Count(probe => bounds.Contains(probe.position)),
@@ -251,6 +266,9 @@ namespace SashaRX.UnityMeshLab.Tests
                     outside = player.Length == 0 ? -1 : player.Count(point => !point.inside),
                     coveredShare = player.Length == 0 ? -1f : player.Count(point => point.inside) / (float)player.Length,
                     maxLeak = player.Length == 0 ? -1f : player.Max(point => point.leak),
+                    playerPositions = player.Select(point => point.position).ToArray(),
+                    playerLeaks = player.Select(point => point.leak).ToArray(),
+                    playerInside = player.Select(point => point.inside).ToArray(),
                     opaqueShellSources = sources.Count(source => source.kind == ProbeGeometryClass.Architecture && !source.transparent),
                     furnitureSources = sources.Count(source => source.kind == ProbeGeometryClass.Furniture),
                     shellPaths = scope.ShellObjects.Where(shell => shell != null && (shell == room || shell.IsChildOf(room)))
@@ -261,7 +279,8 @@ namespace SashaRX.UnityMeshLab.Tests
             return new CaptureResult
             {
                 mode = mode, comparison = "Same code: structure default disabled versus fresh default; geometry-room discovery disabled",
-                calculatedStructureRooms = rows.Count(room => room.calculated), totalAccepted = result.Accepted.Count(),
+                calculatedStructureRooms = rows.Count(room => room.kind == "structure" && room.calculated),
+                calculatedNamedRooms = rows.Count(room => room.kind == "named" && room.calculated), totalAccepted = result.Accepted.Count(),
                 seconds = result.Seconds, rooms = rows.ToArray(), selected = selected,
                 staticModuleShells = scope.ShellObjects.Where(shell => shell != null && shell.name == "StaticModules")
                     .Select(ProbeSceneCapture.PathOf).OrderBy(path => path, StringComparer.Ordinal).ToArray(),
@@ -337,7 +356,7 @@ namespace SashaRX.UnityMeshLab.Tests
             .SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true)).OrderBy(group => group.GetInstanceID())
             .Select(group => group.GetInstanceID() + " " + EditorJsonUtility.ToJson(group)));
 
-        [Serializable] sealed class RoomIdentity { public string path, key, objectId; }
+        [Serializable] sealed class RoomIdentity { public string path, key, objectId, kind; }
         [Serializable] sealed class Inventory { public RoomIdentity[] rooms; }
         [Serializable] sealed class ShellMetric
         {
@@ -347,19 +366,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
         [Serializable] sealed class RoomMetric
         {
-            public string path, key, objectId;
+            public string path, key, objectId, kind;
             public bool selected, calculated, coverageMeasured;
             public int acceptedOwn, acceptedInsideBounds, allAcceptedInsideBounds, playerSamples, outside, opaqueShellSources, furnitureSources;
             public float maxLeak, coveredShare;
             public string[] shellPaths;
-            public Vector3[] probes;
+            public Vector3[] probes, playerPositions;
+            public float[] playerLeaks;
+            public bool[] playerInside;
         }
         [Serializable] sealed class CaptureResult
         {
             public string mode, comparison, revision, unityVersion, scenePath, utc, sceneSha256, dependencySha256;
             public string rulesJson, stateBeforeJson, stateAfterJson, areasJson;
-            public bool sceneUnchanged, dependenciesUnchanged;
-            public int calculatedStructureRooms, totalAccepted;
+            public bool sceneUnchanged, dependenciesUnchanged, includeNamedRooms;
+            public int calculatedStructureRooms, calculatedNamedRooms, totalAccepted;
             public double seconds;
             public RoomMetric[] rooms;
             public ShellMetric[] staticModuleShellDetails;
