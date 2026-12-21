@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab
 
             // Both endpoints use one line at the real wall's offset. Projecting each column independently can put them
             // on different lines at a wall's free end, so their bisection would move across the wall as well as along it.
-            var wall = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), covered, covered, corner.vertex);
+            var wall = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset, 0f), covered, covered, corner.vertex, under.floor);
             var middle = (covered + open) * .5f;
             var anchor = wall + along * Vector3.Dot(middle - wall, along);
             float reach = air.CellSize * 1.5f;

@@ -962,7 +962,14 @@ openings, furniture and fill:
    along the wall, and the site stands 0.2 m inside that edge. Its high position
    is limited by the actual underside at the final position, including where
    slabs overlap. The raster loop's next edge does not determine this offset.
-   A room's corner, a door's jamb where the air goes on through it, a
+   That edge site is added beside the one the outline gives, which stays as an
+   ordinary corner and holds the air it stands in (under a flight that ends at
+   the slab). Under a cover whose ceiling comes down along a wall (a flight's
+   underside), a site at every 0.75 m of the ceiling's fall, as along a rising
+   floor. A corner whose face ends at a drop (a landing's open end) stands
+   0.2 m back from the drop's edge, found by rays down along the face, as it
+   stands 0.2 m from a wall; one past the end of the wall beside it reads that
+   wall from its own cell. A room's corner, a door's jamb where the air goes on through it, a
    thing standing in the room, the edge of the sun's pool, in the low (0.45 m,
    a little under the lowest height the check reads the light at) and the high
    (2.2 m) layer.
@@ -972,7 +979,11 @@ openings, furniture and fill:
    and merging both require visibility. A mouth's support cannot be replaced
    by one in air whose ceiling is a metre or more higher or lower, even when
    the low probes see each other below the slab. This keeps the support under
-   the cover without adding a dense row along every tread.
+   the cover without adding a dense row along every tread. A mouth's support
+   and a corner give way to each other only within the merge distance, never
+   by the spacing of the turns, and two sites on floors a metre or more apart
+   (a landing's corner and the floor's high site just past its edge) never
+   replace each other.
 4. **The openings** as before, put first: the pair across a door between
    rooms and a window's pair on both its faces (the outer one outside the
    room's air, the blend's support through the window).

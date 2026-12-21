@@ -28,7 +28,8 @@ namespace SashaRX.UnityMeshLab
         public float WallOffset;
         // Along an edge of a floor that rises (a flight of stairs between its walls, a ramp), a site wherever the floor
         // stands this much higher or lower than at the last one: the probes follow the floor up, and a place on the
-        // flight is held by probes of the flight, not by those of the floors it joins. 0: none.
+        // flight is held by probes of the flight, not by those of the floors it joins. The same under a cover whose ceiling
+        // comes down along an edge (the underside of a flight): a site wherever it stands this much lower or higher. 0: none.
         public float RiseSpacing;
         // Along an edge of a floor, a site where the ceiling over one ground comes down by this much or more under a slab (a
         // stair landing over the ground, a gallery): the air under the slab has probes at its mouth, by the walls that carry
@@ -76,6 +77,8 @@ namespace SashaRX.UnityMeshLab
             // not interchangeable with it even when the two low probes see each other through the mouth.
             public bool cover;
             public float ceiling;
+            // The floor of the site's place (none over the air's layers).
+            public float floor;
         }
 
         internal sealed class Outcome
@@ -169,14 +172,24 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     // The cells by the vertex on its own floor: the site stands on that floor, not on one over or under it.
                     var slice = new Slices { own = floors.Nearby(corner.cells, SiteReach), all = all, volume = pair.Key, layer = layer };
-                    if (!TrySite(air, geometry, settings, structure, slice, corner, out var site))
-                        continue;
-                    sites.Add(site);
-                    // A corner of the sun's shadow on the ground, its shadow side: the tip of the shadow's volume.
-                    if (layer == 0 && site.role == ProbeRole.ShadowVertex && site.light == ProbeAirLight.Shadow)
-                        ShadowVolume(air, geometry, settings, structure, slice, site, sites);
+                    ReadCorner(air, geometry, (settings, structure), slice, corner, sites);
                 }
             }
+        }
+
+        // A vertex's site, a mouth's at the slab's edge beside it, and the shadow's volume from a corner of the sun's shadow.
+        private static void ReadCorner(ProbeAirField air, ProbeGeometryIndex geometry, (ProbeOutdoorSettings light, ProbeStructurePlacementSettings structure) settings,
+            Slices slice, Turning corner, List<Site> sites)
+        {
+            var (light, structure) = settings;
+            if (!TrySite(air, geometry, light, structure, slice, corner, out var site))
+                return;
+            if (corner.cover && TryCoverSite(air, geometry, light, structure, corner, ref site, out var edge))
+                sites.Add(edge);
+            sites.Add(site);
+            // A corner of the sun's shadow on the ground, its shadow side: the tip of the shadow's volume.
+            if (slice.layer == 0 && site.role == ProbeRole.ShadowVertex && site.light == ProbeAirLight.Shadow)
+                ShadowVolume(air, geometry, light, structure, slice, site, sites);
         }
 
         // How many cells round a vertex's own, over the floor's links, a site looks for its cell in.
@@ -453,7 +466,52 @@ namespace SashaRX.UnityMeshLab
                     });
                 }
             }
+            rises.AddRange(Slopes(air, loop, straight, spacing));
             return rises;
+        }
+
+        // Along a loop, under a cover lower than the air is read to (a flight's underside, a sloping roof), a place wherever
+        // the ceiling over the cells beside it stands `spacing` lower or higher than at the last one: the air under a flight
+        // has probes along its walls as the flight over it has, and is not held by those over the flight. Loop and straight
+        // as Rises takes them.
+        private static List<Turning> Slopes(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
+            float spacing)
+        {
+            var slopes = new List<Turning>();
+            var (points, sides) = loop;
+            int count = points.Count;
+            // The ceiling at the last place, or at the cover's mouth; NaN: in the open (the mouth is Mouths').
+            float last = float.NaN;
+            for (int at = 0; at < count; at++)
+            {
+                var span = air.Surface.Spans[air.Cells[sides[at]].span];
+                if (span.ceiling - span.floor >= air.Settings.Height)
+                {
+                    last = float.NaN;
+                    continue;
+                }
+                if (float.IsNaN(last))
+                {
+                    last = span.ceiling;
+                    continue;
+                }
+                if (Mathf.Abs(span.ceiling - last) < spacing)
+                    continue;
+                last = span.ceiling;
+                var along = EdgeAt(straight, count, at);
+                if (along.sqrMagnitude < 1e-6f)
+                    continue;
+                slopes.Add(new Turning
+                {
+                    vertex = new ProbeOutline.Vertex
+                    {
+                        point = (Vector2)(points[at] + points[(at + 1) % count]) * .5f, inward = Vector2.Perpendicular(along.normalized),
+                        turn = 0f, hole = false, area = 0f,
+                    },
+                    cells = new[] { sides[at] }, rise = true,
+                });
+            }
+            return slopes;
         }
 
         // Along a loop, a place under a slab wherever one ground goes in under it: the ceiling over the cell beside the loop
@@ -582,27 +640,43 @@ namespace SashaRX.UnityMeshLab
             // drop's is the rim.
             else if (corner.end)
                 kind = corner.wall ? ByWall(air, settings, vertex) : (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
-            else if (Walled(air, geometry, position, vertex))
+            // The outline runs up to a cell past a floor's edge, so a corner's site may stand at or past the end of the wall
+            // beside it (a landing's open end between its cheeks); the walls are then read from its own cell as well.
+            else if (Walled(air, geometry, position, vertex) || Walled(air, geometry, air.Centers[cell], vertex))
             {
                 kind = corner.rise || corner.cover
                     ? (ProbeRole.Corner, ProbeOutdoorPlacement.InnerCornerPrefix + (corner.rise ? RiseWords : CoverWords), 1f) : ByWall(air, settings, vertex);
-                position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset), position, air.Centers[cell], vertex);
+                position = ByWalls(air, geometry, (settings.MinClearance, structure.WallOffset, settings.LevelGap), position, air.Centers[cell], vertex,
+                    air.Surface.Spans[air.Cells[cell].span].floor);
             }
             else
                 kind = (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
-            float ceiling = air.Surface.Spans[air.Cells[cell].span].ceiling;
-            if (corner.cover && ByCover(air, geometry, settings, structure, corner, layer, ref position, out float actualCeiling))
-            {
-                cell = corner.covered;
-                ceiling = actualCeiling;
-            }
             var (role, reason, contrast) = kind;
             float sharp = .5f + Mathf.Min(180f, Mathf.Abs(vertex.turn)) / 180f;
             site = new Site
             {
                 position = position, cell = cell, volume = volume, layer = layer, role = role, light = light, reason = reason,
-                weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp, cover = corner.cover, ceiling = ceiling,
+                weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp, cover = corner.cover,
+                ceiling = air.Surface.Spans[air.Cells[cell].span].ceiling, floor = air.Surface.Spans[air.Cells[cell].span].floor,
             };
+            return true;
+        }
+
+        // A mouth's site at the slab's own edge (ByCover), beside the one the cells' outline gives: that one holds the air
+        // it stands in (under a flight that ends at the slab, the floor along the wall between them) and is an ordinary
+        // corner then; the one at the edge is the mouth's, under its own cover. false: no edge read, the outline's site
+        // stays the mouth's.
+        private static bool TryCoverSite(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure,
+            Turning corner, ref Site site, out Site edge)
+        {
+            edge = site;
+            var position = site.position;
+            if (!ByCover(air, geometry, settings, structure, corner, site.layer, ref position, out float ceiling))
+                return false;
+            edge.position = position;
+            edge.cell = corner.covered;
+            edge.ceiling = ceiling;
+            site.cover = false;
             return true;
         }
 
@@ -738,21 +812,26 @@ namespace SashaRX.UnityMeshLab
         // alone stands now in a wall, now deeper in the room than the player gets; the probes of a room's corners then do
         // not hold the places by its walls between them. Kept by the outline where no wall is met, where the place by the
         // walls is not free, and where it is over a cell away (a ray that met something else).
-        // limits: the clearance a probe keeps, and the offset from the walls (0: by the outline).
-        private static Vector3 ByWalls(ProbeAirField air, ProbeGeometryIndex geometry, (float clearance, float offset) limits, Vector3 position, Vector3 centre,
-            ProbeOutline.Vertex vertex)
+        // A face with no wall straight out of it may end at a drop instead (a landing's open end over the floor under it):
+        // the site then stands the offset short of the drop's edge as of a wall's, read where the floor under the face
+        // stops within the level gap (floor: the site's own; gap: 0 for no drops). The cells' outline runs up to a cell
+        // past such an edge, so a corner by the outline alone stands over the drop or a cell short of it.
+        // limits: the clearance a probe keeps, the offset from the walls (0: by the outline), and the level gap.
+        private static Vector3 ByWalls(ProbeAirField air, ProbeGeometryIndex geometry, (float clearance, float offset, float gap) limits, Vector3 position, Vector3 centre,
+            ProbeOutline.Vertex vertex, float floor)
         {
             if (geometry == null || limits.offset <= 0f)
                 return position;
             var (first, second) = FacesOut(vertex);
             float reach = air.CellSize * 2.5f;
-            bool one = geometry.Ray(centre, first, reach, out var hitFirst), two = geometry.Ray(centre, second, reach, out var hitSecond);
+            var faces = (geometry, reach, floor, limits.gap);
+            bool one = FaceEnd(faces, centre, first, out float toFirst, out bool dropFirst), two = FaceEnd(faces, centre, second, out float toSecond, out bool dropSecond);
             if (!one && !two)
                 return position;
             // The site is moved along the faces' normals: by a along the first and b along the second, so that it ends
             // the offset short of each wall met.
             var from = position - centre;
-            float wantFirst = hitFirst.distance - limits.offset - Vector3.Dot(from, first), wantSecond = hitSecond.distance - limits.offset - Vector3.Dot(from, second);
+            float wantFirst = toFirst - limits.offset - Vector3.Dot(from, first), wantSecond = toSecond - limits.offset - Vector3.Dot(from, second);
             float across = Vector3.Dot(first, second), spread = 1f - across * across;
             float a = 0f, b = 0f;
             if (one && two && spread > .1f)
@@ -765,9 +844,59 @@ namespace SashaRX.UnityMeshLab
             else
                 b = wantSecond;
             var moved = position + first * a + second * b;
-            bool near = (moved - position).sqrMagnitude <= air.CellSize * air.CellSize;
+            // A drop's edge is read from the floor itself, so a site a cell and a half past it or short of it still moves.
+            float most = (one && dropFirst) || (two && dropSecond) ? air.CellSize * 1.5f : air.CellSize;
+            bool near = (moved - position).sqrMagnitude <= most * most;
             return near && geometry.IsFree(moved, Mathf.Min(limits.clearance, limits.offset * .5f)) ? moved : position;
         }
+
+        // How far straight out of a face from `centre` its place ends: the wall a ray meets within the reach, else the edge
+        // of a drop (the first point along the way with no floor within the gap under the site's own; gap 0: no drops).
+        private static bool FaceEnd((ProbeGeometryIndex geometry, float reach, float floor, float gap) faces, Vector3 centre, Vector3 way, out float distance,
+            out bool drop)
+        {
+            var geometry = faces.geometry;
+            drop = false;
+            if (geometry.Ray(centre, way, faces.reach, out var hit))
+            {
+                distance = hit.distance;
+                return true;
+            }
+            distance = 0f;
+            if (faces.gap <= 0f)
+                return false;
+            float depth = centre.y - faces.floor + faces.gap;
+            bool Floored(float along) => geometry.Ray(centre + way * along, Vector3.down, depth, out _);
+            if (!Floored(0f))
+                return false;
+            for (int step = 1; step * EdgeStep <= faces.reach; step++)
+            {
+                if (!Floored(step * EdgeStep))
+                {
+                    distance = Bisect(Floored, (step - 1) * EdgeStep, step * EdgeStep);
+                    drop = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The point between `inside` (floored) and `outside` (not) where the floor ends, to a few millimetres.
+        private static float Bisect(Func<float, bool> floored, float inside, float outside)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                float middle = (inside + outside) * .5f;
+                if (floored(middle))
+                    inside = middle;
+                else
+                    outside = middle;
+            }
+            return (inside + outside) * .5f;
+        }
+
+        // How finely a drop's edge is looked for along a face, metres.
+        private const float EdgeStep = .05f;
 
         private static float Spacing(ProbeRole role, ProbeStructurePlacementSettings structure)
         {
@@ -796,15 +925,25 @@ namespace SashaRX.UnityMeshLab
                 // is a corner and stays beside the nearest pair.
                 bool highRun = site.high && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > structure.PenumbraSpacing;
                 float reach = highRun ? Mathf.Max(spacing, structure.ShadowHighSpacing) : spacing;
-                bool Replaces(Site other) => SameCover(site, other, structure) && Sees(geometry, site.position, other.position);
+                bool Replaces(Site other) => SameCover(site, other, structure) && OneFloor(site, other, structure)
+                    && Sees(geometry, site.position, other.position);
+                // A mouth's site and a turn of the outline hold different air (the mouth, the place the turn stands in):
+                // only the merge distance puts one for the other, never the spacing of the turns.
                 if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, Replaces)
                     || Near(chosen, buckets, bucket, site.position, reach,
-                        other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun) && Replaces(other)))
+                        other => other.volume == site.volume && other.layer == site.layer && other.cover == site.cover
+                            && (!highRun || other.role == ProbeRole.ShadowRun) && Replaces(other)))
                     continue;
                 Add(chosen, buckets, bucket, site);
             }
             return chosen;
         }
+
+        // Two sites on floors a cover's step apart or more hold different floors, one over the slab the other has a mouth
+        // under (a landing's corner by its open end and the high site of the floor under it, just outside the slab):
+        // neither stands for the other however close they are. A site over the air's layers has no floor of its own.
+        private static bool OneFloor(Site first, Site second, ProbeStructurePlacementSettings structure) =>
+            structure.CoverStep <= 0f || first.aloft || second.aloft || Mathf.Abs(first.floor - second.floor) < structure.CoverStep;
 
         private static bool SameCover(Site first, Site second, ProbeStructurePlacementSettings structure) =>
             (!first.cover && !second.cover) || structure.CoverStep <= 0f || Mathf.Abs(first.ceiling - second.ceiling) < structure.CoverStep;
@@ -884,7 +1023,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill, light = air.Cells[cells[i]].light,
                     reason = ProbeOutdoorPlacement.FillPrefix + ": the support of a large volume of one light", weight = ProbeRoles.OutdoorPriority(ProbeRole.Fill),
-                    ceiling = air.Surface.Spans[air.Cells[cells[i]].span].ceiling,
+                    ceiling = air.Surface.Spans[air.Cells[cells[i]].span].ceiling, floor = air.Surface.Spans[air.Cells[cells[i]].span].floor,
                 });
                 File(near, spacing, at);
                 added++;
