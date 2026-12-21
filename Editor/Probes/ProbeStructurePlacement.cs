@@ -1135,6 +1135,7 @@ namespace SashaRX.UnityMeshLab
                 site.cell = best;
                 site.position = air.Centers[best];
                 site.ceiling = air.Surface.Spans[air.Cells[best].span].ceiling;
+                site.floor = air.Surface.Spans[air.Cells[best].span].floor;
                 outcome.Moved++;
             }
             else if (!free)

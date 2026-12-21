@@ -156,10 +156,10 @@ try {
                     }
                 }
             }
-            # An expected failing baseline must still have ordinary assertion cases and a complete result, not a crash.
-            if ($label -eq 'A' -and $runError -and ($record.failed -eq 0 -or $record.errors -gt 0 -or
-                !$runError.StartsWith('Unity EditMode tests failed:', [StringComparison]::Ordinal) -or
-                $runError -notmatch 'Unity exited with code 2(?:;|$)')) {
+            # An expected failing baseline must still have ordinary assertion cases and a complete result, not a crash:
+            # judged by the NUnit evidence (all 43 cases above, no suite errors, failures that are assertions, not
+            # exceptions), never by the wording of the runner's error.
+            if ($label -eq 'A' -and $runError -and ($record.failed -eq 0 -or $record.errors -gt 0)) {
                 $reasons.Add('Baseline failed for a reason other than ordinary NUnit assertion failures (inspect exit code, timeout or crash).')
             }
         } catch { $reasons.Add("$label NUnit evidence is incomplete: $($_.Exception.Message)") }
