@@ -91,6 +91,7 @@ class MetricExperimentTests(unittest.TestCase):
         self.assertEqual(report["sampleKinds"]["transfer"]["cases"], 1)
         self.assertEqual(report["sampleKinds"]["reference"]["cases"], 1)
         self.assertEqual(report["sampleKinds"]["injected"]["cases"], 1)
+        self.assertEqual(report["redundancy"]["facesChecked"], 21)
         self.assertEqual(report["legacySummary"]["proposedStopRule"]["cases"], 1)
 
     def test_controls_cannot_change_frozen_input_or_reference_hash(self):
