@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab.Tests
             public bool reviewed, manualLod, independentUv0;
             public string reviewer = "", truthPolicy = TruthPolicy;
             public int atlasSide = Atlas;
+            /// <summary>LOD0 meshes of the target's group in the FBX; the source is named only when there is exactly one.</summary>
+            public int sourceCandidates;
         }
 
         internal static bool Enabled => Environment.GetEnvironmentVariable("MESHLAB_METRIC_EXPERIMENT") == "1";
@@ -309,7 +311,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var candidates = meshes.Where(m => MeshNaming.LodIndex(m.name) == 0 && UvToolContext.ExtractGroupKey(m.name) == group).ToArray();
                 var source = candidates.Length == 1 ? candidates[0] : null;
                 pairs.Add(new Pair {
-                    sourceMesh = source == null ? "" : source.name, targetMesh = target.name,
+                    sourceMesh = source == null ? "" : source.name, targetMesh = target.name, sourceCandidates = candidates.Length,
                     sourceMeshHash = source == null ? "" : MeshHash(source), targetMeshHash = MeshHash(target),
                     sourceUv2Valid = source != null && HasUsableUv2(source.uv2, source.vertexCount, source.triangles),
                     targetUv2Valid = HasUsableUv2(target.uv2, target.vertexCount, target.triangles),

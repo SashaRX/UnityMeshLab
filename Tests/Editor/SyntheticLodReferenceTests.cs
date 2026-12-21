@@ -477,9 +477,10 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             Assert.Greater(plain * 10, faces, "The plain match was to raise over a tenth of these faces.");
             Assert.Greater(facing * 10, faces, "Facing alone does not explain a slide.");
-            // The slide limit gives back the faces of the chair whose slide is over 4 texels:
-            // a third of what the plain match raises on kept levels, a fifth on moved ones.
-            Assert.Less(rest * 2, plain);
+            // The slide limit gives back the faces of the chair whose slide is over 4 texels: in
+            // Unity the remainder raised 157 against 429 of the plain match on kept levels (37 %)
+            // and 215 against 887 on moved ones (24 %). Held under two fifths of the plain match.
+            Assert.Less(rest * 5, plain * 2);
         }
 
         [Test]

@@ -386,7 +386,8 @@ finally {
         }
     }
     catch {
-        $validation.error = @($validation.error, $_.Exception.Message) | Where-Object { $_ } | Join-String -Separator '; '
+        # -join, not Join-String: the script asks for PowerShell 7.0 and Join-String came in 7.1.
+        $validation.error = (@($validation.error, $_.Exception.Message) | Where-Object { $_ }) -join '; '
         $validation.status = 'failed'
         if ($null -eq $failure) { $failure = $_ }
     }

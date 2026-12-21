@@ -71,6 +71,10 @@ class MetricExperimentTests(unittest.TestCase):
             self.assertEqual(tuple(matrices[name][key] for key in ("tp", "fp", "fn", "tn")), expected, name)
         self.assertEqual(matrices["F"], matrices["F|R"])
         self.assertEqual(matrices["R"], matrices["F&R"])
+        redundancy = report["redundancy"]
+        self.assertEqual(redundancy["facesChecked"], 7)
+        self.assertTrue(redundancy["remainderIsSubsetOfFacing"] and redundancy["facingOrRemainderEqualsFacing"]
+                        and redundancy["facingAndRemainderEqualsRemainder"])
         self.assertFalse(report["thresholdFitting"])
         self.assertFalse(report["neuralNetworkUsed"])
 
