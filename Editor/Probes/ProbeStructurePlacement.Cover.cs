@@ -19,7 +19,8 @@ namespace SashaRX.UnityMeshLab
             var open = air.Centers[corner.open];
             covered.y = open.y = under.floor + settings.LowHeight;
             var inward = corner.vertex.inward;
-            var along = new Vector3(inward.y, 0f, -inward.x).normalized;
+            // The wall's direction in the plan: the inward normal turned a quarter turn about the vertical, (y, 0, -x).
+            var along = Vector3.Cross(Vector3.up, new Vector3(inward.x, 0f, inward.y)).normalized;
             float direction = Vector3.Dot(covered - open, along);
             if (Mathf.Abs(direction) < 1e-4f)
                 return false;
