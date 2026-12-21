@@ -72,6 +72,10 @@ namespace SashaRX.UnityMeshLab
             public bool aloft;
             // A penumbra pair above ShadowHigh over the floor: it stands ShadowHighSpacing from the other pairs of its run.
             public bool high;
+            // A support at a ceiling drop represents the air under that cover. A nearby corner in the taller air is
+            // not interchangeable with it even when the two low probes see each other through the mouth.
+            public bool cover;
+            public float ceiling;
         }
 
         internal sealed class Outcome
@@ -108,7 +112,7 @@ namespace SashaRX.UnityMeshLab
             var layers = high > 0 ? new[] { 0, high } : new[] { 0 };
             foreach (int layer in layers)
                 ReadSites(air, geometry, settings, structure, layer, outcome.Sites, cancel);
-            var chosen = Select(structure, outcome.Sites, cancel);
+            var chosen = Select(structure, outcome.Sites, geometry, cancel);
             outcome.Fill = structure.FillSpacing > 0f ? Support(air, geometry, structure, layers, chosen, cancel) : 0;
             Refine(air, geometry, settings, structure, chosen, outcome, cancel);
             foreach (var site in chosen)
@@ -338,6 +342,8 @@ namespace SashaRX.UnityMeshLab
             public bool rise;
             // No turn either: a place along an edge where the floor goes in under a slab (CoverStep).
             public bool cover;
+            // The sampled columns on either side of the ceiling drop, before the raster loop advances into the cover.
+            public int covered, open;
         }
 
         // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left (as
@@ -484,7 +490,7 @@ namespace SashaRX.UnityMeshLab
                             point = (Vector2)(points[place] + points[(place + 1) % count]) * .5f, inward = Vector2.Perpendicular(along.normalized),
                             turn = 0f, hole = false, area = 0f,
                         },
-                        cells = new[] { sides[place] }, cover = true,
+                        cells = new[] { sides[place] }, cover = true, covered = sides[at], open = sides[(at - inwards + count) % count],
                     });
                 }
             return mouths;
@@ -584,12 +590,18 @@ namespace SashaRX.UnityMeshLab
             }
             else
                 kind = (ProbeRole.Rim, ProbeOutdoorPlacement.RimReason, 1f);
+            float ceiling = air.Surface.Spans[air.Cells[cell].span].ceiling;
+            if (corner.cover && ByCover(air, geometry, settings, structure, corner, layer, ref position, out float actualCeiling))
+            {
+                cell = corner.covered;
+                ceiling = actualCeiling;
+            }
             var (role, reason, contrast) = kind;
             float sharp = .5f + Mathf.Min(180f, Mathf.Abs(vertex.turn)) / 180f;
             site = new Site
             {
                 position = position, cell = cell, volume = volume, layer = layer, role = role, light = light, reason = reason,
-                weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp,
+                weight = ProbeRoles.OutdoorPriority(role) * contrast * sharp, cover = corner.cover, ceiling = ceiling,
             };
             return true;
         }
@@ -764,9 +776,9 @@ namespace SashaRX.UnityMeshLab
             return role == ProbeRole.Rim || role == ProbeRole.Fill ? structure.RimSpacing : structure.EdgeSpacing;
         }
 
-        // One selection by weight: the heaviest site first; a site gives way to a chosen one of its own light and layer within
-        // its role's spacing, and to any chosen one closer than the merge distance.
-        private static List<Site> Select(ProbeStructurePlacementSettings structure, List<Site> sites, CancellationToken cancel)
+        // One selection by weight: only a visible support can replace a site. This precedes Refine and sparse fill; a
+        // corner behind a thin stair cheek must not discard the niche's mouth before either of those passes sees it.
+        private static List<Site> Select(ProbeStructurePlacementSettings structure, List<Site> sites, ProbeGeometryIndex geometry, CancellationToken cancel)
         {
             var chosen = new List<Site>();
             var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
@@ -784,14 +796,18 @@ namespace SashaRX.UnityMeshLab
                 // is a corner and stays beside the nearest pair.
                 bool highRun = site.high && site.role == ProbeRole.ShadowRun && structure.ShadowHighSpacing > structure.PenumbraSpacing;
                 float reach = highRun ? Mathf.Max(spacing, structure.ShadowHighSpacing) : spacing;
-                if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, other => true)
+                bool Replaces(Site other) => SameCover(site, other, structure) && Sees(geometry, site.position, other.position);
+                if (Near(chosen, buckets, bucket, site.position, structure.MergeDistance, Replaces)
                     || Near(chosen, buckets, bucket, site.position, reach,
-                        other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun)))
+                        other => other.volume == site.volume && other.layer == site.layer && (!highRun || other.role == ProbeRole.ShadowRun) && Replaces(other)))
                     continue;
                 Add(chosen, buckets, bucket, site);
             }
             return chosen;
         }
+
+        private static bool SameCover(Site first, Site second, ProbeStructurePlacementSettings structure) =>
+            (!first.cover && !second.cover) || structure.CoverStep <= 0f || Mathf.Abs(first.ceiling - second.ceiling) < structure.CoverStep;
 
         private static Vector3Int Key(Vector3 position, float bucket) =>
             new Vector3Int(Mathf.FloorToInt(position.x / bucket), Mathf.FloorToInt(position.y / bucket), Mathf.FloorToInt(position.z / bucket));
@@ -868,6 +884,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     position = at, cell = cells[i], volume = volume, layer = layer, role = ProbeRole.Fill, light = air.Cells[cells[i]].light,
                     reason = ProbeOutdoorPlacement.FillPrefix + ": the support of a large volume of one light", weight = ProbeRoles.OutdoorPriority(ProbeRole.Fill),
+                    ceiling = air.Surface.Spans[air.Cells[cells[i]].span].ceiling,
                 });
                 File(near, spacing, at);
                 added++;
@@ -925,7 +942,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((i & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                chosen[i] = Settle(air, geometry, settings, chosen[i], (reach, structure.RefineReach), outcome);
+                chosen[i] = Settle(air, geometry, settings, structure, chosen[i], (reach, structure.RefineReach), outcome);
             }
             var order = Enumerable.Range(0, chosen.Count).Where(i => chosen[i].layer >= 0).OrderByDescending(i => chosen[i].weight).ToList();
             var kept = new List<Site>();
@@ -935,7 +952,8 @@ namespace SashaRX.UnityMeshLab
                 var site = chosen[i];
                 // Two with something between them are no pair to merge: a support put where no probe was in sight stays.
                 if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance,
-                        other => other.volume == site.volume && other.layer == site.layer && Sees(geometry, site.position, other.position)))
+                        other => other.volume == site.volume && other.layer == site.layer && SameCover(site, other, structure)
+                            && Sees(geometry, site.position, other.position)))
                 {
                     outcome.Merged++;
                     continue;
@@ -949,7 +967,8 @@ namespace SashaRX.UnityMeshLab
         // A probe past its light's edge and off the surfaces: where it stands if it is, else the nearest cell of its light
         // that is within reach; one left in a surface with no such cell is dropped (layer -1).
         // reach: the cells looked through each way, and how far the probe may move (m).
-        private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, Site site, (int cells, float metres) reach, Outcome outcome)
+        private static Site Settle(ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            ProbeStructurePlacementSettings structure, Site site, (int cells, float metres) reach, Outcome outcome)
         {
             bool free = geometry == null || geometry.IsFree(site.position, settings.MinClearance);
             if (site.aloft && !free)
@@ -966,6 +985,7 @@ namespace SashaRX.UnityMeshLab
             {
                 float distance = (air.Centers[cell] - site.position).sqrMagnitude;
                 if (distance >= nearest || air.Cells[cell].volume != site.volume || !Whole(air, settings, cell)
+                    || !SameCover(site, new Site { ceiling = air.Surface.Spans[air.Cells[cell].span].ceiling }, structure)
                     || (geometry != null && !geometry.IsFree(air.Centers[cell], settings.MinClearance)))
                     continue;
                 nearest = distance;
@@ -975,6 +995,7 @@ namespace SashaRX.UnityMeshLab
             {
                 site.cell = best;
                 site.position = air.Centers[best];
+                site.ceiling = air.Surface.Spans[air.Cells[best].span].ceiling;
                 outcome.Moved++;
             }
             else if (!free)

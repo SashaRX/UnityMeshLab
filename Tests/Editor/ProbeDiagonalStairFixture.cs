@@ -24,10 +24,11 @@ namespace SashaRX.UnityMeshLab.Tests
         internal readonly Scene Scene;
         // The generated folder under Assets that holds the fixture's scene asset; removed with the fixture.
         private readonly string _folder;
-        internal readonly float Yaw, Rise;
+        internal readonly float Yaw, Rise, LandingThickness;
+        internal readonly Vector2 GridShift;
         internal readonly Quaternion Turn;
         internal readonly Vector3 Origin = new Vector3(123f, 30f, 257f);
-        internal readonly Vector3 Start = new Vector3(-2f, 0f, -2f);
+        internal readonly Vector3 Start;
         internal readonly List<BoxCollider> Colliders = new List<BoxCollider>();
         internal readonly List<BoxCollider> Treads = new List<BoxCollider>();
         internal readonly BoxCollider UpperLanding;
@@ -40,10 +41,15 @@ namespace SashaRX.UnityMeshLab.Tests
         internal float Height => Steps * Rise;
         internal Vector3 Forward => Turn * Vector3.forward;
 
-        internal ProbeDiagonalStairFixture(float yaw, float rise)
+        internal ProbeDiagonalStairFixture(float yaw, float rise, float phaseX = 0f, float phaseZ = 0f, float landingThickness = Slab)
         {
             Yaw = yaw;
             Rise = rise;
+            LandingThickness = landingThickness;
+            GridShift = new Vector2(phaseX, phaseZ);
+            // Move the flight inside the fixed shell. Moving Origin would let AlignedGrid's room anchor follow it and
+            // would not change the flight's phase against the room's voxel and structure lattices.
+            Start = new Vector3(-2f + phaseX, 0f, -2f + phaseZ);
             Turn = Quaternion.Euler(0f, yaw, 0f);
             _previous = SceneManager.GetActiveScene();
             string name = "MeshLabDiagonalStair_" + Guid.NewGuid().ToString("N");
@@ -73,7 +79,7 @@ namespace SashaRX.UnityMeshLab.Tests
                         new Vector3(Width * .5f, top, (step + 1) * Tread), true));
                 }
                 AddSlopingSlab();
-                UpperLanding = Box("UpperLandingSlab", new Vector3(-Width * .5f, Height - Slab, Length),
+                UpperLanding = Box("UpperLandingSlab", new Vector3(-Width * .5f, Height - LandingThickness, Length),
                     new Vector3(Width * .5f, Height, Length + Landing), true);
                 // Ends open into the rest of the room. Their jambs are physical corners; the upper slab has free space below.
                 Box("LeftCheek", new Vector3(-Width * .5f - .2f, 0f, -Landing), new Vector3(-Width * .5f, roof, Length + Landing), true);
@@ -206,6 +212,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 var direction = run.Result.Analysis.Grid.Inverse * Forward;
                 Assert.Greater(Mathf.Min(Mathf.Abs(direction.x), Mathf.Abs(direction.z)), .2f,
                     "the grid aligned itself with the flight; this would no longer exercise a diagonal staircase");
+                if (GridShift != Vector2.zero)
+                {
+                    var grid = run.Result.Analysis.Grid;
+                    Assert.Less(Quaternion.Angle(grid.Rotation, Quaternion.identity), .001f,
+                        "the phase cases need the fixed room axes, not a grid following the shifted flight");
+                    Assert.AreEqual(Origin.x - 4.25f, grid.Anchor.x, .002f, "the room's x anchor moved with the flight");
+                    Assert.AreEqual(Origin.z - 4.25f, grid.Anchor.z, .002f, "the room's z anchor moved with the flight");
+                }
                 return run.Result;
             }
         }
@@ -213,7 +227,7 @@ namespace SashaRX.UnityMeshLab.Tests
         internal static ProbeRunSettings Settings() => new ProbeRunSettings { StructurePlacement = true, LightSources = false, ProxyMaxSize = 0f };
 
         // Independent of the voxel/use-point lattice: three lanes, a non-half tread fraction and heights absent from UseHeights.
-        internal List<Sample> Samples()
+        internal List<Sample> Samples(bool includeMouth = false)
         {
             var result = new List<Sample>();
             foreach (float lane in new[] { -.5f, 0f, .5f })
@@ -230,6 +244,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 for (int step = 8; step < Steps; step++)
                     result.Add(new Sample("under flight", At(lane, .61f, (step + .43f) * Tread), 0f));
             }
+            // Retain the original 99 points in their original order. These extra points straddle the real slab edge,
+            // independent of the sampled outline and of any candidate positions, so a missing mouth is not hidden by a
+            // good value at the centre of the landing. Both the air underneath and the upper floor remain exercised.
+            if (includeMouth)
+                foreach (float lane in new[] { -.5f, 0f, .5f })
+                foreach (float height in new[] { .55f, 1.05f })
+                {
+                    result.Add(new Sample("under slab mouth", At(lane, height, Length + Landing - .27f), 0f));
+                    result.Add(new Sample("outside slab mouth", At(lane, height, Length + Landing + .27f), 0f));
+                    result.Add(new Sample("upper slab mouth", At(lane, Height + height, Length + Landing - .27f), Height));
+                }
             return result;
         }
 
