@@ -67,6 +67,8 @@ function Read-Run([string]$Output) {
     return [ordered]@{
         result=$testRun.result; total=$cases.Count; passed=@($cases | Where-Object result -eq 'Passed').Count
         failed=@($cases | Where-Object result -eq 'Failed').Count; suiteErrors=$suiteErrors.Count
+        # NUnit marks an unhandled exception as result Failed with label Error; an assertion has no label or Failed.
+        errors=@($cases | Where-Object { $_.result -eq 'Failed' -and $_.GetAttribute('label') -eq 'Error' }).Count
         skipped=@($cases | Where-Object { $_.result -ne 'Passed' -and $_.result -ne 'Failed' }).Count
         cases=@($cases | ForEach-Object { [ordered]@{ name=$_.fullname; result=$_.result } })
     }
@@ -89,6 +91,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not archive the pinned baseline.' }
     Expand-Archive -LiteralPath $archive -DestinationPath $packages.A
     Remove-Item -LiteralPath $archive -Force
+    # Run A holds the same top-level entries as run B, not the whole repository.
+    Get-ChildItem -LiteralPath $packages.A -Force | Where-Object { $entries -cnotcontains $_.Name } |
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force }
     New-Item -ItemType Directory -Path $packages.B -Force | Out-Null
     foreach ($entry in $entries) {
         $path = Join-Path $root $entry
@@ -152,7 +157,7 @@ try {
                 }
             }
             # An expected failing baseline must still have ordinary assertion cases and a complete result, not a crash.
-            if ($label -eq 'A' -and $runError -and ($record.failed -eq 0 -or
+            if ($label -eq 'A' -and $runError -and ($record.failed -eq 0 -or $record.errors -gt 0 -or
                 !$runError.StartsWith('Unity EditMode tests failed:', [StringComparison]::Ordinal) -or
                 $runError -notmatch 'Unity exited with code 2(?:;|$)')) {
                 $reasons.Add('Baseline failed for a reason other than ordinary NUnit assertion failures (inspect exit code, timeout or crash).')

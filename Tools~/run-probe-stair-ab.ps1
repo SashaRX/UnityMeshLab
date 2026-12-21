@@ -52,11 +52,14 @@ function Test-Overlap([string]$A, [string]$B) {
     return $aFull.StartsWith($bFull, [StringComparison]::OrdinalIgnoreCase) -or
         $bFull.StartsWith($aFull, [StringComparison]::OrdinalIgnoreCase)
 }
-function Tree-Fingerprint([string]$Path) {
+function Tree-Fingerprint([string]$Path, [switch]$NoGit) {
     if (!(Test-Path -LiteralPath $Path)) { return '' }
     if (Test-Path -LiteralPath $Path -PathType Leaf) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+    # NoGit: a checkout's own .git bookkeeping (refreshed by any git status) is not part of what is copied and compared.
     $rows = @(Get-ChildItem -LiteralPath $Path -File -Recurse -Force | Sort-Object FullName | ForEach-Object {
-        [IO.Path]::GetRelativePath($Path, $_.FullName).Replace('\','/') + ' ' + (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        [IO.Path]::GetRelativePath($Path, $_.FullName).Replace('\','/')
+    } | Where-Object { !$NoGit -or !($_ -ceq '.git' -or $_.StartsWith('.git/', [StringComparison]::Ordinal)) } | ForEach-Object {
+        $_ + ' ' + (Get-FileHash -LiteralPath (Join-Path $Path $_) -Algorithm SHA256).Hash
     })
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($rows -join "`n")))).Replace('-', '') }
@@ -169,7 +172,7 @@ try {
         if ($dependencyJson.ContainsKey('dependencies') -and @($dependencyJson.dependencies.Values | Where-Object { ([string]$_).StartsWith('file:') }).Count -gt 0) {
             throw "Resolve nested local package dependencies in a physical snapshot first: $name"
         }
-        $dependencyHashes[$dependency] = Tree-Fingerprint $dependency
+        $dependencyHashes[$dependency] = Tree-Fingerprint $dependency -NoGit
         $copy = Join-Path $run ('d/' + $dependencyIndex++)
         New-Item -ItemType Directory -Path $copy -Force | Out-Null
         Get-ChildItem -LiteralPath $dependency -Force | Where-Object { $_.Name -ne '.git' } | ForEach-Object {
@@ -295,7 +298,7 @@ finally {
         if ((Tree-Fingerprint (Join-Path $root $entry)) -cne $packageHashes[$entry]) { $reasons.Add("Candidate $entry changed during A/B.") }
     }
     foreach ($dependency in $dependencyHashes.Keys) {
-        if ((Tree-Fingerprint $dependency) -cne $dependencyHashes[$dependency]) { $reasons.Add("Local dependency source changed: $dependency") }
+        if ((Tree-Fingerprint $dependency -NoGit) -cne $dependencyHashes[$dependency]) { $reasons.Add("Local dependency source changed: $dependency") }
     }
     if (Test-Path -LiteralPath $run) {
         Save-Json ([ordered]@{

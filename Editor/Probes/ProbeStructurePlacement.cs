@@ -1092,7 +1092,7 @@ namespace SashaRX.UnityMeshLab
                 // Two with something between them are no pair to merge: a support put where no probe was in sight stays.
                 if (Near(kept, buckets, structure.MergeDistance * 2f, site.position, structure.MergeDistance,
                         other => other.volume == site.volume && other.layer == site.layer && SameCover(site, other, structure)
-                            && Sees(geometry, site.position, other.position)))
+                            && OneFloor(site, other, structure) && Sees(geometry, site.position, other.position)))
                 {
                     outcome.Merged++;
                     continue;
