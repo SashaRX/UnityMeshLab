@@ -339,7 +339,7 @@ try {
     }
     Test-Case 'missing tests.xml with exit code 1 fails' {
         $out = New-Output; $r = Invoke-Runner 'no-xml-exit1' $out
-        Expect-Fail $r $out @('Unity exited with code 1 and wrote no test results')
+        Expect-Fail $r $out @('Unity exited with code 1 and wrote no test results', 'unity.log, last 1 line(s):', "> fake Unity log for $($r.Run) (no-xml-exit1)")
     }
     Test-Case 'corrupt tests.xml fails' {
         $out = New-Output; $r = Invoke-Runner 'corrupt-xml' $out

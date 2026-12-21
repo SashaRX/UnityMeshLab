@@ -118,6 +118,8 @@ try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Unity EditMode run timed out after $TimeoutSeconds s" }
 
     $exitCode = $process.ExitCode
+    # Before tests.xml is read: a crash in the middle of the run leaves none, or one cut short.
+    if ($exitCode -notin 0, 2) { Write-LogTail (Join-Path $results 'unity.log') }
     $testsPath = Join-Path $results 'tests.xml'
     if (!(Test-Path -LiteralPath $testsPath)) {
         $log = Join-Path $results 'unity.log'
@@ -169,7 +171,6 @@ try {
     $runResult = $summary.GetAttribute('result')
     $ignoredOnly = $exitCode -eq 2 -and ($runResult -eq 'Skipped:Ignored' -or ($runResult -eq 'Skipped' -and $summary.GetAttribute('label') -eq 'Ignored')) -and $failed.Count -eq 0 -and $failedSuites.Count -eq 0 -and $passed -gt 0
     if ($exitCode -ne 0 -and -not $ignoredOnly) { $reasons.Add("Unity exited with code $exitCode") }
-    if ($exitCode -notin 0, 2) { Write-LogTail (Join-Path $results 'unity.log') }
     if ($failed.Count -ne 0) { $reasons.Add("$($failed.Count) test case(s) failed") }
     if ($failedSuites.Count -ne 0) { $reasons.Add("$($failedSuites.Count) test suite(s) failed in setup or teardown") }
     if ($summary.GetAttribute('result').StartsWith('Failed')) { $reasons.Add("Unity reported the run as '$($summary.GetAttribute('result'))'") }
