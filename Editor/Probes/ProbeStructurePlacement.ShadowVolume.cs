@@ -126,6 +126,7 @@ namespace SashaRX.UnityMeshLab
             {
                 position = at, cell = cell, volume = wedge.air.Cells[cell].volume, layer = layer, role = ProbeRole.ShadowVertex, light = light,
                 reason = Reason(ProbeRole.ShadowVertex, FootWords, light != ProbeAirLight.Sun), weight = wedge.tip.weight,
+                floor = wedge.air.Surface.Spans[wedge.air.Cells[cell].span].floor,
             });
         }
 
