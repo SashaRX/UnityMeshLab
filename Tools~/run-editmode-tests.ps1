@@ -44,6 +44,18 @@ function Write-LogTail([string]$Path, [int]$Count = 200) {
         Write-Output "    > $line"
     }
 }
+# How the Editor's shutdown went, for every run: the log's lines from Mono's cleanup on (the threads it could not
+# stop, the debugger agent). What goes wrong on exit shows there before it shows as an exit code.
+function Write-ExitLines([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    $tail = @(Get-Content -LiteralPath $Path -Tail 60)
+    $from = -1
+    for ($i = $tail.Count - 1; $i -ge 0; $i--) { if ($tail[$i] -match '^Cleanup mono') { $from = $i; break } }
+    if ($from -lt 0) { Write-Output 'unity.log: no Mono cleanup in its last 60 lines'; return }
+    $lines = @($tail[$from..($tail.Count - 1)] | Where-Object { $_.Trim() } | Select-Object -First 20)
+    Write-Output "unity.log, from Mono's cleanup on, $($lines.Count) line(s):"
+    foreach ($line in $lines) { Write-Output "    > $line" }
+}
 # Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
 function Test-Overlap([string]$a, [string]$b) {
     $sep = [IO.Path]::DirectorySeparatorChar
@@ -126,6 +138,7 @@ try {
     # every case passed; site Child only repeats a failed case below it.
     $failedSuites = @($run.SelectNodes("//test-suite[@result='Failed' and not(@site='Child')]"))
     Write-Output "Unity tests: $passed passed, $($failed.Count) failed, $($summary.GetAttribute('skipped')) skipped, $($summary.GetAttribute('inconclusive')) inconclusive (of $($summary.GetAttribute('total'))); $($failedSuites.Count) suite errors; run result '$($summary.GetAttribute('result'))'; exit code $exitCode"
+    Write-ExitLines (Join-Path $results 'unity.log')
     foreach ($case in ($failed | Select-Object -First 100)) {
         $message = $case.SelectSingleNode('failure/message')
         $stack = $case.SelectSingleNode('failure/stack-trace')

@@ -37,6 +37,10 @@ characters, so the crash's own account can be read from the job log without
 the `unity-editmode-results-N` artifact. An ordinary failed run (code 2) prints
 its failed cases as before and no log lines.
 
+Every run also prints the log's lines from `Cleanup mono` on (at most 20): the
+threads Mono could not stop at exit and the debugger agent's last word. A
+shard that passes can be compared there with one that crashed on exit.
+
 ## Fixture weights
 
 The checked-in weights were refreshed from all twelve shard XMLs of successful

@@ -259,6 +259,7 @@ try {
         $out = New-Output
         $r = Invoke-Runner 'pass' $out
         Expect-Pass $r $out
+        Check ($r.Text.Contains('unity.log: no Mono cleanup in its last 60 lines')) "no line on the log's shutdown part. Output:`n$($r.Text)"
         $seen = $r.Seen
         Check ($null -ne $seen) 'fake Unity did not run'
         if ($seen) {
