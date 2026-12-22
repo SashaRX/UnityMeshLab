@@ -66,8 +66,8 @@ namespace SashaRX.UnityMeshLab.Tests
             SceneManager.SetActiveScene(scene);
         }
 
-        int PendingReads => EditorApplication.delayCall?.GetInvocationList().Count(callback =>
-            ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui)) ?? 0;
+        int PendingReads => UiLater.Waiting().Count(callback =>
+            ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
 
         // The tab's job (a read of the areas, an analysis of the structure) advanced to its end, as the editor's updates would.
         static void Pump()
@@ -159,8 +159,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var first = new GameObject("Chosen_first");
             tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
             DrawScope();
-            // EditorApplication may already hold this invocation list when an earlier callback starts a synchronous read.
-            var captured = EditorApplication.delayCall.GetInvocationList().Cast<EditorApplication.CallbackFunction>()
+            // The callback may already be on its way when an earlier one starts a synchronous read.
+            var captured = UiLater.Waiting()
                 .Single(callback => ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
             if (beforeRun)
             {
