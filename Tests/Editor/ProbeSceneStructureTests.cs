@@ -1324,6 +1324,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.DoesNotContain(rooms, car.transform);
         }
 
+        // A shell thinner than the player (a facade 0.43 m deep on Level_Plan) has no column to read: nobody stands in it, even under a
+        // roof with a floor below. Read as "no answer", it would stay a room.
+        [Test]
+        public void NoPlayerStandsInABoxNarrowerThanThePlayer()
+        {
+            var level = Track(new GameObject("Level_ThinShellTest"));
+            var at = new Vector3(7900f, 0f, 7000f);
+            SceneRoom("Room_ThinShellTest", level.transform, at, roof: true);
+            var player = ProbeSceneStructureReader.PlayerSpace(level.scene, new ProbeSceneRules());
+            var middle = at + new Vector3(0f, 1.5f, 0f);
+
+            Assert.Greater(player(new Bounds(middle, new Vector3(4f, 3.2f, 4f))), .5f, "The whole room");
+            Assert.AreEqual(0f, player(new Bounds(middle, new Vector3(4f, 3.2f, .43f))), "Thin along z");
+            Assert.AreEqual(0f, player(new Bounds(middle, new Vector3(.43f, 3.2f, 4f))), "Thin along x");
+        }
+
         private static List<Transform> RoomsUnder(GameObject level, ProbeSceneStructureRead read, ProbeStructureSettings settings) =>
             ProbeSceneStructure.Analyse(read.Nodes, settings).Rooms.Select(room => read.Objects[room.node])
                 .Where(room => room.IsChildOf(level.transform)).ToList();
