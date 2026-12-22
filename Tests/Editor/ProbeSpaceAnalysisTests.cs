@@ -265,10 +265,12 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(0f, 0f, 3f), new Vector3(8f, 2.7f, 3.2f), stalls);
             scene.Box(new Vector3(5f, 0f, 0f), new Vector3(5.2f, 2.7f, 3f), stalls);
             scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(8.2f, 2.9f, 3.2f), stalls);
-            // The larger stall's shelves stop the player on all but a strip 1 m wide by the partition.
+            // The larger stall's shelves, 30 cm apart from the floor to 30 cm under the roof, stop the player on all but a strip
+            // 1 m wide by the partition. Colliders are surfaces: one solid block would be hollow, and stood in.
             var props = new ProbeTestGeometry(world);
-            int shelves = props.Source(null, false, "Shelves", 4f, 2.7f);
-            props.Box(new Vector3(0f, 0f, 0f), new Vector3(4f, 2.7f, 3f), shelves);
+            int shelves = props.Source(null, false, "Shelves", 4f, .02f);
+            for (int k = 1; k <= 8; k++)
+                props.Box(new Vector3(0f, k * .3f, 0f), new Vector3(4f, k * .3f + .02f, 3f), shelves);
 
             var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles.Concat(props.Triangles).ToArray(), new[] { "Area_Stalls" },
                 scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
