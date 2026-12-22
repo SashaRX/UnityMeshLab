@@ -27,8 +27,7 @@ namespace SashaRX.UnityMeshLab
 
         enum OutdoorScope { Streets, OutsideRooms, Selection }
 
-        // The open space's density, from fewer probes to sharper small shadows: the share of places allowed to fail and how close
-        // new pairs may stand.
+        // The open space's density, from fewer probes to sharper small shadows, in the order of ProbeDensity.Presets.
         static readonly GUIContent[] DensityLabels =
         {
             new GUIContent("Sparse", "Fewer probes: small shadows (a car, a skip) blur on whoever walks by."),
@@ -36,14 +35,6 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Dense", "More probes, sharper small shadows."),
             new GUIContent("Maximum", "The most probes: the sharpest small shadows."),
         };
-        static readonly (float target, float rounds, float crossings)[] Densities =
-        {
-            (15f, 2f, 1.5f),
-            (8f, 1.5f, .75f),
-            (4f, 1f, .5f),
-            (2f, .75f, .5f),
-        };
-
         // The pane beside a step's settings scrolls by itself.
         Vector2 resultScroll;
 
@@ -357,44 +348,43 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRoomTuning()
         {
-            UiSection.Draw("Rooms: placement", () =>
-                state.roomStructure = UiFields.Check("From the air's structure",
-                    "A room's probes at the vertices of its air's volumes of one light, as the open ground's: its corners, a door's jambs, what stands "
-                    + "in the room, the edge of the sun's pool through a window, in a low and a high layer, a sparse fill of a large room, and a last "
-                    + "pass that keeps each probe in its own light; the lamps' pools after them. Off: the corners, openings, furniture and fill of "
-                    + "the candidate generator", state.roomStructure),
-                "Where the rooms' probes come from");
-            UiSection.Draw("Rooms: space", () =>
-            {
-                state.cellSize = Tune("Voxel size, m", "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, .025f, .2f);
-                state.margin = Tune("Look around rooms, m", "How much of the neighbouring rooms is taken in, to check that light does not leak through walls",
-                    state.margin, 0f, 4f);
-            }, "How the rooms' free space is found");
-            UiSection.Draw("Rooms: objects", () =>
-                state.proxyMaxSize = Tune("As boxes up to, m", "Objects no larger than this on every axis count as solid boxes. 0: off", state.proxyMaxSize, 0f, 1.5f),
-                "Furniture and props");
-            UiSection.Draw("Rooms: volume and lamps", () =>
-            {
-                state.fillSpacing = Tune("Fill every, m",
-                    "The open middle of a room gets a probe wherever a place is further than this from every other probe of the room. "
-                    + "A room under about 1.4 of it across gets none. 0: off",
-                    state.fillSpacing, 0f, 8f);
-                state.lightSources = UiFields.Check("Unity lamps",
-                    "A probe in the pool of light of every baked point, spot and area light of the rooms: on the lamp's axis, between it and what it "
-                    + "lights. Realtime lights and the sun get none.", state.lightSources);
-                state.bakeryLights = UiFields.Check("Bakery lights",
-                    "Where the scene has Bakery's components: a probe at each active Bakery Point and Light Mesh as at a Unity lamp (by its cutoff "
-                    + "and emitting axis, even with Unity lamps off), and Bakery's strongest directional light as the open ground's sun (else "
-                    + "the Unity sun). A scene without them is not changed by it. Defaults leave it unchanged. No Bakery installation required.",
-                    state.bakeryLights);
-            }, "Probes where no wall, opening or object puts one");
-            UiSection.Draw("Rooms: thinning", () =>
-            {
-                state.minSpacing = Tune("Min probe distance, m", "Probes of one room in line of sight closer than this are redundant", state.minSpacing, .1f, 1.5f);
-                state.redundancyError = Tune("Redundancy tolerance",
-                    "A probe goes when the others predict its openness this well and neither coverage nor isolation gets worse. 0: none goes",
-                    state.redundancyError, 0f, .5f);
-            }, "Which probes are taken out as redundant");
+            UiStatus.Note("Point at a setting: the picture shows its measure. Drag a blue knob in a picture to change it.");
+            DrawProbeKey();
+            UiSection.Draw("Rooms: 1 Read the room", () => UiDiagram.Group("LightProbes.Read",
+                "First the air the player can reach is found, and the walls around it.", ReadPicture, () =>
+                {
+                    state.cellSize = UiSetting.Slider(CellKey, "Voxel size, m", "Smaller: finds narrow gaps, but half the size is about eight times slower.",
+                        "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, CellRange);
+                    state.margin = UiSetting.Slider(MarginKey, "Look around rooms, m", "How far past the walls to read, so light leaking through them is noticed.",
+                        "How much of the neighbouring rooms is taken in, to check that light does not leak through walls", state.margin, MarginRange);
+                    state.proxyMaxSize = UiSetting.Slider(ProxyKey, "Small objects as boxes, m", "Objects up to this size count as a solid box. 0: every object by its real shape.",
+                        "Objects no larger than this on every axis count as solid boxes. 0: off", state.proxyMaxSize, ProxyRange);
+                }), "How the rooms' free space is found", "LightProbes.Tuning.Read");
+            UiSection.Draw("Rooms: 2 Place the probes", () => UiDiagram.Group("LightProbes.Place",
+                "Corners, doors, windows and large furniture get probes by themselves. You set the rest.", PlacePicture, () =>
+                {
+                    state.fillSpacing = UiSetting.Slider(FillKey, "Fill every, m", "The largest empty gap in the middle of a room. Smaller: more probes. 0: none.",
+                        "The open middle of a room gets a probe wherever a place is further than this from every other probe of the room. "
+                        + "A room under about 1.4 of it across gets none. 0: off", state.fillSpacing, FillRange);
+                    state.lightSources = UiSetting.Check(LampsKey, "Unity lamps", "A probe in the pool of light of every baked lamp.",
+                        "A probe in the pool of light of every baked point, spot and area light of the rooms: on the lamp's axis, between it and what it "
+                        + "lights. Realtime lights and the sun get none.", state.lightSources);
+                    state.bakeryLights = UiSetting.Check(BakeryKey, "Bakery lights", "The same for Bakery's lamps, and the sun taken from Bakery.",
+                        "Where the scene has Bakery's components: a probe at each active Bakery Point and Light Mesh as at a Unity lamp (by its cutoff "
+                        + "and emitting axis, even with Unity lamps off), and Bakery's strongest directional light as the open ground's sun (else "
+                        + "the Unity sun). A scene without them is not changed by it. Defaults leave it unchanged. No Bakery installation required.",
+                        state.bakeryLights);
+                    state.roomStructure = UiSetting.Segments(RoomWayKey, "Placement", "Where the probes come from. The old way is kept to compare with.",
+                        state.roomStructure ? 0 : 1, RoomWays) == 0;
+                }), "Where the rooms' probes stand", "LightProbes.Tuning.Place");
+            UiSection.Draw("Rooms: 3 Take out the extra", () => UiDiagram.Group("LightProbes.Thin", "Fewer probes with the same light.", ThinPicture, () =>
+                {
+                    state.minSpacing = UiSetting.Slider(SpacingKey, "Min probe distance, m", "Two probes closer than this and in sight of each other: one goes.",
+                        "Probes of one room in line of sight closer than this are redundant", state.minSpacing, SpacingRange);
+                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Redundancy tolerance", "Higher: more probes are taken out. 0: none is.",
+                        "A probe goes when the others predict its openness this well and neither coverage nor isolation gets worse. 0: none goes",
+                        state.redundancyError, ToleranceRange);
+                }), "Which probes are taken out as redundant", "LightProbes.Tuning.Thin");
         }
 
         // ── The open ground ──
@@ -464,8 +454,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawDensity()
         {
-            int density = Array.FindIndex(Densities, d => Mathf.Approximately(d.target, state.outdoorTarget)
-                && Mathf.Approximately(d.rounds, state.outdoorRoundSpacing) && Mathf.Approximately(d.crossings, state.outdoorSunGapSpacing));
+            int density = DensityIndex();
             int picked;
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -473,39 +462,65 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
             }
             if (picked != density && picked >= 0)
-                (state.outdoorTarget, state.outdoorRoundSpacing, state.outdoorSunGapSpacing) = Densities[picked];
-            UiStatus.Note(density < 0 ? "Custom (see Fine-tuning)" : $"Up to {state.outdoorTarget:0.#} % of the player's places may get the light wrong.");
+                PickDensity(picked);
+            UiStatus.Note(DensityNote(picked));
+        }
+
+        // The preset chosen. By structure, numbers set by hand for the old way mean Balanced (ProbeDensity.Of); by rounds they are custom, -1.
+        int DensityIndex()
+        {
+            int index = ProbeDensity.IndexOf(state.outdoorTarget, state.outdoorRoundSpacing, state.outdoorSunGapSpacing);
+            return index < 0 && state.outdoorStructure ? ProbeDensity.Balanced : index;
+        }
+
+        void PickDensity(int index)
+        {
+            var preset = ProbeDensity.Presets[index];
+            (state.outdoorTarget, state.outdoorRoundSpacing, state.outdoorSunGapSpacing) = (preset.Target, preset.Rounds, preset.Crossings);
+        }
+
+        string DensityNote(int density)
+        {
+            if (!state.outdoorStructure)
+                return density < 0 ? "Custom (see Fine-tuning)" : $"Up to {state.outdoorTarget:0.#} % of the player's places may get the light wrong.";
+            var spaced = new ProbeStructurePlacementSettings().Spaced(ProbeDensity.Presets[density].Scale);
+            return $"Open ground: no place further than {spaced.FillSpacing:0.#} m from a probe. Along edges: {spaced.EdgeSpacing:0.##} m apart.";
         }
 
         void DrawOutdoorTuning()
         {
-            UiSection.Draw("Open ground: 0 Placement", () =>
+            void Way() => state.outdoorStructure = UiSetting.Segments(GroundWayKey, "Placement",
+                "By rounds: the older way. Its settings appear only when it is chosen, because By structure does not use them.",
+                state.outdoorStructure ? 0 : 1, GroundWays) == 0;
+            if (state.outdoorStructure)
             {
-                state.outdoorStructure = UiFields.Check("From the air's structure",
-                    "Probes at the vertices of the air's volumes of one light (the sun's shadow, what is overhead, the ways into rooms) and of its outline "
-                    + "(walls, things standing in the air), chosen by weight, a sparse support in large volumes, and a last pass that keeps each probe in its own light. "
-                    + "The settings 1 to 7 below are then not used. Off: the placement by the check's rounds", state.outdoorStructure);
-            }, "Where the open ground's probes come from");
+                UiSection.Draw("Open ground", () => UiDiagram.Group("LightProbes.Ground",
+                    "Probes go to the corners of buildings, to both sides of a shadow's edge, under canopies, and sparsely between. "
+                    + "Density above, or the knob in the picture, sets how far apart.", GroundPicture, Way),
+                    "Where the open ground's probes come from", "LightProbes.Tuning.Ground");
+                return;
+            }
+            UiSection.Draw("Open ground", Way, "Where the open ground's probes come from", "LightProbes.Tuning.Ground");
             UiSection.Draw("Open ground: 1 Start", () =>
             {
                 state.outdoorSpacing = Tune("Grid step, m", "No two probes of the open ground further apart than this", state.outdoorSpacing, 4f, 32f);
-                state.outdoorRefine = UiFields.Check("Extra where light changes",
-                    "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", state.outdoorRefine);
-            }, "The sparse start: probes where the light changes and over the rest of the ground");
+                state.outdoorRefine = UiSetting.Check(null, "Extra where light changes",
+                    "Probes about 6 m apart on both sides of the edge of what is overhead (a canopy, an arcade, a bridge) and by the ways into rooms", null, state.outdoorRefine);
+            }, "The sparse start: probes where the light changes and over the rest of the ground", "LightProbes.Tuning.Start");
             UiSection.Draw("Open ground: 2 Goal", () =>
             {
                 state.outdoorTarget = Tune("Allowed wrong places, %", "The rounds stop when no more than this share of the player's places gets the light wrong",
                     state.outdoorTarget, 1f, 40f);
                 state.outdoorBudget = Tune("Probe limit (0: none)", "No round adds past this; the passes across the sun's shadow are off with a limit",
                     state.outdoorBudget, 0, 100000);
-            }, "When the rounds stop");
+            }, "When the rounds stop", "LightProbes.Tuning.Goal");
             UiSection.Draw("Open ground: 3 Wrong place", () =>
             {
                 state.outdoorSunTolerance = Tune("Sun tolerance", "How far the probes' blend of the sun may be off (0 shade, 1 full sun), over a body's width",
                     state.outdoorSunTolerance, .05f, .6f);
                 state.outdoorSkyTolerance = Tune("Sky tolerance", "The same for the share of the sky seen (under a canopy, between buildings)",
                     state.outdoorSkyTolerance, .05f, .5f);
-            }, "When the light at a player's place counts as wrong");
+            }, "When the light at a player's place counts as wrong", "LightProbes.Tuning.Wrong");
             UiSection.Draw("Open ground: 4 Rounds", () =>
             {
                 state.outdoorMaxRounds = Tune("Max rounds", "The rounds stop earlier at the goal", state.outdoorMaxRounds, 1, 60);
@@ -517,7 +532,7 @@ namespace SashaRX.UnityMeshLab
                     "A wrong place gets a pair only when it is off by this many times the tolerance: probes stand at corners, the shadow's outline and "
                     + "what is overhead, and a place a little off between them is left to their blend. 1: every wrong place gets a pair",
                     state.outdoorRepairFrom, 1f, 5f);
-            }, "Each round puts a pair of probes at the worst wrong places");
+            }, "Each round puts a pair of probes at the worst wrong places", "LightProbes.Tuning.Rounds");
             UiSection.Draw("Open ground: 5 Shadow edges", () =>
             {
                 state.outdoorShadowEdge = Tune("Along the edge, m",
@@ -529,25 +544,25 @@ namespace SashaRX.UnityMeshLab
                 state.outdoorSunGapPasses = Tune("Passes", "0: none", state.outdoorSunGapPasses, 0, 6);
                 state.outdoorSunGapSpacing = Tune("Crossings at least, m", "A crossing this close to one that got a pair gets none. 0: no limit",
                     state.outdoorSunGapSpacing, 0f, 3f);
-            }, "Probes along the shadow's edge, then passes put a pair where an edge between two probes crosses the sun's shadow");
+            }, "Probes along the shadow's edge, then passes put a pair where an edge between two probes crosses the sun's shadow", "LightProbes.Tuning.Edges");
             UiSection.Draw("Open ground: 6 Clean-up", () =>
             {
-                state.outdoorPrune = UiFields.Check("Remove unneeded", "Off: every probe the rounds added stays", state.outdoorPrune);
+                state.outdoorPrune = UiSetting.Check(null, "Remove unneeded", "Off: every probe the rounds added stays", null, state.outdoorPrune);
                 using (new EditorGUI.DisabledScope(!state.outdoorPrune))
                     state.outdoorPruneWorsen = Tune("Removal tolerance", "A probe goes when no place gets wrong and no wrong place worse by more than this",
                         state.outdoorPruneWorsen, 0f, .5f);
-            }, "Probes no place needs are taken out");
+            }, "Probes no place needs are taken out", "LightProbes.Tuning.Clean");
             UiSection.Draw("Open ground: 7 Merge", () =>
                 state.outdoorMerge = Tune("Merge closer than, m", "Two probes (or pairs) closer than this across become one at their middle when no "
                     + "place gets wrong and no wrong place worse by more than the removal tolerance. 0: off", state.outdoorMerge, 0f, 2f),
-                "Probes put for different places that ended up close become one between them, when no place gets wrong for it");
+                "Probes put for different places that ended up close become one between them, when no place gets wrong for it", "LightProbes.Tuning.Merge");
         }
 
         // ── Fine-tuning ──
 
-        // A number of the detail settings, kept inside its bounds.
-        static float Tune(string label, string tooltip, float value, float min, float max) => Mathf.Clamp(UiFields.Float(label, tooltip, value), min, max);
+        // A number of the old way's settings, kept inside its bounds, its explanation under it.
+        static float Tune(string label, string help, float value, float min, float max) => Mathf.Clamp(UiSetting.Float(label, help, value), min, max);
 
-        static int Tune(string label, string tooltip, int value, int min, int max) => Mathf.Clamp(UiFields.Int(label, tooltip, value), min, max);
+        static int Tune(string label, string help, int value, int min, int max) => Mathf.Clamp(UiSetting.Int(label, help, value), min, max);
     }
 }

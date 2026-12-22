@@ -57,6 +57,21 @@ namespace SashaRX.UnityMeshLab
         // How far apart those high pairs stand, along the penumbra and between one shadow's corners. 0, or no more than
         // PenumbraSpacing: the penumbra's own spacing at every height.
         public float ShadowHighSpacing = 8f;
+
+        // These settings with the probes `scale` times as far apart (the open ground's density): at a turn, along an edge and
+        // the rim, in the support of the large volumes, along the shadow's slanted side. What reads the air (the outline, the
+        // insets) and what keeps two probes from being one (MergeDistance) stay, so no density doubles a corner's probes.
+        public ProbeStructurePlacementSettings Spaced(float scale)
+        {
+            var spaced = (ProbeStructurePlacementSettings)MemberwiseClone();
+            spaced.TurnSpacing *= scale;
+            spaced.EdgeSpacing *= scale;
+            spaced.RimSpacing *= scale;
+            spaced.FillSpacing *= scale;
+            spaced.PenumbraSpacing *= scale;
+            spaced.ShadowHighSpacing *= scale;
+            return spaced;
+        }
     }
 
     internal static partial class ProbeStructurePlacement

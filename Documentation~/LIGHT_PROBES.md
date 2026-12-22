@@ -246,8 +246,9 @@ room).
 
 Settings. **Player** and **Glass blocks light**, the open ground's **Ground** and
 **Density** are on view; the rest is under one **Fine-tuning**, the rooms'
-sections first, then the open ground's (below). A field's tooltip holds its
-detail.
+sections first, then the open ground's (below). Each group has a picture drawn
+from its values, with a blue knob to drag each measure by; a line under a
+setting says what more or less of it does, and its tooltip holds the detail.
 
 **The player and the scene**
 
@@ -304,8 +305,12 @@ detail.
 **Open ground (in Calculate)**: on view, **Ground** (below) and **Density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed
 to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5,
-1.5 / 0.75, 1 / 0.5, 0.75 / 0.5 m); other values read as Custom. Under
-**Fine-tuning**, in the order of its steps:
+1.5 / 0.75, 1 / 0.5, 0.75 / 0.5 m) for the placement by rounds, where other
+values read as Custom, and for the placement by structure (the default) how far
+apart its probes stand: 1.5, 1, 0.7 and 0.5 times the spacings below (turns,
+edges, the rim, the support of large volumes, the shadow's slanted side;
+`ProbeDensity`). The distance under which two probes are one stays. Under
+**Fine-tuning**, only with **Placement** at *By rounds (old)*, in the order of its steps:
 
 1. *Start*: **Largest gap, m** (no two probes of the open ground further
    apart) and **Where light changes** (probes at the edge of what is overhead

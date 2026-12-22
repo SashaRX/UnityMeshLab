@@ -179,6 +179,7 @@ namespace SashaRX.UnityMeshLab
                 ObjectCorners = true,
                 AirLayers = DebugUi.Enabled,
                 StructurePlacement = outdoorStructure,
+                Structure = new ProbeStructurePlacementSettings().Spaced(ProbeDensity.Of(outdoorTarget, outdoorRoundSpacing, outdoorSunGapSpacing).Scale),
                 Prune = outdoorPrune,
                 PruneWorsen = Mathf.Max(0f, outdoorPruneWorsen),
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
