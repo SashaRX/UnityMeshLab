@@ -448,8 +448,8 @@ namespace SashaRX.UnityMeshLab
 
         static void QueueHighlight(EditorApplication.CallbackFunction rebuild, bool queued)
         {
-            EditorApplication.delayCall -= rebuild;
-            if (queued) EditorApplication.delayCall += rebuild;
+            if (queued) UiLater.RunOnce(rebuild);
+            else UiLater.Cancel(rebuild);
         }
 
         void RebuildHighlight()

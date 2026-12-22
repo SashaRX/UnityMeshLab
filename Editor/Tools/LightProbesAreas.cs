@@ -311,7 +311,7 @@ namespace SashaRX.UnityMeshLab
         // waits for the next editor tick, and so on until that job is over.
         internal void RefreshAreaScopeAfterGui()
         {
-            // Removing a delayCall cannot remove a delegate from an invocation list the editor already captured.
+            // The read may have been dropped, or made in one call, since it was asked for.
             if (!areaScopeQueued)
                 return;
             UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
@@ -327,9 +327,9 @@ namespace SashaRX.UnityMeshLab
                 SubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
         }
 
-        // EditorApplication owns the shared callback list; each tool owns only its own subscription.
-        static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall += callback;
-        static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => EditorApplication.delayCall -= callback;
+        // The list of delayed calls is shared; each tool owns only its own.
+        static void SubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => UiLater.Run(callback);
+        static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => UiLater.Cancel(callback);
 
         // A read in one call, a calculation's own read or leaving the tab supersedes the view's read, queued or in flight: the
         // scene is not read twice.

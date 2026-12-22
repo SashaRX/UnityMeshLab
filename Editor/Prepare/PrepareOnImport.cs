@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
             if (scheduled || AssetDatabase.IsAssetImportWorkerProcess() || !Directory.Exists(Notes)) return;
             if (!Directory.EnumerateFiles(Notes, "*.txt").Any()) return;
             scheduled = true;
-            EditorApplication.delayCall += RunPending;
+            UiLater.Run(RunPending);
         }
 
         // The run in flight took the notes it found; one imported meanwhile waits for its end.
@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
             if (EditorApplication.isPlayingOrWillChangePlaymode || BuildPipeline.isBuildingPlayer || UiJob.BusyReason != null)
             {
                 scheduled = true;
-                EditorApplication.delayCall += RunPending;
+                UiLater.Run(RunPending);
                 return;
             }
             if (!Directory.Exists(Notes)) return;
