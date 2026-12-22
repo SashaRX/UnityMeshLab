@@ -63,7 +63,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.CornerLow));
         }
 
-        private static float[] Walked(params float[] floors) => ProbeStructurePlacement.WalkedFloors(floors, ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing);
+        // The walked floors of a loop, the same wherever the loop starts.
+        private static float[] Walked(params float[] floors)
+        {
+            var walked = ProbeStructurePlacement.WalkedFloors(floors, ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing);
+            for (int shift = 1; shift < floors.Length; shift++)
+                CollectionAssert.AreEqual(walked.Skip(shift).Concat(walked.Take(shift)).ToArray(),
+                    ProbeStructurePlacement.WalkedFloors(floors.Skip(shift).Concat(floors.Take(shift)).ToArray(), ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing),
+                    $"the loop from side {shift}");
+            return walked;
+        }
 
         [Test]
         public void AThingOnTheFloorIsTheFloorBesideIt()
@@ -77,6 +86,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 for (int i = 0; i < sides; i++)
                     corner.Add(floor);
             CollectionAssert.AreEqual(Enumerable.Repeat(.05f, 64).ToArray(), Walked(corner.ToArray()));
+            // A sofa's back over its seat, beside a table.
+            var things = new[] { 0f, 0f, 0f, 0f, .4f, .4f, .4f, .4f, .9f, .9f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f };
+            CollectionAssert.AreEqual(new float[things.Length], Walked(things));
             // A counter long enough to be a level stretch of its own.
             CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 0f, 0f, 0f, 0f));
         }

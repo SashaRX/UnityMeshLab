@@ -501,7 +501,7 @@ namespace SashaRX.UnityMeshLab
         // a step of a level stretch beside them, or the low place between two things) and stand within a step of each other, and no more than a step from flat:
         // the top of a thing. A flight is none: where a side takes two treads of a diagonal flight its head stands more
         // than a step over the treads at both its ends, but treads are no level floor;
-        // what lies between two level stretches of one floor and leaves it by less than `spacing`: a low thing or a low
+        // what lies between two level stretches of one floor, over it by less than `spacing`: a low thing or a low
         // stage, which gives no site of a rise by its height and is no flight between two floors.
         internal static float[] WalkedFloors(IReadOnlyList<float> raw, float step, float spacing)
         {
@@ -513,7 +513,8 @@ namespace SashaRX.UnityMeshLab
             for (int pass = 0, changed = 1; pass < count && changed > 0; pass++)
             {
                 changed = 0;
-                float[] now = floors;
+                // Every stretch of a pass is judged by the floors the pass began with, whatever order the loop gives them in.
+                var now = (float[])floors.Clone();
                 var ground = Level(count, at => now[at]);
                 // Whether the side beside a raised stretch is floor: a level stretch, or within a step of one a few sides on
                 // (the reach rounded up by a wall). A flight's treads are none: round a flight the loop goes up one wall,
@@ -540,22 +541,22 @@ namespace SashaRX.UnityMeshLab
                 }
                 int first = -1;
                 for (int i = 0; i < count && first < 0; i++)
-                    if (Mathf.Abs(floors[i] - floors[(i + count - 1) % count]) > step + Tolerance)
+                    if (Mathf.Abs(now[i] - now[(i + count - 1) % count]) > step + Tolerance)
                         first = i;
                 if (first < 0)
                     break;
                 for (int i = 0; i < count;)
                 {
                     int from = (first + i) % count, length = 1;
-                    float low = floors[from], high = low;
-                    while (i + length < count && Mathf.Abs(floors[(first + i + length) % count] - floors[(first + i + length - 1) % count]) <= step + Tolerance)
+                    float low = now[from], high = low;
+                    while (i + length < count && Mathf.Abs(now[(first + i + length) % count] - now[(first + i + length - 1) % count]) <= step + Tolerance)
                     {
-                        float floor = floors[(first + i + length) % count];
+                        float floor = now[(first + i + length) % count];
                         low = Mathf.Min(low, floor);
                         high = Mathf.Max(high, floor);
                         length++;
                     }
-                    float before = floors[(from + count - 1) % count], after = floors[(first + i + length) % count];
+                    float before = now[(from + count - 1) % count], after = now[(first + i + length) % count];
                     int end = (first + i + length) % count;
                     if (length < count && high - low <= step + Tolerance && low - before > step + Tolerance && low - after > step + Tolerance
                         && Mathf.Abs(before - after) <= step + Tolerance && Floor((from + count - 1) % count, -1) && Floor(end, 1))
@@ -587,8 +588,12 @@ namespace SashaRX.UnityMeshLab
                         break;
                     }
                     away = Mathf.Max(away, off);
-                    if (away >= spacing)
+                    // Over this floor only: seen from a low thing's top the floor round it would be the thing.
+                    if (away >= spacing || floors[at] < floors[i] - LevelStep)
+                    {
+                        away = spacing;
                         break;
+                    }
                 }
                 if (away < spacing)
                     for (int j = 1; j <= length; j++)
