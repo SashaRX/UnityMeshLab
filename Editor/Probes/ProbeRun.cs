@@ -952,7 +952,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (candidates == null || layout == null)
                 return;
-            var filed = FiledCentres();
+            // Not those of a room decided none: the open space read next holds its box, and their centres with it.
+            var filed = FiledCentres().Where(entry => !NobodyStandsIn(entry.zone)).ToList();
             foreach (var (centre, zone) in filed)
             {
                 candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
