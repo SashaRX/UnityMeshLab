@@ -2105,7 +2105,15 @@ namespace SashaRX.UnityMeshLab
                 layout.Notes.AddRange(done.Notes);
             }
             foreach (var zone in spaceAnalysis.Zones.Where(zone => !zone.selected && NobodyStandsIn(zone.name)))
-                layout.Notes.Add($"{zone.name}: no probes: {NobodyStandsReason}.");
+            {
+                // What the space read found, so the cause stays in the report: its floor filed elsewhere, only enclosed air, no collider.
+                string found = "no place the player reaches under its free air";
+                if (!zone.hasFreeSeed)
+                    found = "no floor with free air over it inside its box";
+                else if (zone.closedToPlayer)
+                    found = "only enclosed air: no collider to stand on, or no room for the pose";
+                layout.Notes.Add($"{zone.name}: no probes: {NobodyStandsReason} ({found}).");
+            }
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
             // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
             // from its candidates below.
