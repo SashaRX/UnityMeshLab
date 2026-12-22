@@ -81,6 +81,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // By a corner the foot of a standing player's reach stands .2 - .3 off the floor: reached by no step higher than
             // the walk's, and back on the same floor.
             CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .2f, .3f, .2f, 0f, 0f, 0f, 0f, 0f));
+            // A table in that corner.
+            CollectionAssert.AreEqual(new float[13], Walked(0f, 0f, 0f, 0f, .2f, .8f, .8f, .3f, .2f, 0f, 0f, 0f, 0f));
         }
 
         [Test]
@@ -92,6 +94,12 @@ namespace SashaRX.UnityMeshLab.Tests
             // A steep flight read two treads to a side, its head at the drop.
             var steep = new[] { 0f, 0f, 0f, 0f, .5f, 1f, 1.5f, 2f };
             CollectionAssert.AreEqual(steep, Walked(steep));
+            // Round a diagonal flight (45 degrees, rise .2, a side taking two treads): up one wall, over the head, down the other.
+            var round = new System.Collections.Generic.List<float>();
+            void Add(float floor, int sides) { for (int i = 0; i < sides; i++) round.Add(floor); }
+            Add(30.05f, 3); Add(30.45f, 2); Add(30.9f, 2); Add(31.45f, 2); Add(31.85f, 2); Add(32.3f, 2); Add(32.45f, 12);
+            Add(32.3f, 2); Add(31.85f, 2); Add(31.45f, 2); Add(30.9f, 2); Add(30.45f, 2); Add(30.05f, 61);
+            CollectionAssert.AreEqual(round.ToArray(), Walked(round.ToArray()));
             // A landing over the floor with its flight: raised at one end only by a step.
             var gallery = new[] { 0f, 0f, 0f, 0f, 2.4f, 2.4f, 2.4f, 2.4f, 2.2f, 2f, 1.8f, 1.6f, 1.4f, 1.2f, 1f, .8f, .6f, .4f, .2f };
             CollectionAssert.AreEqual(gallery, Walked(gallery));

@@ -497,9 +497,10 @@ namespace SashaRX.UnityMeshLab
         // and in a window's reveal over its sill, and by a wall the foot of the air a standing player reaches is rounded up
         // off the floor; read as floors, each gave the sites of a flight's foot and head (the probes round every window and
         // piece of furniture on Level_Plan, 2026-12-22). Two things are taken back to the floor beside them:
-        // a stretch raised by more than a step (`step`) over the sides at both its ends, which stand within a step of each
-        // other, and no more than a step from flat: the top of a thing (a flight is walked onto by steps at one end at
-        // least, and its head at a drop has the flight's foot far below on the other side);
+        // a stretch raised by more than a step (`step`) over the sides at both its ends, which are floor (level, or within
+        // a step of a level stretch beside them) and stand within a step of each other, and no more than a step from flat:
+        // the top of a thing. A flight is none: where a side takes two treads of a diagonal flight its head stands more
+        // than a step over the treads at both its ends, but treads are no level floor;
         // what lies between two level stretches of one floor and leaves it by less than `spacing`: a low thing or a low
         // stage, which gives no site of a rise by its height and is no flight between two floors.
         internal static float[] WalkedFloors(IReadOnlyList<float> raw, float step, float spacing)
@@ -512,9 +513,26 @@ namespace SashaRX.UnityMeshLab
             for (int pass = 0, changed = 1; pass < count && changed > 0; pass++)
             {
                 changed = 0;
+                float[] now = floors;
+                var ground = Level(count, at => now[at]);
+                // Whether the side beside a raised stretch is floor: a level stretch, or within a step of one a few sides on
+                // (the reach rounded up by a wall). A flight's treads are none: round a flight the loop goes up one wall,
+                // over the head and down the other, and its head is no thing standing on its treads.
+                bool Floor(int side, int direction)
+                {
+                    for (int j = 0; j < LevelRun; j++)
+                    {
+                        int at = ((side + direction * j) % count + count) % count;
+                        if (Mathf.Abs(now[at] - now[side]) > step + Tolerance)
+                            return false;
+                        if (ground[at])
+                            return true;
+                    }
+                    return false;
+                }
                 int first = -1;
                 for (int i = 0; i < count && first < 0; i++)
-                    if (Mathf.Abs(floors[i] - floors[(i + count - 1) % count]) > step)
+                    if (Mathf.Abs(floors[i] - floors[(i + count - 1) % count]) > step + Tolerance)
                         first = i;
                 if (first < 0)
                     break;
@@ -522,7 +540,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     int from = (first + i) % count, length = 1;
                     float low = floors[from], high = low;
-                    while (i + length < count && Mathf.Abs(floors[(first + i + length) % count] - floors[(first + i + length - 1) % count]) <= step)
+                    while (i + length < count && Mathf.Abs(floors[(first + i + length) % count] - floors[(first + i + length - 1) % count]) <= step + Tolerance)
                     {
                         float floor = floors[(first + i + length) % count];
                         low = Mathf.Min(low, floor);
@@ -530,7 +548,9 @@ namespace SashaRX.UnityMeshLab
                         length++;
                     }
                     float before = floors[(from + count - 1) % count], after = floors[(first + i + length) % count];
-                    if (length < count && high - low <= step && low - before > step && low - after > step && Mathf.Abs(before - after) <= step)
+                    int end = (first + i + length) % count;
+                    if (length < count && high - low <= step + Tolerance && low - before > step + Tolerance && low - after > step + Tolerance
+                        && Mathf.Abs(before - after) <= step + Tolerance && Floor((from + count - 1) % count, -1) && Floor(end, 1))
                     {
                         for (int j = 0; j < length; j++)
                             floors[(from + j) % count] = before;
@@ -705,6 +725,8 @@ namespace SashaRX.UnityMeshLab
         // Floors this near are one level, metres; and how many sides of a loop in a row make a level stretch.
         private const float LevelStep = .05f;
         private const int LevelRun = 4;
+        // Two heights of cells this near are one, metres: a step is compared with it to spare.
+        private const float Tolerance = .01f;
 
         // A vertex that turns this far back is a wall's or a drop's end, degrees.
         private const float EndTurn = 150f;
