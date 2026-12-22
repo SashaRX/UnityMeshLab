@@ -576,10 +576,13 @@ namespace SashaRX.UnityMeshLab
             // sides or four: a hole in it, not a neighbour past a slanted wall) whose middle a turned column of this room holds:
             // the turned columns would take it into a box as the world's never do. The room keeps its straight boxes.
             if (foreign != null)
-                foreach (var pair in turned)
+            {
+                // By the whole room's heights: which box the turned columns would put over the hole is not known yet.
+                float low = float.MaxValue, high = float.MinValue;
+                foreach (var stack in columns.Values)
+                    foreign.Reach(stack, ref low, ref high);
+                foreach (var (i, k) in turned.Keys)
                 {
-                    var (i, k) = pair.Key;
-                    var (low, high) = foreign.Span(pair.Value);
                     var middle = Turn(i + phase.x, k + phase.y, yaw);
                     for (int x = Mathf.FloorToInt(middle.x) - 1; x <= Mathf.CeilToInt(middle.x) + 1; x++)
                         for (int z = Mathf.FloorToInt(middle.y) - 1; z <= Mathf.CeilToInt(middle.y) + 1; z++)
@@ -592,6 +595,7 @@ namespace SashaRX.UnityMeshLab
                                 return null;
                         }
                 }
+            }
             int OwnBeside(int x, int z) => (columns.ContainsKey((x + 1, z)) ? 1 : 0) + (columns.ContainsKey((x - 1, z)) ? 1 : 0)
                 + (columns.ContainsKey((x, z + 1)) ? 1 : 0) + (columns.ContainsKey((x, z - 1)) ? 1 : 0);
             // Another room's turned column, no join reaching over it: one of this room's where a column its places stand in is
@@ -764,13 +768,6 @@ namespace SashaRX.UnityMeshLab
                     low = Mathf.Min(low, cells[i].floor);
                     high = Mathf.Max(high, Top(cells[i], settings));
                 }
-            }
-
-            public (float low, float high) Span(List<int> places)
-            {
-                float low = float.MaxValue, high = float.MinValue;
-                Reach(places, ref low, ref high);
-                return (low, high);
             }
         }
 
