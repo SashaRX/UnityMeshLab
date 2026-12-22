@@ -236,35 +236,41 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // The next LeafStep colliders and renderers of the model in hand; a part destroyed between two steps is passed over, and
-        // the model destroyed ends its reading.
+        // The next colliders and renderers of the model in hand, a step's worth; the model destroyed ends its reading.
         void ReadLeaf()
         {
-            int left = LeafStep;
-            // Past the step's time the part in hand is the step's last: at least one is read a step, however slow.
-            long until = Stopwatch.GetTimestamp() + (long)(LeafSeconds * Stopwatch.Frequency);
-            if (leafRoot != null)
-            {
-                for (; nextCollider < colliders.Count && left > 0; nextCollider++, left--)
-                {
-                    if (colliders[nextCollider] != null)
-                        AddCollider(leaf, colliders[nextCollider], leafRoot);
-                    if (Stopwatch.GetTimestamp() >= until)
-                        left = 1;
-                }
-                for (; nextRenderer < renderers.Count && left > 0; nextRenderer++, left--)
-                {
-                    if (renderers[nextRenderer] != null)
-                        AddRenderer(leaf, renderers[nextRenderer], leafRoot);
-                    if (Stopwatch.GetTimestamp() >= until)
-                        left = 1;
-                }
-                if (nextCollider < colliders.Count || nextRenderer < renderers.Count)
-                    return;
-            }
+            if (leafRoot != null && ReadParts())
+                return;
             leaf = null;
             leafRoot = null;
         }
+
+        // Up to LeafStep parts, for LeafSeconds at most; a part destroyed between two steps is passed over. Whether parts are
+        // left for the next step.
+        bool ReadParts()
+        {
+            int left = LeafStep;
+            long until = Stopwatch.GetTimestamp() + (long)(LeafSeconds * Stopwatch.Frequency);
+            while (left > 0 && nextCollider < colliders.Count)
+            {
+                var collider = colliders[nextCollider++];
+                if (collider != null)
+                    AddCollider(leaf, collider, leafRoot);
+                left = Left(left, until);
+            }
+            while (left > 0 && nextRenderer < renderers.Count)
+            {
+                var renderer = renderers[nextRenderer++];
+                if (renderer != null)
+                    AddRenderer(leaf, renderer, leafRoot);
+                left = Left(left, until);
+            }
+            return nextCollider < colliders.Count || nextRenderer < renderers.Count;
+        }
+
+        // The parts a step may still read after one more: none past the step's time, so the part just read is its last and
+        // at least one is read a step, however slow.
+        static int Left(int left, long until) => Stopwatch.GetTimestamp() >= until ? 0 : left - 1;
 
         // model: the model the collider lies under (null for a folder's own collider, which no part of a model hides).
         void AddCollider(ProbeStructureNode node, Collider collider, Transform model)
