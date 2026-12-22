@@ -128,26 +128,36 @@ namespace SashaRX.UnityMeshLab
         static void Rounded(Rect rect, Color colour, float line, float radius) =>
             GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, colour, line, radius);
 
+        static GUIStyle TextStyle() => textStyle ??= new GUIStyle(EditorStyles.label)
+            { fontSize = UiTheme.DiagramFontSize, padding = new RectOffset(), clipping = TextClipping.Overflow };
+
         /// <summary>Small words at a point: to its right, its left or around it, as the anchor says.</summary>
         internal void Text(Vector2 at, string words, TextAnchor anchor = TextAnchor.MiddleLeft, bool lit = false)
         {
             if (!Painting) return;
-            textStyle ??= new GUIStyle(EditorStyles.label) { fontSize = UiTheme.DiagramFontSize, padding = new RectOffset(), clipping = TextClipping.Overflow };
-            textStyle.alignment = anchor;
-            textStyle.normal.textColor = lit ? UiTheme.DiagramMeasure : UiTheme.DiagramText;
-            Vector2 size = textStyle.CalcSize(UiContent.Temp(words));
+            GUIStyle style = TextStyle();
+            style.alignment = anchor;
+            style.normal.textColor = lit ? UiTheme.DiagramMeasure : UiTheme.DiagramText;
+            Vector2 size = style.CalcSize(UiContent.Temp(words));
             float x = at.x * scale;
             if (anchor == TextAnchor.MiddleCenter) x -= size.x * .5f;
             else if (anchor == TextAnchor.MiddleRight) x -= size.x;
-            textStyle.Draw(new Rect(x, at.y * scale - size.y * .5f, size.x, size.y), UiContent.Temp(words), false, false, false, false);
+            style.Draw(new Rect(x, at.y * scale - size.y * .5f, size.x, size.y), UiContent.Temp(words), false, false, false, false);
         }
 
         /// <summary>A setting's length between two points on one line across or down, thicker while the setting is hot.</summary>
         internal void Measure(string key, Vector2 from, Vector2 to)
         {
             float line = IsHot(key) ? 2f : 1f;
-            Box(Rect.MinMaxRect(Mathf.Min(from.x, to.x), Mathf.Min(from.y, to.y), Mathf.Max(from.x, to.x) + (from.x == to.x ? line : 0f),
-                Mathf.Max(from.y, to.y) + (from.x == to.x ? 0f : line)), UiTheme.DiagramMeasure);
+            bool down = Mathf.Approximately(from.x, to.x);
+            Box(Rect.MinMaxRect(Mathf.Min(from.x, to.x), Mathf.Min(from.y, to.y), Mathf.Max(from.x, to.x) + (down ? line : 0f),
+                Mathf.Max(from.y, to.y) + (down ? 0f : line)), UiTheme.DiagramMeasure);
+        }
+
+        static void StartDrag(float pointer, float value)
+        {
+            startPointer = pointer;
+            startValue = value;
         }
 
         /// <summary>
@@ -173,8 +183,7 @@ namespace SashaRX.UnityMeshLab
                     GUIUtility.hotControl = id;
                     // A number being typed is taken before the knob changes it.
                     GUIUtility.keyboardControl = 0;
-                    startPointer = pointer;
-                    startValue = value;
+                    StartDrag(pointer, value);
                     e.Use();
                     return false;
                 case EventType.MouseDrag when GUIUtility.hotControl == id:
