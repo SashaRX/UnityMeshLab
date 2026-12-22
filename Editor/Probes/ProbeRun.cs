@@ -62,14 +62,12 @@ namespace SashaRX.UnityMeshLab
         public int InScope, WithinNear, WithinFar;
         public List<Vector3> Unmatched = new List<Vector3>();
 
-        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates. leftOut: zones
-        // that are no rooms after all (left to the open space): their points are not the rooms' to match.
-        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates,
-            ICollection<string> leftOut = null)
+        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates. A room decided none
+        // (ProbeRun.NoteStanding) is no selected zone: its points are not the rooms' to match.
+        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates)
         {
             var grid = analysis.Grid;
-            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count)
-                .Where(i => analysis.Zones[i].selected && (leftOut == null || !leftOut.Contains(analysis.Zones[i].name))));
+            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count).Where(i => analysis.Zones[i].selected));
             var inScope = reference.Where(point => grid.TryCell(point, out int index)
                 && (selected.Contains(analysis.ZoneBelow[index]) || selected.Contains(analysis.ReachZone[index]))).ToList();
             var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
@@ -402,7 +400,9 @@ namespace SashaRX.UnityMeshLab
         // The rooms whose being rooms this run decides, and what their space analyses said: a room is one if the player stands
         // somewhere under its free air (ProbeSpaceAnalysis.Zone.reachableCells, the room's own "nowhere to stand" note). Its
         // enclosed air taken as its volume (closedToPlayer: OpenClosedRooms marks that air reachable) is no place to stand. Written on
-        // the workers, the first analysis of a room is the one kept (a second pass reads the same space).
+        // the workers, the first analysis of a room is the one kept (a second pass reads the same space). A room decided no room is
+        // no room of the analysis from there on: unselected, as a neighbour is, before any probe is put or measured for it, so the
+        // candidates, the layout, its measurements and the reference match never hold it.
         private HashSet<string> _undecided = new HashSet<string>();
         private readonly Dictionary<string, bool> _standing = new Dictionary<string, bool>();
 
@@ -413,13 +413,26 @@ namespace SashaRX.UnityMeshLab
             lock (_standing)
             {
                 foreach (var zone in analysis.Zones.Where(zone => zone.selected && _undecided.Contains(zone.name)))
-                    if (!_standing.ContainsKey(zone.name))
-                        _standing.Add(zone.name, zone.reachableCells > 0 && !zone.closedToPlayer);
+                {
+                    if (!_standing.TryGetValue(zone.name, out bool stands))
+                        _standing.Add(zone.name, stands = zone.reachableCells > 0 && !zone.closedToPlayer);
+                    if (!stands)
+                        zone.selected = false;
+                }
             }
         }
 
-        // The rooms the player stands nowhere in are no rooms: their probes are given up before the open space is read, so their
-        // boxes are its (OpenWithoutRoomProbes reopens a calculated room's box with no probe of its own).
+        // Whether this run decided the room is none: the player stands nowhere in it.
+        private bool NobodyStandsIn(string zone)
+        {
+            lock (_standing)
+                return _standing.TryGetValue(zone, out bool stands) && !stands;
+        }
+
+        internal const string NobodyStandsReason = "the player stands nowhere in this room: no room, its place is the open space's";
+
+        // The rooms the player stands nowhere in are no rooms: they got no probes, and the open space read next takes their boxes
+        // (OpenWithoutRoomProbes reopens a calculated room's box with no probe of its own).
         private void LeaveRoomsNobodyStandsIn(ProbeRunResult rooms)
         {
             if (_undecided.Count == 0 || rooms == null)
@@ -435,33 +448,7 @@ namespace SashaRX.UnityMeshLab
             var left = new HashSet<string>(standing.Where(pair => !pair.Value).Select(pair => pair.Key));
             if (left.Count == 0)
                 return;
-            const string reason = "the player stands nowhere in this room: no room, its place is the open space's";
-            if (rooms.Rooms != null)
-            {
-                // Room by room the result holds the assembled probes, all accepted: those of the rooms left go.
-                rooms.Candidates = rooms.Candidates.Where(candidate => candidate.zone == null || !left.Contains(candidate.zone)).ToList();
-                foreach (var room in rooms.Rooms.Where(room => left.Contains(room.Zone) && room.Error == null))
-                {
-                    room.Result = new List<ProbeCandidate>();
-                    room.Empty = $"{room.Zone}: no probes: {reason}.";
-                    // No room: its reference points are not the rooms' to match.
-                    room.Reference = new ProbeReferenceMatch();
-                }
-                rooms.Reference = ProbeReferenceMatch.Sum(rooms.Rooms.Where(room => room.Error == null && room.Reference != null).Select(room => room.Reference));
-            }
-            else
-            {
-                foreach (var candidate in rooms.Candidates.Where(candidate => candidate.zone != null && left.Contains(candidate.zone)
-                    && candidate.status == ProbeCandidateStatus.Accepted))
-                {
-                    candidate.status = ProbeCandidateStatus.Rejected;
-                    candidate.reason = reason;
-                }
-                if (rooms.Analysis != null && rooms.ReferencePoints != null)
-                    rooms.Reference = ProbeReferenceMatch.Match(rooms.Analysis, ProbeReferenceMatch.Within(rooms.ReferencePoints, _rules.Areas), rooms.Candidates, left);
-            }
-            var kept = new HashSet<Vector3>(rooms.Accepted.Select(candidate => candidate.position), ExactVector3Comparer.Instance);
-            rooms.Edges = rooms.Edges.Where(edge => kept.Contains(edge.a) && kept.Contains(edge.b)).ToList();
+            // Their probes were never put: each was left out of its analysis as soon as it was read (NoteStanding).
             rooms.Layout?.Notes.Add($"Read from the scene's structure, the player stands nowhere in them, so they are no rooms and the open space "
                 + $"takes their places: {string.Join(", ", left.OrderBy(name => name, StringComparer.Ordinal))}.");
             // Their boxes are no interiors of the open space read next, as at a later calculation that leaves them unticked.
@@ -1952,7 +1939,13 @@ namespace SashaRX.UnityMeshLab
                 var notes = new List<string>();
                 ProbeGeometryIndex index;
                 List<ProbeCandidate> found;
-                if (roomLight != null)
+                if (!analysis.Zones.Any(zone => zone.selected))
+                {
+                    // Every room of the run decided none (NoteStanding): nothing to put.
+                    index = new ProbeGeometryIndex(triangles, token);
+                    found = new List<ProbeCandidate>();
+                }
+                else if (roomLight != null)
                 {
                     StageOf(turn, "the room's air: layers, volumes of one light, their vertices");
                     index = new ProbeGeometryIndex(triangles, token);
@@ -2090,12 +2083,13 @@ namespace SashaRX.UnityMeshLab
             // Keep the sampled player points even if a later tetrahedralization fails. No candidates are committed until
             // the whole layout succeeds; RoomByRoom uses this partial report only for the open space's guards.
             var layout = run.Layout = new ProbeLayoutReport();
-            foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
-                         _settings.Layout(), _tetrahedralize, layout, RoomReceivers(spaceAnalysis, sources)))
-            {
-                token.ThrowIfCancellationRequested();
-                yield return step;
-            }
+            if (spaceAnalysis.Zones.Any(zone => zone.selected))
+                foreach (string step in ProbeLayout.Steps(spaceAnalysis, geometry, sources, candidates, candidateSettings,
+                             _settings.Layout(), _tetrahedralize, layout, RoomReceivers(spaceAnalysis, sources)))
+                {
+                    token.ThrowIfCancellationRequested();
+                    yield return step;
+                }
             token.ThrowIfCancellationRequested();
             spaceAnalysis.Timings["Thinning and tetrahedra"] = watchLayout.Elapsed.TotalSeconds;
             if (done.Notes != null && done.Notes.Count > 0)
@@ -2106,6 +2100,8 @@ namespace SashaRX.UnityMeshLab
                 _roomSunNoted = true;
                 layout.Notes.AddRange(done.Notes);
             }
+            foreach (var zone in spaceAnalysis.Zones.Where(zone => !zone.selected && NobodyStandsIn(zone.name)))
+                layout.Notes.Add($"{zone.name}: no probes: {NobodyStandsReason}.");
             // A room the floods could not start in has no probes; say why instead of leaving it empty.
             // A room taken by its enclosed air (closedToPlayer) did start: its own note follows, and whether it is empty is read
             // from its candidates below.
@@ -2212,6 +2208,8 @@ namespace SashaRX.UnityMeshLab
 
                 // Pass 1 put together: probes merged, reference matches summed (each room against its own points).
                 var done = rooms.Where(room => room.Error == null).ToList();
+                // A room decided none is no room of the passes after: the second must not give it probes of its own.
+                var refinedRooms = done.Where(room => !NobodyStandsIn(room.Zone)).ToList();
                 var result = last != null ? last.ToResult(_scene.path, _zones) : new ProbeRunResult { ScenePath = _scene.path, Zones = _zones };
                 result.Rooms = rooms;
                 result.Candidates = ProbeAssembly.Merge(done.Select(room => (room.Zone, (IReadOnlyList<ProbeCandidate>)room.Result)).ToList(),
@@ -2220,18 +2218,18 @@ namespace SashaRX.UnityMeshLab
                 result.Edges = new List<(Vector3 a, Vector3 b)>();
                 result.Interrupted = stopped;
 
-                if (!stopped && done.Count > 0)
+                if (!stopped && refinedRooms.Count > 0)
                 {
                     var refined = new Refinement { Candidates = new List<ProbeCandidate>(result.Candidates) };
                     Exception failure = null;
-                    foreach (string step in Guarded(RefineAndMeasure(done, refined), exception => failure = exception))
+                    foreach (string step in Guarded(RefineAndMeasure(refinedRooms, refined), exception => failure = exception))
                         yield return step;
                     // Stopped there with the next room's worker started: the run ends once it has.
                     foreach (string step in Drain())
                         yield return step;
                     _turn = 0;
                     if (failure == null)
-                        refined.Commit(done, result);
+                        refined.Commit(refinedRooms, result);
                     else
                     {
                         result.Interrupted = true;
@@ -2410,7 +2408,7 @@ namespace SashaRX.UnityMeshLab
                 // Pass 2's layout is new: the reason pass 1 gave for an empty room would be lost with it.
                 if (room.Empty != null && room.Refined != null && !HasProbes(committed, room.Zone))
                     layout.Notes.Add(room.Empty);
-                if (room.Final == null)
+                if (room.Final == null && !NobodyStandsIn(room.Zone))
                     layout.Notes.Add($"{room.Zone}: the final check on the assembled set was not made (stopped); the numbers are of the room's own calculation.");
             }
             layout.MeanLeak /= Mathf.Max(1, layout.Points.Count);
