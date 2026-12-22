@@ -1275,11 +1275,17 @@ namespace SashaRX.UnityMeshLab
             candidates.Add(new ProbeCandidate
             {
                 position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
-                reason = RefereePrefix + (room ? $"the place of {problem.receiver.zone} took light from behind a wall"
-                    : problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
+                reason = RefereePrefix + RefereeReason(problem.receiver.zone, problem.inside, room),
                 check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
             });
             return true;
+        }
+
+        private static string RefereeReason(string zone, bool inside, bool room)
+        {
+            if (room)
+                return $"the place of {zone} took light from behind a wall";
+            return inside ? "the place took light from behind a wall" : "the place was outside the probes";
         }
 
         // The height of a probe over a place: its cell of air at that height over the floor where the air holds one, else the
@@ -1343,26 +1349,31 @@ namespace SashaRX.UnityMeshLab
                 var problem = after.Problems[i];
                 if (problem.receiver.IsObject || !problem.inside)
                     continue;
-                var place = problem.receiver.position;
-                was.TryGetValue(place, out float old);
-                if (problem.leak <= old + threshold)
+                was.TryGetValue(problem.receiver.position, out float old);
+                if (problem.leak > old + threshold)
+                    count += Blame(problem.receiver, old, problem.leak, near, CellOf(problem.receiver.position), geometry, barrier);
+            }
+            return count;
+        }
+
+        // The referee's probes in the nine columns around a place that got worse, within HarmReach, put for another place and
+        // seen from it only through a wall: rejected. The count.
+        private static int Blame(ProbeReceiver receiver, float old, float leak, Dictionary<Vector2Int, List<ProbeCandidate>> near, Vector2Int cell,
+            ProbeGeometryIndex geometry, ProbeSourceFilter barrier)
+        {
+            var place = receiver.position;
+            int count = 0;
+            for (int column = 0; column < 9; column++)
+            {
+                if (!near.TryGetValue(new Vector2Int(cell.x + column % 3 - 1, cell.y + column / 3 - 1), out var probes))
                     continue;
-                var cell = CellOf(place);
-                for (int dx = -1; dx <= 1; dx++)
-                for (int dz = -1; dz <= 1; dz++)
+                foreach (var probe in probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted && (probe.found - place).sqrMagnitude >= 1e-6f
+                    && (probe.position - place).sqrMagnitude <= HarmReach * HarmReach))
                 {
-                    if (!near.TryGetValue(new Vector2Int(cell.x + dx, cell.y + dz), out var probes))
+                    if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, receiver.own, out _))
                         continue;
-                    foreach (var probe in probes)
-                    {
-                        if (probe.status != ProbeCandidateStatus.Accepted || (probe.found - place).sqrMagnitude < 1e-6f
-                            || (probe.position - place).sqrMagnitude > HarmReach * HarmReach)
-                            continue;
-                        if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, problem.receiver.own, out _))
-                            continue;
-                        ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {problem.leak:0.00} of its light from behind one)");
-                        count++;
-                    }
+                    ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {leak:0.00} of its light from behind one)");
+                    count++;
                 }
             }
             return count;
