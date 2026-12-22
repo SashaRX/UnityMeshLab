@@ -175,14 +175,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var (scene, path, before) = DirtySavedScene();
             var outcome = new FbxNodeRename.Outcome { refusal = "the scene has unsaved changes" };
             outcome.unsavedScenes.Add(path);
-            var previous = EditorApplication.delayCall?.GetInvocationList() ?? Array.Empty<Delegate>();
+            var previous = UiLater.Waiting();
             var queued = Array.Empty<EditorApplication.CallbackFunction>();
             try
             {
                 // Take the actual callback registered by TookHierarchy/Later, without invoking other tools' callbacks.
                 Call(tool, "TookHierarchy", outcome, null, false, Removal, ModelA, submitted);
-                queued = (EditorApplication.delayCall?.GetInvocationList() ?? Array.Empty<Delegate>())
-                    .Except(previous).Cast<EditorApplication.CallbackFunction>().ToArray();
+                queued = UiLater.Waiting().Except(previous).ToArray();
                 Assert.AreEqual(1, queued.Length, "The refusal must really queue the automatic continuation.");
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(path), "The queued save has not run yet.");
 
@@ -192,7 +191,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     "The model and draft still match: closing the window must revoke the callback on its own.");
                 foreach (var callback in queued)
                 {
-                    EditorApplication.delayCall -= callback;
+                    UiLater.Cancel(callback);
                     callback(); // A callback already queued before the close can still be delivered afterwards.
                 }
 
@@ -203,7 +202,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally
             {
-                foreach (var callback in queued) EditorApplication.delayCall -= callback;
+                foreach (var callback in queued) UiLater.Cancel(callback);
                 tool.OnWindowClosing();
             }
         }
