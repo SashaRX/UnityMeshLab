@@ -167,15 +167,21 @@ namespace SashaRX.UnityMeshLab
             var of = result;
             var settings = runSettings;
             var scene = runScene;
+            // Whether the scene was changed since the run is asked when the scene's read ends, on the main thread: a change
+            // made while the renderers were read is in what was read, and the report says so.
             bool stale = sceneChanged;
             // The project's folder is asked here: the worker gets a path.
             string path = ProbeRunReport.PathOf(of);
             ProbeRunReport.Near near = null;
             var job = new UiJob(ToolName)
-                .InSlices("The report: what stands around the unenclosed places", () => ProbeRunReport.ReadNear(of, scene, read => near = read))
+                .InSlices("The report: what stands around the unenclosed places", () => ProbeRunReport.ReadNear(of, scene, read =>
+                {
+                    near = read;
+                    stale = sceneChanged;
+                }))
                 .OnWorker("The report: its lines written to the file", worker =>
                 {
-                    var lines = ProbeRunReport.LinesWith(of, settings, near, stale);
+                    var lines = ProbeRunReport.LinesWith(of, settings, near, stale, worker.Alive);
                     worker.Token.ThrowIfCancellationRequested();
                     WholeFile.WriteAllLines(path, lines);
                 });

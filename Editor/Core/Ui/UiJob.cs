@@ -284,8 +284,9 @@ namespace SashaRX.UnityMeshLab
         long holdQuietFrom;
         // What the step says it is doing (Doing; null until it says) and since when, and the part of the step that took
         // the longest so far: a step that says several things is named by the one most of its time went into.
+        // A part's time is counted as the step's is: without the user's in dialogs (holdDoingAnswered at its start).
         string holdDoing, holdLongestDoing;
-        long holdDoingFrom, holdLongestDoingTicks;
+        long holdDoingFrom, holdDoingAnswered, holdLongestDoingTicks;
 
         static Timer watch;
         static UiJob watched;
@@ -729,13 +730,15 @@ namespace SashaRX.UnityMeshLab
         void EndDoing()
         {
             long now = Stopwatch.GetTimestamp();
-            long took = now - holdDoingFrom;
+            long answered = UiHoldMeter.AnsweringNow();
+            long took = now - holdDoingFrom - (answered - holdDoingAnswered);
             if (took > holdLongestDoingTicks)
             {
                 holdLongestDoingTicks = took;
                 holdLongestDoing = holdDoing;
             }
             holdDoingFrom = now;
+            holdDoingAnswered = answered;
         }
 
         // The job whose main-thread step is running on this thread, if any.
@@ -782,7 +785,7 @@ namespace SashaRX.UnityMeshLab
             long now = Stopwatch.GetTimestamp();
             holdDoingFrom = now;
             holdQuietFrom = now;
-            holdQuietAnswered = holdAnsweredFrom = UiHoldMeter.AnsweringNow();
+            holdQuietAnswered = holdAnsweredFrom = holdDoingAnswered = UiHoldMeter.AnsweringNow();
             Interlocked.Exchange(ref holdStarted, now);
         }
 

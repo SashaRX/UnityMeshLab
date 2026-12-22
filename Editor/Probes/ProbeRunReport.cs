@@ -46,10 +46,11 @@ namespace SashaRX.UnityMeshLab
             return LinesWith(result, settings, near, stale);
         }
 
-        // The lines with the scene's part read before (ReadNear; null: left out). No Unity object in it: safe on a worker.
-        public static List<string> LinesWith(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale = false)
+        // The lines with the scene's part read before (ReadNear; null: left out). No Unity object in it: safe on a worker,
+        // whose sign of life `alive` is (asked at each place whose colliders are looked for through the run's triangles).
+        public static List<string> LinesWith(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale = false, Action alive = null)
         {
-            var lines = Lines(result, settings, near, stale, true);
+            var lines = Lines(result, settings, near, stale, true, alive);
             // The whole set by the common measure, under the first line (the time and the scene): the numbers a run is compared
             // with another by come before the thousands of lines of its probes.
             if (result.Quality != null)
@@ -96,15 +97,15 @@ namespace SashaRX.UnityMeshLab
         static string Share(int part, int whole) => whole > 0 ? $" ({100f * part / whole:0.0} %)" : "";
 
         // `header`: the time, the scene and the stale note; the open space after the rooms goes without them, under the rooms'.
-        private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale, bool header)
+        private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale, bool header, Action alive)
         {
             // Rooms and the open space after them: the two halves one after the other, each as it came out.
             if (result.RoomsHalf != null && result.OpenSpace != null)
             {
-                var both = LinesWith(result.RoomsHalf, settings, near, stale);
+                var both = LinesWith(result.RoomsHalf, settings, near, stale, alive);
                 both.Add("");
                 both.Add("── the open space, calculated after the rooms ──");
-                both.AddRange(Lines(result.OpenSpace, null, near, stale, false));
+                both.AddRange(Lines(result.OpenSpace, null, near, stale, false, alive));
                 both.Add("");
                 both.Add($"time of both: {result.Seconds:0.0} s");
                 return both;
@@ -146,6 +147,7 @@ namespace SashaRX.UnityMeshLab
                     lines.Add($"free space cut at the edge of the region: {space.TruncatedCells} cells");
                 foreach (var leak in space.Leaks.Take(LeaksListed))
                 {
+                    alive?.Invoke();
                     lines.Add($"not enclosed: {leak.zone}, {leak.cells} cells, centre {leak.bounds.center:F2}, size {leak.bounds.size:F2}; " + (leak.opening
                         ? $"an opening to the outside ({(leak.window ? "window" : "door")}), room {ZoneName(space, leak.roomZone)}, floor at {leak.floor:0.00}"
                         : "a hole"));
@@ -158,7 +160,7 @@ namespace SashaRX.UnityMeshLab
                     lines.Add($"and {space.Leaks.Count - LeaksListed} more places not enclosed");
                 lines.AddRange(space.Glazed.Select(window => $"glazed {(window.window ? "window" : "door")} {window.width:0.00}×{window.top - window.bottom:0.00} m at {window.center:F2}, "
                     + $"room {ZoneName(space, window.roomZone)}"));
-                lines.AddRange(BlockedOpenings(space, colliders).Select(line => "opening closed to the player: " + line));
+                lines.AddRange(BlockedOpenings(space, colliders, alive).Select(line => "opening closed to the player: " + line));
                 lines.AddRange(space.Exits.Select(exit => $"opening from {ZoneName(space, exit.zoneA)} into floor filed under no room at {exit.bounds.center:F2}, "
                     + $"size {exit.bounds.size:F2}: probes on the room's side only; give the part behind it a zone to calculate it"));
             }
@@ -207,13 +209,14 @@ namespace SashaRX.UnityMeshLab
 
         // Openings in the walls between two rooms that the player has no way through, each with the colliders standing in it:
         // none means the opening is closed by what is seen there, by a step too high or by its height.
-        public static List<string> BlockedOpenings(ProbeSpaceAnalysis space, ProbeColliderCapture.Result colliders)
+        public static List<string> BlockedOpenings(ProbeSpaceAnalysis space, ProbeColliderCapture.Result colliders, Action alive = null)
         {
             var lines = new List<string>();
             foreach (var visual in space.ShellPortals)
             {
                 if (space.Portals.Any(portal => portal.MatchesOpening(visual, space.Grid.CellSize)))
                     continue;
+                alive?.Invoke();
                 var blockers = CollidersNear(colliders, visual.bounds, OpeningReach, CollidersListed);
                 lines.Add($"{ZoneName(space, visual.zoneA)} ↔ {ZoneName(space, visual.zoneB)} at {visual.bounds.center:F2}, colliders in it: "
                     + (blockers.Count > 0 ? string.Join("; ", blockers) : "none (closed by what is seen there, a step too high, or its height)"));
