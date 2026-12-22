@@ -985,8 +985,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // EditorApplication.delayCall is a static delegate field: set from a static method.
-        static void AfterThisEvent(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+        static void AfterThisEvent(EditorApplication.CallbackFunction call) => UiLater.Run(call);
 
         void RegenerateLod(int lodIndex)
         {

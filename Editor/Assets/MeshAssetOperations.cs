@@ -1630,7 +1630,7 @@ namespace SashaRX.UnityMeshLab
                 // The save is a job of its own, started once this one is over; meanwhile it counts as in flight.
                 continuing = true;
                 int stops = stopsAsked;
-                EditorApplication.delayCall += () =>
+                UiLater.Run(() =>
                 {
                     continuing = false;
                     bool handedOff = false;
@@ -1644,7 +1644,7 @@ namespace SashaRX.UnityMeshLab
                             handedOff = SaveGroups(fbxGroups, overwriteSource, FbxExportIntent.All, scope, fileChanges);
                     }
                     finally { if (!handedOff) scope.Dispose(); }
-                };
+                });
             });
             saveJob = job;
             if (job.Start()) return true;
