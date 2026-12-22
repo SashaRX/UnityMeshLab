@@ -687,7 +687,7 @@ namespace SashaRX.UnityMeshLab
                 report.Rooms.Add(new ProbeStructureRoom { node = pair.Key, reason = pair.Value, bounds = totals[pair.Key].hasBounds ? totals[pair.Key].RoomBox : default });
             report.Strays.AddRange(strays.OrderBy(index => index));
             report.Prefix = PrefixOf(report.Rooms, nodes);
-            report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes);
+            report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes, settings);
             Problems(report, nodes, totals, children, nested, empty, settings);
             Dropped(report, nodes, small, dropped, settings);
             Closed(report, nodes, closed, settings);
@@ -737,7 +737,7 @@ namespace SashaRX.UnityMeshLab
         {
             var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
             // A room the rules name by the box of its shell: its props may stand far from it, and a room beside it is no part of it.
-            var boxes = boxed.ToDictionary(room => room, room => roomOf[room] == ProbeStructureReason.Named ? JudgedBox(room, totals, children) : totals[room].bounds);
+            var boxes = boxed.ToDictionary(room => room, room => roomOf[room] == ProbeStructureReason.Named ? JudgedBox(room, totals, children, settings) : totals[room].bounds);
             var holding = Holding(boxed, boxes, settings);
             // Dropping takes four rooms to judge by; a named room's exemption as the surroundings only the two inside it.
             var huge = boxed.Count < 4 ? Array.Empty<(int node, int holds, int of)>()
@@ -844,21 +844,26 @@ namespace SashaRX.UnityMeshLab
         private static bool IsShellLayer(in Total total) => total.renderers > 0 && total.Pieces * 2 >= total.renderers;
 
         // The layers of a room read as its shell by their contents. They are the shell only where they hold most of the room's
-        // walls and floors, or stand beside containers the rules name: the calculation bounds a room by its shell, and one
+        // walls and floors, stand over most of its footprint, or stand beside containers the rules name: the calculation bounds a room by its shell, and one
         // counter of a stall whose walls are filed with its props would be the whole room (Level_Plan's FairStall).
-        private static List<int> ShellLayers(int room, Total[] totals, List<int>[] children)
+        private static List<int> ShellLayers(int room, Total[] totals, List<int>[] children, ProbeStructureSettings settings)
         {
             var layers = (children[room] ?? new List<int>()).Where(child => IsShellLayer(totals[child])).ToList();
-            bool most = layers.Sum(child => totals[child].Pieces) * 2 >= totals[room].Pieces;
-            return most || totals[room].shellNamed > 0 ? layers : new List<int>();
+            if (layers.Count == 0 || totals[room].shellNamed > 0 || layers.Sum(child => totals[child].Pieces) * 2 >= totals[room].Pieces)
+                return layers;
+            // Few pieces that stand round the room all the same: a facade cast as one mesh beside a dozen window parts.
+            var around = new Total();
+            foreach (int child in layers.Where(child => totals[child].hasBounds))
+                Add(ref around, totals[child].bounds);
+            return around.hasBounds && Footprint(around.bounds) >= settings.FloorShare * Footprint(totals[room].bounds) ? layers : new List<int>();
         }
 
         // The box a named room is judged by against the found ones: its shell's, the containers read as the shell by their
         // contents with those the rules name, so the found rooms are the same before and after the structure is taken.
-        private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children)
+        private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children, ProbeStructureSettings settings)
         {
             var total = totals[room];
-            foreach (int child in ShellLayers(room, totals, children))
+            foreach (int child in ShellLayers(room, totals, children, settings))
             {
                 if (totals[child].hasBounds)
                     AddShell(ref total, totals[child].bounds);
@@ -936,7 +941,7 @@ namespace SashaRX.UnityMeshLab
 
         // The names the rooms' folders repeat, each by what it mostly holds.
         private static List<ProbeStructureContainer> Containers(List<ProbeStructureRoom> rooms, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes,
-            Total[] totals, List<int> shellNodes)
+            Total[] totals, List<int> shellNodes, ProbeStructureSettings settings)
         {
             var found = new Dictionary<string, (int rooms, int renderers, int pieces, int baked)>(StringComparer.Ordinal);
             foreach (var room in rooms)
@@ -945,7 +950,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
-                shellNodes.AddRange(ShellLayers(room.node, totals, children));
+                shellNodes.AddRange(ShellLayers(room.node, totals, children, settings));
                 foreach (var layer in layers)
                 {
                     found.TryGetValue(layer.Key, out var sum);

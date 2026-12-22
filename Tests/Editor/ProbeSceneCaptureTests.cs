@@ -30,6 +30,21 @@ namespace SashaRX.UnityMeshLab.Tests
             _created.Clear();
         }
 
+        // A model from 3ds Max stands on its z axis: its box turns with it like one that stands on y (Level_Plan's Truck_C_1 at
+        // -9.5° had its box along the world's axes, wider than a vehicle).
+        [TestCase(0f, 0f, 0f, 30f, 30f)]
+        [TestCase(-90f, 0f, 0f, -9.5f, -9.5f)]
+        [TestCase(-90f, 0f, 0f, 90f, 0f)]
+        [TestCase(90f, 0f, 0f, 20f, 20f)]
+        [TestCase(0f, 0f, 90f, 20f, 20f)]
+        [TestCase(-90f, 0f, 0f, 0f, 0f)]
+        [TestCase(40f, 0f, 0f, 30f, 0f)] // tilted: none
+        public void AnUprightObjectsBoxTurnsWithItWhateverAxisItStandsOn(float x, float y, float z, float yaw, float expected)
+        {
+            var upright = ProbeSceneCapture.Upright(Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(x, y, z));
+            Assert.Less(Quaternion.Angle(Quaternion.Euler(0f, expected, 0f), upright), .1f, upright.eulerAngles.ToString());
+        }
+
         [Test]
         public void DefaultRulesReadShellFurnitureGlassZoneAndObject()
         {

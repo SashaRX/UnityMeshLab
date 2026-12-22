@@ -635,6 +635,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
         }
 
+        // Level_Plan's SM_Univer_Facade_G: one mesh is the building, a dozen parts of its windows are as large as walls.
+        [Test]
+        public void AShellCastAsOneMeshIsTheShellBesideManyWindowParts()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Facade", room: true);
+            int walls = Folder(nodes, "Facade_LOD0", room);
+            Model(nodes, "Facade", walls, Vector3.zero, new Vector3(20f, 8f, 15f));
+            int windows = Folder(nodes, "Windows", room);
+            for (int i = 0; i < 3; i++)
+            {
+                Model(nodes, "Window", windows, new Vector3(3f * i, 2f, 7f), new Vector3(1.2f, 2f, .2f));
+                Model(nodes, "Handle", windows, new Vector3(3f * i, 2f, 7f), Vector3.one * .1f);
+                Model(nodes, "Sill", windows, new Vector3(3f * i, 1f, 7f), Vector3.one * .2f);
+            }
+
+            CollectionAssert.AreEqual(new[] { walls }, ProbeSceneStructure.Analyse(nodes, Settings()).ShellNodes);
+        }
+
         // The walls of a room inside another are the inner room's: they make the outer one neither read nor filed.
         [TestCase("Walls")]
         [TestCase("StaticModules")]
