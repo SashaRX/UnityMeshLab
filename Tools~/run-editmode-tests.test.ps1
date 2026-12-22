@@ -259,6 +259,7 @@ try {
         $out = New-Output
         $r = Invoke-Runner 'pass' $out
         Expect-Pass $r $out
+        Check ($r.Text.Contains('unity.log: no Mono cleanup in its last 60 lines')) "no line on the log's shutdown part. Output:`n$($r.Text)"
         $seen = $r.Seen
         Check ($null -ne $seen) 'fake Unity did not run'
         if ($seen) {
@@ -304,10 +305,11 @@ try {
     Test-Case 'exit code 2 with a failed case beside ignored ones still fails' {
         $out = New-Output; $r = Invoke-Runner 'case-failed-ignored-exit2' $out
         Expect-Fail $r $out @('Unity exited with code 2', '1 test case(s) failed')
+        Check (!$r.Text.Contains('unity.log, last')) "the log's last lines were printed for an ordinary failed run. Output:`n$($r.Text)"
     }
     Test-Case 'non-zero Unity exit code fails even with a passing tests.xml' {
         $out = New-Output; $r = Invoke-Runner 'exit-nonzero' $out
-        Expect-Fail $r $out @('Unity exited with code 3')
+        Expect-Fail $r $out @('Unity exited with code 3', 'unity.log, last 1 line(s):', "> fake Unity log for $($r.Run) (exit-nonzero)")
         Check (Test-Path -LiteralPath (Join-Path $out 'tests.xml')) 'tests.xml not kept for the failed run'
     }
     Test-Case 'a failed test case fails the run and is named' {
@@ -332,12 +334,12 @@ try {
     }
     Test-Case 'missing tests.xml with exit code 0 fails' {
         $out = New-Output; $r = Invoke-Runner 'no-xml' $out
-        Expect-Fail $r $out @('Unity exited with code 0 and wrote no test results')
+        Expect-Fail $r $out @('Unity exited with code 0 and wrote no test results', 'unity.log: no Mono cleanup in its last 60 lines')
         Check (!(Test-Path -LiteralPath (Join-Path $out 'tests.xml'))) 'tests.xml appeared in Output'
     }
     Test-Case 'missing tests.xml with exit code 1 fails' {
         $out = New-Output; $r = Invoke-Runner 'no-xml-exit1' $out
-        Expect-Fail $r $out @('Unity exited with code 1 and wrote no test results')
+        Expect-Fail $r $out @('Unity exited with code 1 and wrote no test results', 'unity.log, last 1 line(s):', "> fake Unity log for $($r.Run) (no-xml-exit1)")
     }
     Test-Case 'corrupt tests.xml fails' {
         $out = New-Output; $r = Invoke-Runner 'corrupt-xml' $out

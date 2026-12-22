@@ -11,7 +11,9 @@ EditMode tests. tests.xml and unity.log are copied to Output; a previous run's
 copies there are removed first. Failed cases and suites are named in the
 output. The run passes only when Unity exits with code 0 (or 2 for a run whose
 result is Skipped:Ignored: ignored cases only) and tests.xml is a complete NUnit result
-with no failed case or suite and at least one passed case. Only the generated
+with no failed case or suite and at least one passed case. For any other exit
+code than 0 or 2 (a crash, also one on exit after every test passed) the last
+lines of unity.log are printed. Only the generated
 project is deleted; the source and the template are never changed. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
 .EXAMPLE
 pwsh -File Tools~/run-editmode-tests.ps1 -Root . -TemplateProject D:\Unity\MeshLabTemplate -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' -Output D:\Temp\EditMode
@@ -31,6 +33,29 @@ $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
 $TemplateProject = (Resolve-Path -LiteralPath $TemplateProject).ProviderPath
 if (!(Test-Path -LiteralPath $UnityPath -PathType Leaf)) { throw "Unity executable missing: $UnityPath" }
+# What Unity wrote last, for an exit code a test run does not give (0, or 2 for cases not passed). A crash on exit
+# leaves a complete, passing tests.xml, so the end of the log is the only account of it in the job's output.
+function Write-LogTail([string]$Path, [int]$Count = 200) {
+    if (!(Test-Path -LiteralPath $Path)) { Write-Output 'unity.log: missing, no last lines to show'; return }
+    $lines = @(Get-Content -LiteralPath $Path -Tail $Count)
+    Write-Output "unity.log, last $($lines.Count) line(s):"
+    foreach ($line in $lines) {
+        if ($line.Length -gt 400) { $line = $line.Substring(0, 400) + '...' }
+        Write-Output "    > $line"
+    }
+}
+# How the Editor's shutdown went, for every run: the log's lines from Mono's cleanup on (the threads it could not
+# stop, the debugger agent). What goes wrong on exit shows there before it shows as an exit code.
+function Write-ExitLines([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    $tail = @(Get-Content -LiteralPath $Path -Tail 60)
+    $from = -1
+    for ($i = $tail.Count - 1; $i -ge 0; $i--) { if ($tail[$i] -match '^Cleanup mono') { $from = $i; break } }
+    if ($from -lt 0) { Write-Output 'unity.log: no Mono cleanup in its last 60 lines'; return }
+    $lines = @($tail[$from..($tail.Count - 1)] | Where-Object { $_.Trim() } | Select-Object -First 20)
+    Write-Output "unity.log, from Mono's cleanup on, $($lines.Count) line(s):"
+    foreach ($line in $lines) { Write-Output "    > $line" }
+}
 # Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
 function Test-Overlap([string]$a, [string]$b) {
     $sep = [IO.Path]::DirectorySeparatorChar
@@ -93,6 +118,9 @@ try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Unity EditMode run timed out after $TimeoutSeconds s" }
 
     $exitCode = $process.ExitCode
+    # Before tests.xml is read: a crash in the middle of the run leaves none, or one cut short.
+    if ($exitCode -notin 0, 2) { Write-LogTail (Join-Path $results 'unity.log') }
+    Write-ExitLines (Join-Path $results 'unity.log')
     $testsPath = Join-Path $results 'tests.xml'
     if (!(Test-Path -LiteralPath $testsPath)) {
         $log = Join-Path $results 'unity.log'
