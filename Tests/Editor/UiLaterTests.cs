@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             UiLater.RunOnce(First);
             UiLater.RunOnce(First);
-            Assert.AreEqual(1, UiLater.Pending.Count(call => call == First));
+            Assert.AreEqual(1, UiLater.Waiting().Count(call => call == First));
             UiLater.Tick();
             Assert.AreEqual(1, calls.Count);
         }

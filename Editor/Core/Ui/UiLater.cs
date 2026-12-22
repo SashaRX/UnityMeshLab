@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         static long lastId;
 
         /// <summary>What waits for the next update, in order. For tests.</summary>
-        internal static IReadOnlyList<EditorApplication.CallbackFunction> Pending => queued.Select(entry => entry.call).ToList();
+        internal static IReadOnlyList<EditorApplication.CallbackFunction> Waiting() => queued.Select(entry => entry.call).ToList();
 
         /// <summary>Runs <paramref name="call"/> at the next editor update; asked from a call being run, at the one after.</summary>
         internal static void Run(EditorApplication.CallbackFunction call)

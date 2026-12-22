@@ -175,13 +175,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var (scene, path, before) = DirtySavedScene();
             var outcome = new FbxNodeRename.Outcome { refusal = "the scene has unsaved changes" };
             outcome.unsavedScenes.Add(path);
-            var previous = UiLater.Pending;
+            var previous = UiLater.Waiting();
             var queued = Array.Empty<EditorApplication.CallbackFunction>();
             try
             {
                 // Take the actual callback registered by TookHierarchy/Later, without invoking other tools' callbacks.
                 Call(tool, "TookHierarchy", outcome, null, false, Removal, ModelA, submitted);
-                queued = UiLater.Pending.Except(previous).ToArray();
+                queued = UiLater.Waiting().Except(previous).ToArray();
                 Assert.AreEqual(1, queued.Length, "The refusal must really queue the automatic continuation.");
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(path), "The queued save has not run yet.");
 

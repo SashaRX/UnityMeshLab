@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab.Tests
             SceneManager.SetActiveScene(scene);
         }
 
-        int PendingReads => UiLater.Pending.Count(callback =>
+        int PendingReads => UiLater.Waiting().Count(callback =>
             ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
 
         // The tab's job (a read of the areas, an analysis of the structure) advanced to its end, as the editor's updates would.
@@ -160,7 +160,7 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
             DrawScope();
             // The callback may already be on its way when an earlier one starts a synchronous read.
-            var captured = UiLater.Pending
+            var captured = UiLater.Waiting()
                 .Single(callback => ReferenceEquals(callback.Target, tool) && callback.Method.Name == nameof(LightProbesTool.RefreshAreaScopeAfterGui));
             if (beforeRun)
             {
