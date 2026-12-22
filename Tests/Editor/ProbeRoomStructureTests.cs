@@ -60,8 +60,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var perched = surface.Spans.Where(span => span.perched).ToList();
             var walked = surface.Spans.Where(span => !span.perched).ToList();
             Assert.IsNotEmpty(walked, "the room's floor");
-            Assert.IsTrue(walked.All(span => span.floor < .2f), "the floor the player walks is the room's: "
-                + string.Join(", ", walked.Where(span => span.floor >= .2f).Select(span => span.floor.ToString("0.##")).Distinct()));
+            var raised = new System.Collections.Generic.List<string>();
+            for (int column = 0; column < surface.ColumnCount; column++)
+                for (int at = surface.Start[column]; at < surface.Start[column + 1]; at++)
+                    if (!surface.Spans[at].perched && surface.Spans[at].floor >= .2f)
+                        raised.Add($"{surface.ColumnCenter(column)} floor {surface.Spans[at].floor:0.##} ceiling {surface.Spans[at].ceiling:0.##}");
+            Assert.IsEmpty(raised, "the floor the player walks is the room's:\n" + string.Join("\n", raised));
             Assert.IsTrue(perched.All(span => span.floor > .5f), "air over the table (.8) and the sill (.9) only");
 
             var candidates = ProbeRoomStructure.Place(space, scene.Triangles, scene.Build(), scene.Sources, new ProbeCandidateSettings(), null, null, null, null,
