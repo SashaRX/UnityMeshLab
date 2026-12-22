@@ -105,8 +105,9 @@ try {
     $lockfile = Join-Path $consumer 'Packages/packages-lock.json'
     if (Test-Path -LiteralPath $lockfile) { Remove-Item -LiteralPath $lockfile }
 
-    # No managed debugger: its agent's threads are the ones Mono cannot stop at exit (abort_threads: Failed aborting,
-    # then debugger-agent: Unable to listen), and the Editor's shutdown has crashed right there with every test passed.
+    # No managed debugger. With its listen socket the Editor's shutdown on the native Windows runners ends with
+    # 'debugger-agent: Unable to listen', and the log of a run that crashed on exit with every test passed stops at
+    # that line. Without the socket the line is gone. The two threads Mono cannot abort there are not the debugger's.
     $arguments = @('-batchmode','-disableManagedDebugger','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'))
     if ($TestFilter) { $arguments += @('-testFilter',$TestFilter) }
