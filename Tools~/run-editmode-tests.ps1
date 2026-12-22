@@ -101,19 +101,20 @@ function Remove-AbandonedProjects([string]$Base, [int]$IdleSeconds) {
     foreach ($folder in @(Get-ChildItem -LiteralPath $Base -Directory -Force | Where-Object Name -match '^[0-9a-f]{32}$')) {
         # Never the source or the template, whatever their folder is called.
         if ((Test-Overlap $folder.FullName $Root) -or (Test-Overlap $folder.FullName $TemplateProject)) { continue }
-        $lock = Join-Path $folder.FullName 'run.lock'
-        if (Test-Path -LiteralPath $lock -PathType Leaf) {
-            if (Test-Held $lock) { continue }
-        } else {
-            if (Test-Held (Join-Path $folder.FullName 'consumer/Temp/UnityLockfile')) { continue }
-            if ($folder.LastWriteTimeUtc -gt $idleSince) { continue }
-            $log = Join-Path $folder.FullName 'results/unity.log'
-            if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -gt $idleSince) { continue }
-        }
+        # Another run may be removing the same folder meanwhile: whatever fails here leaves it, never this run.
         try {
+            $lock = Join-Path $folder.FullName 'run.lock'
+            if (Test-Path -LiteralPath $lock -PathType Leaf) {
+                if (Test-Held $lock) { continue }
+            } else {
+                if (Test-Held (Join-Path $folder.FullName 'consumer/Temp/UnityLockfile')) { continue }
+                if ($folder.LastWriteTimeUtc -gt $idleSince) { continue }
+                $log = Join-Path $folder.FullName 'results/unity.log'
+                if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -gt $idleSince) { continue }
+            }
             Remove-Item -LiteralPath $folder.FullName -Recurse -Force
             Write-Output "Removed the generated project of an earlier run that did not remove it: $($folder.Name)"
-        } catch { Write-Warning "Could not remove the earlier generated project $($folder.Name): $($_.Exception.Message)" }
+        } catch { Write-Warning "Left the earlier generated project $($folder.Name): $($_.Exception.Message)" }
     }
 }
 Remove-AbandonedProjects $ownedBase ($TimeoutSeconds + 900)
