@@ -362,6 +362,21 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { standing.name, nowhere.name }, fixture.Selected);
         }
 
+        // A room the user unticked by hand while the first decision was still pending (a cancelled run, then None) stays
+        // unticked: the calculation does not decide it for them.
+        [Test]
+        public void ARoomTheUserUntickedIsNotDecidedForThem()
+        {
+            var standing = fixture.CreateRoom("Garage_Floor", Vector3.zero);
+            fixture.Seen.Add(standing.name);
+            fixture.UserTicks.Add(standing.name);
+
+            var result = fixture.StartAndFinish();
+
+            CollectionAssert.DoesNotContain(fixture.Selected, standing.name);
+            Assert.IsFalse((result.RoomsHalf ?? result).Standing.ContainsKey(standing.name), "The run was not asked to decide it.");
+        }
+
         [Test]
         public void TheFirstDefaultTicksExactKeysForRoomsWithIdenticalNamesAndPaths()
         {

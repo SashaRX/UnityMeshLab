@@ -39,6 +39,7 @@ namespace SashaRX.UnityMeshLab.Tests
         internal ProbeAreaScope Scope => Get<ProbeAreaScope>(Tool, "areaScope");
         internal List<string> Selected => State<List<string>>("zones");
         internal List<string> Seen => State<List<string>>("seenZones");
+        internal List<string> UserTicks => State<List<string>>("userZones");
 
         internal ProbeStructureIntegrationFixture()
         {

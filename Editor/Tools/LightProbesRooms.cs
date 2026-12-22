@@ -230,6 +230,7 @@ namespace SashaRX.UnityMeshLab
             if (!on) state.zones.Remove(zone);
             else if (!state.zones.Contains(zone)) state.zones.Add(zone);
             if (!state.seenZones.Contains(zone)) state.seenZones.Add(zone);
+            if (!state.userZones.Contains(zone)) state.userZones.Add(zone);
         }
 
         // The rooms the list keeps: each chip in the colour of the rooms it lets through.

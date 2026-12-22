@@ -190,25 +190,31 @@ namespace SashaRX.UnityMeshLab.Tests
                     var structure = captured.rooms.Where(room => room.kind == "structure").ToList();
                     var named = captured.rooms.Where(room => room.kind == "named").ToList();
                     Assert.AreEqual(expectedRooms, captured.calculatedStructureRooms);
-                    Assert.IsTrue(structure.All(room => room.decided), "A discovered room was not decided by the first calculation; see metrics.json.");
-                    CollectionAssert.AreEquivalent(named.Concat(structure.Where(room => room.standing)).Select(room => room.key), selected,
-                        "Calculate must tick exactly the requested named rooms and the discovered rooms the player stands in.");
-                    Assert.IsFalse(ProbeAreaSet.Load(scenePath).structureTickPending, "The first calculation decided every room.");
-                    var notes = string.Join("\n", captured.notes);
-                    foreach (var room in structure)
+                    // A pinned baseline from before the decision (the stair A/B runner) ticks every room: only its count is checked.
+                    if (!captured.decisionsKnown)
+                        TestContext.WriteLine("This revision does not decide the structure's rooms by where the player stands: the decision checks are skipped.");
+                    else
                     {
-                        if (room.standing)
-                            Assert.IsTrue(room.acceptedOwn > 0 || notes.Contains(room.key + ": "), room.key + " is ticked with no own probe and no note saying why.");
-                        else
+                        Assert.IsTrue(structure.All(room => room.decided), "A discovered room was not decided by the first calculation; see metrics.json.");
+                        CollectionAssert.AreEquivalent(named.Concat(structure.Where(room => room.standing)).Select(room => room.key), selected,
+                            "Calculate must tick exactly the requested named rooms and the discovered rooms the player stands in.");
+                        Assert.IsFalse(ProbeAreaSet.Load(scenePath).structureTickPending, "The first calculation decided every room.");
+                        var notes = string.Join("\n", captured.notes);
+                        foreach (var room in structure)
                         {
-                            Assert.Zero(room.acceptedOwn, room.key + " is left to the open space yet keeps probes of its own.");
-                            StringAssert.Contains(room.key, notes.Split('\n').Single(line => line.StartsWith("Read from the scene's structure, the player stands nowhere", StringComparison.Ordinal)));
+                            if (room.standing)
+                                Assert.IsTrue(room.acceptedOwn > 0 || notes.Contains(room.key + ": "), room.key + " is ticked with no own probe and no note saying why.");
+                            else
+                            {
+                                Assert.Zero(room.acceptedOwn, room.key + " is left to the open space yet keeps probes of its own.");
+                                StringAssert.Contains(room.key, notes.Split('\n').Single(line => line.StartsWith("Read from the scene's structure, the player stands nowhere", StringComparison.Ordinal)));
+                            }
                         }
+                        // Reported, not asserted: how the probes of the ticked structure rooms cover their player places (not what this
+                        // check decides).
+                        foreach (var room in structure.Where(room => room.standing && (room.playerSamples == 0 || room.outside > 0 || room.acceptedInsideBounds == 0)))
+                            TestContext.WriteLine($"{room.key}: {room.acceptedOwn} own probes, {room.acceptedInsideBounds} in its bounds, {room.playerSamples} player samples, {room.outside} outside the hull.");
                     }
-                    // Reported, not asserted: how the probes of the ticked structure rooms cover their player places (not what this
-                    // check decides).
-                    foreach (var room in structure.Where(room => room.standing && (room.playerSamples == 0 || room.outside > 0 || room.acceptedInsideBounds == 0)))
-                        TestContext.WriteLine($"{room.key}: {room.acceptedOwn} own probes, {room.acceptedInsideBounds} in its bounds, {room.playerSamples} player samples, {room.outside} outside the hull.");
                     Assert.IsTrue(named.All(room => room.acceptedOwn > 0), "A selected named room has no own accepted interior probes; see metrics.json.");
                     Assert.IsTrue(named.All(room => room.acceptedInsideBounds > 0), "A selected named room has no own probe inside its bounds.");
                     Assert.IsTrue(named.All(room => room.playerSamples > 0), "A selected named room has no measured player samples; see metrics.json.");
@@ -258,6 +264,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var roomResult = result.RoomsHalf ?? (result.Outdoor == null ? result : null);
             var accepted = roomResult?.Accepted.ToList() ?? new List<ProbeCandidate>();
             var allAccepted = result.Accepted.ToList();
+            // Read by name: the stair A/B runner copies this capture into a pinned baseline whose ProbeRunResult has no Standing.
+            var standing = StandingOf(result.RoomsHalf ?? result);
             var points = roomResult?.Layout.Points ?? new List<ProbeUsePoint>();
             var byId = found.ToDictionary(room => GlobalObjectId.GetGlobalObjectIdSlow(room).ToString(), StringComparer.Ordinal);
             var boxes = ProbeSceneCapture.ZoneBoxes(SceneManager.GetActiveScene(), rules, withinVolume: false)
@@ -281,8 +289,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     path = identity.path, key = identity.key, objectId = identity.objectId, kind = identity.kind,
                     selected = selected.Contains(identity.key),
-                    decided = (result.RoomsHalf ?? result).Standing.ContainsKey(identity.key),
-                    standing = (result.RoomsHalf ?? result).Standing.TryGetValue(identity.key, out bool stands) && stands,
+                    decided = standing != null && standing.ContainsKey(identity.key),
+                    standing = standing != null && standing.TryGetValue(identity.key, out bool stands) && stands,
                     calculated = roomResult != null && roomResult.Zones != null && roomResult.Zones.Contains(identity.key),
                     acceptedOwn = own.Count, acceptedInsideBounds = own.Count(probe => bounds.Contains(probe.position)),
                     allAcceptedInsideBounds = allAccepted.Count(probe => bounds.Contains(probe.position)),
@@ -302,7 +310,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             return new CaptureResult
             {
-                mode = mode, comparison = "Same code: structure default disabled versus fresh default; geometry-room discovery disabled",
+                mode = mode, decisionsKnown = standing != null, comparison = "Same code: structure default disabled versus fresh default; geometry-room discovery disabled",
                 calculatedStructureRooms = rows.Count(room => room.kind == "structure" && room.calculated),
                 tickedStructureRooms = rows.Count(room => room.kind == "structure" && room.selected),
                 calculatedNamedRooms = rows.Count(room => room.kind == "named" && room.calculated), totalAccepted = result.Accepted.Count(),
@@ -313,6 +321,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 notes = result.Layout.Notes.ToArray(),
             };
         }
+
+        // ProbeRunResult.Standing where the revision under test has it; null in a revision before the rooms were decided by it.
+        static Dictionary<string, bool> StandingOf(ProbeRunResult result) =>
+            typeof(ProbeRunResult).GetField("Standing", BindingFlags.Public | BindingFlags.Instance)?.GetValue(result) as Dictionary<string, bool>;
 
         static ShellMetric CaptureShell(Transform shell, ProbeSceneRules rules, ProbeAreaScope scope)
         {
@@ -404,7 +416,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             public string mode, comparison, revision, unityVersion, scenePath, utc, sceneSha256, dependencySha256;
             public string rulesJson, stateBeforeJson, stateAfterJson, areasJson;
-            public bool sceneUnchanged, dependenciesUnchanged, includeNamedRooms;
+            public bool sceneUnchanged, dependenciesUnchanged, includeNamedRooms, decisionsKnown;
             public int calculatedStructureRooms, tickedStructureRooms, calculatedNamedRooms, totalAccepted;
             public double seconds;
             public RoomMetric[] rooms;

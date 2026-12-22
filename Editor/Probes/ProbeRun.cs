@@ -397,7 +397,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The rooms whose being rooms this run decides, and what their space analyses said: a room is one if the player stands
-        // somewhere under its free air (ProbeSpaceAnalysis.Zone.reachableCells, the room's own "nowhere to stand" note). Written on
+        // somewhere under its free air (ProbeSpaceAnalysis.Zone.reachableCells, the room's own "nowhere to stand" note). Its
+        // enclosed air taken as its volume (closedToPlayer: OpenClosedRooms marks that air reachable) is no place to stand. Written on
         // the workers, the first analysis of a room is the one kept (a second pass reads the same space).
         private HashSet<string> _undecided = new HashSet<string>();
         private readonly Dictionary<string, bool> _standing = new Dictionary<string, bool>();
@@ -410,7 +411,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var zone in analysis.Zones.Where(zone => zone.selected && _undecided.Contains(zone.name)))
                     if (!_standing.ContainsKey(zone.name))
-                        _standing.Add(zone.name, zone.reachableCells > 0);
+                        _standing.Add(zone.name, zone.reachableCells > 0 && !zone.closedToPlayer);
             }
         }
 
