@@ -105,6 +105,32 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new float[13], Walked(0f, 0f, 0f, 0f, .2f, .8f, .8f, .3f, .2f, 0f, 0f, 0f, 0f));
         }
 
+        // How many ends of level stretches along a loop are a flight's foot or head.
+        private static int Ends(params float[] floors)
+        {
+            var level = ProbeStructurePlacement.Level(floors.Length, at => floors[at]);
+            var climbs = ProbeStructurePlacement.Climbs(floors, level, ProbeRoomStructure.RiseSpacing);
+            int ends = 0;
+            for (int at = 0; at < floors.Length; at++)
+            {
+                int back = (at + floors.Length - 1) % floors.Length;
+                if (level[at] != level[back] && climbs[level[at] ? back : at])
+                    ends++;
+            }
+            return ends;
+        }
+
+        [Test]
+        public void AnUnevenStretchUnderARisesSpacingHasNoFootAndNoHead()
+        {
+            // A flight between two landings: its foot and its head.
+            Assert.AreEqual(2, Ends(0f, 0f, 0f, 0f, .2f, .4f, .6f, .8f, 1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f));
+            // Rubble on a floor, .1 - .6 over it, between two level stretches a step apart.
+            Assert.AreEqual(0, Ends(9.36f, 9.36f, 9.36f, 9.36f, 9.52f, 9.84f, 9.84f, 9.44f, 9.6f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f));
+            // A ledge with no floor under it in the loop: two level stretches and what is between them, .99 in all.
+            Assert.AreEqual(2, Ends(8.14f, 8.14f, 8.14f, 8.14f, 8.14f, 8.14f, 7.78f, 7.78f, 7.78f, 7.78f, 7.78f, 7.33f, 7.33f, 7.24f, 7.24f, 7.24f, 7.33f, 7.33f, 7.15f, 7.15f, 7.78f, 7.78f, 7.78f));
+        }
+
         [Test]
         public void TheWalkedFloorsAreTheSameWhereverTheLoopStarts()
         {

@@ -463,6 +463,7 @@ namespace SashaRX.UnityMeshLab
             var walked = WalkedFloors(raw, step, spacing);
             float Floor(int at) => walked[at];
             var level = Level(count, Floor);
+            var climbs = Climbs(walked, level, spacing);
             float last = Floor(places[0]);
             for (int i = 0; i < polygon.Count; i++)
             {
@@ -477,7 +478,7 @@ namespace SashaRX.UnityMeshLab
                     int at = (places[i] + k) % count, back = (at + count - 1) % count;
                     float floor = Floor(at);
                     // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
-                    bool end = level[at] != level[back];
+                    bool end = level[at] != level[back] && climbs[level[at] ? back : at];
                     if (!end && Mathf.Abs(floor - last) < spacing)
                         continue;
                     last = end && !level[at] ? Floor(back) : floor;
@@ -490,6 +491,49 @@ namespace SashaRX.UnityMeshLab
             }
             rises.AddRange(Slopes(air, loop, straight, spacing));
             return rises;
+        }
+
+        // The sides of a loop's uneven stretches (no level side, Level) over which the floor changes by `spacing` or more,
+        // the level floors at the stretch's two ends counted: a flight, a ramp. An uneven stretch that stays under it has no
+        // foot and no head: a bump between two floors a step apart, rubble, a row of things with no flat top (half of the
+        // sites "where the floor rises" left on Level_Plan stood at such, 2026-12-22).
+        internal static bool[] Climbs(float[] floors, bool[] level, float spacing)
+        {
+            int count = floors.Length;
+            var climbs = new bool[count];
+            int first = -1;
+            for (int i = 0; i < count && first < 0; i++)
+                if (level[i])
+                    first = i;
+            if (first < 0)
+            {
+                // No level floor to leave or come to: the sites along it go by the rise alone.
+                for (int i = 0; i < count; i++)
+                    climbs[i] = true;
+                return climbs;
+            }
+            for (int i = 1; i <= count; i++)
+            {
+                int at = (first + i) % count;
+                if (level[at])
+                    continue;
+                // `at`: the first side of an uneven stretch, the level side before it.
+                int length = 0;
+                float low = floors[(at + count - 1) % count], high = low;
+                while (length < count && !level[(at + length) % count])
+                {
+                    float floor = floors[(at + length) % count];
+                    low = Mathf.Min(low, floor);
+                    high = Mathf.Max(high, floor);
+                    length++;
+                }
+                float after = floors[(at + length) % count];
+                bool rise = Mathf.Max(high, after) - Mathf.Min(low, after) >= spacing;
+                for (int j = 0; j < length; j++)
+                    climbs[(at + j) % count] = rise;
+                i += length;
+            }
+            return climbs;
         }
 
         // The floor the player walks beside each side of a loop, from the floors of the sides' cells in the loop's order: what
@@ -709,7 +753,7 @@ namespace SashaRX.UnityMeshLab
 
         // The sides of a loop that lie in a level stretch: LevelRun of them or more in a row on one floor. A side on a
         // flight is none (a cell at a step of the outline gives two or three sides on its one floor, no more).
-        private static bool[] Level(int count, Func<int, float> floor)
+        internal static bool[] Level(int count, Func<int, float> floor)
         {
             var level = new bool[count];
             // From a side where the floor changes, so that no stretch is cut by the loop's start.
