@@ -354,9 +354,26 @@ namespace SashaRX.UnityMeshLab
             });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
-            int kept = fresh.Select(piece => piece.room).Distinct().Count();
-            SetStatus($"{MeshValidation.Plural(kept, "room", "rooms")} kept as the area \"{FoundAreaName}\""
-                + (kept < rooms.Count ? $"; {rooms.Count - kept} in the scene's zones already left out." : "."), false);
+            var kept = new HashSet<string>(fresh.Select(piece => piece.room));
+            var names = Zones().Keys;
+            SetStatus(SavedRoomsWords(foundRoomZones.Select((match, i) => (match.zone != null, kept.Contains(FoundRoomName(i, names)))).ToList(), fresh.Count), false);
+        }
+
+        // What Save as Rooms Area kept, in the numbers the list of found rooms has (In your zones, New rooms): each found room by
+        // whether a zone names it and whether any of it is kept.
+        internal static string SavedRoomsWords(IReadOnlyList<(bool inZone, bool kept)> rooms, int boxes)
+        {
+            int kept = rooms.Count(room => room.kept), parts = rooms.Count(room => room.kept && room.inZone);
+            int inZones = rooms.Count(room => !room.kept && room.inZone), held = rooms.Count(room => !room.kept && !room.inZone);
+            string text = $"{MeshValidation.Plural(kept, "room", "rooms")} kept as the area \"{FoundAreaName}\" in {MeshValidation.Plural(boxes, "box", "boxes")}";
+            if (parts > 0)
+                text += $", {parts} of them the part of a zone's room outside its zone";
+            if (inZones + held > 0)
+                text += $"; left out: {inZones} in your zones";
+            // A group zone's or a structure room's box holds it: the geometry there is that room's already.
+            if (held > 0)
+                text += $", {MeshValidation.Plural(held, "new room", "new rooms")} in the box of a group, or of a room your areas or the structure name";
+            return text + ".";
         }
 
         // ProbeSceneCapture.Zones in the short steps of a job's sliced stage: the zones' boxes, then their keys.

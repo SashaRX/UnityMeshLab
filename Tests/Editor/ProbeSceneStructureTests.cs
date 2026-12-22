@@ -560,8 +560,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(report.Containers.All(container => container.rooms == 2));
         }
 
-        // The project's rules read a room's shell from under containers they name. A room whose walls lie under another name
-        // would be calculated with walls read as furniture: said, with the name its walls are under.
+        // The project's rules read a room's shell from under containers they name. A room whose walls lie under another name is
+        // calculated by its own large baked pieces (ProbeGeometrySnapshot.OwnShells): noted, with the name its walls are under.
         [Test]
         public void WallsUnderAContainerTheRulesDoNotNameAreReported()
         {
@@ -570,14 +570,154 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
             Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
-            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+            Assert.AreEqual(ProbeStructureSeverity.Note, problem.severity);
             CollectionAssert.AreEqual(new[] { room }, problem.nodes);
-            StringAssert.Contains("Walls", problem.text);
-            StringAssert.Contains("StaticModules", problem.text);
+            StringAssert.Contains("Area_0. Pieces as large as a wall or a floor are under: Walls.", problem.text);
 
             var named = Settings();
             named.ShellContainers.Add("Walls");
             Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, named).Problems, "Named, or read from the structure: no problem");
+        }
+
+        // SashaRX's Level_Plan (2026-12-22): "under no container the rules name (StaticModules, ...). Their walls and floors are
+        // under: StaticModules": the names were the other rooms' containers, not those of the rooms the line is about.
+        [Test]
+        public void TheShellLineNamesWhereItsOwnRoomsKeepTheirWallsNotTheOthers()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            for (int i = 0; i < 3; i++)
+                Room(nodes, "Area_" + i, -1, Vector3.right * (10f * i), named: true);
+            int odd = Room(nodes, "Area_3", -1, Vector3.right * 30f, named: true, container: "StaticProps");
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            CollectionAssert.AreEqual(new[] { odd }, problem.nodes);
+            StringAssert.Contains("StaticProps", problem.text);
+            StringAssert.DoesNotContain("StaticModules", problem.text);
+        }
+
+        // Nothing baked, or nothing as long as a wall: the calculation finds the room no shell, so it is warned of.
+        [TestCase(false, 4f)]
+        [TestCase(true, 2f)]
+        public void ARoomWhosePiecesTheCalculationCannotReadAsAShellIsWarnedOf(bool baked, float width)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Area_0", room: true);
+            int props = Folder(nodes, "Props", room);
+            Model(nodes, "Panel", props, Vector3.zero, new Vector3(width, 2f, .2f), baked);
+            Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, Settings()).Problems, "One shelf as tall as a wall is no shell");
+            Model(nodes, "Panel", props, Vector3.right, new Vector3(width, 2f, .2f), baked);
+            Model(nodes, "Panel", props, Vector3.left, new Vector3(width, 2f, .2f), baked);
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+        }
+
+        // Level_Plan's FairStall (2026-12-22): 27.8 m long, calculated in a box 3.8 m long, round the one layer of it that
+        // held more walls than props.
+        [Test]
+        public void ASmallLayerIsNotTheShellOfARoomWhoseWallsAreFiledWithItsProps()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int stall = Folder(nodes, "FairStall", room: true);
+            int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "Props");
+            for (int i = 0; i < 6; i++)
+                Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f);
+            int counter = Folder(nodes, "Counter", stall);
+            Model(nodes, "Counter", counter, new Vector3(5f, 1f, 0f), new Vector3(3f, 2f, .4f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.IsEmpty(report.ShellNodes);
+            Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
+        }
+
+        // Level_Plan's SM_Univer_Facade_G: one mesh is the building, a dozen parts of its windows are as large as walls.
+        [Test]
+        public void AShellCastAsOneMeshIsTheShellBesideManyWindowParts()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Facade", room: true);
+            int walls = Folder(nodes, "Facade_LOD0", room);
+            Model(nodes, "Facade", walls, Vector3.zero, new Vector3(20f, 8f, 15f));
+            int windows = Folder(nodes, "Windows", room);
+            for (int i = 0; i < 3; i++)
+            {
+                Model(nodes, "Window", windows, new Vector3(3f * i, 2f, 7f), new Vector3(1.2f, 2f, .2f));
+                Model(nodes, "Handle", windows, new Vector3(3f * i, 2f, 7f), Vector3.one * .1f);
+                Model(nodes, "Sill", windows, new Vector3(3f * i, 1f, 7f), Vector3.one * .2f);
+            }
+
+            CollectionAssert.AreEqual(new[] { walls }, ProbeSceneStructure.Analyse(nodes, Settings()).ShellNodes);
+        }
+
+        // The walls of a room inside another are the inner room's: they make the outer one neither read nor filed.
+        [TestCase("Walls")]
+        [TestCase("StaticModules")]
+        public void ANestedRoomsWallsAreNotTheOuterRooms(string container)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int outer = Folder(nodes, "Area_0", room: true);
+            int props = Folder(nodes, "Props", outer);
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Panel", props, Vector3.right * i, new Vector3(4f, 2f, .2f), baked: false);
+            Room(nodes, "Area_0_Closet", outer, Vector3.zero, named: true, container: container);
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single(issue => issue.kind == ProbeStructureProblemKind.ShellContainer
+                && issue.severity == ProbeStructureSeverity.Warning);
+
+            CollectionAssert.AreEqual(new[] { outer }, problem.nodes);
+            StringAssert.Contains("are under: Props.", problem.text);
+        }
+
+        // A named room is calculated by the box of its shell (ProbeSceneCapture.ZoneBoxes): a prop filed under it and standing
+        // far away stretches neither its box nor what is said of it.
+        [Test]
+        public void APropFarFromItsRoomStretchesNoBoxAndMakesNoOverlap()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int hall = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                int room = Room(nodes, "Area_" + i, level, Vector3.right * (10f * i), named: true);
+                if (i == 0)
+                    hall = room;
+            }
+            int props = Folder(nodes, "StaticProps", hall);
+            Model(nodes, "Lamp", props, new Vector3(45f, 4f, 30f), Vector3.one * .3f);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.AreEqual(4.2f, report.Rooms.Single(room => room.node == hall).bounds.size.x, 1e-3f);
+            Assert.IsEmpty(report.Problems, "Before, the hall's box held the others: an overlap and a huge room");
+
+            // With no shell container the calculation takes the box round everything, and so does the report.
+            report = ProbeSceneStructure.Analyse(nodes, new ProbeStructureSettings());
+            Assert.Greater(report.Rooms.Single(room => room.node == hall).bounds.size.x, 40f);
+        }
+
+        // The same found rooms before and after the structure is taken: a named room's shell, filed under a name the rules do not
+        // know, bounds it in both, so a found room beside it that only its far prop reaches over is kept.
+        [Test]
+        public void AFoundRoomUnderANamedRoomsFarPropIsKept()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int named = Room(nodes, "Area_0", level, Vector3.zero, named: true, container: "Walls");
+            int props = Folder(nodes, "StaticProps", named);
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Lamp", props, new Vector3(20f, 4f * i, 4f * (i - 1)), Vector3.one * .3f);
+            int found = Room(nodes, "Workshop", level, Vector3.right * 14f);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { named, found }, report.Rooms.Select(room => room.node));
+            foreach (int node in report.ShellNodes)
+                nodes[node].shellContainer = true;
+            CollectionAssert.AreEqual(new[] { named, found }, ProbeSceneStructure.Analyse(nodes, Settings()).Rooms.Select(room => room.node));
         }
 
         [Test]
@@ -633,8 +773,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
             // The floor is mixed with furniture in a different container; neither layer is inferred as a shell.
             int mixed = Folder(nodes, "Mixed", second);
-            Model(nodes, "Floor", mixed, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
             for (int i = 0; i < 3; i++)
+                Model(nodes, "Floor", mixed, new Vector3(10f, 3f * i, 0f), new Vector3(4f, .2f, 4f));
+            for (int i = 0; i < 4; i++)
                 Model(nodes, "Chair" + i, mixed, Vector3.right * 10f, Vector3.one * .5f);
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
             CollectionAssert.Contains(report.ShellNodes, first + 1);

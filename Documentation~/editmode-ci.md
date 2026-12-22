@@ -41,6 +41,19 @@ Every run also prints the log's lines from `Cleanup mono` on (at most 20): the
 threads Mono could not stop at exit and the debugger agent's last word. A
 shard that passes can be compared there with one that crashed on exit.
 
+What those lines have shown so far (December 2026). On the six native Windows
+runners (`<computer>-meshlab-<n>`, one machine) every shard ends with
+`abort_threads: Failed aborting id` for two threads, and, with the managed
+debugger on, with `debugger-agent: Unable to listen on N`; on the seventh
+runner, on another machine, no shard has either line. Shard 2 crashed on exit
+(code -1073741819, all its tests passed) on about a third of its runs on the
+six runners and never on the seventh; the one crashed log read ends at the
+`debugger-agent` line. The script therefore starts Unity with
+`-disableManagedDebugger`: the `debugger-agent` line is gone with it, and no
+test needs a debugger attached. The two threads Mono cannot abort stay on that
+machine; where they come from is not known. If a shard still crashes on exit
+with the debugger off, they are the next thing to look at.
+
 ## Fixture weights
 
 The checked-in weights were refreshed from all twelve shard XMLs of successful

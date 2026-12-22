@@ -23,6 +23,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",
             "Editor/Tools/LightProbesLayout.cs",
+            "Editor/Tools/LightProbesDiagrams.cs",
             "Editor/Tools/LightProbesRooms.cs",
             "Editor/Tools/LightProbesResult.cs",
             "Editor/Tools/LightProbesDraftPanel.cs",

@@ -193,6 +193,27 @@ namespace SashaRX.UnityMeshLab
 
         static readonly Color DefaultTabAccent = new Color(.70f, .76f, .82f);
 
+        // ── A picture beside the settings it explains (UiDiagram): dark on either skin, as a viewport ──
+        internal const float DiagramWidth = 372f, DiagramHeight = 212f;
+        internal const float DiagramGap = 10f;
+        internal const float DiagramKnob = 5f;
+        internal const int DiagramFontSize = 10;
+        // The bar at the left of the setting the picture shows now.
+        internal const float SettingBarWidth = 3f;
+        internal static readonly Color DiagramBack = new Color(.16f, .16f, .16f);
+        internal static readonly Color DiagramFloor = new Color(.21f, .21f, .21f);
+        internal static readonly Color DiagramWall = new Color(.55f, .55f, .55f);
+        internal static readonly Color DiagramObject = new Color(.38f, .38f, .38f);
+        internal static readonly Color DiagramText = new Color(.8f, .8f, .8f);
+        internal static readonly Color DiagramFaint = new Color(1f, 1f, 1f, .16f);
+        // Behind words that stand over what a picture draws.
+        internal static readonly Color DiagramPlate = new Color(.16f, .16f, .16f);
+        // The rim of a knob: what is dragged is told from a dot of the same colour.
+        internal static readonly Color DiagramKnobRim = Color.white;
+        /// <summary>The measure a setting sets, and the knob it is dragged by.</summary>
+        internal static Color DiagramMeasure => PrimaryColor;
+        internal static Color DiagramWash => new Color(PrimaryColor.r, PrimaryColor.g, PrimaryColor.b, .13f);
+
         /// <summary>The bar on a tab whose work is in flight: what is done of it, and the rest.</summary>
         internal static Color TabProgress => PrimaryColor;
         internal static Color TabProgressTrack => Color.Lerp(SplitBar, PrimaryColor, .25f);

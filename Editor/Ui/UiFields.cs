@@ -44,6 +44,9 @@ namespace SashaRX.UnityMeshLab
             return outer;
         }
 
+        /// <summary>The width of the settings column being drawn; outside one, the default.</summary>
+        internal static float ColumnWidth => column > 0f ? column : UiTheme.SettingsWidth;
+
         internal static void EndColumn(float outer) => column = outer;
 
         internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>

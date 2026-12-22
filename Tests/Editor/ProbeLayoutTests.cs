@@ -93,12 +93,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The threshold itself at the structure placement's settings: a light leak (.2, as under the stair's flight) is left
-        // to the blend, a heavy one (.6) is fixed, coverage always is; the old way fixes both leaks.
+        // to the blend, a heavy one (.3, past a quarter of the light) is fixed, coverage always is; the old way fixes both leaks.
         [Test]
         public void TheStructuresCheckFixesOnlyHeavyLeaks()
         {
             var structure = new ProbeRunSettings { StructurePlacement = true }.Layout();
             Assert.IsFalse(structure.Fixes(true, .2f));
+            Assert.IsTrue(structure.Fixes(true, .3f));
             Assert.IsTrue(structure.Fixes(true, .6f));
             Assert.IsTrue(structure.Fixes(false, 0f));
             var old = new ProbeRunSettings().Layout();
