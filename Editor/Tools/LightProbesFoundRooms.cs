@@ -331,6 +331,15 @@ namespace SashaRX.UnityMeshLab
                 return;
             // Only the rooms the scene's zones do not hold already: a zone's room kept again would be calculated twice.
             var fresh = UnnamedFoundRooms(false);
+            // By the zones the rooms were just named beside: the change of the areas below forgets them, and asking again here
+            // would read the whole scene at once.
+            List<(bool inZone, bool kept)> saved = null;
+            if (fresh.Count > 0)
+            {
+                var names = Zones().Keys;
+                var kept = new HashSet<string>(fresh.Select(piece => piece.room));
+                saved = foundRoomZones.Select((match, i) => (match.zone != null, kept.Contains(FoundRoomName(i, names)))).ToList();
+            }
             var set = Areas();
             // The area kept before goes in either case: rooms the zones have taken since must not stay in it.
             int removed = set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
@@ -354,9 +363,7 @@ namespace SashaRX.UnityMeshLab
             });
             ChooseArea(set.areas.Count - 1);
             AreasChanged();
-            var kept = new HashSet<string>(fresh.Select(piece => piece.room));
-            var names = Zones().Keys;
-            SetStatus(SavedRoomsWords(foundRoomZones.Select((match, i) => (match.zone != null, kept.Contains(FoundRoomName(i, names)))).ToList(), fresh.Count), false);
+            SetStatus(SavedRoomsWords(saved, fresh.Count), false);
         }
 
         // What Save as Rooms Area kept, in the numbers the list of found rooms has (In your zones, New rooms): each found room by
