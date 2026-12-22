@@ -415,7 +415,10 @@ namespace SashaRX.UnityMeshLab
                 foreach (var zone in analysis.Zones.Where(zone => zone.selected && _undecided.Contains(zone.name)))
                 {
                     if (!_standing.TryGetValue(zone.name, out bool stands))
-                        _standing.Add(zone.name, stands = zone.reachableCells > 0 && !zone.closedToPlayer);
+                    {
+                        stands = zone.reachableCells > 0 && !zone.closedToPlayer;
+                        _standing.Add(zone.name, stands);
+                    }
                     if (!stands)
                         zone.selected = false;
                 }
