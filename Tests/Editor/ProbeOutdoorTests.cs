@@ -1355,6 +1355,31 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("got 4 probes", ProbeStructurePlacement.RefereeNote(quality, added, settings));
         }
 
+        // A room's player place in the whole set's measure, lit through its wall by the open ground's probes: a heavy leak gets
+        // a probe at the place, in the room where the open ground's air is excluded; a light leak, an object and a room's place
+        // outside the probes (the room's own) get none (Market on Level_Plan, 2026-12-22).
+        [Test]
+        public void TheRefereeFixesARoomsPlaceTheOpenGroundLightsThroughItsWall()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = Build(scene, settings: settings);
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            ProbeReceiver Room(float x, float z) => new ProbeReceiver { position = new Vector3(x, 1.4f, z), zone = "Market/Area_0_0" };
+            quality.Problems.Add((Room(20f, 20f), true, .6f, 3));
+            quality.Problems.Add((Room(24f, 20f), true, .2f, 3));
+            quality.Problems.Add((Room(28f, 20f), false, 0f, -1));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(32f, 1.4f, 20f), zone = "Market/Area_0_0", name = "Crate" }, true, .9f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(1, added, "only the room's heavy leak");
+            Assert.Less((candidates[0].position - new Vector3(20f, 1.4f, 20f)).magnitude, .01f, "at the place itself, its own height");
+            StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
+        }
+
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
         // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
         [Test]

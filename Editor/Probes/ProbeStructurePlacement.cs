@@ -1208,7 +1208,11 @@ namespace SashaRX.UnityMeshLab
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
         // of air, no two places of one floor within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
-        // at the place itself. The probes added.
+        // at the place itself. A room's player place is in the same measure, the rooms' probes and the open ground's together:
+        // the rooms were placed before the open ground stood beside them, so a heavy leak there now is mostly the open ground's
+        // probe seen through the room's wall (Market on Level_Plan, 2026-12-22: 37 places by the rooms' probes, 253 with the
+        // street's). It gets a probe at the place too, after the open ground's own; a room's place outside the probes stays the
+        // room's. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
         {
@@ -1227,7 +1231,7 @@ namespace SashaRX.UnityMeshLab
                 var at = problem.receiver.position;
                 if (Covered(put, spacing, settings.LevelGap, at))
                     continue;
-                if (RefereeProbes(problem, air, geometry, settings, candidates))
+                if (RefereeProbes(problem, air, geometry, settings, candidates, problem.receiver.zone != zone))
                     File(put, spacing, at);
             }
             return candidates.Count - before;
@@ -1235,12 +1239,13 @@ namespace SashaRX.UnityMeshLab
 
         // An outside place gets the column's pair, low and high over its floor, so the hull reaches over its own height; a
         // leaking place one probe at the place itself, its own height (Codex P2s on PR 969). Whether any was put.
+        // room: the place is a room's, in no air of the open ground: only the geometry judges the spot.
         private static bool RefereeProbes((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, bool room)
         {
             var at = problem.receiver.position;
             if (problem.inside)
-                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow));
+                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow), room);
             float low = HeightFor(air, settings, at, settings.LowHeight);
             float high = HeightFor(air, settings, at, settings.HighHeight);
             bool placed = RefereeProbe(problem, air, geometry, settings, candidates, (low, ProbeCandidatePurpose.OutdoorLow));
@@ -1250,24 +1255,28 @@ namespace SashaRX.UnityMeshLab
             return placed;
         }
 
-        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first.
+        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first; then
+        // a room's player places with a heavy leak, worst first.
         private static List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Heavy(ProbeQualityReport quality, ProbeOutdoorSettings settings, string zone) =>
-            quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
-                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
+            quality.Problems.Where(problem => !problem.receiver.IsObject && (problem.receiver.zone == zone
+                    ? !problem.inside || problem.leak > settings.HeavyLeak
+                    : problem.receiver.zone != null && problem.inside && problem.leak > settings.HeavyLeak))
+                .OrderBy(problem => problem.receiver.zone == zone ? 0 : 1).ThenBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
                 .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
 
         // One referee's probe over the problem place at a height; false where the spot is excluded or in a surface.
         private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at, bool room = false)
         {
             var place = problem.receiver.position;
             var position = new Vector3(place.x, at.y, place.z);
-            if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+            if ((!room && air.Surface.InExcluded(position)) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
                 return false;
             candidates.Add(new ProbeCandidate
             {
                 position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
-                reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
+                reason = RefereePrefix + (room ? $"the place of {problem.receiver.zone} took light from behind a wall"
+                    : problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
                 check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
             });
             return true;
@@ -1296,7 +1305,7 @@ namespace SashaRX.UnityMeshLab
             if (quality == null)
                 return "The referee: the set was not measured.";
             return $"The referee: the set as the structure placed it, {quality.PlayersOutside} player places outside the probes and {quality.PlayersLeaking} with light "
-                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall) got {added} probes at their places.";
+                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall, the rooms' places too) got {added} probes at their places.";
         }
 
         private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)
