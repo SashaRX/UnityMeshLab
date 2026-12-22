@@ -120,6 +120,7 @@ try {
     $exitCode = $process.ExitCode
     # Before tests.xml is read: a crash in the middle of the run leaves none, or one cut short.
     if ($exitCode -notin 0, 2) { Write-LogTail (Join-Path $results 'unity.log') }
+    Write-ExitLines (Join-Path $results 'unity.log')
     $testsPath = Join-Path $results 'tests.xml'
     if (!(Test-Path -LiteralPath $testsPath)) {
         $log = Join-Path $results 'unity.log'
@@ -140,7 +141,6 @@ try {
     # every case passed; site Child only repeats a failed case below it.
     $failedSuites = @($run.SelectNodes("//test-suite[@result='Failed' and not(@site='Child')]"))
     Write-Output "Unity tests: $passed passed, $($failed.Count) failed, $($summary.GetAttribute('skipped')) skipped, $($summary.GetAttribute('inconclusive')) inconclusive (of $($summary.GetAttribute('total'))); $($failedSuites.Count) suite errors; run result '$($summary.GetAttribute('result'))'; exit code $exitCode"
-    Write-ExitLines (Join-Path $results 'unity.log')
     foreach ($case in ($failed | Select-Object -First 100)) {
         $message = $case.SelectSingleNode('failure/message')
         $stack = $case.SelectSingleNode('failure/stack-trace')

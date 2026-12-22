@@ -334,7 +334,7 @@ try {
     }
     Test-Case 'missing tests.xml with exit code 0 fails' {
         $out = New-Output; $r = Invoke-Runner 'no-xml' $out
-        Expect-Fail $r $out @('Unity exited with code 0 and wrote no test results')
+        Expect-Fail $r $out @('Unity exited with code 0 and wrote no test results', 'unity.log: no Mono cleanup in its last 60 lines')
         Check (!(Test-Path -LiteralPath (Join-Path $out 'tests.xml'))) 'tests.xml appeared in Output'
     }
     Test-Case 'missing tests.xml with exit code 1 fails' {
