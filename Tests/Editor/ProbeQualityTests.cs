@@ -267,7 +267,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var probes = new List<Vector3>();
             for (int i = 0; i < 700; i++)
                 probes.Add(new Vector3(i % 10, i / 100, i / 10 % 10 + (i % 7) * .01f));
-            var inside = new[] { probes[3], new Vector3(99f, 0f, 0f) };
+            // One put inside a moving object on purpose stands where the colliders' test says solid: it is not counted as one in a collider.
+            var inside = new[] { probes[8], new Vector3(99f, 0f, 0f) };
             var openings = new[] { probes[5], probes[6] };
             System.Func<Vector3, bool> solid = position => position.x > 7.5f;
             // Tetrahedra of a known count, with no editor behind them: four probes in a row each.
@@ -278,11 +279,15 @@ namespace SashaRX.UnityMeshLab.Tests
             };
 
             var whole = ProbeQuality.Prepare(probes, settings, rows, solid, inside, openings);
-            int asked = 0, steps = 0, stepsBeforeColliders = -1;
+            int asked = 0, steps = 0, stepsBeforeColliders = -1, tested = 0, testedBefore = 0, mostInAStep = 0;
             var preparing = new ProbeQuality.Preparing(probes, settings, rows, () =>
             {
                 asked++;
-                return solid;
+                return position =>
+                {
+                    tested++;
+                    return solid(position);
+                };
             }, inside, openings);
             using (var reading = preparing.Steps())
             {
@@ -291,15 +296,20 @@ namespace SashaRX.UnityMeshLab.Tests
                     steps++;
                     if (asked > 0 && stepsBeforeColliders < 0)
                         stepsBeforeColliders = steps - 1;
+                    mostInAStep = Mathf.Max(mostInAStep, tested - testedBefore);
+                    testedBefore = tested;
                 }
+                mostInAStep = Mathf.Max(mostInAStep, tested - testedBefore);
             }
             var prepared = preparing.Finish();
 
             Assert.AreEqual(1, asked, "the colliders' test is made once");
             Assert.GreaterOrEqual(stepsBeforeColliders, 2, "the tetrahedra are a step of their own, before the physics is asked for");
             Assert.GreaterOrEqual(steps, stepsBeforeColliders + 1 + 700 / 256, "the probes in colliders a few hundred a step");
+            Assert.LessOrEqual(mostInAStep, 256, "no step asks the colliders of more than a few hundred probes");
+            Assert.AreEqual(699, tested, "every probe but the one inside on purpose is asked of the colliders");
             Assert.AreEqual(whole.ProbesInColliders, prepared.ProbesInColliders);
-            Assert.Greater(prepared.ProbesInColliders, 0);
+            Assert.AreEqual(139, prepared.ProbesInColliders, "x of 8 and 9 in every row of ten, but the one inside on purpose");
             Assert.AreEqual(whole.ProbesInMovingObjects, prepared.ProbesInMovingObjects);
             Assert.AreEqual(1, prepared.ProbesInMovingObjects);
             Assert.AreEqual(175, prepared.Hull.Tetrahedra.Count);
