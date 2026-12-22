@@ -406,6 +406,12 @@ try {
         $oldUnlocked = Join-Path $work (& $name); Write-TextFile (Join-Path $oldUnlocked 'consumer/Assets/a.txt') 'an older script, long gone'
         (Get-Item -LiteralPath $oldUnlocked).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
         $newUnlocked = Join-Path $work (& $name); Write-TextFile (Join-Path $newUnlocked 'consumer/Assets/a.txt') 'an older script, still running'
+        # An older script's runs that started long ago and are still at work: the folder's own time is old.
+        $editorOpen = Join-Path $work (& $name); Write-TextFile (Join-Path $editorOpen 'consumer/Temp/UnityLockfile') ''
+        $editorHolder = [IO.File]::Open((Join-Path $editorOpen 'consumer/Temp/UnityLockfile'), 'Open', 'ReadWrite', 'None')
+        (Get-Item -LiteralPath $editorOpen).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
+        $logging = Join-Path $work (& $name); Write-TextFile (Join-Path $logging 'results/unity.log') 'still logging'
+        (Get-Item -LiteralPath $logging).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
         $other = Join-Path $work 'not-a-run'; Write-TextFile (Join-Path $other 'kept.txt') 'not the runner''s'
         (Get-Item -LiteralPath $other).LastWriteTimeUtc = [DateTime]::UtcNow.AddDays(-1)
         try {
@@ -416,13 +422,15 @@ try {
             Check (!(Test-Path -LiteralPath $oldUnlocked)) 'a project with no run.lock, idle for a day, was kept'
             Check (Test-Path -LiteralPath (Join-Path $held 'consumer/Assets/a.txt')) 'a project whose run.lock a run holds was removed'
             Check (Test-Path -LiteralPath (Join-Path $newUnlocked 'consumer/Assets/a.txt')) 'a project with no run.lock, written just now, was removed'
+            Check (Test-Path -LiteralPath (Join-Path $editorOpen 'consumer/Temp/UnityLockfile')) 'a project with no run.lock that an Editor has open was removed'
+            Check (Test-Path -LiteralPath (Join-Path $logging 'results/unity.log')) 'a project with no run.lock whose unity.log was written just now was removed'
             Check (Test-Path -LiteralPath (Join-Path $other 'kept.txt')) 'a folder not named as a generated project was removed'
             Check ($r.Text.Contains('Removed the generated project of an earlier run')) "output does not name the removed projects. Output:`n$($r.Text)"
-            $own = @(Get-ChildItem -LiteralPath $work -Directory -Force | Where-Object { $_.FullName -notin @($held, $newUnlocked, $other) })
+            $own = @(Get-ChildItem -LiteralPath $work -Directory -Force | Where-Object { $_.FullName -notin @($held, $newUnlocked, $editorOpen, $logging, $other) })
             Check ($own.Count -eq 0) "the run's own project was left: $($own.Name -join ', ')"
         } finally {
-            $holder.Dispose()
-            foreach ($folder in @($held, $newUnlocked, $other)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
+            $holder.Dispose(); $editorHolder.Dispose()
+            foreach ($folder in @($held, $newUnlocked, $editorOpen, $logging, $other)) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue }
         }
     }
     Test-Case 'a failed run after a passing one does not leave the passing tests.xml' {

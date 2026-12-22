@@ -86,16 +86,28 @@ $ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySepar
 # ends the run's process before its finally block, and the folders fill the disk (27 GB on one runner). Several
 # runners share WorkRoot, so a folder goes only when no run holds it: a run keeps its run.lock open, unshared, until it
 # ends, and the system lets the lock go with the process however it ends. A folder with no run.lock is an older copy
-# of this script's (or one being made this moment): it goes only once nothing was written in it for longer than a run
-# may last.
+# of this script's (or one being made this moment): it goes only when no Editor has its project open (Unity holds
+# Temp/UnityLockfile while it runs) and nothing was written in it for longer than a run may last, by the folder's own
+# time (its entries are made at start) and its unity.log's (written all through the run; a folder's time does not
+# change with what is written deeper in it).
+function Test-Held([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try { [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None').Dispose(); return $false }
+    catch { return $true }
+}
 function Remove-AbandonedProjects([string]$Base, [int]$IdleSeconds) {
     if (!(Test-Path -LiteralPath $Base -PathType Container)) { return }
+    $idleSince = [DateTime]::UtcNow.AddSeconds(-$IdleSeconds)
     foreach ($folder in @(Get-ChildItem -LiteralPath $Base -Directory -Force | Where-Object Name -match '^[0-9a-f]{32}$')) {
         $lock = Join-Path $folder.FullName 'run.lock'
         if (Test-Path -LiteralPath $lock -PathType Leaf) {
-            try { [IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose() }
-            catch { continue }
-        } elseif ($folder.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-$IdleSeconds)) { continue }
+            if (Test-Held $lock) { continue }
+        } else {
+            if (Test-Held (Join-Path $folder.FullName 'consumer/Temp/UnityLockfile')) { continue }
+            if ($folder.LastWriteTimeUtc -gt $idleSince) { continue }
+            $log = Join-Path $folder.FullName 'results/unity.log'
+            if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -gt $idleSince) { continue }
+        }
         try {
             Remove-Item -LiteralPath $folder.FullName -Recurse -Force
             Write-Output "Removed the generated project of an earlier run that did not remove it: $($folder.Name)"
