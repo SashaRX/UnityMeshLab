@@ -659,8 +659,11 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 UiJob.Doing("a quick part");
                 yield return 0f;
+                // A step that says several things is named with the one most of its time went into.
+                UiJob.Doing("a quick start");
                 UiJob.Doing("the slow part");
                 Busy(held);
+                UiJob.Doing("a quick end");
                 yield return .5f;
                 // What a step said does not outlive it: this one says nothing and is quick.
                 yield return 1f;

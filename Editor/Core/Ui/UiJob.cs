@@ -282,8 +282,10 @@ namespace SashaRX.UnityMeshLab
         float holdFraction;
         string holdDetail;
         long holdQuietFrom;
-        // What the step says it is doing (Doing): null until it says.
-        string holdDoing;
+        // What the step says it is doing (Doing; null until it says) and since when, and the part of the step that took
+        // the longest so far: a step that says several things is named by the one most of its time went into.
+        string holdDoing, holdLongestDoing;
+        long holdDoingFrom, holdLongestDoingTicks;
 
         static Timer watch;
         static UiJob watched;
@@ -712,13 +714,28 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// What the main-thread step in flight is doing, in a few words ("the player's space of a box"): a stage made of
         /// several kinds of steps says it at the start of each, and a step over <see cref="StepBudgetSeconds"/> is named
-        /// in the log with it, so the part to split is known from the report alone. Nothing happens outside a job's
-        /// main-thread step.
+        /// in the log with it, so the part to split is known from the report alone. A step that says several things is
+        /// named with the one that took the longest. Nothing happens outside a job's main-thread step.
         /// </summary>
         internal static void Doing(string what)
         {
             var job = At();
-            if (job != null) job.holdDoing = what;
+            if (job == null) return;
+            job.EndDoing();
+            job.holdDoing = what;
+        }
+
+        // The part of the step said last is over (another begins, or the step ends): kept when it is the longest so far.
+        void EndDoing()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long took = now - holdDoingFrom;
+            if (took > holdLongestDoingTicks)
+            {
+                holdLongestDoingTicks = took;
+                holdLongestDoing = holdDoing;
+            }
+            holdDoingFrom = now;
         }
 
         // The job whose main-thread step is running on this thread, if any.
@@ -759,9 +776,11 @@ namespace SashaRX.UnityMeshLab
             holdPhase = stages[index].phase;
             holdFraction = float.NaN;
             holdDetail = null;
-            holdDoing = null;
+            holdDoing = holdLongestDoing = null;
+            holdLongestDoingTicks = 0;
             Volatile.Write(ref holdWarnings, 0);
             long now = Stopwatch.GetTimestamp();
+            holdDoingFrom = now;
             holdQuietFrom = now;
             holdQuietAnswered = holdAnsweredFrom = UiHoldMeter.AnsweringNow();
             Interlocked.Exchange(ref holdStarted, now);
@@ -783,7 +802,8 @@ namespace SashaRX.UnityMeshLab
                 if (held > longestStep)
                 {
                     longestStep = held;
-                    longestDoing = holdDoing;
+                    EndDoing();
+                    longestDoing = holdLongestDoing;
                 }
             }
             if (Volatile.Read(ref holdWarnings) == 0) return;
