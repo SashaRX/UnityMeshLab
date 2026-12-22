@@ -175,7 +175,7 @@ namespace SashaRX.UnityMeshLab
                     if (across > half + 1e-4f)
                         wide[i] |= Side[d];
                 }
-                core[i] = clearance > half + 1e-4f && !OnSteps(i, cells, neighbours, settings.StepHeight * .25f);
+                core[i] = clearance > half + 1e-4f;
             }
 
             var label = new int[count];
@@ -218,6 +218,7 @@ namespace SashaRX.UnityMeshLab
                         queue.Enqueue(b);
                     }
             }
+            labels = FlightsInOneRoom(cells, neighbours, core, label, labels, settings.StepHeight * .25f);
             FlightsToTheirFoot(cells, neighbours, core, label, labels, settings.StepHeight * .25f, queue);
             // Places no core reached: joined as they touch, each piece a room.
             for (int i = 0; i < count; i++)
@@ -283,9 +284,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether a place stands on a flight of stairs or a steep ramp: a place it is joined to lies lower than it by more than
-        // `rise`, and another higher. Such a place is in no core, however wide the flight: a core on the steps would make the
-        // upper part of a wide flight a room of its own, or the room upstairs, with the flight cut where the cores' growth met.
-        // The first and the last tread have a neighbour on one side only, and so has the edge of a podium a step high.
+        // `rise`, and another higher. The first and the last tread have a neighbour on one side only, and so has the edge of
+        // a podium a step high.
         static bool OnSteps(int place, IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, float rise)
         {
             bool lower = false, higher = false;
@@ -296,6 +296,66 @@ namespace SashaRX.UnityMeshLab
                 higher |= cells[other].floor > floor + rise;
             }
             return lower && higher;
+        }
+
+        // A flight wider than a doorway in places (at its foot, at a turn) has a core in each, with a narrower run of treads
+        // between them: two rooms of nothing but steps, the flight cut between them. A room whose whole core stands on steps
+        // is no room of its own beside a room it touches from above: it joins that room, the lowest of them, the highest such
+        // room first, so the pieces of one flight end as one room. A room with any level floor in its core is left alone, and
+        // so is a flight with no room under it. Returns the number of rooms left, numbered 0 on.
+        static int FlightsInOneRoom(IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, bool[] core, int[] label, int labels, float rise)
+        {
+            int count = cells.Count;
+            var steps = new bool[labels];
+            var floorOf = new float[labels];
+            for (int r = 0; r < labels; r++)
+            {
+                steps[r] = true;
+                floorOf[r] = float.PositiveInfinity;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                if (!core[i] || label[i] < 0) continue;
+                floorOf[label[i]] = Mathf.Min(floorOf[label[i]], cells[i].floor);
+                if (steps[label[i]] && !OnSteps(i, cells, neighbours, rise))
+                    steps[label[i]] = false;
+            }
+            if (!steps.Any(flight => flight))
+                return labels;
+            var into = new int[labels];
+            for (int r = 0; r < labels; r++) into[r] = r;
+            int Root(int r)
+            {
+                while (into[r] != r) r = into[r];
+                return r;
+            }
+            foreach (int r in Enumerable.Range(0, labels).Where(room => steps[room]).OrderByDescending(room => floorOf[room]).ThenBy(room => room))
+            {
+                int best = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    if (label[i] < 0 || Root(label[i]) != r) continue;
+                    foreach (int other in neighbours[i])
+                    {
+                        if (label[other] < 0) continue;
+                        int room = Root(label[other]);
+                        if (room != r && floorOf[room] < floorOf[r] && (best < 0 || floorOf[room] < floorOf[best] || floorOf[room] == floorOf[best] && room < best))
+                            best = room;
+                    }
+                }
+                if (best >= 0)
+                    into[r] = best;
+            }
+            var number = new int[labels];
+            int left = 0;
+            for (int r = 0; r < labels; r++)
+                number[r] = into[r] == r ? left++ : -1;
+            if (left == labels)
+                return labels;
+            for (int i = 0; i < count; i++)
+                if (label[i] >= 0)
+                    label[i] = number[Root(label[i])];
+            return left;
         }
 
         // A flight of stairs between two storeys has no core of its own (it is narrower than a doorway, or its places are OnSteps) and the growth from
