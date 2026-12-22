@@ -1211,7 +1211,7 @@ namespace SashaRX.UnityMeshLab
         // at the place itself. A room's player place is in the same measure, the rooms' probes and the open ground's together:
         // the rooms were placed before the open ground stood beside them, so a heavy leak there now is mostly the open ground's
         // probe seen through the room's wall (Market on Level_Plan, 2026-12-22: 37 places by the rooms' probes, 253 with the
-        // street's). It gets a probe at the place too, after the open ground's own; a room's place outside the probes stays the
+        // street's). It gets a probe at the place too (never in an Exclude area), after the open ground's own; a room's place outside the probes stays the
         // room's. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
@@ -1239,7 +1239,7 @@ namespace SashaRX.UnityMeshLab
 
         // An outside place gets the column's pair, low and high over its floor, so the hull reaches over its own height; a
         // leaking place one probe at the place itself, its own height (Codex P2s on PR 969). Whether any was put.
-        // room: the place is a room's, in no air of the open ground: only the geometry judges the spot.
+        // room: the place is a room's, in no air of the open ground: the geometry and the Exclude areas judge the spot.
         private static bool RefereeProbes((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
             ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, bool room)
         {
@@ -1270,7 +1270,7 @@ namespace SashaRX.UnityMeshLab
         {
             var place = problem.receiver.position;
             var position = new Vector3(place.x, at.y, place.z);
-            if ((!room && air.Surface.InExcluded(position)) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+            if ((room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position)) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
                 return false;
             candidates.Add(new ProbeCandidate
             {

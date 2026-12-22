@@ -1363,19 +1363,22 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var settings = new ProbeOutdoorSettings();
             var scene = Ground(out _);
-            var surface = Build(scene, settings: settings);
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None,
+                new List<ProbeTurnedBox> { new ProbeTurnedBox(new Vector3(36f, 1.5f, 20f), new Vector3(2f, 3f, 2f)) });
             var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
             var quality = new ProbeQualityReport();
             ProbeReceiver Room(float x, float z) => new ProbeReceiver { position = new Vector3(x, 1.4f, z), zone = "Market/Area_0_0" };
             quality.Problems.Add((Room(20f, 20f), true, .6f, 3));
             quality.Problems.Add((Room(24f, 20f), true, .2f, 3));
+            // In an Exclude area: measured, but no probe goes there (Graphify on PR 995).
+            quality.Problems.Add((Room(36f, 20f), true, .8f, 3));
             quality.Problems.Add((Room(28f, 20f), false, 0f, -1));
             quality.Problems.Add((new ProbeReceiver { position = new Vector3(32f, 1.4f, 20f), zone = "Market/Area_0_0", name = "Crate" }, true, .9f, 3));
             var candidates = new List<ProbeCandidate>();
 
             int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
 
-            Assert.AreEqual(1, added, "only the room's heavy leak");
+            Assert.AreEqual(1, added, "only the room's heavy leak outside the Exclude area");
             Assert.Less((candidates[0].position - new Vector3(20f, 1.4f, 20f)).magnitude, .01f, "at the place itself, its own height");
             StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
         }
