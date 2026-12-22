@@ -391,7 +391,7 @@ namespace SashaRX.UnityMeshLab
                     columns.Add(key, stack = new List<int>());
                 stack.Add(i);
             }
-            var straight = Pieces(columns, columnSize, foreign)
+            var straight = Pieces(columns, columnSize, foreign, settings.MinArea)
                 .Select(piece => BoxOf(piece, 0f, Vector2.zero, cells, columnSize, origin, settings)).ToList();
             if (straight.Count == 1)
                 return straight;
@@ -482,7 +482,7 @@ namespace SashaRX.UnityMeshLab
                     return any;
                 };
             }
-            return Pieces(turned, columnSize, turnedForeign, true)
+            return Pieces(turned, columnSize, turnedForeign, settings.MinArea, true)
                 .Select(piece => BoxOf(piece, yaw, phase, cells, columnSize, origin, settings)).ToList();
         }
 
@@ -562,7 +562,7 @@ namespace SashaRX.UnityMeshLab
 
         // A room's columns as rectangles of columns, joined into few large ones (JoinPieces).
         static List<ProbeShapePiece> Pieces(Dictionary<(int x, int z), List<int>> columns, float columnSize, Func<int, int, bool> foreign,
-            bool turned = false)
+            float minArea, bool turned = false)
         {
             var used = new HashSet<(int x, int z)>();
             var pieces = new List<ProbeShapePiece>();
@@ -597,7 +597,7 @@ namespace SashaRX.UnityMeshLab
 
                 bool Free(int x, int z) => columns.ContainsKey((x, z)) && !used.Contains((x, z));
             }
-            JoinPieces(pieces, columns, columnSize, foreign, turned);
+            JoinPieces(pieces, columns, columnSize, foreign, minArea, turned);
             return pieces;
         }
 
@@ -611,7 +611,8 @@ namespace SashaRX.UnityMeshLab
 
         // A room's shape as few large boxes, never a pile of small ones in one place. First each piece no larger than
         // SmallPiece square metres (the steps of a wall at a slant, a column left beside a T's bar), smallest first, joins the
-        // neighbour it shares the longest side with; then any two neighbours, the longest shared side first; at last the whole
+        // neighbour it shares the longest side with; then any two neighbours, the longest shared side first; then a piece still
+        // smaller than a room (MinArea) its neighbour over up to WholeEmptyShare of columns of none; at last the whole
         // room is one box when that box stands over no more than WholeEmptyShare of columns of none. Every join only where
         // the box round it takes no column of another room (on any floor) and stands over no more than EmptyShare of columns
         // of none (a wall's thickness at a ragged edge): never over a neighbour or out over the street.
@@ -620,24 +621,11 @@ namespace SashaRX.UnityMeshLab
         const float WholeEmptyShare = .25f;
 
         static void JoinPieces(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, float columnSize,
-            Func<int, int, bool> foreign, bool turned)
+            Func<int, int, bool> foreign, float minArea, bool turned)
         {
             float cellArea = columnSize * columnSize;
             // The small pieces, smallest first.
-            bool joined = true;
-            while (joined && pieces.Count > 1)
-            {
-                joined = false;
-                foreach (var small in pieces.Where(piece => piece.Columns * cellArea <= SmallPiece).OrderBy(piece => piece.Columns).ToList())
-                {
-                    var best = BestNeighbour(small, pieces, columns, foreign, turned);
-                    if (best == null)
-                        continue;
-                    Join(best, small, pieces);
-                    joined = true;
-                    break;
-                }
-            }
+            JoinSmall(pieces, columns, foreign, piece => piece.Columns * cellArea <= SmallPiece, EmptyShare, turned);
             // Any two neighbours, the longest shared side first.
             while (pieces.Count > 1)
             {
@@ -655,6 +643,8 @@ namespace SashaRX.UnityMeshLab
                     break;
                 Join(first, second, pieces);
             }
+            // What is left smaller than any room (a post of one column at a ragged edge) is no box of its own beside a large one.
+            JoinSmall(pieces, columns, foreign, piece => piece.Columns * cellArea < minArea, WholeEmptyShare, turned);
             // The whole room in one box.
             if (pieces.Count > 1)
             {
@@ -668,8 +658,29 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Each piece `small` says so of, the smallest first, into the neighbour it shares the longest side with, over no more than
+        // `empty` of columns of none; until none joins.
+        static void JoinSmall(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign,
+            Func<ProbeShapePiece, bool> small, float empty, bool turned)
+        {
+            bool joined = true;
+            while (joined && pieces.Count > 1)
+            {
+                joined = false;
+                foreach (var piece in pieces.Where(small).OrderBy(piece => piece.Columns).ToList())
+                {
+                    var best = BestNeighbour(piece, pieces, columns, foreign, empty, turned);
+                    if (best == null)
+                        continue;
+                    Join(best, piece, pieces);
+                    joined = true;
+                    break;
+                }
+            }
+        }
+
         static ProbeShapePiece BestNeighbour(ProbeShapePiece piece, List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns,
-            Func<int, int, bool> foreign, bool turned)
+            Func<int, int, bool> foreign, float empty, bool turned)
         {
             ProbeShapePiece best = null;
             int bestSide = 0;
@@ -678,7 +689,7 @@ namespace SashaRX.UnityMeshLab
                 if (other == piece)
                     continue;
                 int side = SharedSide(piece, other);
-                if (side <= bestSide || !MayCover(Around(piece, other), columns, foreign, EmptyShare, turned))
+                if (side <= bestSide || !MayCover(Around(piece, other), columns, foreign, empty, turned))
                     continue;
                 best = other;
                 bestSide = side;
@@ -841,6 +852,19 @@ namespace SashaRX.UnityMeshLab
                     return true;
             // Zones over one another (nested, overlapping) count each place once.
             return ProbeSceneStructure.ShareInAny(box, owners) >= OwnedShare;
+        }
+
+        // The boxes of a found room's shape that nothing holds yet (`held`: a zone, an excluded box): all of a room in no zone. Of a
+        // room partly held, a box left with less floor than a room has (MinArea: the fringe of a zone's room past the zone's
+        // box, a post one column wide) is no room either: the open space's.
+        public static List<ProbeTurnedBox> Free(IReadOnlyList<ProbeTurnedBox> shape, Func<ProbeTurnedBox, bool> held, ProbeRoomFinderSettings settings)
+        {
+            var free = shape.Where(box => !held(box)).ToList();
+            if (free.Count == shape.Count)
+                return free;
+            float walls = 2f * settings.WallMargin;
+            free.RemoveAll(box => Mathf.Max(0f, box.size.x - walls) * Mathf.Max(0f, box.size.z - walls) < settings.MinArea);
+            return free;
         }
 
         // The same for a turned box: the zones measured against the turned shape itself, never its world box, whose empty corners

@@ -560,8 +560,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(report.Containers.All(container => container.rooms == 2));
         }
 
-        // The project's rules read a room's shell from under containers they name. A room whose walls lie under another name
-        // would be calculated with walls read as furniture: said, with the name its walls are under.
+        // The project's rules read a room's shell from under containers they name. A room whose walls lie under another name is
+        // calculated by its own large baked pieces (ProbeGeometrySnapshot.OwnShells): noted, with the name its walls are under.
         [Test]
         public void WallsUnderAContainerTheRulesDoNotNameAreReported()
         {
@@ -570,14 +570,94 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
             Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
-            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+            Assert.AreEqual(ProbeStructureSeverity.Note, problem.severity);
             CollectionAssert.AreEqual(new[] { room }, problem.nodes);
-            StringAssert.Contains("Walls", problem.text);
-            StringAssert.Contains("StaticModules", problem.text);
+            StringAssert.Contains("Area_0. They are under: Walls.", problem.text);
 
             var named = Settings();
             named.ShellContainers.Add("Walls");
             Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, named).Problems, "Named, or read from the structure: no problem");
+        }
+
+        // SashaRX's Level_Plan (2026-12-22): "under no container the rules name (StaticModules, ...). Their walls and floors are
+        // under: StaticModules": the names were the other rooms' containers, not those of the rooms the line is about.
+        [Test]
+        public void TheShellLineNamesWhereItsOwnRoomsKeepTheirWallsNotTheOthers()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            for (int i = 0; i < 3; i++)
+                Room(nodes, "Area_" + i, -1, Vector3.right * (10f * i), named: true);
+            int odd = Room(nodes, "Area_3", -1, Vector3.right * 30f, named: true, container: "StaticProps");
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            CollectionAssert.AreEqual(new[] { odd }, problem.nodes);
+            StringAssert.Contains("StaticProps", problem.text);
+            StringAssert.DoesNotContain("StaticModules", problem.text);
+        }
+
+        // Nothing baked, or nothing as long as a wall: the calculation finds the room no shell, so it is warned of.
+        [TestCase(false, 4f)]
+        [TestCase(true, 2f)]
+        public void ARoomWhosePiecesTheCalculationCannotReadAsAShellIsWarnedOf(bool baked, float width)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int room = Folder(nodes, "Area_0", room: true);
+            int props = Folder(nodes, "Props", room);
+            Model(nodes, "Panel", props, Vector3.zero, new Vector3(width, 2f, .2f), baked);
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+        }
+
+        // A named room is calculated by the box of its shell (ProbeSceneCapture.ZoneBoxes): a prop filed under it and standing
+        // far away stretches neither its box nor what is said of it.
+        [Test]
+        public void APropFarFromItsRoomStretchesNoBoxAndMakesNoOverlap()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int hall = 0;
+            for (int i = 0; i < 5; i++)
+            {
+                int room = Room(nodes, "Area_" + i, level, Vector3.right * (10f * i), named: true);
+                if (i == 0)
+                    hall = room;
+            }
+            int props = Folder(nodes, "StaticProps", hall);
+            Model(nodes, "Lamp", props, new Vector3(45f, 4f, 30f), Vector3.one * .3f);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.AreEqual(4.2f, report.Rooms.Single(room => room.node == hall).bounds.size.x, 1e-3f);
+            Assert.IsEmpty(report.Problems, "Before, the hall's box held the others: an overlap and a huge room");
+
+            // With no shell container the calculation takes the box round everything, and so does the report.
+            report = ProbeSceneStructure.Analyse(nodes, new ProbeStructureSettings());
+            Assert.Greater(report.Rooms.Single(room => room.node == hall).bounds.size.x, 40f);
+        }
+
+        // The same found rooms before and after the structure is taken: a named room's shell, filed under a name the rules do not
+        // know, bounds it in both, so a found room beside it that only its far prop reaches over is kept.
+        [Test]
+        public void AFoundRoomUnderANamedRoomsFarPropIsKept()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int named = Room(nodes, "Area_0", level, Vector3.zero, named: true, container: "Walls");
+            int props = Folder(nodes, "StaticProps", named);
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Lamp", props, new Vector3(20f, 4f * i, 4f * (i - 1)), Vector3.one * .3f);
+            int found = Room(nodes, "Workshop", level, Vector3.right * 14f);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { named, found }, report.Rooms.Select(room => room.node));
+            foreach (int node in report.ShellNodes)
+                nodes[node].shellContainer = true;
+            CollectionAssert.AreEqual(new[] { named, found }, ProbeSceneStructure.Analyse(nodes, Settings()).Rooms.Select(room => room.node));
         }
 
         [Test]
