@@ -616,6 +616,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
         }
 
+        // Level_Plan's FairStall (2026-12-22): 27.8 m long, calculated in a box 3.8 m long, round the one layer of it that
+        // held more walls than props.
+        [Test]
+        public void ASmallLayerIsNotTheShellOfARoomWhoseWallsAreFiledWithItsProps()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int stall = Folder(nodes, "FairStall", room: true);
+            int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "Props");
+            for (int i = 0; i < 6; i++)
+                Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f);
+            int counter = Folder(nodes, "Counter", stall);
+            Model(nodes, "Counter", counter, new Vector3(5f, 1f, 0f), new Vector3(3f, 2f, .4f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.IsEmpty(report.ShellNodes);
+            Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
+        }
+
         // The walls of a room inside another are the inner room's: they make the outer one neither read nor filed.
         [TestCase("Walls")]
         [TestCase("StaticModules")]
@@ -735,8 +754,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Model(nodes, "Chair", props, Vector3.right * 10f, Vector3.one * .5f);
             // The floor is mixed with furniture in a different container; neither layer is inferred as a shell.
             int mixed = Folder(nodes, "Mixed", second);
-            Model(nodes, "Floor", mixed, Vector3.right * 10f, new Vector3(4f, .2f, 4f));
             for (int i = 0; i < 3; i++)
+                Model(nodes, "Floor", mixed, new Vector3(10f, 3f * i, 0f), new Vector3(4f, .2f, 4f));
+            for (int i = 0; i < 4; i++)
                 Model(nodes, "Chair" + i, mixed, Vector3.right * 10f, Vector3.one * .5f);
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
             CollectionAssert.Contains(report.ShellNodes, first + 1);

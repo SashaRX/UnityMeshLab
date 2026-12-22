@@ -843,14 +843,24 @@ namespace SashaRX.UnityMeshLab
         // Whether a layer of a room holds its walls and floors, by its contents.
         private static bool IsShellLayer(in Total total) => total.renderers > 0 && total.Pieces * 2 >= total.renderers;
 
+        // The layers of a room read as its shell by their contents. They are the shell only where they hold most of the room's
+        // walls and floors, or stand beside containers the rules name: the calculation bounds a room by its shell, and one
+        // counter of a stall whose walls are filed with its props would be the whole room (Level_Plan's FairStall).
+        private static List<int> ShellLayers(int room, Total[] totals, List<int>[] children)
+        {
+            var layers = (children[room] ?? new List<int>()).Where(child => IsShellLayer(totals[child])).ToList();
+            bool most = layers.Sum(child => totals[child].Pieces) * 2 >= totals[room].Pieces;
+            return most || totals[room].shellNamed > 0 ? layers : new List<int>();
+        }
+
         // The box a named room is judged by against the found ones: its shell's, the containers read as the shell by their
         // contents with those the rules name, so the found rooms are the same before and after the structure is taken.
         private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children)
         {
             var total = totals[room];
-            foreach (int child in children[room] ?? new List<int>())
+            foreach (int child in ShellLayers(room, totals, children))
             {
-                if (totals[child].hasBounds && IsShellLayer(totals[child]))
+                if (totals[child].hasBounds)
                     AddShell(ref total, totals[child].bounds);
             }
             return total.RoomBox;
@@ -935,9 +945,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
-                foreach (var child in children[room.node])
-                    if (IsShellLayer(totals[child]))
-                        shellNodes.Add(child);
+                shellNodes.AddRange(ShellLayers(room.node, totals, children));
                 foreach (var layer in layers)
                 {
                     found.TryGetValue(layer.Key, out var sum);
