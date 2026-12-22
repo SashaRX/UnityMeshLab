@@ -14,7 +14,12 @@ result is Skipped:Ignored: ignored cases only) and tests.xml is a complete NUnit
 with no failed case or suite and at least one passed case. For any other exit
 code than 0 or 2 (a crash, also one on exit after every test passed) the last
 lines of unity.log are printed. Only the generated
-project is deleted; the source and the template are never changed. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
+project is deleted; the source and the template are never changed. A run holds
+its project's run.lock open until it ends; at start it deletes the projects in
+WorkRoot whose run.lock no run holds (a job cancelled or a runner stopped
+before its run deleted its own), and those with no run.lock left by an older
+copy of this script once nothing was written in them for longer than a run may
+last. Tools~/run-editmode-tests.test.ps1 checks this with a fake Unity.
 .EXAMPLE
 pwsh -File Tools~/run-editmode-tests.ps1 -Root . -TemplateProject D:\Unity\MeshLabTemplate -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' -Output D:\Temp\EditMode
 #>
@@ -77,13 +82,38 @@ foreach ($kept in @($TemplateProject, $Root)) {
     }
 }
 $ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+# The generated projects of earlier runs that never reached their own cleanup: a cancelled job or a stopped runner
+# ends the run's process before its finally block, and the folders fill the disk (27 GB on one runner). Several
+# runners share WorkRoot, so a folder goes only when no run holds it: a run keeps its run.lock open, unshared, until it
+# ends, and the system lets the lock go with the process however it ends. A folder with no run.lock is an older copy
+# of this script's (or one being made this moment): it goes only once nothing was written in it for longer than a run
+# may last.
+function Remove-AbandonedProjects([string]$Base, [int]$IdleSeconds) {
+    if (!(Test-Path -LiteralPath $Base -PathType Container)) { return }
+    foreach ($folder in @(Get-ChildItem -LiteralPath $Base -Directory -Force | Where-Object Name -match '^[0-9a-f]{32}$')) {
+        $lock = Join-Path $folder.FullName 'run.lock'
+        if (Test-Path -LiteralPath $lock -PathType Leaf) {
+            try { [IO.File]::Open($lock, 'Open', 'ReadWrite', 'None').Dispose() }
+            catch { continue }
+        } elseif ($folder.LastWriteTimeUtc -gt [DateTime]::UtcNow.AddSeconds(-$IdleSeconds)) { continue }
+        try {
+            Remove-Item -LiteralPath $folder.FullName -Recurse -Force
+            Write-Output "Removed the generated project of an earlier run that did not remove it: $($folder.Name)"
+        } catch { Write-Warning "Could not remove the earlier generated project $($folder.Name): $($_.Exception.Message)" }
+    }
+}
+Remove-AbandonedProjects $ownedBase ($TimeoutSeconds + 900)
 $ownedProject = Join-Path $ownedBase ([Guid]::NewGuid().ToString('N'))
 $packageRoot = Join-Path $ownedProject 'package'
 $consumer = Join-Path $ownedProject 'consumer'
 $results = Join-Path $ownedProject 'results'
 $artifacts = @('tests.xml','unity.log')
 $process = $null
+$runLock = $null
 try {
+    New-Item -ItemType Directory -Force -Path $ownedProject | Out-Null
+    # Held until the run ends: no other run removes this project meanwhile.
+    $runLock = [IO.File]::Open((Join-Path $ownedProject 'run.lock'), 'CreateNew', 'ReadWrite', 'None')
     New-Item -ItemType Directory -Force -Path $packageRoot,$consumer,$results,$Output | Out-Null
     # A run that writes no results must not leave an earlier run's files in Output to be uploaded as its own.
     foreach ($file in $artifacts) {
@@ -195,6 +225,7 @@ try {
             if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
         }
     } finally {
+        if ($runLock) { $runLock.Dispose() }
         # Delete only this generated project; never mutate the source or template.
         $resolvedOwned = [IO.Path]::GetFullPath($ownedProject)
         if (!$resolvedOwned.StartsWith($ownedBase + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) {
