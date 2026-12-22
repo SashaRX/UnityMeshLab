@@ -99,6 +99,8 @@ function Remove-AbandonedProjects([string]$Base, [int]$IdleSeconds) {
     if (!(Test-Path -LiteralPath $Base -PathType Container)) { return }
     $idleSince = [DateTime]::UtcNow.AddSeconds(-$IdleSeconds)
     foreach ($folder in @(Get-ChildItem -LiteralPath $Base -Directory -Force | Where-Object Name -match '^[0-9a-f]{32}$')) {
+        # Never the source or the template, whatever their folder is called.
+        if ((Test-Overlap $folder.FullName $Root) -or (Test-Overlap $folder.FullName $TemplateProject)) { continue }
         $lock = Join-Path $folder.FullName 'run.lock'
         if (Test-Path -LiteralPath $lock -PathType Leaf) {
             if (Test-Held $lock) { continue }
