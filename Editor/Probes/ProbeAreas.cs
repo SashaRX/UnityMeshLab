@@ -90,8 +90,12 @@ namespace SashaRX.UnityMeshLab
         // areas saved before it was, or new ones, get it at their next calculation; switched off or deleted after that, it stays so.
         public bool structureByDefault;
         // The area put in by default and its rooms not ticked in the room list yet: the first calculation that starts in this
-        // scene ticks them (a read cancelled or dropped, a start refused, another scene meanwhile, leave it to the next one).
+        // scene ticks those the player can stand in, by its read of where the player can be (a read cancelled, failed or
+        // dropped, a start refused, another scene meanwhile, leave it to the next one).
         public bool structureTickPending;
+
+        // The flag was cleared here but the file could not be written: the write is tried again, the rooms are not decided again.
+        [NonSerialized] internal bool structureTickUnsaved;
 
         // The name of the Rooms area that reads the rooms from the structure.
         public const string StructureAreaName = "Rooms by structure";
@@ -491,9 +495,12 @@ namespace SashaRX.UnityMeshLab
         public bool VolumeEnabled { get; set; }
         // Exact containers inferred from their geometry, not all scene objects sharing a name.
         public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
-        // The rooms among Rooms that only the structure reads (no rule, no area's object or name): a calculation ticks them
-        // when the structure's area was just put in by default.
+        // The rooms among Rooms that only the structure reads (no rule, no area's object or name): the first calculation that
+        // knows where the player can be ticks those the player can stand in.
         public HashSet<Transform> StructureRooms { get; } = new HashSet<Transform>();
+        // The rooms among StructureRooms the calculation leaves to the open space: their boxes keep no probe of it out
+        // (ProbeOutdoorScope), so a room nobody calculates is not left with none. Set for one run.
+        public HashSet<Transform> OpenRooms { get; } = new HashSet<Transform>();
         // Objects an area names that the scene no longer has, as "area: path".
         public List<string> Missing { get; } = new List<string>();
 
@@ -511,6 +518,7 @@ namespace SashaRX.UnityMeshLab
             copy.VolumeBoxes.AddRange(VolumeBoxes);
             copy.ShellObjects.UnionWith(ShellObjects);
             copy.StructureRooms.UnionWith(StructureRooms);
+            copy.OpenRooms.UnionWith(OpenRooms);
             copy.Missing.AddRange(Missing);
             return copy;
         }

@@ -47,8 +47,12 @@ namespace SashaRX.UnityMeshLab
         {
             public List<string> zones = new List<string>();
             // Every room the list has shown in this project: a room not among them is new and comes ticked
-            // (ProbeZoneKeys.TickNew), one among them and not in `zones` was unticked by the user.
+            // (ProbeZoneKeys.TickNew), one among them and not in `zones` was unticked by the user, or is a room of the structure
+            // the player cannot stand in. A new room of the structure joins them at the calculation that decides (TickStructureRooms).
             public List<string> seenZones = new List<string>();
+            // The rooms the user ticked or unticked by hand (SetTick): a calculation never decides them for the user, also while
+            // the structure's first decision is pending or running.
+            public List<string> userZones = new List<string>();
             // Rooms whose probes the Scene view leaves out, and the room list's filters (Groups step aside).
             public List<string> hiddenZones = new List<string>();
             public bool filterEmpty, filterProblems, filterNotCalculated;
@@ -279,6 +283,8 @@ namespace SashaRX.UnityMeshLab
         Dictionary<string, Bounds> zones;
         // The boxes of every room of the scene zones was read from, those outside the calculation's volume too.
         List<Bounds> zoneOwners;
+        // The room of each of zoneOwners' boxes, in its order.
+        List<Transform> zoneOwnerRooms;
         Dictionary<string, int> zoneReference;
         List<ProbeZoneNode> zoneTree;
         Scene zonesScene;
@@ -484,36 +490,103 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // The rooms the structure reads and no rule names are calculated as rooms from the first calculation on: put in, the
-            // structure's area is read with the others, and its rooms are ticked at the first start that goes ahead, as the list's
-            // own rooms were (a read cancelled, failed or dropped, or a start refused, leaves them to the next one).
+            // structure's area is read with the others, its rooms go into the first calculation that starts, and those the player
+            // stands in by their own analyses are ticked when it ends (TickStructureRooms; a run cancelled or failed, a read dropped
+            // or a start refused, leaves them to the next one).
             if (Areas().TakeStructureByDefault())
                 AreasChanged();
             RefreshBeforeRun(StartCalculationNow);
         }
 
-        // Ticks the rooms only the structure reads, by the keys the last read of the rooms gave them.
-        void TickStructureRooms()
+        // The rooms only the structure reads, by the keys the last read of the rooms gave them, with their boxes.
+        List<(Transform room, string key, Bounds box)> StructureRooms()
         {
-            var scope = areaScope;
-            if (scope == null || scope.StructureRooms.Count == 0)
-                return;
+            var rooms = new List<(Transform room, string key, Bounds box)>();
             var listed = Zones();
             // Zones consumes zoneRead and publishes the exact transform-to-key index. Paths alone cannot distinguish
             // same-named siblings, and a bare-name fallback could tick a different room.
-            if (roomKeys == null || zonesScene != SceneManager.GetActiveScene())
-                return;
-            int ticked = 0;
-            foreach (var room in scope.StructureRooms.Where(room => room != null))
+            if (areaScope == null || roomKeys == null || zonesScene != SceneManager.GetActiveScene())
+                return rooms;
+            foreach (var room in areaScope.StructureRooms)
+                if (room != null && roomKeys.TryGetKey(room, out string key) && listed.TryGetValue(key, out var box))
+                    rooms.Add((room, key, box));
+            return rooms;
+        }
+
+        // Those of them not ticked or left yet: every unticked one while the area was just put in by default, else the ones the
+        // list had not shown before (ReadZones leaves them out of its own ticks). The structure reads a room from its boxes and
+        // names; whether it is one to calculate is known where the player can be.
+        List<(Transform room, string key, Bounds box)> UndecidedStructureRooms()
+        {
+            bool every = Areas().structureTickPending;
+            return StructureRooms().Where(room => !state.zones.Contains(room.key) && !state.userZones.Contains(room.key)
+                && (every || !state.seenZones.Contains(room.key))).ToList();
+        }
+
+        // Ticks the rooms the run decided that the player stands in (ProbeRunResult.Standing); one with no such place is no room
+        // and stays with the open space (LeftToOpenSpace). Once: the user's ticks after it stand. A room the run did not analyse
+        // (its calculation failed) is not marked seen, so the next Calculate takes it in again; the flag is done all the same,
+        // or every unticked room of the structure, the user's own among them, would be asked again.
+        void TickStructureRooms(IReadOnlyCollection<string> undecided, Dictionary<string, bool> standing)
+        {
+            var ticked = new List<string>();
+            var left = new List<string>();
+            foreach (string key in undecided)
             {
-                if (roomKeys.TryGetKey(room, out string key) && listed.ContainsKey(key) && !state.zones.Contains(key))
+                // Ticked or unticked by the user while the calculation ran: the user's tick stands.
+                if (state.userZones.Contains(key))
+                    continue;
+                // Not analysed (its calculation failed): not seen, so the next Calculate takes it in again once the flag is down.
+                if (!standing.TryGetValue(key, out bool stands))
                 {
-                    state.zones.Add(key);
-                    ticked++;
+                    state.seenZones.Remove(key);
+                    continue;
                 }
+                if (stands && !state.zones.Contains(key))
+                    state.zones.Add(key);
+                (stands ? ticked : left).Add(key);
+                if (!state.seenZones.Contains(key))
+                    state.seenZones.Add(key);
             }
-            if (ticked > 0)
-                UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked, "room", "rooms")} read from the scene's structure (no rule names them) "
-                    + "calculated as rooms from now on: the Rooms by structure area was added. Switch it off in the Areas step to leave them to the open space.");
+            // The ticks are kept before the flag is cleared: a run that ends behind another tab is not saved with the tab.
+            SaveWindowPreferences();
+            // A failed write of the areas file is tried again later (StructureTickDone).
+            StructureTickDone();
+            if (ticked.Count > 0)
+                UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked.Count, "room", "rooms")} read from the scene's structure (no rule names them) "
+                    + "calculated as rooms from now on. Switch the Rooms by structure area off in the Areas step to leave them to the open space.");
+            if (left.Count > 0)
+                UvtLog.Info($"Light probes: not ticked, the player has nowhere to stand in them: {string.Join(", ", left.OrderBy(key => key, StringComparer.Ordinal))}. "
+                    + "They are left to Open Space; tick one in the room list to calculate it as a room.");
+        }
+
+        // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it. Cleared in memory
+        // at once: the rooms are decided whether or not the areas file can be written, and a failed write is tried again at the
+        // next run's end (structureTickUnsaved) without asking the decided rooms, or the user's ticks since, again.
+        void StructureTickDone()
+        {
+            var set = Areas();
+            if (!set.structureTickPending && !set.structureTickUnsaved)
+                return;
+            set.structureTickPending = false;
+            try
+            {
+                set.SaveFlags();
+                set.structureTickUnsaved = false;
+            }
+            catch (Exception exception) when (exception is System.IO.IOException || exception is UnauthorizedAccessException)
+            {
+                set.structureTickUnsaved = true;
+                UvtLog.Warn($"Light probes: the areas file could not be written ({exception.Message}); the next calculation tries again.");
+            }
+        }
+
+        // The structure's rooms this calculation does not take (names: the rooms it takes) and that have no probe of their own
+        // in the draft (kept: the rooms' probes it keeps): no other calculation's, so the open space's.
+        IEnumerable<Transform> LeftToOpenSpace(ICollection<string> names, IReadOnlyCollection<ProbeDraftEntry> kept, Func<string, Vector3, string> resolve)
+        {
+            var holding = kept.Select(probe => resolve != null ? resolve(probe.zone, probe.position) : probe.zone).Where(room => room != null).ToHashSet();
+            return StructureRooms().Where(room => !names.Contains(room.key) && !holding.Contains(room.key)).Select(room => room.room);
         }
 
         // A start left waiting for the areas' read starts only if nothing came in its way meanwhile: another run, a bake or
@@ -535,16 +608,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (!MayStartNow())
                 return;
-            // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it.
-            var set = Areas();
-            if (set.structureTickPending)
-            {
-                // Tick before the flag is cleared. SaveFlags writes the areas file and can throw; clearing the flag first
-                // would drop this scene's one tick until the areas were loaded again.
-                TickStructureRooms();
-                set.structureTickPending = false;
-                set.SaveFlags();
-            }
+            if (UndecidedStructureRooms().Count == 0)
+                StructureTickDone();
             if (state.roomsFromGeometry)
             {
                 StartSpaceRunNow(true);
@@ -615,6 +680,9 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
+            // The structure's rooms not decided yet go in: the run tells which the player stands in (TickStructureRooms).
+            runUndecided = UndecidedStructureRooms().Select(room => room.key).Where(key => boxes.ContainsKey(key) && !names.Contains(key)).ToList();
+            names.AddRange(runUndecided);
             var (openSpaceRules, within) = OpenSpaceRun(scene);
             // The open space is checked with the room probes the draft will hold after Take Result: those of the rooms not
             // calculated now, the user's edits in those calculated, and the new ones the draft will take.
@@ -638,6 +706,17 @@ namespace SashaRX.UnityMeshLab
             var (kept, refused, replaced, neighbours) = draft != null ? draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes), volume)
                 : (new List<ProbeDraftEntry>(), new List<Vector3>(), new Dictionary<string, List<(Vector3 position, bool opening)>>(),
                     new Dictionary<string, List<Vector3>>());
+            var left = LeftToOpenSpace(names, kept, ResolveWithBoxRooms(roomBoxes)).ToList();
+            if (left.Count > 0)
+            {
+                var outside = openSpaceRules.Areas?.Copy() ?? new ProbeAreaScope();
+                outside.OpenRooms.UnionWith(left);
+                openSpaceRules = openSpaceRules.WithAreas(outside);
+                // Their boxes are the open space's: a probe opened from a group in one gives way to its result (Take Result's
+                // OpenSpaceScope), so the open space is not measured with it as a room's fixed probe.
+                if (draft != null)
+                    (kept, refused, replaced, neighbours) = draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes, left.ToHashSet()), volume);
+            }
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
@@ -647,7 +726,7 @@ namespace SashaRX.UnityMeshLab
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
                 kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
-                boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours);
+                boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours, undecided: runUndecided);
             Updates(Tick, true);
         }
 
@@ -834,12 +913,19 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"The street area \"{street.name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
+            // The structure's rooms not ticked and with no probe of their own are the street's ground, as in Calculate.
+            var left = LeftToOpenSpace(state.zones, draft?.probes ?? new List<ProbeDraftEntry>(), resolveRoom).ToHashSet();
+            if (left.Count > 0)
+            {
+                streetScope = streetScope.Copy();
+                streetScope.OpenRooms.UnionWith(left);
+            }
             // The rooms' probes of the draft join the open space's in the check, as Unity will join them.
             // Not the ones opened from a group that Take Result replaces outside the rooms: the result is measured as the draft will stand.
-            var rooms = draft?.BesideOpenSpace(EveryRoomBox(null));
+            var rooms = draft?.BesideOpenSpace(EveryRoomBox(null, left));
             var openings = draft != null ? draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position) : null;
             run = ProbeRun.Outdoor(scene, ProjectRules.WithAreas(streetScope), outdoor, Enumerable.Empty<Transform>(), Lightmapping.Tetrahedralize, rooms, true, openings,
-                draft?.RefusedBesideOpenSpace(EveryRoomBox(null)));
+                draft?.RefusedBesideOpenSpace(EveryRoomBox(null, left)));
             Updates(Tick, true);
         }
 
@@ -900,6 +986,8 @@ namespace SashaRX.UnityMeshLab
         bool calculateAfterSpace;
         // How many rooms no name holds the run in flight or the last one calculated (StartCalculationWith).
         int foundCalculated;
+        // The structure's rooms the run in hand decides (StartCalculationWith, TickStructureRooms).
+        List<string> runUndecided = new List<string>();
         // The read's scene changed while it ran: its places are no longer the scene's.
         bool spaceChangedInRead;
         Scene spaceRunScene;
@@ -968,6 +1056,14 @@ namespace SashaRX.UnityMeshLab
             // Said for this run only: a later run of another kind says nothing of them.
             int foundNow = foundCalculated;
             foundCalculated = 0;
+            var undecided = runUndecided;
+            runUndecided = new List<string>();
+            // The structure's rooms are decided by a run that ends: one cancelled or failed, or one whose scene was edited meanwhile
+            // (its result out of date), leaves them, and the flag, to the next.
+            if (undecided.Count > 0 && value != null && error == null && !cancelled && !sceneChanged && scene == SceneManager.GetActiveScene())
+                TickStructureRooms(undecided, value.Standing);
+            else if (scene == SceneManager.GetActiveScene() && Areas().structureTickUnsaved)
+                StructureTickDone();
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
             {
                 value.RoomBoxes = runRoomBoxes;
@@ -1061,6 +1157,7 @@ namespace SashaRX.UnityMeshLab
             // scene's rules file under it, in the volume or not: a found room inside one is that room's (UnnamedFoundRooms).
             var boxes = every.Where(box => rules.Areas == null || rules.Areas.InVolume(box.bounds.center)).ToList();
             zoneOwners = every.Select(box => box.bounds).ToList();
+            zoneOwnerRooms = every.Select(box => box.zone).ToList();
             // Each room by its key: two buildings may each hold a room of one name.
             var keyed = taken?.keyed ?? rules.ForScene(scene);
             var keys = boxes.Select(box => keyed.KeyOf(box.zone)).ToList();
@@ -1079,7 +1176,12 @@ namespace SashaRX.UnityMeshLab
             ReadRooms(boxes, chains, keys);
             roomKeys.RebindTicks(state.zones);
             roomKeys.RebindTicks(state.seenZones);
-            ProbeZoneKeys.TickNew(state.zones, state.seenZones, keys);
+            roomKeys.RebindTicks(state.userZones);
+            // A room only the structure reads is not ticked by being new: the next calculation ticks it if the player can stand
+            // in it (TickStructureRooms), and until then it is not one the list has shown.
+            var undecided = scope.StructureRooms.Where(room => room != null).Select(room => roomKeys.TryGetKey(room, out string key) ? key : null)
+                .Where(key => key != null && !state.seenZones.Contains(key)).ToHashSet();
+            ProbeZoneKeys.TickNew(state.zones, state.seenZones, keys.Where(key => !undecided.Contains(key)));
             return zones;
         }
 
@@ -1741,12 +1843,15 @@ namespace SashaRX.UnityMeshLab
             return point => volume.Any(box => box.Contains(point));
         }
 
-        List<ProbeTurnedBox> EveryRoomBox(IEnumerable<(string room, ProbeTurnedBox box)> calculated)
+        // open: the structure's rooms left to the open space (LeftToOpenSpace): their boxes are the open space's, not a room's.
+        List<ProbeTurnedBox> EveryRoomBox(IEnumerable<(string room, ProbeTurnedBox box)> calculated, ICollection<Transform> open = null)
         {
             Zones();
             if (zoneOwners == null || zonesScene != SceneManager.GetActiveScene())
                 return null;
-            return zoneOwners.Select(box => (ProbeTurnedBox)box).Concat(calculated?.Select(room => room.box) ?? Enumerable.Empty<ProbeTurnedBox>()).ToList();
+            var owners = open == null || open.Count == 0 ? zoneOwners
+                : zoneOwners.Where((box, index) => !open.Contains(zoneOwnerRooms[index])).ToList();
+            return owners.Select(box => (ProbeTurnedBox)box).Concat(calculated?.Select(room => room.box) ?? Enumerable.Empty<ProbeTurnedBox>()).ToList();
         }
 
         // The draft's room resolver with a result's rooms given by a box (the found rooms): the scene's keys do not know them, so
