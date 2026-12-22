@@ -316,6 +316,8 @@ def analyze(rows):
     model_hashes = {}
     validated = []
     rounded = 0
+    redundancy_faces = 0
+    subset = or_equal = and_equal = True
     for raw in rows:
         if raw["status"] != "measured":
             continue
@@ -338,6 +340,12 @@ def analyze(rows):
         else:
             control_inputs[control_key] = input_signature
         prediction = predictions(masks)
+        # Counted from the masks of every face, not assumed: validate_row refuses a capture
+        # where R raises a face F does not, and these say so in the report from the data.
+        redundancy_faces += len(prediction["F"])
+        subset = subset and not any(r and not f for r, f in zip(prediction["R"], prediction["F"]))
+        or_equal = or_equal and prediction["F|R"] == prediction["F"]
+        and_equal = and_equal and prediction["F&R"] == prediction["R"]
         patterns = {format(n, "03b"): {key: 0 for key in ("positive", "negative", "shifted", "noReference")} for n in range(8)}
         for f, t in enumerate(row["faceTruth"]):
             pattern = "".join("1" if prediction[c][f] else "0" for c in ("O", "F", "R"))
@@ -380,8 +388,8 @@ def analyze(rows):
                   families={kind: group_cases(cohort, ("family", "atlasSide", "sourceAtlasMode")) for kind, cohort in samples.items()},
                   modelMacroRates={kind: macro_rates(cohort) for kind, cohort in models.items()} if len(atlas_groups) == 1 else None,
                   casesDetail=cases, coverage=coverage(cases, rows),
-                  redundancy=dict(remainderIsSubsetOfFacing=True, facingOrRemainderEqualsFacing=True,
-                                  facingAndRemainderEqualsRemainder=True,
+                  redundancy=dict(remainderIsSubsetOfFacing=subset, facingOrRemainderEqualsFacing=or_equal,
+                                  facingAndRemainderEqualsRemainder=and_equal, facesChecked=redundancy_faces,
                                   explanation="R <= F numerically and both use the same facing gap; verified for every exported face. OR cannot regain R's recall without F's false positives, AND cannot improve R's recall."),
                   legacySummary=legacy)
     return report, validated
