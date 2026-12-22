@@ -274,12 +274,26 @@ namespace SashaRX.UnityMeshLab
             && sources.All(source => source.kind == ProbeGeometryClass.Furniture)
             && groupBounds.size.x <= proxyMaxSize && groupBounds.size.y <= proxyMaxSize && groupBounds.size.z <= proxyMaxSize;
 
+        // The turn about up of an object that stands upright, on whichever of its axes: a model from an editor with z up (3ds Max)
+        // keeps its z over it in Unity too, and its box still follows its walls. For one that stands on another axis than y the
+        // turn is the one nearest none that its horizontal axes give. A tilted object: none.
+        internal static Quaternion Upright(Quaternion rotation)
+        {
+            if ((rotation * Vector3.up).y > .95f)
+                return Quaternion.Euler(0f, rotation.eulerAngles.y, 0f);
+            var axes = new[] { rotation * Vector3.right, rotation * Vector3.up, rotation * Vector3.forward };
+            int up = Array.FindIndex(axes, axis => Mathf.Abs(axis.y) > .95f);
+            if (up < 0)
+                return Quaternion.identity;
+            var side = axes[(up + 1) % 3];
+            float yaw = Mathf.Atan2(side.x, side.z) * Mathf.Rad2Deg;
+            return Quaternion.Euler(0f, yaw - 90f * Mathf.Round(yaw / 90f), 0f);
+        }
+
         // Box around the points in the axes of the object (yaw only, so the box stays upright); a tilted object uses world axes.
         public static (Vector3 center, Quaternion rotation, Vector3 extents) OrientedBox(Transform group, List<Vector3> points)
         {
-            var rotation = Vector3.Dot(group.up, Vector3.up) > .95f
-                ? Quaternion.Euler(0f, group.rotation.eulerAngles.y, 0f)
-                : Quaternion.identity;
+            var rotation = Upright(group.rotation);
             var inverse = Quaternion.Inverse(rotation);
             var min = Vector3.positiveInfinity;
             var max = Vector3.negativeInfinity;

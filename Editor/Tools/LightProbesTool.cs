@@ -569,7 +569,7 @@ namespace SashaRX.UnityMeshLab
 
         // The found rooms' pieces no zone of the scene holds, each box of a room's shape under the room's found name: a box whose
         // floor stands in a zone's box (ProbeRoomFinder.OwnerPoint, a metre over it), or a quarter of which zones cover, is the zone's (a found room never doubles a room the scene has), the rest of the room is
-        // kept, also of a room most of which a zone holds. A zone that MatchZones takes as a group (its box holds other zones)
+        // kept, also of a room most of which a zone holds, but its scraps too small for a room (ProbeRoomFinder.Free). A zone that MatchZones takes as a group (its box holds other zones)
         // still owns the geometry in its box: the scene's rules file it under that zone. forCalculation: also out of the excluded
         // boxes and in the calculation's volume (Calculate); else (Calculate These Rooms, Save as Rooms Area) every piece out of
         // the zones. None: an empty list.
@@ -592,14 +592,12 @@ namespace SashaRX.UnityMeshLab
             // shape's middles, as ProbeRun registers the rooms given by boxes (MostlyWhere): a room that passed here and failed
             // there would get no probes at all.
             var excluded = forCalculation ? scope.ExcludedBoxes.ToList() : new List<ProbeTurnedBox>();
-            float margin = new ProbeRoomFinderSettings().WallMargin;
+            var finder = new ProbeRoomFinderSettings();
             for (int i = 0; i < rooms.Count; i++)
             {
                 var shape = rooms[i].Boxes.Count > 0 ? (IReadOnlyList<ProbeTurnedBox>)rooms[i].Boxes : new ProbeTurnedBox[] { rooms[i].Box };
-                var free = shape.Where(box =>
-                {
-                    return !ProbeRoomFinder.Owned(box, zoneOwners, margin) && !excluded.Any(cut => cut.Contains(box.center));
-                }).ToList();
+                var free = ProbeRoomFinder.Free(shape,
+                    box => ProbeRoomFinder.Owned(box, zoneOwners, finder.WallMargin) || excluded.Any(cut => cut.Contains(box.center)), finder);
                 // The volume takes a room whole or not at all, by the share of its shape in it (as ProbeRun takes rooms given by
                 // boxes): a room mostly outside is not calculated from its few boxes inside.
                 if (free.Count == 0 || forCalculation && !ProbeRoomFinder.MostlyWhere(free, scope.InVolume))
