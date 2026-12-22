@@ -302,6 +302,40 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(upstairs.Boxes[0].Bounds.min.y, 2.5f, "and the box does not reach down into it");
         }
 
+        // A straight flight of stairs 1.5 m wide (narrower than a doorway: no core of its own) along a hall's wall, rising
+        // 3.2 m to the storey upstairs, which stands over the hall and beside the flight. The flight is the hall's, the room
+        // at its foot, all of it in the hall's boxes (never half of it the storey's); the storeys stay two rooms, and the
+        // hall's box under the storey does not reach up into it (the flight's own box does, beside it, up to the storey's height).
+        [Test]
+        public void AFlightBetweenStoreysIsTheRoomAtItsFoot()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 24, 20, 0f)); // the hall
+            int flightFrom = cells.Count;
+            for (int z = 20; z < 35; z++) // the flight, x 4..6, .2 m a column (.4 m a tread of two columns)
+                for (int x = 4; x < 7; x++)
+                    cells.Add(new ProbeRoomCell(x, z, (z - 19) * .2f, (z - 19) * .2f + 3f));
+            int flightTo = cells.Count;
+            cells.AddRange(Rect(0, 0, 24, 20, 3.2f)); // the storey over the hall,
+            cells.AddRange(Rect(8, 20, 24, 35, 3.2f)); // beside the flight past its railing,
+            cells.AddRange(Rect(0, 35, 24, 45, 3.2f)); // and the landing at its head
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count, "the flight joins the storeys but does not make them one room");
+            var hall = rooms.Single(room => room.Cells.Contains(0));
+            var upstairs = rooms.Single(room => room != hall);
+            for (int i = flightFrom; i < flightTo; i++)
+            {
+                Assert.IsTrue(hall.Cells.Contains(i), $"The flight's place ({cells[i].x}, {cells[i].z}) is the hall's.");
+                Assert.IsTrue(hall.Contains(Middle(cells[i])), $"The hall's boxes hold the flight's place ({cells[i].x}, {cells[i].z}).");
+            }
+            AssertHoldsItsPlaces(hall, cells);
+            AssertHoldsItsPlaces(upstairs, cells);
+            // Past the flight's box and its wall margin (which, as every room's, reaches a little over what is beside it).
+            for (int i = flightTo; i < cells.Count; i++)
+                if (cells[i].z < 18)
+                    Assert.IsFalse(hall.Contains(Middle(cells[i])), $"The hall's box reaches the storey over it at ({cells[i].x}, {cells[i].z}).");
+        }
+
         // A counter's top in the middle of a room, its places a step over the floor and too few to be a room (MinArea): no
         // room of its own, and the room round it is one box over it.
         [Test]

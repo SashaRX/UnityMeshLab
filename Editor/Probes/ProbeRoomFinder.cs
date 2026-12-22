@@ -218,6 +218,7 @@ namespace SashaRX.UnityMeshLab
                         queue.Enqueue(b);
                     }
             }
+            FlightsToTheirFoot(cells, neighbours, core, label, labels, settings.StepHeight * .25f, queue);
             // Places no core reached: joined as they touch, each piece a room.
             for (int i = 0; i < count; i++)
             {
@@ -246,8 +247,9 @@ namespace SashaRX.UnityMeshLab
                 if (!IsRoom(found[r].Cells, cells, sides, settings))
                     found[r].Cells.Clear();
             // The rooms' places by column: a room's box never takes a column where another room's place stands at a height
-            // the room's own places reach (from its lowest floor to its highest ceiling); a room on the storey over or under
-            // it does not keep its boxes apart. Places too few to be a room (MinArea: a table's or a counter's top, a step)
+            // the box reaches (from the lowest floor to the highest ceiling of the room's places it stands over); a room on the
+            // storey over or under it does not keep its boxes apart, nor does it keep the box over the room's flight of stairs
+            // (which reaches to the storey's height) from the box over the rest of the room below the storey. Places too few to be a room (MinArea: a table's or a counter's top, a step)
             // are none: no box is made for them, and a room's box goes over them as over its own floor.
             var byColumn = new Dictionary<(int x, int z), List<int>>();
             for (int i = 0; i < count; i++)
@@ -268,10 +270,9 @@ namespace SashaRX.UnityMeshLab
                 room.Area = room.Cells.Count * cellArea;
                 if (room.Cells.Count == 0 || room.Area < settings.MinArea) continue;
                 int self = r;
-                float low = room.Cells.Min(i => cells[i].floor), high = room.Cells.Max(i => Top(cells[i], settings));
-                room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings,
-                    (x, z) => byColumn.TryGetValue((x, z), out var here)
-                        && here.Any(i => label[i] != self && cells[i].floor < high && Top(cells[i], settings) > low));
+                room.Boxes = ShapeOf(room.Cells, cells, columnSize, origin, settings, new ProbeForeignColumns(
+                    (x, z, low, high) => byColumn.TryGetValue((x, z), out var here)
+                        && here.Any(i => label[i] != self && cells[i].floor < high && Top(cells[i], settings) > low), cells, settings));
                 room.Outline = OutlineOf(room.Cells, cells, columnSize, origin, settings);
                 room.Box = room.Boxes[0].Bounds;
                 foreach (var box in room.Boxes)
@@ -279,6 +280,51 @@ namespace SashaRX.UnityMeshLab
                 rooms.Add(room);
             }
             return rooms;
+        }
+
+        // A flight of stairs between two storeys is narrower than a doorway, so it has no core of its own and the growth from
+        // the rooms at its foot and at its head met halfway up it: the room upstairs took the upper half. A flight is part
+        // of the room it rises from (its box holds the whole flight, as the room's walls do): a place lower than the floor
+        // of its room's core (by more than `below`) is given instead to a room not above it that reaches it over such places,
+        // the room at the flight's foot. A place no such room reaches (steps down from a room to nowhere) keeps its room.
+        // Cores never move, so storeys stay separate rooms. labels: the cores' rooms, 0 to labels - 1.
+        static void FlightsToTheirFoot(IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, bool[] core, int[] label, int labels, float below,
+            Queue<int> queue)
+        {
+            int count = cells.Count;
+            var floorOf = new float[labels];
+            for (int r = 0; r < labels; r++) floorOf[r] = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+                if (core[i] && label[i] >= 0)
+                    floorOf[label[i]] = Mathf.Min(floorOf[label[i]], cells[i].floor);
+            var was = new int[count];
+            bool any = false;
+            for (int i = 0; i < count; i++)
+            {
+                was[i] = label[i];
+                if (!core[i] && label[i] >= 0 && cells[i].floor < floorOf[label[i]] - below)
+                {
+                    label[i] = -1;
+                    any = true;
+                }
+            }
+            if (!any)
+                return;
+            queue.Clear();
+            for (int i = 0; i < count; i++)
+                if (label[i] >= 0) queue.Enqueue(i);
+            while (queue.Count > 0)
+            {
+                int a = queue.Dequeue();
+                foreach (int b in neighbours[a])
+                    if (label[b] < 0 && floorOf[label[a]] <= cells[b].floor + below)
+                    {
+                        label[b] = label[a];
+                        queue.Enqueue(b);
+                    }
+            }
+            for (int i = 0; i < count; i++)
+                if (label[i] < 0) label[i] = was[i];
         }
 
         // Whether the places joined as one are a room: closed along most of their edge (MaxOpenEdge) and not the inside of one
@@ -378,9 +424,9 @@ namespace SashaRX.UnityMeshLab
         // it; then joined into few large boxes, the whole room one box where it fills it well (JoinPieces). Each box from the
         // lowest floor to the highest ceiling of its own places. A room at a slant to the world's axes (its walls a staircase of
         // columns) is laid out again on columns turned along its walls (TurnOf), and takes those boxes when they are fewer.
-        // foreign: a column where another room's place stands at a height this room's places reach, which no box of this room takes (null: none).
+        // foreign: a column where another room's place stands at a height a box of this room reaches, which that box does not take (null: none).
         static List<ProbeTurnedBox> ShapeOf(List<int> members, IReadOnlyList<ProbeRoomCell> cells, float columnSize, Vector3 origin, ProbeRoomFinderSettings settings,
-            Func<int, int, bool> foreign = null)
+            ProbeForeignColumns foreign = null)
         {
             // Two places of a room over one column (one over the other) stand in the same box.
             var columns = new Dictionary<(int x, int z), List<int>>();
@@ -407,7 +453,7 @@ namespace SashaRX.UnityMeshLab
         // middle of it stands in a column of the room (another room's where it stands in one of another's), so the turned
         // columns follow the walls the world's columns step along.
         static List<ProbeTurnedBox> TurnedShape(Dictionary<(int x, int z), List<int>> columns, float yaw, Vector2 phase, IReadOnlyList<ProbeRoomCell> cells,
-            float columnSize, Vector3 origin, ProbeRoomFinderSettings settings, Func<int, int, bool> foreign)
+            float columnSize, Vector3 origin, ProbeRoomFinderSettings settings, ProbeForeignColumns foreign)
         {
             int minI = int.MaxValue, minK = int.MaxValue, maxI = int.MinValue, maxK = int.MinValue;
             foreach (var (x, z) in columns.Keys)
@@ -444,13 +490,15 @@ namespace SashaRX.UnityMeshLab
             // sides or four: a hole in it, not a neighbour past a slanted wall) whose middle a turned column of this room holds:
             // the turned columns would take it into a box as the world's never do. The room keeps its straight boxes.
             if (foreign != null)
-                foreach (var (i, k) in turned.Keys)
+                foreach (var pair in turned)
                 {
+                    var (i, k) = pair.Key;
+                    var (low, high) = foreign.Span(pair.Value);
                     var middle = Turn(i + phase.x, k + phase.y, yaw);
                     for (int x = Mathf.FloorToInt(middle.x) - 1; x <= Mathf.CeilToInt(middle.x) + 1; x++)
                         for (int z = Mathf.FloorToInt(middle.y) - 1; z <= Mathf.CeilToInt(middle.y) + 1; z++)
                         {
-                            if (columns.ContainsKey((x, z)) || !foreign(x, z) || OwnBeside(x, z) < 3)
+                            if (columns.ContainsKey((x, z)) || !foreign.At(x, z, low, high) || OwnBeside(x, z) < 3)
                                 continue;
                             // Its middle in the turned column: the column is in it, not beside it past a slanted wall.
                             var local = Turn(x, z, -yaw) - phase;
@@ -462,25 +510,25 @@ namespace SashaRX.UnityMeshLab
                 + (columns.ContainsKey((x, z + 1)) ? 1 : 0) + (columns.ContainsKey((x, z - 1)) ? 1 : 0);
             // Another room's turned column, no join reaching over it: one of this room's where a column its places stand in is
             // another's too (a room over or under it); any other where the column its middle stands in is another's.
-            Func<int, int, bool> turnedForeign = null;
+            ProbeForeignColumns turnedForeign = null;
             if (foreign != null)
             {
-                var known = new Dictionary<(int x, int z), bool>();
-                turnedForeign = (i, k) =>
+                var known = new Dictionary<(int x, int z, float low, float high), bool>();
+                turnedForeign = foreign.With((i, k, low, high) =>
                 {
-                    if (known.TryGetValue((i, k), out bool was))
+                    if (known.TryGetValue((i, k, low, high), out bool was))
                         return was;
                     bool any = false;
                     if (turned.TryGetValue((i, k), out var own))
-                        any = own.Any(place => foreign(cells[place].x, cells[place].z));
+                        any = own.Any(place => foreign.At(cells[place].x, cells[place].z, low, high));
                     else
                     {
                         var world = Turn(i + phase.x, k + phase.y, yaw);
-                        any = foreign(Mathf.RoundToInt(world.x), Mathf.RoundToInt(world.y));
+                        any = foreign.At(Mathf.RoundToInt(world.x), Mathf.RoundToInt(world.y), low, high);
                     }
-                    known[(i, k)] = any;
+                    known[(i, k, low, high)] = any;
                     return any;
-                };
+                });
             }
             return Pieces(turned, columnSize, turnedForeign, settings.MinArea, true)
                 .Select(piece => BoxOf(piece, yaw, phase, cells, columnSize, origin, settings)).ToList();
@@ -561,7 +609,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A room's columns as rectangles of columns, joined into few large ones (JoinPieces).
-        static List<ProbeShapePiece> Pieces(Dictionary<(int x, int z), List<int>> columns, float columnSize, Func<int, int, bool> foreign,
+        static List<ProbeShapePiece> Pieces(Dictionary<(int x, int z), List<int>> columns, float columnSize, ProbeForeignColumns foreign,
             float minArea, bool turned = false)
         {
             var used = new HashSet<(int x, int z)>();
@@ -601,6 +649,45 @@ namespace SashaRX.UnityMeshLab
             return pieces;
         }
 
+        // The columns a box of a room may not take: another room's place stands in the column at a height the box reaches, from
+        // the lowest floor to the highest ceiling of the room's places it stands over (BoxOf). At: whether a column is such for
+        // a box from low to high.
+        sealed class ProbeForeignColumns
+        {
+            readonly Func<int, int, float, float, bool> at;
+            readonly IReadOnlyList<ProbeRoomCell> cells;
+            readonly ProbeRoomFinderSettings settings;
+
+            public ProbeForeignColumns(Func<int, int, float, float, bool> at, IReadOnlyList<ProbeRoomCell> cells, ProbeRoomFinderSettings settings)
+            {
+                this.at = at;
+                this.cells = cells;
+                this.settings = settings;
+            }
+
+            public bool At(int x, int z, float low, float high) => at(x, z, low, high);
+
+            // The same places, asked through another test (columns turned along a room's walls).
+            public ProbeForeignColumns With(Func<int, int, float, float, bool> other) => new ProbeForeignColumns(other, cells, settings);
+
+            // Widens low and high to the floors and ceilings of the places.
+            public void Reach(List<int> places, ref float low, ref float high)
+            {
+                foreach (int i in places)
+                {
+                    low = Mathf.Min(low, cells[i].floor);
+                    high = Mathf.Max(high, Top(cells[i], settings));
+                }
+            }
+
+            public (float low, float high) Span(List<int> places)
+            {
+                float low = float.MaxValue, high = float.MinValue;
+                Reach(places, ref low, ref high);
+                return (low, high);
+            }
+        }
+
         // A piece of a room's shape: a rectangle of columns and the places in it.
         sealed class ProbeShapePiece
         {
@@ -621,7 +708,7 @@ namespace SashaRX.UnityMeshLab
         const float WholeEmptyShare = .25f;
 
         static void JoinPieces(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, float columnSize,
-            Func<int, int, bool> foreign, float minArea, bool turned)
+            ProbeForeignColumns foreign, float minArea, bool turned)
         {
             float cellArea = columnSize * columnSize;
             // The small pieces, smallest first.
@@ -660,7 +747,7 @@ namespace SashaRX.UnityMeshLab
 
         // Each piece `small` says so of, the smallest first, into the neighbour it shares the longest side with, over no more than
         // `empty` of columns of none; until none joins.
-        static void JoinSmall(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign,
+        static void JoinSmall(List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns, ProbeForeignColumns foreign,
             Func<ProbeShapePiece, bool> small, float empty, bool turned)
         {
             bool joined = true;
@@ -680,7 +767,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static ProbeShapePiece BestNeighbour(ProbeShapePiece piece, List<ProbeShapePiece> pieces, Dictionary<(int x, int z), List<int>> columns,
-            Func<int, int, bool> foreign, float empty, bool turned)
+            ProbeForeignColumns foreign, float empty, bool turned)
         {
             ProbeShapePiece best = null;
             int bestSide = 0;
@@ -730,15 +817,22 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a rectangle of columns takes no other room's column (also one this room shares with a room over or under
         // it, on any floor) and no more than `share` of its columns are of none.
-        static bool MayCover(ProbeShapePiece rect, Dictionary<(int x, int z), List<int>> columns, Func<int, int, bool> foreign, float share,
+        static bool MayCover(ProbeShapePiece rect, Dictionary<(int x, int z), List<int>> columns, ProbeForeignColumns foreign, float share,
             bool turned = false)
         {
             int allowed = Mathf.FloorToInt(rect.Columns * share), empty = 0;
+            // The heights the box over the rectangle would reach: those of the room's places in its columns.
+            float low = float.MaxValue, high = float.MinValue;
+            if (foreign != null)
+                for (int z = rect.z0; z <= rect.z1; z++)
+                    for (int x = rect.x0; x <= rect.x1; x++)
+                        if (columns.TryGetValue((x, z), out var own))
+                            foreign.Reach(own, ref low, ref high);
             for (int z = rect.z0; z <= rect.z1; z++)
                 for (int x = rect.x0; x <= rect.x1; x++)
                 {
                     // Another room's places over or under this room's own (a room upstairs): the joined box would reach them.
-                    if (foreign != null && foreign(x, z))
+                    if (foreign != null && foreign.At(x, z, low, high))
                     {
                         // On turned columns another room's beside this one's on the rectangle's outer row is the sliver its
                         // turned wall cuts off the world's columns (the box's own margin reaches as far): an empty column.
