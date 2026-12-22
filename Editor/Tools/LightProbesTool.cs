@@ -535,7 +535,7 @@ namespace SashaRX.UnityMeshLab
                 if (!state.seenZones.Contains(key))
                     state.seenZones.Add(key);
             }
-            // Tick before the flag is cleared; a failed write of the areas file keeps the flag up (StructureTickDone).
+            // Tick before the flag is cleared; a failed write of the areas file is tried again later (StructureTickDone).
             StructureTickDone();
             if (ticked.Count > 0)
                 UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked.Count, "room", "rooms")} read from the scene's structure (no rule names them) "
@@ -545,22 +545,24 @@ namespace SashaRX.UnityMeshLab
                     + "They are left to Open Space; tick one in the room list to calculate it as a room.");
         }
 
-        // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it.
+        // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it. Cleared in memory
+        // at once: the rooms are decided whether or not the areas file can be written, and a failed write is tried again at the
+        // next run's end (structureTickUnsaved) without asking the decided rooms, or the user's ticks since, again.
         void StructureTickDone()
         {
             var set = Areas();
-            if (!set.structureTickPending)
+            if (!set.structureTickPending && !set.structureTickUnsaved)
                 return;
             set.structureTickPending = false;
             try
             {
                 set.SaveFlags();
+                set.structureTickUnsaved = false;
             }
             catch (Exception exception) when (exception is System.IO.IOException || exception is UnauthorizedAccessException)
             {
-                // The run's result still stands; the flag stays up so the next Calculate decides again and writes it then.
-                set.structureTickPending = true;
-                UvtLog.Warn($"Light probes: the areas file could not be written ({exception.Message}); the next calculation decides the structure's rooms again.");
+                set.structureTickUnsaved = true;
+                UvtLog.Warn($"Light probes: the areas file could not be written ({exception.Message}); the next calculation tries again.");
             }
         }
 
@@ -1033,6 +1035,8 @@ namespace SashaRX.UnityMeshLab
             // The structure's rooms are decided by a run that ends: one cancelled or failed leaves them, and the flag, to the next.
             if (undecided.Count > 0 && value != null && error == null && !cancelled && scene == SceneManager.GetActiveScene())
                 TickStructureRooms(undecided, value.Standing);
+            else if (scene == SceneManager.GetActiveScene() && Areas().structureTickUnsaved)
+                StructureTickDone();
             if (value != null && value.Outdoor == null && value.RoomBoxes == null && runRoomBoxes != null)
             {
                 value.RoomBoxes = runRoomBoxes;

@@ -94,6 +94,9 @@ namespace SashaRX.UnityMeshLab
         // dropped, a start refused, another scene meanwhile, leave it to the next one).
         public bool structureTickPending;
 
+        // The flag was cleared here but the file could not be written: the write is tried again, the rooms are not decided again.
+        [NonSerialized] internal bool structureTickUnsaved;
+
         // The name of the Rooms area that reads the rooms from the structure.
         public const string StructureAreaName = "Rooms by structure";
         // Changed on every edit, for whoever caches what the areas resolve to.
