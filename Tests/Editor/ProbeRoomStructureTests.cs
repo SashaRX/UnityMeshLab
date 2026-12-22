@@ -89,6 +89,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // A sofa's back over its seat, beside a table.
             var things = new[] { 0f, 0f, 0f, 0f, .4f, .4f, .4f, .4f, .9f, .9f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f };
             CollectionAssert.AreEqual(new float[things.Length], Walked(things));
+            // A low stage with a thing on it, the stage walked onto by a step: all of it stands under a rise's spacing.
+            CollectionAssert.AreEqual(new float[16], Walked(0f, 0f, 0f, 0f, 0f, .2f, .4f, .4f, .4f, .4f, .8f, .4f, .4f, .4f, .4f, .2f));
             // A counter long enough to be a level stretch of its own.
             CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 0f, 0f, 0f, 0f));
         }
@@ -101,6 +103,24 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .2f, .3f, .2f, 0f, 0f, 0f, 0f, 0f));
             // A table in that corner.
             CollectionAssert.AreEqual(new float[13], Walked(0f, 0f, 0f, 0f, .2f, .8f, .8f, .3f, .2f, 0f, 0f, 0f, 0f));
+        }
+
+        [Test]
+        public void TheWalkedFloorsAreTheSameWhereverTheLoopStarts()
+        {
+            var random = new System.Random(1);
+            var heights = new[] { 0f, 0f, 0f, .2f, .4f, .8f, 1.2f, 2.4f };
+            for (int loop = 0; loop < 400; loop++)
+            {
+                var floors = new System.Collections.Generic.List<float>();
+                while (floors.Count < 24)
+                {
+                    float floor = heights[random.Next(heights.Length)];
+                    for (int run = random.Next(1, 7); run > 0; run--)
+                        floors.Add(floor);
+                }
+                Walked(floors.ToArray());
+            }
         }
 
         [Test]

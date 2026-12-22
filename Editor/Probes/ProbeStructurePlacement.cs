@@ -569,35 +569,42 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            float At(int at) => floors[at];
-            var level = Level(count, At);
-            for (int i = 0; i < count; i++)
+            // Each pass by the floors it began with, a side taken back by two floors to the lower: the same wherever the loop
+            // starts. A stage with a thing on it comes down a pass at a time.
+            for (int pass = 0, changed = 1; pass < count && changed > 0; pass++)
             {
-                if (!level[i] || (level[(i + 1) % count] && Mathf.Abs(floors[(i + 1) % count] - floors[i]) < LevelStep))
-                    continue;
-                // `i`: the last side of a level stretch. On to where the loop is back on that floor, if it left it by little.
-                int length = 0;
-                float away = 0f;
-                for (int j = 1; j < count; j++)
+                changed = 0;
+                var now = (float[])floors.Clone();
+                var level = Level(count, at => now[at]);
+                for (int i = 0; i < count; i++)
                 {
-                    int at = (i + j) % count;
-                    float off = Mathf.Abs(floors[at] - floors[i]);
-                    if (level[at] && off < LevelStep)
+                    if (!level[i] || (level[(i + 1) % count] && Mathf.Abs(now[(i + 1) % count] - now[i]) < LevelStep))
+                        continue;
+                    // `i`: the last side of a level stretch. On to where the loop is back on that floor, if it left it by little.
+                    int length = -1;
+                    for (int j = 1; j < count; j++)
                     {
-                        length = j - 1;
-                        break;
+                        int at = (i + j) % count;
+                        float off = now[at] - now[i];
+                        if (level[at] && Mathf.Abs(off) < LevelStep)
+                        {
+                            length = j - 1;
+                            break;
+                        }
+                        // Over this floor only: seen from a low thing's top the floor round it would be the thing.
+                        if (off >= spacing || off <= -LevelStep)
+                            break;
                     }
-                    away = Mathf.Max(away, off);
-                    // Over this floor only: seen from a low thing's top the floor round it would be the thing.
-                    if (away >= spacing || floors[at] < floors[i] - LevelStep)
+                    for (int j = 1; j <= length; j++)
                     {
-                        away = spacing;
-                        break;
+                        int at = (i + j) % count;
+                        if (now[i] < floors[at])
+                        {
+                            floors[at] = now[i];
+                            changed++;
+                        }
                     }
                 }
-                if (away < spacing)
-                    for (int j = 1; j <= length; j++)
-                        floors[(i + j) % count] = floors[i];
             }
             return floors;
         }
