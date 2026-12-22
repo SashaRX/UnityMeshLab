@@ -1,11 +1,12 @@
 // LightProbesDiagrams.cs — the pictures beside the Fine-tuning of the Light Probes tab: how a room is read, where its
 // probes stand, which are taken out, and the open ground. Each is drawn from the settings' values by the calculation's own
 // rule in small (ProbePicture), over one made-up room or street: a picture explains a setting, the scene's probes are
-// Calculate's. A blue knob in a picture is its setting, dragged.
+// Calculate's. A blue handle in a picture is its setting, dragged.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using static System.FormattableString;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -104,6 +105,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
+                GUILayout.Space(UiTheme.RowGap);
                 UiStatus.Swatch(ProbeColour(ProbeClass.Corner), "corners", small: true);
                 UiStatus.Swatch(ProbeColour(ProbeClass.Props), "objects", small: true);
                 UiStatus.Swatch(ProbeColour(ProbeClass.Light), "light changes", small: true);
@@ -138,7 +140,7 @@ namespace SashaRX.UnityMeshLab
             d.Disc(lamp, 3f, seen ? ProbePalette.Air(ProbeAirLight.Sun) : UiTheme.DiagramObject);
             float edge = room.center.y + 14f;
             d.Measure(MarginKey, new Vector2(room.xMax, edge), new Vector2(read.xMax, edge));
-            d.Text(new Vector2(104f, 202f), $"{state.margin:0.##} m: the lamp next door is {(seen ? "seen" : "missed")}", TextAnchor.MiddleCenter, UiDiagram.IsHot(MarginKey));
+            d.Text(new Vector2(104f, 202f), Invariant($"{state.margin:0.##} m: the lamp next door is {(seen ? "seen" : "missed")}"), TextAnchor.MiddleCenter, UiDiagram.IsHot(MarginKey));
             d.Knob(MarginKey, new Vector2(read.xMax, edge), true, metre, ref state.margin, MarginRange);
 
             // A wall and a post close up, 200 to a metre, in the voxels asked for.
@@ -150,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             d.Box(new Rect(lens.x, lens.y, wall - lens.x, lens.height), UiTheme.DiagramWall);
             float cell = wall + state.cellSize * close, under = lens.yMax + 8f;
             d.Measure(CellKey, new Vector2(wall, under), new Vector2(cell, under));
-            d.Text(new Vector2(lens.x, under + 14f), $"{state.cellSize:0.###} m: a {LensGap * 100f:0} cm gap is {(state.cellSize <= LensGap ? "found" : "lost")}",
+            d.Text(new Vector2(lens.x, under + 14f), Invariant($"{state.cellSize:0.###} m: a {LensGap * 100f:0} cm gap is {(state.cellSize <= LensGap ? "found" : "lost")}"),
                 lit: UiDiagram.IsHot(CellKey));
             d.Knob(CellKey, new Vector2(cell, under), true, close, ref state.cellSize, CellRange);
 
@@ -175,7 +177,7 @@ namespace SashaRX.UnityMeshLab
         // Chairs of four sizes, 36 to a metre: one no higher than the line is taken as its box.
         void DrawObjects(UiDiagram d)
         {
-            const float metre = 36f, floor = 198f, right = 356f;
+            const float metre = 36f, floor = 188f, right = 356f;
             float x = 214f;
             foreach (float size in Objects)
             {
@@ -195,7 +197,8 @@ namespace SashaRX.UnityMeshLab
             d.Box(new Rect(210f, floor, right - 210f, 1f), UiTheme.DiagramObject);
             float line = floor - state.proxyMaxSize * metre;
             d.Measure(ProxyKey, new Vector2(210f, line), new Vector2(right, line));
-            d.Text(new Vector2(right, line - 11f), $"{state.proxyMaxSize:0.##} m", TextAnchor.MiddleRight, UiDiagram.IsHot(ProxyKey));
+            d.Text(new Vector2(210f, floor + 14f), Invariant($"{state.proxyMaxSize:0.##} m: {Objects.Count(size => size <= state.proxyMaxSize)} of {Objects.Length} taken as boxes"),
+                lit: UiDiagram.IsHot(ProxyKey));
             d.Knob(ProxyKey, new Vector2(right, line), false, -metre, ref state.proxyMaxSize, ProxyRange);
         }
 
@@ -209,8 +212,11 @@ namespace SashaRX.UnityMeshLab
         static readonly Vector2[] LightProbesOfRoom = { new Vector2(13.75f, 2.7f), new Vector2(13.75f, 4.3f), new Vector2(3.4f, 2.2f), new Vector2(6.2f, 2.2f) };
         static readonly Vector2 UnityLamp = new Vector2(10f, 1.8f), BakeryLamp = new Vector2(10f, 4.9f);
 
-        // The fill of the picture's room, made again when its spacing changes.
-        float roomFillOf = -1f;
+        // A fill probe this near a lamp's goes: the two say the same.
+        const float LampClear = .5f;
+
+        // The fill of the picture's room, made again when its spacing or a lamp changes.
+        (float spacing, bool unity, bool bakery) roomFillOf = (-1f, false, false);
         List<Vector2> roomFill;
 
         static Vector2 InRoom(Vector2 metres) => RoomAt + metres * RoomMetre;
@@ -218,10 +224,13 @@ namespace SashaRX.UnityMeshLab
 
         void PlacePicture(UiDiagram d)
         {
-            if (roomFill == null || !Mathf.Approximately(roomFillOf, state.fillSpacing))
+            var fillOf = (state.fillSpacing, state.lightSources, state.bakeryLights);
+            if (roomFill == null || !roomFillOf.Equals(fillOf))
             {
-                roomFillOf = state.fillSpacing;
+                roomFillOf = fillOf;
                 roomFill = ProbePicture.Fill(RoomSize, RoomCell, state.fillSpacing, RoomCorners.Concat(SofaProbes).Concat(LightProbesOfRoom), Sofa, SunPool);
+                roomFill.RemoveAll(at => state.lightSources && Vector2.Distance(at, UnityLamp) < LampClear
+                    || state.bakeryLights && Vector2.Distance(at, BakeryLamp) < LampClear);
             }
             var room = InRoom(new Rect(Vector2.zero, RoomSize));
             d.Box(room, UiTheme.DiagramFloor);
@@ -232,9 +241,8 @@ namespace SashaRX.UnityMeshLab
             d.Box(new Rect(InRoom(SunPool).x, room.y - 3f, SunPool.width * RoomMetre, 3f), UiTheme.DiagramMeasure);
             d.Text(new Vector2(InRoom(SunPool).center.x, room.y - 13f), "window", TextAnchor.MiddleCenter);
             d.Box(new Rect(room.xMax, InRoom(LightProbesOfRoom[0]).y, 3f, 1.6f * RoomMetre), UiTheme.DiagramBack);
-            d.Text(new Vector2(room.xMax - 10f, room.center.y), "door", TextAnchor.MiddleRight);
-            DrawLamp(d, LampsKey, UnityLamp, "Unity", ref state.lightSources);
-            DrawLamp(d, BakeryKey, BakeryLamp, "Bakery", ref state.bakeryLights);
+            DrawPool(d, UnityLamp, state.lightSources);
+            DrawPool(d, BakeryLamp, state.bakeryLights);
 
             // A dense fill has small dots, so they stay apart.
             float dot = Mathf.Clamp(state.fillSpacing * RoomMetre * .3f, 1.5f, Dot);
@@ -243,23 +251,34 @@ namespace SashaRX.UnityMeshLab
             foreach (var at in SofaProbes) DrawProbe(d, InRoom(at), ProbeClass.Props);
             foreach (var at in LightProbesOfRoom) DrawProbe(d, InRoom(at), ProbeClass.Light);
 
-            // From the corner's probe as far as it holds the room's middle.
-            Vector2 from = InRoom(RoomCorners[0]), to = from + new Vector2(state.fillSpacing * RoomMetre, 0f);
+            // Over the fill: the words and the lamps' own probes.
+            d.Text(new Vector2(room.xMax - 10f, room.center.y), "door", TextAnchor.MiddleRight, plate: true);
+            DrawLamp(d, LampsKey, UnityLamp, "Unity", ref state.lightSources);
+            DrawLamp(d, BakeryKey, BakeryLamp, "Bakery", ref state.bakeryLights);
+
+            // Under the room, from the corner's probe as far as it holds the room's middle.
+            Vector2 from = new Vector2(InRoom(RoomCorners[0]).x, room.yMax + 16f), to = from + new Vector2(state.fillSpacing * RoomMetre, 0f);
             d.Measure(FillKey, from, to);
-            d.Text(new Vector2(room.x, room.yMax + 16f), state.fillSpacing > 0f ? $"{state.fillSpacing:0.##} m: {MeshValidation.Plural(roomFill.Count, "fill probe", "fill probes")} in this room"
-                : "0: no fill", lit: UiDiagram.IsHot(FillKey));
+            d.Text(new Vector2(room.xMax, room.yMax + 16f), state.fillSpacing > 0f ? Invariant($"{state.fillSpacing:0.##} m: {MeshValidation.Plural(roomFill.Count, "fill probe", "fill probes")}") : "0: no fill",
+                TextAnchor.MiddleRight, UiDiagram.IsHot(FillKey));
             d.Knob(FillKey, to, true, RoomMetre, ref state.fillSpacing, FillRange);
+        }
+
+        const float LampPool = 20f;
+
+        static void DrawPool(UiDiagram d, Vector2 at, bool on)
+        {
+            Vector2 centre = InRoom(at);
+            if (on) d.Disc(centre, LampPool, SunColour);
+            d.Ring(centre, LampPool, on ? ProbePalette.Air(ProbeAirLight.Sun) : UiTheme.DiagramObject);
         }
 
         static void DrawLamp(UiDiagram d, string key, Vector2 at, string name, ref bool on)
         {
-            const float pool = 20f;
             Vector2 centre = InRoom(at);
-            if (on) d.Disc(centre, pool, SunColour);
-            d.Ring(centre, pool, on ? ProbePalette.Air(ProbeAirLight.Sun) : UiTheme.DiagramObject);
-            d.Text(centre + new Vector2(0f, on ? -11f : 0f), name, TextAnchor.MiddleCenter);
+            d.Text(centre + new Vector2(0f, LampPool + 8f), name, TextAnchor.MiddleCenter, plate: true);
             if (on) DrawProbe(d, centre, ProbeClass.Light);
-            d.Switch(key, new Rect(centre.x - pool, centre.y - pool, pool * 2f, pool * 2f), ref on);
+            d.Switch(key, new Rect(centre.x - LampPool, centre.y - LampPool, LampPool * 2f, LampPool * 2f), ref on);
         }
 
         // ── 3 Take out the extra ──
@@ -269,7 +288,7 @@ namespace SashaRX.UnityMeshLab
 
         void ThinPicture(UiDiagram d)
         {
-            const float metre = 90f, unit = 130f, middle = 100f;
+            const float metre = 90f, unit = 130f, middle = 100f, handle = 334f;
             var corner = new Vector2(24f, middle);
             d.Text(new Vector2(93f, 16f), "Too close", TextAnchor.MiddleCenter);
             float reach = state.minSpacing * metre;
@@ -283,7 +302,7 @@ namespace SashaRX.UnityMeshLab
             DrawProbe(d, corner, ProbeClass.Corner);
             float under = middle + 26f;
             d.Measure(SpacingKey, new Vector2(corner.x, under), new Vector2(corner.x + reach, under));
-            d.Text(new Vector2(93f, 190f), $"{state.minSpacing:0.##} m: {Along.Count(far => far < state.minSpacing)} of {Along.Length} go", TextAnchor.MiddleCenter, UiDiagram.IsHot(SpacingKey));
+            d.Text(new Vector2(93f, 190f), Invariant($"{state.minSpacing:0.##} m: {Along.Count(far => far < state.minSpacing)} of {Along.Length} go"), TextAnchor.MiddleCenter, UiDiagram.IsHot(SpacingKey));
             d.Knob(SpacingKey, new Vector2(corner.x + reach, under), true, metre, ref state.minSpacing, SpacingRange);
 
             d.Box(new Rect(186f, 12f, 1f, 188f), UiTheme.DiagramFaint);
@@ -301,10 +320,10 @@ namespace SashaRX.UnityMeshLab
             }
             DrawProbe(d, new Vector2(204f, middle), ProbeClass.Corner);
             DrawProbe(d, new Vector2(354f, middle), ProbeClass.Corner);
-            d.Measure(ToleranceKey, new Vector2(204f, middle - band), new Vector2(340f, middle - band));
-            d.Text(new Vector2(279f, 190f), $"{state.redundancyError:0.##}: {Errors.Count(error => Mathf.Abs(error) <= state.redundancyError)} of {Errors.Length} go",
+            d.Measure(ToleranceKey, new Vector2(204f, middle - band), new Vector2(handle, middle - band));
+            d.Text(new Vector2(279f, 190f), Invariant($"{state.redundancyError:0.##}: {Errors.Count(error => Mathf.Abs(error) <= state.redundancyError)} of {Errors.Length} go"),
                 TextAnchor.MiddleCenter, UiDiagram.IsHot(ToleranceKey));
-            d.Knob(ToleranceKey, new Vector2(340f, middle - band), false, -unit, ref state.redundancyError, ToleranceRange);
+            d.Knob(ToleranceKey, new Vector2(handle, middle - band), false, -unit, ref state.redundancyError, ToleranceRange);
         }
 
         // ── The open ground ──
@@ -346,9 +365,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var at in HouseCorners) DrawProbe(d, at * GroundMetre, ProbeClass.Corner);
 
             float perScale = new ProbeStructurePlacementSettings().FillSpacing * GroundMetre, scale = ProbeDensity.Presets[density].Scale;
-            Vector2 from = GroundRim[0] * GroundMetre, to = from + new Vector2(scale * perScale, 0f);
+            // Under the ground, clear of its probes.
+            Vector2 from = new Vector2(GroundRim[0].x * GroundMetre, GroundSize.y * GroundMetre + 11f), to = from + new Vector2(scale * perScale, 0f);
             d.Measure(DensityKey, from, to);
-            d.Text(to + new Vector2(14f, 0f), $"{DensityLabels[density].text}: {perScale * scale / GroundMetre:0.#} m", lit: UiDiagram.IsHot(DensityKey));
+            d.Text(to + new Vector2(14f, 0f), Invariant($"{DensityLabels[density].text}: {perScale * scale / GroundMetre:0.#} m"), lit: UiDiagram.IsHot(DensityKey));
             if (!d.Knob(DensityKey, to, true, perScale, ref scale, DensityRange)) return;
             int picked = ProbeDensity.Nearest(scale);
             if (picked != density) PickDensity(picked);

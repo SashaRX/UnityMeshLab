@@ -247,7 +247,7 @@ room).
 Settings. **Player** and **Glass blocks light**, the open ground's **Ground** and
 **Density** are on view; the rest is under one **Fine-tuning**, the rooms'
 sections first, then the open ground's (below). Each group has a picture drawn
-from its values, with a blue knob to drag each measure by; a line under a
+from its values, with a blue handle to drag each measure by; a line under a
 setting says what more or less of it does, and its tooltip holds the detail.
 
 **The player and the scene**

@@ -131,8 +131,8 @@ namespace SashaRX.UnityMeshLab
         static GUIStyle TextStyle() => textStyle ??= new GUIStyle(EditorStyles.label)
             { fontSize = UiTheme.DiagramFontSize, padding = new RectOffset(), clipping = TextClipping.Overflow };
 
-        /// <summary>Small words at a point: to its right, its left or around it, as the anchor says.</summary>
-        internal void Text(Vector2 at, string words, TextAnchor anchor = TextAnchor.MiddleLeft, bool lit = false)
+        /// <summary>Small words at a point: to its right, its left or around it, as the anchor says; on a plate where they stand over dots.</summary>
+        internal void Text(Vector2 at, string words, TextAnchor anchor = TextAnchor.MiddleLeft, bool lit = false, bool plate = false)
         {
             if (!Painting) return;
             GUIStyle style = TextStyle();
@@ -142,7 +142,9 @@ namespace SashaRX.UnityMeshLab
             float x = at.x * scale;
             if (anchor == TextAnchor.MiddleCenter) x -= size.x * .5f;
             else if (anchor == TextAnchor.MiddleRight) x -= size.x;
-            style.Draw(new Rect(x, at.y * scale - size.y * .5f, size.x, size.y), UiContent.Temp(words), false, false, false, false);
+            var place = new Rect(x, at.y * scale - size.y * .5f, size.x, size.y);
+            if (plate) EditorGUI.DrawRect(new Rect(place.x - 2f, place.y, place.width + 4f, place.height), UiTheme.DiagramPlate);
+            style.Draw(place, UiContent.Temp(words), false, false, false, false);
         }
 
         /// <summary>A setting's length between two points on one line across or down, thicker while the setting is hot.</summary>
@@ -152,6 +154,14 @@ namespace SashaRX.UnityMeshLab
             bool down = Mathf.Approximately(from.x, to.x);
             Box(Rect.MinMaxRect(Mathf.Min(from.x, to.x), Mathf.Min(from.y, to.y), Mathf.Max(from.x, to.x) + (down ? line : 0f),
                 Mathf.Max(from.y, to.y) + (down ? 0f : line)), UiTheme.DiagramMeasure);
+        }
+
+        // A knob is longer across its drag than along it: a handle, never taken for a dot.
+        void Pill(Vector2 at, bool across, float half, Color colour)
+        {
+            float far = half + 3f;
+            var size = across ? new Vector2(half, far) : new Vector2(far, half);
+            Rounded(Scaled(new Rect(at - size, size * 2f)), colour, 0f, half * scale);
         }
 
         static void StartDrag(float pointer, float value)
@@ -176,8 +186,10 @@ namespace SashaRX.UnityMeshLab
             {
                 case EventType.Repaint:
                     bool lit = IsHot(key) || GUIUtility.hotControl == id;
-                    Disc(at, UiTheme.DiagramKnob + (lit ? 2f : 0f), UiTheme.DiagramBack);
-                    Disc(at, UiTheme.DiagramKnob + (lit ? 1f : -1f), UiTheme.DiagramMeasure);
+                    float half = UiTheme.DiagramKnob + (lit ? 1f : 0f);
+                    Pill(at, across, half + 1f, UiTheme.DiagramBack);
+                    Pill(at, across, half, UiTheme.DiagramKnobRim);
+                    Pill(at, across, half - 1.5f, UiTheme.DiagramMeasure);
                     return false;
                 case EventType.MouseDown when e.button == 0 && grab.Contains(e.mousePosition):
                     GUIUtility.hotControl = id;

@@ -206,6 +206,10 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color DiagramObject = new Color(.38f, .38f, .38f);
         internal static readonly Color DiagramText = new Color(.8f, .8f, .8f);
         internal static readonly Color DiagramFaint = new Color(1f, 1f, 1f, .16f);
+        // Behind words that stand over what a picture draws.
+        internal static readonly Color DiagramPlate = new Color(.16f, .16f, .16f, .8f);
+        // The rim of a knob: what is dragged is told from a dot of the same colour.
+        internal static readonly Color DiagramKnobRim = Color.white;
         /// <summary>The measure a setting sets, and the knob it is dragged by.</summary>
         internal static Color DiagramMeasure => PrimaryColor;
         internal static Color DiagramWash => new Color(PrimaryColor.r, PrimaryColor.g, PrimaryColor.b, .13f);

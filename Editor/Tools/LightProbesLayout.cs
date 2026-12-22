@@ -348,7 +348,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawRoomTuning()
         {
-            UiStatus.Note("Point at a setting: the picture shows its measure. Drag a blue knob in a picture to change it.");
+            UiStatus.Note("Point at a setting: the picture shows its measure. Drag a blue handle in a picture to change it.");
             DrawProbeKey();
             UiSection.Draw("Rooms: 1 Read the room", () => UiDiagram.Group("LightProbes.Read",
                 "First the air the player can reach is found, and the walls around it.", ReadPicture, () =>
@@ -482,9 +482,9 @@ namespace SashaRX.UnityMeshLab
         string DensityNote(int density)
         {
             if (!state.outdoorStructure)
-                return density < 0 ? "Custom (see Fine-tuning)" : $"Up to {state.outdoorTarget:0.#} % of the player's places may get the light wrong.";
+                return density < 0 ? "Custom (see Fine-tuning)" : FormattableString.Invariant($"Up to {state.outdoorTarget:0.#} % of the player's places may get the light wrong.");
             var spaced = new ProbeStructurePlacementSettings().Spaced(ProbeDensity.Presets[density].Scale);
-            return $"Open ground: no place further than {spaced.FillSpacing:0.#} m from a probe. Along edges: {spaced.EdgeSpacing:0.##} m apart.";
+            return FormattableString.Invariant($"Open ground: no place further than {spaced.FillSpacing:0.#} m from a probe. Along edges: {spaced.EdgeSpacing:0.##} m apart.");
         }
 
         void DrawOutdoorTuning()
@@ -496,7 +496,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiSection.Draw("Open ground", () => UiDiagram.Group("LightProbes.Ground",
                     "Probes go to the corners of buildings, to both sides of a shadow's edge, under canopies, and sparsely between. "
-                    + "Density above, or the knob in the picture, sets how far apart.", GroundPicture, Way),
+                    + "Density above, or the handle in the picture, sets how far apart.", GroundPicture, Way),
                     "Where the open ground's probes come from", "LightProbes.Tuning.Ground");
                 return;
             }
