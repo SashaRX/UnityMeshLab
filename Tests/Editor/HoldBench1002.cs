@@ -123,6 +123,13 @@ namespace SashaRX.UnityMeshLab.Tests
             long began = Stopwatch.GetTimestamp();
             // A fresh set each round, as a tab opened anew: nothing of the round before is kept by the set.
             var set = round == 1 ? areas : ProbeAreaSet.Load(scene.path);
+            // The structure is read with the areas when a Rooms area asks for it: one is added here, in memory only, when
+            // the file has none (the tab adds it at a scene's first calculation). Nothing is saved.
+            bool has = set.areas.Any(area => area.enabled && area.structure && area.kind == ProbeAreaKind.Rooms);
+            if (!has)
+                set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = ProbeAreaSet.StructureAreaName, structure = true });
+            lines.Add($"round {round} begins: {set.areas.Count} areas ({string.Join(", ", set.areas.Select(area => area.name + ":" + area.kind + (area.enabled ? "" : " off") + (area.structure ? " structure" : "") + (area.HasRule ? " rule" : "") + " " + area.objects.Count + " objects " + area.boxes.Count + " boxes"))}), "
+                + (has ? "the file has the structure area" : "the structure area added in memory"));
             job = new UiJob("HoldBench")
                 .InSlices("Reading the areas", () => Timed(() => set.Resolving(scene, true, true, scope => read = scope), steps));
             job.Then((outcome, error) =>
@@ -130,6 +137,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 double total = Ms(began);
                 lines.Add($"round {round}: {outcome}{(error != null ? " " + error.Message : "")}, {steps.Count} main-thread steps, {steps.Sum(step => step.ms):0} ms in them, "
                     + $"{total:0} ms wall, longest {(steps.Count > 0 ? steps.Max(step => step.ms) : 0):0.0} ms, over 50 ms: {steps.Count(step => step.ms > 50)}, over 20 ms: {steps.Count(step => step.ms > 20)}");
+                if (read != null)
+                    lines.Add($"  scope: rooms {read.Of(ProbeAreaKind.Rooms).Count}, streets {read.Of(ProbeAreaKind.Street).Count}, volumes {read.Volumes.Count}, missing {read.Missing.Count}");
                 for (int i = 0; i < steps.Count; i++)
                 {
                     if (steps[i].ms > 20)
