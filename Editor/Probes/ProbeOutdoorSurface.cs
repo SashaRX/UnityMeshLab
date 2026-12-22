@@ -288,6 +288,9 @@ namespace SashaRX.UnityMeshLab
         public float ceiling;
         public Vector3 normal;
         public bool reachable;
+        // A room's air the player gets into without walking on what is under it (ProbeSpaceAnalysis.Walked): over a sofa or a
+        // counter, in a window's reveal over its sill. Its floor is that thing's top, no floor of the room.
+        public bool perched;
         // Reached by climbing onto a ledge, or walked to from one; then the floor the climb started from.
         public bool climbed;
         public float climbBase;
@@ -485,6 +488,7 @@ namespace SashaRX.UnityMeshLab
                 column.Add(new ProbeOutdoorSpan
                 {
                     floor = bottom + k * step, ceiling = bottom + top * step, normal = Vector3.up, reachable = true, covered = true, kind = ProbePlaceKind.Room,
+                    perched = !space.Walked(index),
                 });
             }
         }

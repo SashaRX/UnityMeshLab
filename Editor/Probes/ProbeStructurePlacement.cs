@@ -454,35 +454,64 @@ namespace SashaRX.UnityMeshLab
             var (points, sides) = loop;
             var (polygon, places) = straight;
             int count = points.Count;
-            float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
-            var level = Level(count, Floor);
-            float last = Floor(places[0]);
-            for (int i = 0; i < polygon.Count; i++)
+            var walked = WalkedFloors(air, sides);
+            if (walked != null)
             {
-                int next = (i + 1) % polygon.Count;
-                var along = polygon[next] - polygon[i];
-                if (along.sqrMagnitude < 1e-6f)
-                    continue;
-                var inward = Vector2.Perpendicular(along.normalized);
-                int length = ((places[next] - places[i]) % count + count) % count;
-                for (int step = 0; step < length; step++)
+                float Floor(int at) => walked[at];
+                var level = Level(count, Floor);
+                float last = Floor(places[0]);
+                for (int i = 0; i < polygon.Count; i++)
                 {
-                    int at = (places[i] + step) % count, back = (at + count - 1) % count;
-                    float floor = Floor(at);
-                    // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
-                    bool end = level[at] != level[back];
-                    if (!end && Mathf.Abs(floor - last) < spacing)
+                    int next = (i + 1) % polygon.Count;
+                    var along = polygon[next] - polygon[i];
+                    if (along.sqrMagnitude < 1e-6f)
                         continue;
-                    last = end && !level[at] ? Floor(back) : floor;
-                    rises.Add(new Turning
+                    var inward = Vector2.Perpendicular(along.normalized);
+                    int length = ((places[next] - places[i]) % count + count) % count;
+                    for (int step = 0; step < length; step++)
                     {
-                        vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
-                        cells = new[] { sides[at], sides[(at + count - 1) % count] }, rise = true,
-                    });
+                        int at = (places[i] + step) % count, back = (at + count - 1) % count;
+                        float floor = Floor(at);
+                        // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
+                        bool end = level[at] != level[back];
+                        if (!end && Mathf.Abs(floor - last) < spacing)
+                            continue;
+                        last = end && !level[at] ? Floor(back) : floor;
+                        rises.Add(new Turning
+                        {
+                            vertex = new ProbeOutline.Vertex { point = points[at], inward = inward, turn = 0f, hole = false, area = 0f },
+                            cells = new[] { sides[at], sides[(at + count - 1) % count] }, rise = true,
+                        });
+                    }
                 }
             }
             rises.AddRange(Slopes(air, loop, straight, spacing));
             return rises;
+        }
+
+        // The floor the player walks beside each side of a loop: its cell's own, and for a side over air the player only leans
+        // into (a sofa's top, a window's sill: ProbeOutdoorSpan.perched) the floor of the walked side before it, so that what
+        // stands on the floor by a wall is no rise of the floor. Null where the loop has no walked side.
+        private static float[] WalkedFloors(ProbeAirField air, List<int> sides)
+        {
+            int count = sides.Count;
+            var floors = new float[count];
+            int first = -1;
+            for (int i = 0; i < count && first < 0; i++)
+                if (!air.Surface.Spans[air.Cells[sides[i]].span].perched)
+                    first = i;
+            if (first < 0)
+                return null;
+            float last = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                int at = (first + i) % count;
+                var span = air.Surface.Spans[air.Cells[sides[at]].span];
+                if (!span.perched)
+                    last = span.floor;
+                floors[at] = last;
+            }
+            return floors;
         }
 
         // Along a loop, under a cover lower than the air is read to (a flight's underside, a sloping roof), a place wherever

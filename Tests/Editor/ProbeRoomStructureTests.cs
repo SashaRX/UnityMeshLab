@@ -47,6 +47,30 @@ namespace SashaRX.UnityMeshLab.Tests
                     $"Room A's probe {point} stands outside it:\n{list}");
         }
 
+        // What stands on the floor by a wall is no rise of the floor: the air over a table and in a window's reveal over its
+        // sill is reached with no walk onto them, and gives no probes "where the floor rises along the wall" (the probes round
+        // every window and piece of furniture on Level_Plan, 2026-12-22). The room's own corners stay.
+        [Test]
+        public void ATableAndAWindowSillAreNoRiseOfTheFloor([Values(false, true)] bool standing)
+        {
+            var scene = ProbeTestGeometry.TwoRooms(Matrix4x4.identity);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                standing ? ProbeSpaceSettings.Stand() : ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var surface = ProbeOutdoorSurface.FromSpace(space, ProbeRoomStructure.ColumnSize, CancellationToken.None);
+            var perched = surface.Spans.Where(span => span.perched).ToList();
+            var walked = surface.Spans.Where(span => !span.perched).ToList();
+            Assert.IsNotEmpty(walked, "the room's floor");
+            Assert.IsTrue(walked.All(span => span.floor < .2f), "the floor the player walks is the room's: "
+                + string.Join(", ", walked.Where(span => span.floor >= .2f).Select(span => span.floor.ToString("0.##")).Distinct()));
+            Assert.IsTrue(perched.All(span => span.floor > .5f), "air over the table (.8) and the sill (.9) only");
+
+            var candidates = ProbeRoomStructure.Place(space, scene.Triangles, scene.Build(), scene.Sources, new ProbeCandidateSettings(), null, null, null, null,
+                CancellationToken.None);
+            var rises = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains(ProbeStructurePlacement.RiseWords)).ToList();
+            Assert.IsEmpty(rises, string.Join("\n", rises.Select(candidate => $"{candidate.position} {candidate.reason}")));
+            Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.CornerLow));
+        }
+
         [Test]
         public void AnOpenGroundRoleTakesARoomsPurpose()
         {
