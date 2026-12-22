@@ -1383,6 +1383,38 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
         }
 
+        // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
+        // wall from is taken back; the probe put for the place itself and one far from it stay (Area_4_5 on Level_Plan, 2026-12-22).
+        [Test]
+        public void TheRefereeTakesBackAProbeThatLightsAPlaceBesideIt()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver Room(float x, string zone) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = zone };
+            var harmed = Room(0f, "Area_4_5");
+            var own = Room(2f, "Area_4_6");
+            var before = new ProbeQualityReport();
+            before.Problems.Add((harmed, true, .05f, 3));
+            before.Problems.Add((own, true, .4f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Room(0f, "Area_4_5"), true, .45f, 3));
+            ProbeCandidate Probe(float x, float found) => new ProbeCandidate
+            {
+                position = new Vector3(x, 1.4f, 0f), found = new Vector3(found, 1.4f, 0f), status = ProbeCandidateStatus.Accepted,
+            };
+            var forNeighbour = Probe(2f, 2f);
+            var forItself = Probe(0.2f, 0f);
+            var far = Probe(12f, 12f);
+            var added = new List<ProbeCandidate> { forNeighbour, forItself, far };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings);
+
+            Assert.AreEqual(1, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, forNeighbour.status, "put for Area_4_6, lights Area_4_5");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, forItself.status, "put for the harmed place itself");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, far.status, "beyond the reach");
+            StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
+        }
+
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
         // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
         [Test]

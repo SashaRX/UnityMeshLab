@@ -1300,12 +1300,52 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Max(floor.floor + .1f, Mathf.Min(floor.floor + height, floor.ceiling - .1f));
         }
 
-        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
+        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings, int takenBack = 0)
         {
             if (quality == null)
                 return "The referee: the set was not measured.";
             return $"The referee: the set as the structure placed it, {quality.PlayersOutside} player places outside the probes and {quality.PlayersLeaking} with light "
-                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall, the rooms' places too) got {added} probes at their places.";
+                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall, the rooms' places too) got {added} probes at their places"
+                + (takenBack > 0 ? $", {takenBack} of them taken back for lighting other places through a wall." : ".");
+        }
+
+        // How far from a place the referee's probe it is blamed for may stand: the spacing its probes keep.
+        private const float HarmReach = 4f;
+
+        // The referee's probes that harm the places beside them: a player place whose light from behind a wall grew by more than
+        // the measure's threshold (or that went over it) blames each referee's probe within HarmReach it sees only through a
+        // wall, unless the probe was put for that very place. Those are rejected; the count.
+        internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
+            ProbeSourceFilter barrier, ProbeOutdoorSettings settings)
+        {
+            if (before == null || after == null || added.Count == 0)
+                return 0;
+            var was = new Dictionary<Vector3, float>(ExactVector3Comparer.Instance);
+            foreach (var problem in before.Problems)
+                if (!problem.receiver.IsObject && problem.inside)
+                    was[problem.receiver.position] = problem.leak;
+            float threshold = new ProbeLayoutSettings().LeakThreshold;
+            int count = 0;
+            foreach (var problem in after.Problems)
+            {
+                if (problem.receiver.IsObject || !problem.inside)
+                    continue;
+                var place = problem.receiver.position;
+                was.TryGetValue(place, out float old);
+                if (problem.leak <= old + threshold)
+                    continue;
+                foreach (var probe in added)
+                {
+                    if (probe.status != ProbeCandidateStatus.Accepted || (probe.found - place).sqrMagnitude < 1e-6f
+                        || (probe.position - place).sqrMagnitude > HarmReach * HarmReach)
+                        continue;
+                    if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, problem.receiver.own, out _))
+                        continue;
+                    ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {problem.leak:0.00} of its light from behind one)");
+                    count++;
+                }
+            }
+            return count;
         }
 
         private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)
