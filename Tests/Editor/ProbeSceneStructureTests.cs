@@ -613,6 +613,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
         }
 
+        // The walls of a room inside another are the inner room's: they make the outer one neither read nor filed.
+        [TestCase("Walls")]
+        [TestCase("StaticModules")]
+        public void ANestedRoomsWallsAreNotTheOuterRooms(string container)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int outer = Folder(nodes, "Area_0", room: true);
+            Model(nodes, "Panel", Folder(nodes, "Props", outer), Vector3.zero, new Vector3(4f, 2f, .2f), baked: false);
+            Room(nodes, "Area_0_Closet", outer, Vector3.zero, named: true, container: container);
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single(issue => issue.kind == ProbeStructureProblemKind.ShellContainer
+                && issue.severity == ProbeStructureSeverity.Warning);
+
+            CollectionAssert.AreEqual(new[] { outer }, problem.nodes);
+            StringAssert.Contains("They are under: Props.", problem.text);
+        }
+
         // A named room is calculated by the box of its shell (ProbeSceneCapture.ZoneBoxes): a prop filed under it and standing
         // far away stretches neither its box nor what is said of it.
         [Test]

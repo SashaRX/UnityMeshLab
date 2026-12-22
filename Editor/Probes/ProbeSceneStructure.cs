@@ -393,7 +393,10 @@ namespace SashaRX.UnityMeshLab
         // Everything under a node, itself included.
         private struct Total
         {
-            public int renderers, walls, slabs, shells, baked, rooms, shellNamed, ownShells;
+            public int renderers, walls, slabs, shells, baked, rooms;
+            // Of the pieces filed under it and under no room inside it: all, those in the shell's containers, those the
+            // calculation reads as its shell by themselves (ProbeStructureNode.ownShells).
+            public int ownPieces, shellNamed, ownShells;
             // The models under it (a model is one however many LODs and parts it holds).
             public int models;
             // Colliders that stop the player; a node built by hand counts as one.
@@ -449,6 +452,7 @@ namespace SashaRX.UnityMeshLab
                 total.slabs += node.slabs;
                 total.shells += node.shells;
                 total.baked += node.baked;
+                total.ownPieces += node.walls + node.slabs + node.shells;
                 total.ownShells += node.ownShells;
                 total.floor += node.floor;
                 if (node.hasBounds)
@@ -456,7 +460,7 @@ namespace SashaRX.UnityMeshLab
                 bool shellContainer = node.shellContainer || settings.ShellContainers != null
                     && settings.ShellContainers.Contains(node.name);
                 if (shellContainer)
-                    total.shellNamed = total.Pieces;
+                    total.shellNamed = total.ownPieces;
                 if (node.parent < 0)
                     continue;
                 ref var up = ref totals[node.parent];
@@ -467,10 +471,15 @@ namespace SashaRX.UnityMeshLab
                 up.slabs += total.slabs;
                 up.shells += total.shells;
                 up.baked += total.baked;
-                up.ownShells += total.ownShells;
                 up.floor += total.floor;
                 up.rooms += total.rooms + (node.room ? 1 : 0);
-                up.shellNamed += total.shellNamed;
+                // A room inside a room keeps its walls to itself.
+                if (!node.room)
+                {
+                    up.ownPieces += total.ownPieces;
+                    up.shellNamed += total.shellNamed;
+                    up.ownShells += total.ownShells;
+                }
                 if (total.hasBounds)
                     Add(ref up, total.bounds);
                 if (shellContainer && total.hasBounds)
@@ -1046,15 +1055,15 @@ namespace SashaRX.UnityMeshLab
         private static void ShellProblems(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, Total[] totals, List<int>[] children,
             ProbeStructureSettings settings)
         {
-            var unfiled = report.Rooms.Where(room => totals[room.node].Pieces > 0 && totals[room.node].shellNamed == 0).Select(room => room.node).ToList();
+            var unfiled = report.Rooms.Where(room => totals[room.node].ownPieces > 0 && totals[room.node].shellNamed == 0).Select(room => room.node).ToList();
             foreach (bool read in new[] { false, true })
             {
                 var of = unfiled.Where(room => totals[room].ownShells > 0 == read).ToList();
                 if (of.Count == 0)
                     continue;
                 // Where these rooms' own walls and floors are, never what the other rooms keep theirs under.
-                var under = of.SelectMany(room => children[room] ?? new List<int>()).Where(child => totals[child].Pieces > 0)
-                    .GroupBy(child => nodes[child].name, StringComparer.Ordinal).OrderByDescending(named => named.Sum(child => totals[child].Pieces))
+                var under = of.SelectMany(room => children[room] ?? new List<int>()).Where(child => !nodes[child].room && totals[child].ownPieces > 0)
+                    .GroupBy(child => nodes[child].name, StringComparer.Ordinal).OrderByDescending(named => named.Sum(child => totals[child].ownPieces))
                     .ThenBy(named => named.Key, StringComparer.Ordinal).Select(named => named.Key).ToList();
                 string more = under.Count > settings.Listed ? $" and {under.Count - settings.Listed} more" : "";
                 string seen = under.Count > 0 ? $" They are under: {string.Join(", ", under.Take(settings.Listed))}{more}." : "";

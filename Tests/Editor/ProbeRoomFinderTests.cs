@@ -445,6 +445,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
             CollectionAssert.AreEqual(new[] { wing.center }, ProbeRoomFinder.Free(shape, box => box.center == hall.center, settings).Select(box => box.center));
             Assert.AreEqual(3, ProbeRoomFinder.Free(shape, box => false, settings).Count, "A room in no zone keeps its whole shape");
+            // 2 × 4 columns are MinArea to the digit, 1.9999996 by the box: kept; a column less is not.
+            foreach (var (depth, kept) in new[] { (4 * Column, true), (3 * Column, false) })
+            {
+                var edge = new ProbeTurnedBox(new Vector3(0f, 0f, 9f), new Vector3(1.5999999f, 3f, depth + .5999999f), 0f);
+                Assert.AreEqual(kept, ProbeRoomFinder.Free(new[] { hall, edge }, box => box.center == hall.center, settings).Count == 1);
+            }
             Assert.IsEmpty(ProbeRoomFinder.Free(new[] { hall, post }, box => box.center == hall.center, settings));
         }
 

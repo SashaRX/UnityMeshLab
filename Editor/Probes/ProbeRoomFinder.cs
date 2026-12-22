@@ -862,8 +862,10 @@ namespace SashaRX.UnityMeshLab
             var free = shape.Where(box => !held(box)).ToList();
             if (free.Count == shape.Count)
                 return free;
+            // The box's size less its walls' margin is not to the last digit the area of its columns.
+            const float Rounding = 1e-3f;
             float walls = 2f * settings.WallMargin;
-            free.RemoveAll(box => Mathf.Max(0f, box.size.x - walls) * Mathf.Max(0f, box.size.z - walls) < settings.MinArea);
+            free.RemoveAll(box => Mathf.Max(0f, box.size.x - walls) * Mathf.Max(0f, box.size.z - walls) < settings.MinArea - Rounding);
             return free;
         }
 
