@@ -606,6 +606,9 @@ namespace SashaRX.UnityMeshLab.Tests
             int room = Folder(nodes, "Area_0", room: true);
             int props = Folder(nodes, "Props", room);
             Model(nodes, "Panel", props, Vector3.zero, new Vector3(width, 2f, .2f), baked);
+            Assert.IsEmpty(ProbeSceneStructure.Analyse(nodes, Settings()).Problems, "One shelf as tall as a wall is no shell");
+            Model(nodes, "Panel", props, Vector3.right, new Vector3(width, 2f, .2f), baked);
+            Model(nodes, "Panel", props, Vector3.left, new Vector3(width, 2f, .2f), baked);
 
             var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
 
@@ -620,7 +623,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var nodes = new List<ProbeStructureNode>();
             int outer = Folder(nodes, "Area_0", room: true);
-            Model(nodes, "Panel", Folder(nodes, "Props", outer), Vector3.zero, new Vector3(4f, 2f, .2f), baked: false);
+            int props = Folder(nodes, "Props", outer);
+            for (int i = 0; i < 3; i++)
+                Model(nodes, "Panel", props, Vector3.right * i, new Vector3(4f, 2f, .2f), baked: false);
             Room(nodes, "Area_0_Closet", outer, Vector3.zero, named: true, container: container);
 
             var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single(issue => issue.kind == ProbeStructureProblemKind.ShellContainer

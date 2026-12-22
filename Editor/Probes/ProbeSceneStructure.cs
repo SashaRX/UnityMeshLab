@@ -395,8 +395,8 @@ namespace SashaRX.UnityMeshLab
         {
             public int renderers, walls, slabs, shells, baked, rooms;
             // Of the pieces filed under it and under no room inside it: all, those in the shell's containers, those the
-            // calculation reads as its shell by themselves (ProbeStructureNode.ownShells).
-            public int ownPieces, shellNamed, ownShells;
+            // calculation reads as its shell by themselves (ProbeStructureNode.ownShells), shells cast as one mesh.
+            public int ownPieces, shellNamed, ownShells, ownWhole;
             // The models under it (a model is one however many LODs and parts it holds).
             public int models;
             // Colliders that stop the player; a node built by hand counts as one.
@@ -454,6 +454,7 @@ namespace SashaRX.UnityMeshLab
                 total.baked += node.baked;
                 total.ownPieces += node.walls + node.slabs + node.shells;
                 total.ownShells += node.ownShells;
+                total.ownWhole += node.shells;
                 total.floor += node.floor;
                 if (node.hasBounds)
                     Add(ref total, node.bounds);
@@ -479,6 +480,7 @@ namespace SashaRX.UnityMeshLab
                     up.ownPieces += total.ownPieces;
                     up.shellNamed += total.shellNamed;
                     up.ownShells += total.ownShells;
+                    up.ownWhole += total.ownWhole;
                 }
                 if (total.hasBounds)
                     Add(ref up, total.bounds);
@@ -1055,7 +1057,9 @@ namespace SashaRX.UnityMeshLab
         private static void ShellProblems(ProbeStructureReport report, IReadOnlyList<ProbeStructureNode> nodes, Total[] totals, List<int>[] children,
             ProbeStructureSettings settings)
         {
-            var unfiled = report.Rooms.Where(room => totals[room.node].ownPieces > 0 && totals[room.node].shellNamed == 0).Select(room => room.node).ToList();
+            // As a room is known by its contents: a shelf as tall as a wall among a room's props is no shell of it.
+            bool HoldsShell(int room) => totals[room].ownWhole > 0 || totals[room].ownPieces >= settings.MinShellPieces;
+            var unfiled = report.Rooms.Select(room => room.node).Where(room => HoldsShell(room) && totals[room].shellNamed == 0).ToList();
             foreach (bool read in new[] { false, true })
             {
                 var of = unfiled.Where(room => totals[room].ownShells > 0 == read).ToList();
