@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -200,6 +201,12 @@ namespace SashaRX.UnityMeshLab
         // and read in one step it held the editor.
         const int LeafStep = 256;
 
+        // And the longest a step reads them for (seconds; a test sets it). A part read for the first time since the scene was
+        // opened may have its mesh, its materials and its collider's shape brought in by Unity, from a disk not read lately:
+        // on Level_Plan the scene's first read had 14 steps of 20 to 45 ms, each an object with what it holds, where the
+        // same read made again had none over 5.
+        internal double LeafSeconds = 0.004;
+
         // The model or open ground whose parts are being read (null: none), its object, and the next of its colliders and
         // renderers (listed when it was reached) to read.
         ProbeStructureNode leaf;
@@ -209,11 +216,13 @@ namespace SashaRX.UnityMeshLab
         void BeginLeaf(ProbeStructureNode node, Transform transform)
         {
             within.Clear();
+            UiJob.Doing("listing the colliders and renderers of a model or of open ground");
             transform.GetComponentsInChildren(false, colliders);
             transform.GetComponentsInChildren(false, renderers);
             leaf = node;
             leafRoot = transform;
             nextCollider = nextRenderer = 0;
+            UiJob.Doing("the first colliders and renderers of a model or of open ground");
             ReadLeaf();
         }
 
@@ -232,17 +241,23 @@ namespace SashaRX.UnityMeshLab
         void ReadLeaf()
         {
             int left = LeafStep;
+            // Past the step's time the part in hand is the step's last: at least one is read a step, however slow.
+            long until = Stopwatch.GetTimestamp() + (long)(LeafSeconds * Stopwatch.Frequency);
             if (leafRoot != null)
             {
                 for (; nextCollider < colliders.Count && left > 0; nextCollider++, left--)
                 {
                     if (colliders[nextCollider] != null)
                         AddCollider(leaf, colliders[nextCollider], leafRoot);
+                    if (Stopwatch.GetTimestamp() >= until)
+                        left = 1;
                 }
                 for (; nextRenderer < renderers.Count && left > 0; nextRenderer++, left--)
                 {
                     if (renderers[nextRenderer] != null)
                         AddRenderer(leaf, renderers[nextRenderer], leafRoot);
+                    if (Stopwatch.GetTimestamp() >= until)
+                        left = 1;
                 }
                 if (nextCollider < colliders.Count || nextRenderer < renderers.Count)
                     return;

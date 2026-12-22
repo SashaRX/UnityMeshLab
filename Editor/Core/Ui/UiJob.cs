@@ -193,7 +193,19 @@ namespace SashaRX.UnityMeshLab
 
         static readonly List<KeyValuePair<string, double>> overBudget = new List<KeyValuePair<string, double>>();
 
-        internal static void ClearOverBudget() => overBudget.Clear();
+        /// <summary>
+        /// The stages with a step over <see cref="StepBudgetSeconds"/> by a call of Unity's alone (<see cref="UnityCall"/>):
+        /// "job / stage (the call)" and the longest such step in seconds. Nothing in them is ours to split.
+        /// </summary>
+        internal static IReadOnlyList<KeyValuePair<string, double>> CallsOverBudget => callsOverBudget;
+
+        static readonly List<KeyValuePair<string, double>> callsOverBudget = new List<KeyValuePair<string, double>>();
+
+        internal static void ClearOverBudget()
+        {
+            overBudget.Clear();
+            callsOverBudget.Clear();
+        }
 
         /// <summary>
         /// How long a worker stage has to stop after Cancel. One still running then is left behind: the job ends as
@@ -268,6 +280,10 @@ namespace SashaRX.UnityMeshLab
         int stepsOver;
         double longestStep;
         string longestDoing;
+        // The stage's steps over the budget by a call of Unity's alone (UnityCall): how many, the longest, which call.
+        int callsOver;
+        double longestCallStep;
+        string longestCall;
 
         // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
         // watch thread has named it. Read by the watch thread.
@@ -289,6 +305,10 @@ namespace SashaRX.UnityMeshLab
         // "before" the first thing it said (holdFirstDoing).
         string holdDoing, holdLongestDoing, holdFirstDoing;
         long holdDoingFrom, holdDoingAnswered, holdLongestDoingTicks;
+        // The part said last is one call of Unity's (UnityCall); the step's time in such calls, and the longest of them.
+        bool holdDoingIsCall;
+        long holdCallTicks, holdLongestCallTicks;
+        string holdLongestCall;
 
         static Timer watch;
         static UiJob watched;
@@ -721,13 +741,24 @@ namespace SashaRX.UnityMeshLab
         /// named with the one that took the longest, or as "before" the first when most of its time went by before it said
         /// anything. Nothing happens outside a job's main-thread step.
         /// </summary>
-        internal static void Doing(string what)
+        internal static void Doing(string what) => At()?.Say(what, false);
+
+        /// <summary>
+        /// As <see cref="Doing"/>, said right before one call of Unity's that takes long and can be neither split nor moved
+        /// to a worker (Lightmapping.Tetrahedralize over thousands of probes), with a Doing or the step's end right after
+        /// it. The call's time is not ours to cut: it is taken out of the step's before the step is held against
+        /// <see cref="StepBudgetSeconds"/>, and a step over the budget by such a call alone is named in the log as that
+        /// (<see cref="CallsOverBudget"/>), not as a stage to split. What the step does besides the call is held against
+        /// the budget as ever.
+        /// </summary>
+        internal static void UnityCall(string what) => At()?.Say(what, true);
+
+        void Say(string what, bool call)
         {
-            var job = At();
-            if (job == null) return;
-            job.EndDoing();
-            if (job.holdDoing == null) job.holdFirstDoing = what;
-            job.holdDoing = what;
+            EndDoing();
+            if (holdDoing == null) holdFirstDoing = what;
+            holdDoing = what;
+            holdDoingIsCall = call;
         }
 
         // The part of the step said last is over (another begins, or the step ends): kept when it is the longest so far.
@@ -736,7 +767,17 @@ namespace SashaRX.UnityMeshLab
             long now = Stopwatch.GetTimestamp();
             long answered = UiHoldMeter.AnsweringNow();
             long took = now - holdDoingFrom - (answered - holdDoingAnswered);
-            if (took > holdLongestDoingTicks)
+            if (holdDoingIsCall)
+            {
+                // A call of Unity's: its time is summed apart, and it is no part of ours to be named as the longest.
+                holdCallTicks += took;
+                if (took > holdLongestCallTicks)
+                {
+                    holdLongestCallTicks = took;
+                    holdLongestCall = holdDoing;
+                }
+            }
+            else if (took > holdLongestDoingTicks)
             {
                 holdLongestDoingTicks = took;
                 holdLongestDoing = holdDoing;
@@ -783,8 +824,9 @@ namespace SashaRX.UnityMeshLab
             holdPhase = stages[index].phase;
             holdFraction = float.NaN;
             holdDetail = null;
-            holdDoing = holdLongestDoing = holdFirstDoing = null;
-            holdLongestDoingTicks = 0;
+            holdDoing = holdLongestDoing = holdFirstDoing = holdLongestCall = null;
+            holdLongestDoingTicks = holdCallTicks = holdLongestCallTicks = 0;
+            holdDoingIsCall = false;
             Volatile.Write(ref holdWarnings, 0);
             long now = Stopwatch.GetTimestamp();
             holdDoingFrom = now;
@@ -805,12 +847,27 @@ namespace SashaRX.UnityMeshLab
             double held = Held(started);
             if (held > StepBudgetSeconds)
             {
-                stepsOver++;
-                if (held > longestStep)
+                EndDoing();
+                holdDoingIsCall = false;
+                // Without Unity's own calls (UnityCall) the step is ours: over the budget it is a step to split, and under
+                // it the step is over only by a call nobody can split.
+                if (held - Ticks(holdCallTicks) > StepBudgetSeconds)
                 {
-                    longestStep = held;
-                    EndDoing();
-                    longestDoing = holdLongestDoing ?? (holdFirstDoing != null ? "before " + holdFirstDoing : null);
+                    stepsOver++;
+                    if (held > longestStep)
+                    {
+                        longestStep = held;
+                        longestDoing = holdLongestDoing ?? (holdFirstDoing != null ? "before " + holdFirstDoing : null);
+                    }
+                }
+                else
+                {
+                    callsOver++;
+                    if (held > longestCallStep)
+                    {
+                        longestCallStep = held;
+                        longestCall = holdLongestCall;
+                    }
                 }
             }
             if (Volatile.Read(ref holdWarnings) == 0) return;
@@ -929,8 +986,18 @@ namespace SashaRX.UnityMeshLab
         // and fixed before anybody feels it.
         void ReportOverBudget()
         {
-            if (stepsOver == 0 || index < 0 || index >= stages.Count) return;
+            if (index < 0 || index >= stages.Count) return;
             string phase = stages[index].phase;
+            if (callsOver > 0)
+            {
+                callsOverBudget.Add(new KeyValuePair<string, double>(Title + " / " + phase + " (" + longestCall + ")", longestCallStep));
+                UvtLog.Info("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestCallStep) + " ms in one call of Unity's that cannot be split ("
+                    + longestCall + ")" + (callsOver > 1 ? " (" + callsOver + " such steps)" : "") + ".");
+                callsOver = 0;
+                longestCallStep = 0;
+                longestCall = null;
+            }
+            if (stepsOver == 0) return;
             overBudget.Add(new KeyValuePair<string, double>(Title + " / " + phase, longestStep));
             UvtLog.Warn("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestStep) + " ms in one main-thread step"
                 + (longestDoing != null ? " (" + longestDoing + ")" : "")
