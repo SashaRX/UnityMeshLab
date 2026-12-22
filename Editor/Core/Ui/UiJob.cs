@@ -195,7 +195,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The stages with a step over <see cref="StepBudgetSeconds"/> by a call of Unity's alone (<see cref="UnityCall"/>):
-        /// "job / stage (the call)" and the longest such step in seconds. Nothing in them is ours to split.
+        /// "job / stage (the call)" and the longest such step's whole time in seconds, the call's and ours together.
+        /// Nothing in them is ours to split.
         /// </summary>
         internal static IReadOnlyList<KeyValuePair<string, double>> CallsOverBudget => callsOverBudget;
 
@@ -282,7 +283,8 @@ namespace SashaRX.UnityMeshLab
         string longestDoing;
         // The stage's steps over the budget by a call of Unity's alone (UnityCall): how many, the longest, which call.
         int callsOver;
-        double longestCallStep;
+        // The longest such step's whole time, its time in Unity's calls, and the longest of those calls.
+        double longestCallStep, longestCallShare;
         string longestCall;
 
         // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
@@ -748,7 +750,7 @@ namespace SashaRX.UnityMeshLab
         /// to a worker (Lightmapping.Tetrahedralize over thousands of probes), with a Doing or the step's end right after
         /// it. The call's time is not ours to cut: it is taken out of the step's before the step is held against
         /// <see cref="StepBudgetSeconds"/>, and a step over the budget by such a call alone is named in the log as that
-        /// (<see cref="CallsOverBudget"/>), not as a stage to split. What the step does besides the call is held against
+        /// (<see cref="CallsOverBudget"/>, with the step's time and the calls' share of it), not as a stage to split. What the step does besides the call is held against
         /// the budget as ever.
         /// </summary>
         internal static void UnityCall(string what) => At()?.Say(what, true);
@@ -866,6 +868,7 @@ namespace SashaRX.UnityMeshLab
                     if (held > longestCallStep)
                     {
                         longestCallStep = held;
+                        longestCallShare = Ticks(holdCallTicks);
                         longestCall = holdLongestCall;
                     }
                 }
@@ -991,10 +994,11 @@ namespace SashaRX.UnityMeshLab
             if (callsOver > 0)
             {
                 callsOverBudget.Add(new KeyValuePair<string, double>(Title + " / " + phase + " (" + longestCall + ")", longestCallStep));
-                UvtLog.Info("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestCallStep) + " ms in one call of Unity's that cannot be split ("
-                    + longestCall + ")" + (callsOver > 1 ? " (" + callsOver + " such steps)" : "") + ".");
+                UvtLog.Info("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestCallStep) + " ms in one main-thread step, "
+                    + Millis(longestCallShare) + " ms of it in Unity's own calls that cannot be split (" + longestCall + ")"
+                    + (callsOver > 1 ? " (" + callsOver + " such steps)" : "") + ". The rest of the step is within the budget.");
                 callsOver = 0;
-                longestCallStep = 0;
+                longestCallStep = longestCallShare = 0;
                 longestCall = null;
             }
             if (stepsOver == 0) return;
