@@ -240,7 +240,7 @@ namespace SashaRX.UnityMeshLab
         {
             bounds = default;
             var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
-            var shell = all.Where(renderer => rules.IsArchitecture(renderer.transform, transform)).ToArray();
+            var shell = all.Where(renderer => rules.BoundsRoom(renderer.transform, transform)).ToArray();
             var renderers = shell.Length > 0 ? shell : all;
             if (renderers.Length == 0)
                 return false;

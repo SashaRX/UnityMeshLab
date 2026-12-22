@@ -717,17 +717,48 @@ namespace SashaRX.UnityMeshLab.Tests
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
             Assert.AreEqual(ProbeStructureReason.Contents, report.Rooms.Single().reason);
-            CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellNodes, "The floor and the four walls");
-            CollectionAssert.IsEmpty(report.ShellNodes.Intersect(crates));
+            CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellPieces, "The floor and the four walls");
+            CollectionAssert.IsEmpty(report.ShellPieces.Intersect(crates));
+            CollectionAssert.IsEmpty(report.ShellNodes, "No container bounds it: its box is the one round all it holds");
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
+            Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer
+                && problem.severity == ProbeStructureSeverity.Warning), "Its walls are read: noted, not warned of");
 
-            // Taken (ProbeAreas: ShellObjects), the room is the same and no longer warned of.
+            // Taken (ProbeAreas: ShellObjects of the containers alone), the same room and the same pieces.
             foreach (int node in report.ShellNodes)
                 nodes[node].shellContainer = true;
             var taken = ProbeSceneStructure.Analyse(nodes, Settings());
             CollectionAssert.AreEqual(new[] { stall }, taken.Rooms.Select(room => room.node));
-            Assert.IsFalse(taken.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer
-                && problem.severity == ProbeStructureSeverity.Warning));
+            CollectionAssert.AreEqual(report.ShellPieces, taken.ShellPieces);
+        }
+
+        // A piece read as the shell among a room's props is its architecture, never what bounds it: a counter as large as a
+        // wall beside a shell cast with its decor in one model leaves the room its whole box.
+        [Test]
+        public void AShellPieceIsArchitectureButBoundsNoRoom()
+        {
+            var stall = Track(new GameObject("Stall_ShellPieceTest"));
+            stall.transform.position = new Vector3(7200f, 0f, 7000f);
+            var props = new GameObject("StaticProps");
+            props.transform.SetParent(stall.transform, false);
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.transform.SetParent(props.transform, false);
+            body.transform.localScale = new Vector3(4f, 3f, 4f);
+            var counter = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            counter.transform.SetParent(props.transform, false);
+            counter.transform.localPosition = new Vector3(1f, 1f, 1f);
+            counter.transform.localScale = new Vector3(1.5f, 1f, .4f);
+            var scope = new ProbeAreaScope();
+            scope.Rooms.Add(stall.transform);
+            scope.ShellPieces.Add(counter.transform);
+            var rules = new ProbeSceneRules().WithAreas(scope);
+
+            Assert.IsTrue(rules.IsArchitecture(counter.transform));
+            Assert.IsFalse(rules.BoundsRoom(counter.transform));
+            Assert.IsFalse(rules.IsArchitecture(body.transform));
+            CollectionAssert.Contains(scope.Copy().ShellPieces, counter.transform);
+            var box = ProbeSceneCapture.ZoneBoxes(stall.scene, rules, withinVolume: false).Single(zone => zone.zone == stall.transform).bounds;
+            Assert.AreEqual(4f, box.size.x, 1e-3f, "The room's box is round all it holds, not round the counter");
         }
 
         // Level_Plan's SM_Univer_Facade_G: one mesh is the building, a dozen parts of its windows are as large as walls.
