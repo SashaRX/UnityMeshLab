@@ -219,11 +219,13 @@ namespace SashaRX.UnityMeshLab
             var byPath = new Transform[wanted.Count];
             for (int i = 0; i < wanted.Count; i++)
             {
+                UiJob.Doing("an area's object found by its path");
                 byPath[i] = string.IsNullOrEmpty(wanted[i].path) ? null : FindByPath(scene, wanted[i].path);
                 yield return 0f;
             }
             yield return .5f;
             // From the paths' check to the cache, one step: nothing moves between them.
+            UiJob.Doing("the areas' objects checked by their ids, with one search of the scene for those not at their paths");
             DropMoved(wanted, byPath);
             var verified = Verified(wanted, byPath);
             var byId = ById(wanted, verified);
@@ -365,6 +367,7 @@ namespace SashaRX.UnityMeshLab
             // The volume's objects by the boxes around them.
             foreach (var picked in scope.Volumes.ToList())
             {
+                UiJob.Doing("the box around a volume area's object");
                 if (picked != null && BoxAround(picked, out var box))
                     scope.VolumeBoxes.Add(box);
                 yield return rulesShare;
@@ -397,6 +400,8 @@ namespace SashaRX.UnityMeshLab
             scope.BoxesOf(area.kind).AddRange(area.boxes.Select(box => box.Box));
         }
 
+        private const string RulesAsked = "the areas' rules asked of the scene's objects";
+
         // The rules' walk over the scene, a few hundred objects a step.
         private static IEnumerator<float> RuleSteps(Scene scene, List<ProbeArea> ruled, ProbeAreaScope scope)
         {
@@ -408,13 +413,18 @@ namespace SashaRX.UnityMeshLab
             {
                 if (roots[index] == null)
                     continue;
+                UiJob.Doing("listing the objects of a root for the areas' rules");
                 var transforms = roots[index].GetComponentsInChildren<Transform>(true);
+                yield return index / (float)roots.Length;
+                UiJob.Doing(RulesAsked);
                 for (int i = 0; i < transforms.Length; i++)
                 {
                     if (transforms[i] != null)
                         PickByRules(transforms[i], ruled, scope);
-                    if (i % RuleStep == RuleStep - 1)
-                        yield return (index + i / (float)transforms.Length) / roots.Length;
+                    if (i % RuleStep != RuleStep - 1)
+                        continue;
+                    yield return (index + i / (float)transforms.Length) / roots.Length;
+                    UiJob.Doing(RulesAsked);
                 }
                 yield return (index + 1f) / roots.Length;
             }
@@ -447,10 +457,16 @@ namespace SashaRX.UnityMeshLab
             var reading = new ProbeSceneStructureReading(scene, rules);
             using (var read = reading.Steps())
             {
-                while (read.MoveNext())
+                while (true)
+                {
+                    UiJob.Doing("an object of the hierarchy read for the structure");
+                    if (!read.MoveNext())
+                        break;
                     yield return .5f * read.Current;
+                }
             }
             var settings = ProbeSceneStructureReader.SettingsFor(rules);
+            UiJob.Doing("the physics synced with the scene for the player's space");
             var player = ProbeSceneStructureReader.PlayerSpace(scene, rules, settings);
             yield return .5f;
             ProbeStructureReport report = null;

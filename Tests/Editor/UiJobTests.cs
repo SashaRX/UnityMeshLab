@@ -644,6 +644,38 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Budget / Slow slice", "Budget / Slow write" }, named, "Only the stages that held the editor too long");
         }
 
+        // A stage of several kinds of steps: the one over the budget is named with what it said it was doing, so the part to
+        // split is known from the log alone; a step that said nothing is named as before.
+        [Test]
+        public void AStepOverTheBudgetIsNamedWithWhatItSaidItWasDoing()
+        {
+            UiJob.ClearOverBudget();
+            double held = UiJob.StepBudgetSeconds + 0.03;
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Mixed\" held the editor \\d+ ms in one main-thread step \\(the slow part\\)\\. A step must stay"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Silent\" held the editor \\d+ ms in one main-thread step\\. A step must stay"));
+            IEnumerator<float> Mixed()
+            {
+                UiJob.Doing("a quick part");
+                yield return 0f;
+                UiJob.Doing("the slow part");
+                Busy(held);
+                yield return .5f;
+                // What a step said does not outlive it: this one says nothing and is quick.
+                yield return 1f;
+            }
+
+            job = new UiJob("Parts")
+                .InSlices("Mixed", Mixed)
+                .InSlices("Silent", () => Steps(1, _ => Busy(held)));
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            // Outside a job's main-thread step it says nothing to nobody.
+            UiJob.Doing("nothing in flight");
+            Assert.AreEqual(2, UiJob.OverBudget.Count);
+        }
+
         // The main thread kept busy for the given time, as a slow step keeps it.
         static void Busy(double seconds)
         {

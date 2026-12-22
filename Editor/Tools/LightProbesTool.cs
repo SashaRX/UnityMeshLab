@@ -1966,7 +1966,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The draft by the common measure, against what the calculation's whole set was measured against. A job of the tab:
-        // Unity's tetrahedra and the colliders in a step on the main thread, the places and the objects on a worker.
+        // Unity's tetrahedra and the colliders in steps on the main thread, the tetrahedra's lookup, the places and the objects
+        // on a worker.
         void MeasureDraftQuality()
         {
             var check = result.QualityCheck;
@@ -1977,12 +1978,12 @@ namespace SashaRX.UnityMeshLab
             // The centres of moving objects stand in their models on purpose: counted apart from the probes in colliders.
             var inside = draft.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray();
             var openings = DraftOpenings(draft);
-            ProbeQuality.Prepared prepared = null;
+            var preparing = DraftQualityPreparing(probes, inside, openings, check, scene);
             ProbeQualityReport quality = null;
             var job = new UiJob(ToolName)
-                .InSlices("The draft by the common measure: Unity's tetrahedra", () => PrepareDraftQuality(probes, inside, openings, check, scene, value => prepared = value))
+                .InSlices("The draft by the common measure: Unity's tetrahedra", preparing.Steps)
                 .OnWorker("The draft by the common measure: the places and the objects",
-                    worker => quality = ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+                    worker => quality = ProbeQuality.Evaluate(preparing.Finish(), check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
             job.Then((outcome, error) =>
             {
                 if (outcome == UiJobOutcome.Failed)
@@ -2001,12 +2002,10 @@ namespace SashaRX.UnityMeshLab
         static Vector3[] DraftOpenings(ProbeDraft draft) =>
             draft.probes.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position).ToArray();
 
-        static IEnumerator<float> PrepareDraftQuality(Vector3[] probes, Vector3[] inside, Vector3[] openings, ProbeQualityCheck check, Scene scene,
-            Action<ProbeQuality.Prepared> take)
-        {
-            take(ProbeQuality.Prepare(probes, check.Settings, Lightmapping.Tetrahedralize, ProbeRun.ColliderTest(scene), inside, openings));
-            yield return 1f;
-        }
+        // The measure's main-thread half in a job's steps (ProbeQuality.Preparing): Unity's tetrahedra the one call they are,
+        // the colliders a few hundred probes a step; the tetrahedra are mapped to the probes on the job's worker.
+        static ProbeQuality.Preparing DraftQualityPreparing(Vector3[] probes, Vector3[] inside, Vector3[] openings, ProbeQualityCheck check, Scene scene) =>
+            new ProbeQuality.Preparing(probes, check.Settings, Lightmapping.Tetrahedralize, () => ProbeRun.ColliderTest(scene), inside, openings);
 
         void UpdateIssues()
         {

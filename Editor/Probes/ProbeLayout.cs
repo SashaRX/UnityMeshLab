@@ -950,10 +950,21 @@ namespace SashaRX.UnityMeshLab
             // eager: every cell of every box filled at once, as before; the reference the tests compare the lookup with.
             public static Hull Build(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucketSize = 1f, bool eager = false)
             {
-                int[] indices;
-                Vector3[] positions;
+                Tetrahedralized(probes, tetrahedralize, out var indices, out var positions);
+                return Build(probes, indices, positions, bucketSize, eager);
+            }
+
+            // Unity's tetrahedra of a probe set as the editor gives them: the one call of a hull's making that is Unity's (the
+            // main thread, not to be split). Build maps them to the probes, which needs no Unity object.
+            public static void Tetrahedralized(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, out int[] indices, out Vector3[] positions)
+            {
                 using (ProbeTimings.Measure(ProbeTimings.Tetrahedralize))
                     tetrahedralize(probes.Select(probe => probe.position).ToArray(), out indices, out positions);
+            }
+
+            // The hull of tetrahedra made before (Tetrahedralized). Pure: safe on a worker.
+            public static Hull Build(List<ProbeCandidate> probes, int[] indices, Vector3[] positions, float bucketSize = 1f, bool eager = false)
+            {
                 using var timing = ProbeTimings.Measure(ProbeTimings.HullBuild);
                 // Unity returns the input positions; the nearest probe only where one does not match exactly.
                 var byPosition = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);

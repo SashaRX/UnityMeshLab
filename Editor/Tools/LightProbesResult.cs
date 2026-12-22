@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab
                 Later(TakeResultIntoDraft);
             if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
                     + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
-                    UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
+                    UiRole.Neutral, JobBlockedBy, GUILayout.ExpandWidth(false)))
                 SaveReport();
         }
 
@@ -159,20 +159,40 @@ namespace SashaRX.UnityMeshLab
                 SceneView.RepaintAll();
         }
 
-        // The result as a text file, shown in the file browser: what one sends along with a question about a room.
+        // The result as a text file, shown in the file browser: what one sends along with a question about a room. A job of
+        // the tab: the scene around the unenclosed places read in steps, the thousands of lines made and written on a worker
+        // (a level's report is tens of thousands of lines), the file whole or not at all.
         void SaveReport()
         {
-            try
+            var of = result;
+            var settings = runSettings;
+            var scene = runScene;
+            bool stale = sceneChanged;
+            // The project's folder is asked here: the worker gets a path.
+            string path = ProbeRunReport.PathOf(of);
+            ProbeRunReport.Near near = null;
+            var job = new UiJob(ToolName)
+                .InSlices("The report: what stands around the unenclosed places", () => ProbeRunReport.ReadNear(of, scene, read => near = read))
+                .OnWorker("The report: its lines written to the file", worker =>
+                {
+                    var lines = ProbeRunReport.LinesWith(of, settings, near, stale);
+                    worker.Token.ThrowIfCancellationRequested();
+                    WholeFile.WriteAllLines(path, lines);
+                });
+            job.Then((outcome, error) =>
             {
-                string path = ProbeRunReport.Write(result, ProbeRunReport.Lines(result, runSettings, runScene, sceneChanged));
+                if (outcome == UiJobOutcome.Failed)
+                {
+                    UvtLog.Error($"Light Probes: the report was not written. {error?.Message}");
+                    SetStatus($"The report was not written: {error?.Message}", true);
+                }
+                if (outcome != UiJobOutcome.Done)
+                    return;
                 SetStatus($"Report saved: {path}", false);
                 EditorUtility.RevealInFinder(path);
-            }
-            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
-            {
-                UvtLog.Error($"Light Probes: the report was not written. {e.Message}");
-                SetStatus($"The report was not written: {e.Message}", true);
-            }
+            });
+            if (!Run(job))
+                SetStatus(JobBlockedBy ?? "The report could not be saved now.", true);
         }
 
         // The whole set by the common measure (ProbeQuality): the numbers one calculation is compared with another by.

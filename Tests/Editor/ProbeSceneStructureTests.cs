@@ -1070,6 +1070,52 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(-1, read.Objects.IndexOf(excluded.transform), "Descendants stay folded into their model");
         }
 
+        // A model of more parts than a step reads (a street's container holds thousands) is read over several steps, and comes
+        // out as the parts it has: each collider and renderer counted once.
+        [Test]
+        public void AModelOfManyPartsIsReadOverSeveralSteps()
+        {
+            var level = Track(new GameObject("Level_ManyPartsTest"));
+            var model = new GameObject("Model_ManyPartsTest", typeof(MeshRenderer));
+            model.transform.SetParent(level.transform, false);
+            const int parts = 600;
+            for (int i = 0; i < parts; i++)
+            {
+                var part = new GameObject("Part " + i, typeof(MeshRenderer), typeof(BoxCollider));
+                part.transform.SetParent(model.transform, false);
+                part.transform.localPosition = Vector3.right * i;
+            }
+            var after = new GameObject("After_ManyPartsTest");
+            after.transform.SetParent(level.transform, false);
+
+            var reading = new ProbeSceneStructureReading(level.scene, new ProbeSceneRules());
+            int modelSteps = 0;
+            using (var steps = reading.Steps())
+            {
+                while (steps.MoveNext())
+                {
+                    // The steps from the model's own to the next object's.
+                    if (reading.Result.Objects.Contains(model.transform) && !reading.Result.Objects.Contains(after.transform))
+                        modelSteps++;
+                }
+            }
+
+            Assert.GreaterOrEqual(modelSteps, 1 + 2 * parts / 256, "256 colliders and renderers a step");
+            var node = reading.Result.Nodes[reading.Result.Objects.IndexOf(model.transform)];
+            Assert.IsTrue(node.model);
+            Assert.AreEqual(parts, node.colliders);
+            Assert.AreEqual(parts, node.colliderBoxes.Count);
+            Assert.AreEqual(parts + 1, node.renderers);
+            Assert.AreEqual(-1, reading.Result.Objects.IndexOf(model.transform.GetChild(0)), "A model's parts are counted into it");
+            Assert.GreaterOrEqual(reading.Result.Objects.IndexOf(after.transform), 0, "The read goes on after the model");
+            // In one call: the same node.
+            var whole = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules());
+            var same = whole.Nodes[whole.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(node.colliders, same.colliders);
+            Assert.AreEqual(node.renderers, same.renderers);
+            Assert.AreEqual(node.colliderBounds, same.colliderBounds);
+        }
+
         // An object moved during a stepped read from a folder already read into one not read yet is read once.
         [Test]
         public void AnObjectMovedDuringTheReadIsReadOnce()
