@@ -128,7 +128,10 @@ namespace SashaRX.UnityMeshLab
         // 2026-12-17). A place that takes most of its light through the wall, or through a slab, gets its support all the
         // same. 0: none held off.
         public float SupportSpacing;
-        public float HeavyLeak = .5f;
+        // A leak past this weight is fixed (the referee's probe, the rooms' isolation under the structure placement); one under
+        // it is measured, reported and left to the blend. A quarter of the light from behind a wall already shows; less
+        // hides in the blend (SashaRX, 2026-12-22: 0.5 left ~580 places of Level_Plan between .25 and .5 unfixed).
+        public float HeavyLeak = .25f;
         // A failing place gets a pair of a round only when its error is this many times its tolerance (the sun's, the sky's or
         // the light from behind a wall, whichever is worst): probes stand where the light's structure is (corners, the
         // shadow's outline, what is overhead), and a place a little off between them is left to their blend. On Level_Plan
