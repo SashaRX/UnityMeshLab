@@ -356,6 +356,31 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { a, b, facade, annex }, ProbeSceneStructure.Analyse(nodes, settings).Rooms.Select(room => room.node));
         }
 
+        // Both rooms by their shells (Codex, 2026-12-22): a found room beside a named one, a thing of its own standing in the named
+        // room, is no building round it. The player's space is asked in the same box.
+        [TestCase("StaticModules")]
+        [TestCase("Walls")]
+        public void AFoundRoomWithAThingInTheNamedRoomBesideItStaysARoom(string container)
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int named = Room(nodes, "Area_Univer_0", level, new Vector3(2f, 0f, 0f), named: true);
+            int annex = Room(nodes, "Annex", level, new Vector3(8f, 0f, 0f), 6f, 4f, container: container);
+            int props = Folder(nodes, "Props", annex);
+            Model(nodes, "Table", props, new Vector3(10f, .5f, 1f), Vector3.one);
+            Model(nodes, "Chair", props, new Vector3(1f, .5f, -1f), Vector3.one * .5f);
+            var asked = new List<Bounds>();
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings(), box =>
+            {
+                asked.Add(box);
+                return .5f;
+            });
+
+            CollectionAssert.AreEqual(new[] { named, annex }, report.Rooms.Select(room => room.node));
+            Assert.Greater(asked.Single().min.x, 4.5f, "The player is looked for in the shell's box, not up to the chair");
+        }
+
         // A found room round a room the rules name (a Shell holding the Lobby) would calculate the named room twice: it is the
         // named room's building, no room. A found room beside the named one stays a room.
         [Test]
@@ -614,6 +639,47 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
             Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+        }
+
+        // Glass is no shell of its own (ProbeGeometrySnapshot.OwnShells): a room of glass panels finds none, however large they are.
+        [Test]
+        public void ARoomOfGlassPanelsUnderNoShellContainerIsWarnedOf()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int props = Folder(nodes, "Props", Folder(nodes, "Area_0", room: true));
+            int panel = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                panel = Folder(nodes, "Panel", props);
+                nodes[panel].model = true;
+                ProbeSceneStructure.AddRenderer(nodes[panel], new Bounds(Vector3.right * i, new Vector3(4f, 2f, .2f)), true, Settings(), opaque: false);
+            }
+            Assert.AreEqual(0, nodes[panel].ownShells);
+            Assert.AreEqual(1, nodes[panel].walls, "Still a wall by its shape");
+
+            var problem = ProbeSceneStructure.Analyse(nodes, Settings()).Problems.Single();
+
+            Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
+            Assert.AreEqual(ProbeStructureSeverity.Warning, problem.severity);
+        }
+
+        [Test]
+        public void TheReaderCountsAGlassPieceAsNoShellOfItsOwn()
+        {
+            var level = Track(new GameObject("Level_GlassTest"));
+            var glass = Track(new Material(Shader.Find("Hidden/InternalErrorShader")) { name = "Window_Glass", renderQueue = 2000 });
+            var plaster = Track(new Material(Shader.Find("Hidden/InternalErrorShader")) { name = "Plaster", renderQueue = 2000 });
+            var pane = Piece(level.transform, new Vector3(7900f, 0f, 7000f), new Vector3(4f, 3f, .2f));
+            var wall = Piece(level.transform, new Vector3(7910f, 0f, 7000f), new Vector3(4f, 3f, .2f));
+            pane.GetComponent<MeshRenderer>().sharedMaterial = glass;
+            wall.GetComponent<MeshRenderer>().sharedMaterial = plaster;
+            foreach (var piece in new[] { pane, wall })
+                UnityEditor.GameObjectUtility.SetStaticEditorFlags(piece, UnityEditor.StaticEditorFlags.ContributeGI);
+
+            var read = ProbeSceneStructureReader.Read(level.scene, new ProbeSceneRules { glassWords = new List<string> { "glass" } });
+
+            Assert.AreEqual(0, read.Nodes[read.Objects.IndexOf(pane.transform)].ownShells);
+            Assert.AreEqual(1, read.Nodes[read.Objects.IndexOf(wall.transform)].ownShells);
         }
 
         // Level_Plan's FairStall (2026-12-22): 27.8 m long, calculated in a box 3.8 m long, round the one layer of it that

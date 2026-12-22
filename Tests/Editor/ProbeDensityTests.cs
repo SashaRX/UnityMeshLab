@@ -98,6 +98,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.2f, range.Snap(3f), 1e-6f);
         }
 
+        // A kept voxel size of zero or less would draw voxels without end and hold the editor.
+        [TestCase(0f, .025f)]
+        [TestCase(-1f, .025f)]
+        [TestCase(.0001f, .025f)]
+        [TestCase(.05f, .05f)]
+        [TestCase(5f, .2f)]
+        public void ThePicturesVoxelStaysInsideTheSlidersBounds(float kept, float drawn) =>
+            Assert.AreEqual(drawn, LightProbesTool.VoxelSize(kept), 1e-6f);
+
         [Test]
         public void ThePictureStandsBesideItsSettingsOnlyWhereBothFit()
         {

@@ -74,6 +74,7 @@ namespace SashaRX.UnityMeshLab
         readonly ProbeSceneRules rules;
         readonly ProbeStructureSettings settings;
         readonly List<MeshRenderer> renderers = new List<MeshRenderer>();
+        readonly List<Material> materials = new List<Material>();
         readonly List<Collider> colliders = new List<Collider>();
         readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
         // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
@@ -222,9 +223,28 @@ namespace SashaRX.UnityMeshLab
                     else { node.bounds = renderer.bounds; node.hasBounds = true; }
                 }
                 else
-                    ProbeSceneStructure.AddRenderer(node, renderer.bounds,
-                        GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
+                {
+                    var bounds = renderer.bounds;
+                    bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                    // The materials are asked for only where the answer counts.
+                    ProbeSceneStructure.AddRenderer(node, bounds, baked, settings, baked && ProbeSceneStructure.ShellSized(bounds) && Opaque(renderer));
+                }
             }
+        }
+
+        // Whether a submesh is drawn with no glass, as ProbeSceneCapture reads the calculation's geometry: a submesh past the
+        // renderer's materials is none.
+        bool Opaque(MeshRenderer renderer)
+        {
+            if (!renderer.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh == null)
+                return false;
+            renderer.GetSharedMaterials(materials);
+            for (int submesh = 0; submesh < filter.sharedMesh.subMeshCount; submesh++)
+            {
+                if (!rules.IsGlass(submesh < materials.Count ? materials[submesh] : null))
+                    return true;
+            }
+            return false;
         }
 
         // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
