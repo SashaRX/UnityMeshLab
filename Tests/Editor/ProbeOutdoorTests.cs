@@ -1416,6 +1416,27 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
         }
 
+        // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
+        // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
+        [Test]
+        public void TheRefereeKeepsAProbeBesideAPlaceThatJustCrossedTheThreshold()
+        {
+            var settings = new ProbeOutdoorSettings();
+            float threshold = new ProbeLayoutSettings().LeakThreshold;
+            ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Room(2f), true, .4f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
+            after.Problems.Add((Room(2f), true, .4f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(2f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
         // A referee's probe that lights one place through a wall but brings two places inside the probes stays: it does more
         // good than harm (the street's places it keeps from a room's light, Level_Plan 2026-12-22).
         [Test]

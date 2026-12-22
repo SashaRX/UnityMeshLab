@@ -1276,7 +1276,7 @@ namespace SashaRX.UnityMeshLab
             {
                 position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
                 reason = RefereePrefix + RefereeReason(problem.receiver.zone, problem.inside, room),
-                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
+                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's light" : "The place stood outside the probes",
             });
             return true;
         }
@@ -1347,9 +1347,11 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((i++ & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                bool wasThere = was.TryGetValue(receiver, out var old);
-                if (inside && leak > (wasThere && old.inside ? old.leak : 0f) + threshold)
-                    Score(receiver, near, geometry, barrier, true, score, wasThere ? old.leak : 0f, leak);
+                // A place missing from the measure before stood inside with no more than the threshold from behind a wall: a
+                // rise from just under it to just over it is no harm. One outside the probes before had no light to compare.
+                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : threshold;
+                if (inside && leak > oldLeak + threshold)
+                    Score(receiver, near, geometry, barrier, true, score, oldLeak, leak);
             }
             foreach (var (receiver, (inside, leak)) in was)
             {
