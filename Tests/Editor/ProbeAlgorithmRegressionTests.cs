@@ -29,6 +29,25 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(report.DoorLeaves, "ClosedLeaf");
         }
 
+        // Level_Plan 2026-12-22: a hill, the asphalt, curbs and benches were taken as door leaves, so walls for the light,
+        // because their box touched an opening closed for the player. A leaf stands round the opening's middle and fits it.
+        [Test]
+        public void A1_AnObjectWhoseBoxOnlyTouchesAClosedOpeningIsNoLeaf()
+        {
+            var model = new ProbeTestGeometry(Matrix4x4.identity);
+            int ground = model.Source("A", false, "Asphalt", 4f, .25f);
+            model.Box(new Vector3(1, -.3f, 3), new Vector3(5, -.05f, 6), ground);
+            int bench = model.Source("A", false, "Bench", 1.5f, .5f);
+            model.Box(new Vector3(2.5f, 0, 4.6f), new Vector3(2.9f, .5f, 6.1f), bench);
+            var (_, space, leaf) = TwoOpenings(model);
+            var report = new ProbeLayoutReport();
+            var barrier = ((ProbeSourceFilter)Call(typeof(ProbeLayout), "Barrier", space, model.Sources, report, new ProbeLayoutSettings())).Accepts;
+            Assert.That(barrier(leaf), Is.True, "The leaf across the closed opening still closes it.");
+            Assert.That(barrier(ground), Is.False, "The ground under the opening is no leaf.");
+            Assert.That(barrier(bench), Is.False, "A bench beside the opening is no leaf.");
+            CollectionAssert.AreEquivalent(new[] { "ClosedLeaf" }, report.DoorLeaves);
+        }
+
         [Test]
         public void A1_SeparateOpenDoorDoesNotHideClosedOpeningFromCandidateGeneration()
         {
@@ -231,9 +250,9 @@ namespace SashaRX.UnityMeshLab.Tests
             return result;
         }
 
-        private static (ProbeTestGeometry model, ProbeSpaceAnalysis space, int leaf) TwoOpenings()
+        private static (ProbeTestGeometry model, ProbeSpaceAnalysis space, int leaf) TwoOpenings(ProbeTestGeometry model = null)
         {
-            var model = new ProbeTestGeometry(Matrix4x4.identity);
+            model ??= new ProbeTestGeometry(Matrix4x4.identity);
             int a = model.Source("A", true, "ShellA", 6, 3), b = model.Source("B", true, "ShellB", 6, 3);
             for (int side = 0; side < 2; side++)
             {
