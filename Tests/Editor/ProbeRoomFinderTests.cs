@@ -415,6 +415,55 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(rooms[0].Contains(new Vector3(11f, 1.5f, 2f)));
         }
 
+        // SashaRX's Level_Plan (2026-12-22): a stall by (-33, 72) was kept as five boxes side by side, one of them a post 1.1 m wide.
+        [Test]
+        public void ARaggedRoomHasNoBoxSmallerThanARoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(3, 0, 9, 1));     // a run along the edge
+            cells.AddRange(Rect(0, 1, 13, 3));    // the length of it
+            cells.AddRange(Rect(0, 3, 5, 5));     // two bays
+            cells.AddRange(Rect(8, 3, 12, 5));
+            cells.AddRange(Rect(11, 5, 12, 6));   // the post
+            var rooms = Find(cells, new ProbeRoomFinderSettings { DoorWidth = .4f });
+            Assert.AreEqual(1, rooms.Count);
+            AssertHoldsItsPlaces(rooms[0], cells);
+            float walls = 2f * new ProbeRoomFinderSettings().WallMargin;
+            Assert.IsTrue(rooms[0].Boxes.All(box => (box.size.x - walls) * (box.size.z - walls) >= new ProbeRoomFinderSettings().MinArea - 1e-3f),
+                string.Join("; ", rooms[0].Boxes.Select(box => box.size)));
+            Assert.LessOrEqual(rooms[0].Boxes.Count, 3);
+        }
+
+        [Test]
+        public void TheScrapsOfAZonesRoomPastItsZoneAreNoRoom()
+        {
+            var settings = new ProbeRoomFinderSettings();
+            var hall = new ProbeTurnedBox(Vector3.zero, new Vector3(6f, 3f, 6f), 0f);
+            var post = new ProbeTurnedBox(new Vector3(4f, 0f, 0f), new Vector3(1.1f, 5.7f, 1.1f), 0f);
+            var wing = new ProbeTurnedBox(new Vector3(0f, 0f, 5f), new Vector3(3.6f, 3f, 4.6f), 0f);
+            var shape = new[] { hall, post, wing };
+
+            CollectionAssert.AreEqual(new[] { wing.center }, ProbeRoomFinder.Free(shape, box => box.center == hall.center, settings).Select(box => box.center));
+            Assert.AreEqual(3, ProbeRoomFinder.Free(shape, box => false, settings).Count, "A room in no zone keeps its whole shape");
+            // 2 × 4 columns are MinArea to the digit, 1.9999996 by the box: kept; a column less is not.
+            foreach (var (depth, kept) in new[] { (4 * Column, true), (3 * Column, false) })
+            {
+                var edge = new ProbeTurnedBox(new Vector3(0f, 0f, 9f), new Vector3(1.5999999f, 3f, depth + .5999999f), 0f);
+                Assert.AreEqual(kept, ProbeRoomFinder.Free(new[] { hall, edge }, box => box.center == hall.center, settings).Count == 1);
+            }
+            Assert.IsEmpty(ProbeRoomFinder.Free(new[] { hall, post }, box => box.center == hall.center, settings));
+        }
+
+        [Test]
+        public void SavingTheFoundRoomsCountsThemAsTheListDoes()
+        {
+            var rooms = Enumerable.Repeat((true, false), 76).Concat(new[] { (true, true) }).Concat(Enumerable.Repeat((false, true), 6))
+                .Concat(Enumerable.Repeat((false, false), 3)).ToList();
+            string text = LightProbesTool.SavedRoomsWords(rooms, 12);
+            StringAssert.StartsWith("7 rooms kept as the area \"Found rooms\" in 12 boxes, 1 of them the part of a zone's room outside its zone", text);
+            StringAssert.Contains("left out: 76 in your zones, 3 new rooms in the box of a group", text);
+        }
+
         [Test]
         public void ARoomALittleOffTheGridIsOneBox()
         {
