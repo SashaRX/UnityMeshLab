@@ -572,7 +572,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeStructureProblemKind.ShellContainer, problem.kind);
             Assert.AreEqual(ProbeStructureSeverity.Note, problem.severity);
             CollectionAssert.AreEqual(new[] { room }, problem.nodes);
-            StringAssert.Contains("Area_0. They are under: Walls.", problem.text);
+            StringAssert.Contains("Area_0. Pieces as large as a wall or a floor are under: Walls.", problem.text);
 
             var named = Settings();
             named.ShellContainers.Add("Walls");
@@ -651,7 +651,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 && issue.severity == ProbeStructureSeverity.Warning);
 
             CollectionAssert.AreEqual(new[] { outer }, problem.nodes);
-            StringAssert.Contains("They are under: Props.", problem.text);
+            StringAssert.Contains("are under: Props.", problem.text);
         }
 
         // A named room is calculated by the box of its shell (ProbeSceneCapture.ZoneBoxes): a prop filed under it and standing

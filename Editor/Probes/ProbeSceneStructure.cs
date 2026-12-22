@@ -1078,15 +1078,15 @@ namespace SashaRX.UnityMeshLab
                     .GroupBy(child => nodes[child].name, StringComparer.Ordinal).OrderByDescending(named => named.Sum(child => totals[child].ownPieces))
                     .ThenBy(named => named.Key, StringComparer.Ordinal).Select(named => named.Key).ToList();
                 string more = under.Count > settings.Listed ? $" and {under.Count - settings.Listed} more" : "";
-                string seen = under.Count > 0 ? $" They are under: {string.Join(", ", under.Take(settings.Listed))}{more}." : "";
+                string seen = under.Count > 0 ? $" Pieces as large as a wall or a floor are under: {string.Join(", ", under.Take(settings.Listed))}{more}." : "";
                 string rooms = string.Join(", ", of.Take(settings.Listed).Select(room => nodes[room].name))
                     + (of.Count > settings.Listed ? $" and {of.Count - settings.Listed} more" : "");
                 report.Problems.Add(new ProbeStructureProblem
                 {
                     kind = ProbeStructureProblemKind.ShellContainer, nodes = of,
                     severity = read ? ProbeStructureSeverity.Note : ProbeStructureSeverity.Warning,
-                    text = $"The walls and floors of {Plural(of.Count, "room", "rooms")} are under no shell container of the project's rules: {rooms}.{seen} "
-                        + (read ? "The large baked pieces of each are read as its walls and floors."
+                    text = $"{Plural(of.Count, "room has", "rooms have")} no shell container of the project's rules: {rooms}.{seen} "
+                        + (read ? "The large baked ones of each room are read as its walls and floors."
                             : "None is baked and large enough to be read as a wall or a floor by itself, so corners and openings may not be found. "
                                 + "Name the container in the project's rules, or take the rooms by structure: what holds walls and floors is then read as the shell."),
                 });
