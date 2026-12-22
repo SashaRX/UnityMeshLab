@@ -9,8 +9,8 @@ namespace SashaRX.UnityMeshLab
 {
     // A finished run as a text file: what was asked, what the scene gave, every place that is not enclosed with what stands
     // around it, the wall openings the player cannot pass, the places the layout left with a problem and every candidate with
-    // its check. For reading a run without the editor, and for sending it. Lines is pure but for the renderers around an
-    // unenclosed place, which are read from the scene on the main thread when one is given.
+    // its check. For reading a run without the editor, and for sending it. The lines are pure but for the renderers around an
+    // unenclosed place, which are read from the scene on the main thread (ReadNear) when one is given.
     internal static class ProbeRunReport
     {
         // How far around an unenclosed place and a wall opening things are listed, metres, and how many of them.
@@ -25,6 +25,10 @@ namespace SashaRX.UnityMeshLab
 
         public static string Write(ProbeRunResult result, IEnumerable<string> lines) => Write(Folder, string.IsNullOrEmpty(result.ScenePath) ? "unsaved scene" : result.ScenePath, lines);
 
+        // The file a result's report is written to (the project's folder is asked on the main thread): what a job reads
+        // before its worker writes the lines there.
+        public static string PathOf(ProbeRunResult result) => PathFor(Folder, string.IsNullOrEmpty(result.ScenePath) ? "unsaved scene" : result.ScenePath);
+
         internal static string Write(string folder, string scenePath, IEnumerable<string> lines)
         {
             string path = PathFor(folder, scenePath);
@@ -34,9 +38,19 @@ namespace SashaRX.UnityMeshLab
 
         // `settings` is what the run was asked for (null: not known); `scene` the run's scene when it is still open, for the
         // renderers around an unenclosed place (default: left out); `stale` when the scene was changed since the run.
+        // In one call on the main thread: a tab's job reads the scene in steps (ReadNear) and makes the lines on a worker.
         public static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene = default, bool stale = false)
         {
-            var lines = Lines(result, settings, scene, stale, true);
+            Near near = null;
+            ProbeSceneStructureReader.RunToEnd(ReadNear(result, scene, read => near = read));
+            return LinesWith(result, settings, near, stale);
+        }
+
+        // The lines with the scene's part read before (ReadNear; null: left out). No Unity object in it: safe on a worker,
+        // whose sign of life `alive` is (asked at each place whose colliders are looked for through the run's triangles).
+        public static List<string> LinesWith(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale = false, Action alive = null)
+        {
+            var lines = Lines(result, settings, near, stale, true, alive);
             // The whole set by the common measure, under the first line (the time and the scene): the numbers a run is compared
             // with another by come before the thousands of lines of its probes.
             if (result.Quality != null)
@@ -83,15 +97,15 @@ namespace SashaRX.UnityMeshLab
         static string Share(int part, int whole) => whole > 0 ? $" ({100f * part / whole:0.0} %)" : "";
 
         // `header`: the time, the scene and the stale note; the open space after the rooms goes without them, under the rooms'.
-        private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Scene scene, bool stale, bool header)
+        private static List<string> Lines(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale, bool header, Action alive)
         {
             // Rooms and the open space after them: the two halves one after the other, each as it came out.
             if (result.RoomsHalf != null && result.OpenSpace != null)
             {
-                var both = Lines(result.RoomsHalf, settings, scene, stale);
+                var both = LinesWith(result.RoomsHalf, settings, near, stale, alive);
                 both.Add("");
                 both.Add("── the open space, calculated after the rooms ──");
-                both.AddRange(Lines(result.OpenSpace, null, scene, stale, false));
+                both.AddRange(Lines(result.OpenSpace, null, near, stale, false, alive));
                 both.Add("");
                 both.Add($"time of both: {result.Seconds:0.0} s");
                 return both;
@@ -133,19 +147,20 @@ namespace SashaRX.UnityMeshLab
                     lines.Add($"free space cut at the edge of the region: {space.TruncatedCells} cells");
                 foreach (var leak in space.Leaks.Take(LeaksListed))
                 {
+                    alive?.Invoke();
                     lines.Add($"not enclosed: {leak.zone}, {leak.cells} cells, centre {leak.bounds.center:F2}, size {leak.bounds.size:F2}; " + (leak.opening
                         ? $"an opening to the outside ({(leak.window ? "window" : "door")}), room {ZoneName(space, leak.roomZone)}, floor at {leak.floor:0.00}"
                         : "a hole"));
                     // The renderers are the scene's of this moment, told from the run's by path alone: after a change, said so.
-                    if (scene.IsValid() && scene.isLoaded)
-                        lines.AddRange(RenderersNear(scene, leak.bounds, result.Sources).Select(line => (stale ? "  near, as the scene is now: " : "  near: ") + line));
+                    if (near != null)
+                        lines.AddRange(near.Of(leak).Select(line => (stale ? "  near, as the scene is now: " : "  near: ") + line));
                     lines.AddRange(CollidersNear(colliders, leak.bounds, LeakReach, int.MaxValue).Select(name => "  near: collider " + name));
                 }
                 if (space.Leaks.Count > LeaksListed)
                     lines.Add($"and {space.Leaks.Count - LeaksListed} more places not enclosed");
                 lines.AddRange(space.Glazed.Select(window => $"glazed {(window.window ? "window" : "door")} {window.width:0.00}×{window.top - window.bottom:0.00} m at {window.center:F2}, "
                     + $"room {ZoneName(space, window.roomZone)}"));
-                lines.AddRange(BlockedOpenings(space, colliders).Select(line => "opening closed to the player: " + line));
+                lines.AddRange(BlockedOpenings(space, colliders, alive).Select(line => "opening closed to the player: " + line));
                 lines.AddRange(space.Exits.Select(exit => $"opening from {ZoneName(space, exit.zoneA)} into floor filed under no room at {exit.bounds.center:F2}, "
                     + $"size {exit.bounds.size:F2}: probes on the room's side only; give the part behind it a zone to calculate it"));
             }
@@ -194,13 +209,14 @@ namespace SashaRX.UnityMeshLab
 
         // Openings in the walls between two rooms that the player has no way through, each with the colliders standing in it:
         // none means the opening is closed by what is seen there, by a step too high or by its height.
-        public static List<string> BlockedOpenings(ProbeSpaceAnalysis space, ProbeColliderCapture.Result colliders)
+        public static List<string> BlockedOpenings(ProbeSpaceAnalysis space, ProbeColliderCapture.Result colliders, Action alive = null)
         {
             var lines = new List<string>();
             foreach (var visual in space.ShellPortals)
             {
                 if (space.Portals.Any(portal => portal.MatchesOpening(visual, space.Grid.CellSize)))
                     continue;
+                alive?.Invoke();
                 var blockers = CollidersNear(colliders, visual.bounds, OpeningReach, CollidersListed);
                 lines.Add($"{ZoneName(space, visual.zoneA)} ↔ {ZoneName(space, visual.zoneB)} at {visual.bounds.center:F2}, colliders in it: "
                     + (blockers.Count > 0 ? string.Join("; ", blockers) : "none (closed by what is seen there, a step too high, or its height)"));
@@ -220,28 +236,98 @@ namespace SashaRX.UnityMeshLab
                 .Distinct().Take(most).ToList();
         }
 
-        // What fills, or should fill, an unenclosed place: every renderer of the scene around it, whatever its state, with its
-        // materials and whether the run took it. Main thread.
-        public static List<string> RenderersNear(Scene scene, Bounds bounds, IReadOnlyList<ProbeGeometrySource> sources)
+        // What fills, or should fill, the unenclosed places a report lists: every renderer of the scene around each, whatever
+        // its state, with its materials and whether the run took it. The one part of a report that asks the scene.
+        internal sealed class Near
         {
-            var area = bounds;
-            area.Expand(LeakReach);
-            var taken = new HashSet<string>(sources != null ? sources.Select(source => source.path) : Enumerable.Empty<string>(), StringComparer.Ordinal);
-            var lines = new List<string>();
-            foreach (var root in scene.GetRootGameObjects())
+            private readonly Dictionary<ProbeSpaceLeak, List<string>> _lines = new Dictionary<ProbeSpaceLeak, List<string>>();
+
+            public IReadOnlyList<string> Of(ProbeSpaceLeak leak) => _lines.TryGetValue(leak, out var lines) ? lines : (IReadOnlyList<string>)Array.Empty<string>();
+
+            internal List<string> For(ProbeSpaceLeak leak)
             {
-                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                if (!_lines.TryGetValue(leak, out var lines))
+                    _lines[leak] = lines = new List<string>();
+                return lines;
+            }
+        }
+
+        // The scene's renderers a step of ReadNear looks at.
+        private const int NearStep = 256;
+
+        // The renderers around a result's listed unenclosed places, read in the short steps of a job's sliced stage: the
+        // scene's roots one after another, a few hundred renderers a step, each held against every place (one walk of the
+        // scene, whatever the count of places). Main thread; a renderer destroyed between two steps is passed over. take gets
+        // what was read at the end: null for a scene that is not open, which leaves the part out of the report.
+        public static IEnumerator<float> ReadNear(ProbeRunResult result, Scene scene, Action<Near> take)
+        {
+            if (!scene.IsValid() || !scene.isLoaded)
+            {
+                take(null);
+                yield break;
+            }
+            var near = new Near();
+            var places = new List<(ProbeSpaceLeak leak, Bounds area, HashSet<string> taken)>();
+            ListLeaks(result, places);
+            if (places.Count > 0)
+            {
+                var roots = scene.GetRootGameObjects();
+                for (int index = 0; index < roots.Length; index++)
                 {
-                    if (!area.Intersects(renderer.bounds))
+                    if (roots[index] == null)
                         continue;
-                    string path = ProbeSceneCapture.PathOf(renderer.transform);
-                    string materials = string.Join(", ", renderer.sharedMaterials.Select(material => material == null ? "no material"
-                        : $"{material.name} ({(material.shader != null ? material.shader.name : "no shader")}, queue {material.renderQueue})"));
-                    lines.Add($"{renderer.GetType().Name} {path}: {(renderer.gameObject.activeInHierarchy ? "active" : "inactive")}, {(renderer.enabled ? "enabled" : "disabled")}, "
-                        + $"{(taken.Contains(path) ? "its path read by the run" : "its path not read by the run")}, size {renderer.bounds.size:F2} [{materials}]");
+                    UiJob.Doing("listing the renderers of a root");
+                    var renderers = roots[index].GetComponentsInChildren<Renderer>(true);
+                    yield return index / (float)roots.Length;
+                    for (int i = 0; i < renderers.Length; i++)
+                    {
+                        if (renderers[i] != null)
+                            AddNear(renderers[i], places, near);
+                        if (i % NearStep == NearStep - 1)
+                            yield return (index + i / (float)renderers.Length) / roots.Length;
+                    }
                 }
             }
-            return lines;
+            take(near);
+        }
+
+        // The unenclosed places a report lists (the first LeaksListed of each space), each with the box things are looked for in
+        // and the paths its run read: of the two halves of a run of rooms and the open space, or of the one result.
+        private static void ListLeaks(ProbeRunResult result, List<(ProbeSpaceLeak leak, Bounds area, HashSet<string> taken)> places)
+        {
+            if (result.RoomsHalf != null && result.OpenSpace != null)
+            {
+                ListLeaks(result.RoomsHalf, places);
+                ListLeaks(result.OpenSpace, places);
+                return;
+            }
+            // Rooms calculated one at a time leave the last room's space behind: the report lists none of its places.
+            var space = result.Rooms == null ? result.Analysis : null;
+            if (space == null || space.Leaks.Count == 0)
+                return;
+            var taken = new HashSet<string>(result.Sources != null ? result.Sources.Select(source => source.path) : Enumerable.Empty<string>(), StringComparer.Ordinal);
+            foreach (var leak in space.Leaks.Take(LeaksListed))
+            {
+                var area = leak.bounds;
+                area.Expand(LeakReach);
+                places.Add((leak, area, taken));
+            }
+        }
+
+        private static void AddNear(Renderer renderer, List<(ProbeSpaceLeak leak, Bounds area, HashSet<string> taken)> places, Near near)
+        {
+            var bounds = renderer.bounds;
+            string path = null, materials = null;
+            foreach (var (leak, area, taken) in places)
+            {
+                if (!area.Intersects(bounds))
+                    continue;
+                path = path ?? ProbeSceneCapture.PathOf(renderer.transform);
+                materials = materials ?? string.Join(", ", renderer.sharedMaterials.Select(material => material == null ? "no material"
+                    : $"{material.name} ({(material.shader != null ? material.shader.name : "no shader")}, queue {material.renderQueue})"));
+                near.For(leak).Add($"{renderer.GetType().Name} {path}: {(renderer.gameObject.activeInHierarchy ? "active" : "inactive")}, {(renderer.enabled ? "enabled" : "disabled")}, "
+                    + $"{(taken.Contains(path) ? "its path read by the run" : "its path not read by the run")}, size {bounds.size:F2} [{materials}]");
+            }
         }
 
         static string ZoneName(ProbeSpaceAnalysis space, int zone) => zone >= 0 && zone < space.Zones.Count ? space.Zones[zone].name : ProbeResultSummary.NoZone;

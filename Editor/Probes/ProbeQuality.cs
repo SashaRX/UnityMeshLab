@@ -267,6 +267,77 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        // Prepare for a set of a level's size, as the stages of a tab's job: Steps on the main thread (Unity's tetrahedra in the
+        // one call they are, then the probes in colliders a few hundred a step), Finish on the worker (the tetrahedra mapped to
+        // the probes, tens of thousands of them). The same Prepared as Prepare gives.
+        internal sealed class Preparing
+        {
+            // The probes a step of Steps asks the physics about.
+            private const int ColliderStep = 256;
+
+            private readonly IReadOnlyList<Vector3> _probes;
+            private readonly ProbeLayoutSettings _settings;
+            private readonly ProbeLayout.Tetrahedralizer _tetrahedralize;
+            private readonly Func<Func<Vector3, bool>> _solid;
+            private readonly HashSet<Vector3> _onPurpose;
+            private readonly IEnumerable<Vector3> _atOpenings;
+            private List<ProbeCandidate> _candidates;
+            private int[] _indices;
+            private Vector3[] _positions;
+            private int _inColliders;
+
+            public Preparing(IReadOnlyList<Vector3> probes, ProbeLayoutSettings settings, ProbeLayout.Tetrahedralizer tetrahedralize,
+                Func<Func<Vector3, bool>> solid, IEnumerable<Vector3> insideOnPurpose = null, IEnumerable<Vector3> atOpenings = null)
+            {
+                _probes = probes;
+                _settings = settings;
+                _tetrahedralize = tetrahedralize;
+                _solid = solid;
+                _onPurpose = new HashSet<Vector3>(insideOnPurpose ?? Enumerable.Empty<Vector3>(), ExactVector3Comparer.Instance);
+                _atOpenings = atOpenings;
+            }
+
+            // Main thread. solid is asked for when its step comes (the physics is synced there, a step of its own).
+            public IEnumerator<float> Steps()
+            {
+                _candidates = _probes.Select(position => new ProbeCandidate { position = position, status = ProbeCandidateStatus.Accepted }).ToList();
+                yield return 0f;
+                if (_candidates.Count >= 4)
+                {
+                    UiJob.Doing("Lightmapping.Tetrahedralize, one call of Unity's");
+                    ProbeLayout.Hull.Tetrahedralized(_candidates, _tetrahedralize, out _indices, out _positions);
+                    yield return .5f;
+                }
+                UiJob.Doing("the physics synced with the scene");
+                var solid = _solid?.Invoke();
+                yield return .5f;
+                if (solid == null)
+                    yield break;
+                UiJob.Doing(InColliders);
+                for (int i = 0; i < _probes.Count; i++)
+                {
+                    if (!_onPurpose.Contains(_probes[i]) && solid(_probes[i]))
+                        _inColliders++;
+                    if (i % ColliderStep != ColliderStep - 1)
+                        continue;
+                    yield return .5f + .5f * i / _probes.Count;
+                    UiJob.Doing(InColliders);
+                }
+            }
+
+            private const string InColliders = "the probes in colliders";
+
+            // Any thread, after Steps ran to their end.
+            public Prepared Finish() => new Prepared
+            {
+                Probes = _probes,
+                Hull = _indices == null ? null : ProbeLayout.Hull.Build(_candidates, _indices, _positions, _settings.HullBucket),
+                ProbesInColliders = _inColliders,
+                ProbesInMovingObjects = _probes.Count(_onPurpose.Contains),
+                AtOpenings = _atOpenings == null ? null : new HashSet<Vector3>(_atOpenings, ExactVector3Comparer.Instance),
+            };
+        }
+
         // The other half, no Unity object in it: the receivers in the tetrahedra and the walls between them and the probes. On a
         // worker for a set of a level's size (tens of thousands of receivers, a ray to each probe of a receiver's tetrahedron).
         public static ProbeQualityReport Evaluate(Prepared prepared, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,

@@ -146,6 +146,67 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // What stands around an unenclosed place is read from the scene in steps (ReadNear) and listed under the place by the
+        // lines made after it, with no scene in hand: the report a job writes on its worker is the report of one call.
+        [Test]
+        public void TheRenderersAroundAnUnenclosedPlaceAreReadInStepsAndListedUnderIt()
+        {
+            var result = Result(out _);
+            result.Analysis.Leaks.Clear();
+            var place = new Vector3(500f, 500f, 500f);
+            result.Analysis.Leaks.Add(new ProbeSpaceLeak { bounds = new Bounds(place, Vector3.one), cells = 3, zone = "Area_A" });
+            var root = new GameObject("Report_NearTest");
+            try
+            {
+                var near = new GameObject("Near", typeof(MeshRenderer));
+                near.transform.SetParent(root.transform, false);
+                near.transform.position = place;
+                // More renderers than a step looks at, none of them at the place.
+                for (int i = 0; i < 600; i++)
+                {
+                    var far = new GameObject("Far " + i, typeof(MeshRenderer));
+                    far.transform.SetParent(root.transform, false);
+                    far.transform.position = place + Vector3.right * (50f + i);
+                }
+
+                ProbeRunReport.Near read = null;
+                int steps = 0;
+                using (var reading = ProbeRunReport.ReadNear(result, root.scene, value => read = value))
+                {
+                    while (reading.MoveNext())
+                        steps++;
+                }
+                Assert.IsNotNull(read);
+                Assert.GreaterOrEqual(steps, 3, "the root's renderers listed, then a few hundred a step");
+
+                var lines = ProbeRunReport.LinesWith(result, null, read);
+                int at = lines.FindIndex(line => line.StartsWith("not enclosed: Area_A"));
+                Assert.GreaterOrEqual(at, 0, string.Join("\n", lines));
+                StringAssert.StartsWith("  near: MeshRenderer Report_NearTest/Near: active, enabled, its path not read by the run", lines[at + 1]);
+                Assert.IsFalse(lines.Any(line => line.Contains("Report_NearTest/Far")));
+                // In one call: the same report under its first line (the time).
+                CollectionAssert.AreEqual(lines.Skip(1).ToList(), ProbeRunReport.Lines(result, null, root.scene).Skip(1).ToList());
+                Assert.IsTrue(ProbeRunReport.LinesWith(result, null, read, true)
+                    .Any(line => line.StartsWith("  near, as the scene is now: MeshRenderer Report_NearTest/Near")));
+
+                // No scene open: the part is left out.
+                ProbeRunReport.Near none = read;
+                using (var reading = ProbeRunReport.ReadNear(result, default, value => none = value))
+                {
+                    while (reading.MoveNext())
+                    {
+                        // Nothing to read.
+                    }
+                }
+                Assert.IsNull(none);
+                Assert.IsFalse(ProbeRunReport.LinesWith(result, null, null).Any(line => line.Contains("Report_NearTest")));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
         private static ProbeRunResult Result(out ProbeTestGeometry scene)
         {
             scene = ProbeTestGeometry.Rooms(Matrix4x4.identity);

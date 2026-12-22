@@ -644,6 +644,53 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Budget / Slow slice", "Budget / Slow write" }, named, "Only the stages that held the editor too long");
         }
 
+        // A stage of several kinds of steps: the one over the budget is named with what it said it was doing, so the part to
+        // split is known from the log alone; a step that said nothing is named as before.
+        [Test]
+        public void AStepOverTheBudgetIsNamedWithWhatItSaidItWasDoing()
+        {
+            UiJob.ClearOverBudget();
+            double held = UiJob.StepBudgetSeconds + 0.03;
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Mixed\" held the editor \\d+ ms in one main-thread step \\(the slow part\\)\\. A step must stay"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Silent\" held the editor \\d+ ms in one main-thread step\\. A step must stay"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Late\" held the editor \\d+ ms in one main-thread step \\(before a quick end\\)\\. A step must stay"));
+            IEnumerator<float> Mixed()
+            {
+                UiJob.Doing("a quick part");
+                yield return 0f;
+                // A step that says several things is named with the one most of its time went into.
+                UiJob.Doing("a quick start");
+                UiJob.Doing("the slow part");
+                Busy(held);
+                UiJob.Doing("a quick end");
+                yield return .5f;
+                // What a step said does not outlive it: this one says nothing and is quick.
+                yield return 1f;
+            }
+
+            // Most of a step's time before it said anything: no part of it is named, the step is "before" the first.
+            IEnumerator<float> Late()
+            {
+                Busy(held);
+                UiJob.Doing("a quick end");
+                UiJob.Doing("a quicker one");
+                yield return 1f;
+            }
+
+            job = new UiJob("Parts")
+                .InSlices("Mixed", Mixed)
+                .InSlices("Silent", () => Steps(1, _ => Busy(held)))
+                .InSlices("Late", Late);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            // Outside a job's main-thread step it says nothing to nobody.
+            UiJob.Doing("nothing in flight");
+            Assert.AreEqual(3, UiJob.OverBudget.Count);
+        }
+
         // The main thread kept busy for the given time, as a slow step keeps it.
         static void Busy(double seconds)
         {

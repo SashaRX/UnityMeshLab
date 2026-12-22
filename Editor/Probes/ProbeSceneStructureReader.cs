@@ -93,7 +93,8 @@ namespace SashaRX.UnityMeshLab
             this.settings = settings ?? new ProbeStructureSettings();
         }
 
-        // One object read a step; the progress is the share of the scene's roots done.
+        // One object read a step, a model's or open ground's parts a few hundred a step; the progress is the share of the
+        // scene's roots done.
         public IEnumerator<float> Steps()
         {
             if (!scene.IsValid() || !scene.isLoaded)
@@ -111,6 +112,8 @@ namespace SashaRX.UnityMeshLab
                 var rootTransform = root.transform;
                 int rootNode = Add(rootTransform, -1);
                 yield return done;
+                while (ReadsLeaf())
+                    yield return done;
                 // Destroyed during the step: the other roots are read on.
                 if (rootTransform == null || rootNode < 0 || Leaf(Result.Nodes[rootNode]))
                     continue;
@@ -143,6 +146,8 @@ namespace SashaRX.UnityMeshLab
                 if (childNode >= 0 && !Leaf(Result.Nodes[childNode]))
                     stack.Push((childNode, Children(childNode, child), 0));
                 yield return 0f;
+                while (ReadsLeaf())
+                    yield return 0f;
             }
         }
 
@@ -170,11 +175,13 @@ namespace SashaRX.UnityMeshLab
             node.openGround = !node.room && rules.IsOpenGround(transform);
             // A mesh switched off is not drawn and not baked: its object is a folder like any other, read through.
             node.model = (transform.TryGetComponent<MeshRenderer>(out var own) && own.enabled) || transform.TryGetComponent<LODGroup>(out _);
-            // A model's or open ground's colliders with those under it (nothing under them is read); a folder's own (its
-            // children are nodes of their own).
-            AddColliders(node, transform);
-            if (node.model || node.openGround)
-                AddRenderers(node, transform);
+            // A folder's own colliders (its children are nodes of their own); a model's or open ground's with those under it
+            // (nothing under them is read) and its renderers, the first of them now and the rest in the steps after this one.
+            node.colliders = 0;
+            if (Leaf(node))
+                BeginLeaf(node, transform);
+            else
+                AddOwnColliders(node, transform);
             Result.Nodes.Add(node);
             Result.Objects.Add(transform);
             Result.ChildKeys.Add(0);
@@ -182,53 +189,99 @@ namespace SashaRX.UnityMeshLab
             return Result.Nodes.Count - 1;
         }
 
-        void AddColliders(ProbeStructureNode node, Transform transform)
+        void AddOwnColliders(ProbeStructureNode node, Transform transform)
         {
-            bool leaf = Leaf(node);
-            if (leaf)
-            {
-                within.Clear();
-                transform.GetComponentsInChildren(false, colliders);
-            }
-            else
-                transform.GetComponents(colliders);
-            node.colliders = 0;
+            transform.GetComponents(colliders);
             foreach (var collider in colliders)
-            {
-                if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || leaf && IgnoredWithin(collider.transform, transform))
-                    continue;
-                node.colliders++;
-                // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
-                if (node.hasColliderBounds)
-                    node.colliderBounds.Encapsulate(collider.bounds);
-                else
-                    node.colliderBounds = collider.bounds;
-                node.hasColliderBounds = true;
-                node.colliderBoxes.Add(collider.bounds);
-            }
+                AddCollider(node, collider, null);
         }
 
-        void AddRenderers(ProbeStructureNode node, Transform transform)
+        // The colliders and renderers a step reads of a model or of open ground: a street's container holds thousands of each,
+        // and read in one step it held the editor.
+        const int LeafStep = 256;
+
+        // The model or open ground whose parts are being read (null: none), its object, and the next of its colliders and
+        // renderers (listed when it was reached) to read.
+        ProbeStructureNode leaf;
+        Transform leafRoot;
+        int nextCollider, nextRenderer;
+
+        void BeginLeaf(ProbeStructureNode node, Transform transform)
         {
             within.Clear();
+            transform.GetComponentsInChildren(false, colliders);
             transform.GetComponentsInChildren(false, renderers);
-            foreach (var renderer in renderers)
+            leaf = node;
+            leafRoot = transform;
+            nextCollider = nextRenderer = 0;
+            ReadLeaf();
+        }
+
+        // Whether a model or open ground had parts left to read, and read the next of them: a step of its own each time.
+        bool ReadsLeaf()
+        {
+            if (leaf == null)
+                return false;
+            UiJob.Doing("the colliders and renderers of a model or of open ground");
+            ReadLeaf();
+            return true;
+        }
+
+        // The next LeafStep colliders and renderers of the model in hand; a part destroyed between two steps is passed over, and
+        // the model destroyed ends its reading.
+        void ReadLeaf()
+        {
+            int left = LeafStep;
+            if (leafRoot != null)
             {
-                if (!renderer.enabled || IgnoredWithin(renderer.transform, transform))
-                    continue;
-                if (node.openGround)
+                for (; nextCollider < colliders.Count && left > 0; nextCollider++, left--)
                 {
-                    // Ground contributes its extent, not the shell/floor counts that identify a room.
-                    if (node.hasBounds) node.bounds.Encapsulate(renderer.bounds);
-                    else { node.bounds = renderer.bounds; node.hasBounds = true; }
+                    if (colliders[nextCollider] != null)
+                        AddCollider(leaf, colliders[nextCollider], leafRoot);
                 }
-                else
+                for (; nextRenderer < renderers.Count && left > 0; nextRenderer++, left--)
                 {
-                    var bounds = renderer.bounds;
-                    bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
-                    // The materials are asked for only where the answer counts.
-                    ProbeSceneStructure.AddRenderer(node, bounds, baked, settings, baked && ProbeSceneStructure.ShellSized(bounds) && Opaque(renderer));
+                    if (renderers[nextRenderer] != null)
+                        AddRenderer(leaf, renderers[nextRenderer], leafRoot);
                 }
+                if (nextCollider < colliders.Count || nextRenderer < renderers.Count)
+                    return;
+            }
+            leaf = null;
+            leafRoot = null;
+        }
+
+        // model: the model the collider lies under (null for a folder's own collider, which no part of a model hides).
+        void AddCollider(ProbeStructureNode node, Collider collider, Transform model)
+        {
+            if (!ProbeColliderCapture.StopsPlayer(collider, reference, rules.playerLayer) || model != null && IgnoredWithin(collider.transform, model))
+                return;
+            node.colliders++;
+            // Where it stands: a room whose collision is filed in a folder beside it finds it by its box.
+            if (node.hasColliderBounds)
+                node.colliderBounds.Encapsulate(collider.bounds);
+            else
+                node.colliderBounds = collider.bounds;
+            node.hasColliderBounds = true;
+            node.colliderBoxes.Add(collider.bounds);
+        }
+
+        void AddRenderer(ProbeStructureNode node, MeshRenderer renderer, Transform root)
+        {
+            if (!renderer.enabled || IgnoredWithin(renderer.transform, root))
+                return;
+            if (node.openGround)
+            {
+                // Ground contributes its extent, not the shell/floor counts that identify a room.
+                if (node.hasBounds) node.bounds.Encapsulate(renderer.bounds);
+                else { node.bounds = renderer.bounds; node.hasBounds = true; }
+            }
+            else
+            {
+                var bounds = renderer.bounds;
+                bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                // The materials are asked for only where the answer counts.
+                ProbeSceneStructure.AddRenderer(node, bounds, baked, settings, baked && ProbeSceneStructure.ShellSized(bounds) && Opaque(renderer));
             }
         }
 
@@ -443,6 +496,7 @@ namespace SashaRX.UnityMeshLab
                     break;
                 for (int i = 0; i < asked.Count; i++)
                 {
+                    UiJob.Doing("the player's space of a found room's box, through the physics");
                     if (!answered.ContainsKey(asked[i]))
                         answered[asked[i]] = playerShare(asked[i]);
                     yield return .5f + .5f * (i + 1) / asked.Count;

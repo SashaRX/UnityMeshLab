@@ -14,6 +14,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -28,6 +29,14 @@ namespace SashaRX.UnityMeshLab
         internal static void WriteAllBytes(string path, byte[] bytes) => Write(path, temporary => File.WriteAllBytes(temporary, bytes));
 
         internal static void WriteAllLines(string path, IEnumerable<string> lines) => Write(path, temporary => File.WriteAllLines(temporary, lines));
+
+        // The lines of a worker that can be cancelled: a cancel asked while they were made or written is seen once they
+        // stand in the temporary file and throws there, the target as it was. Past it only the swap is left.
+        internal static void WriteAllLines(string path, IEnumerable<string> lines, CancellationToken cancel) => Write(path, temporary =>
+        {
+            File.WriteAllLines(temporary, lines);
+            cancel.ThrowIfCancellationRequested();
+        });
 
         /// <summary>
         /// <paramref name="write"/> fills the temporary file it is given, which then takes the place of
