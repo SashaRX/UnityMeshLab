@@ -253,8 +253,8 @@ namespace SashaRX.UnityMeshLab
 
             // Over the fill: the words and the lamps' own probes.
             d.Text(new Vector2(room.xMax - 10f, room.center.y), "door", TextAnchor.MiddleRight, plate: true);
-            DrawLamp(d, LampsKey, UnityLamp, "Unity", ref state.lightSources);
-            DrawLamp(d, BakeryKey, BakeryLamp, "Bakery", ref state.bakeryLights);
+            DrawLamp(d, LampsKey, UnityLamp, "Unity", -1f, ref state.lightSources);
+            DrawLamp(d, BakeryKey, BakeryLamp, "Bakery", 1f, ref state.bakeryLights);
 
             // Under the room, from the corner's probe as far as it holds the room's middle.
             Vector2 from = new Vector2(InRoom(RoomCorners[0]).x, room.yMax + 16f), to = from + new Vector2(state.fillSpacing * RoomMetre, 0f);
@@ -273,10 +273,11 @@ namespace SashaRX.UnityMeshLab
             d.Ring(centre, LampPool, on ? ProbePalette.Air(ProbeAirLight.Sun) : UiTheme.DiagramObject);
         }
 
-        static void DrawLamp(UiDiagram d, string key, Vector2 at, string name, ref bool on)
+        // The name stands off the circle on the side the default fill leaves clear: 1 under it, -1 over it.
+        static void DrawLamp(UiDiagram d, string key, Vector2 at, string name, float side, ref bool on)
         {
             Vector2 centre = InRoom(at);
-            d.Text(centre + new Vector2(0f, LampPool + 8f), name, TextAnchor.MiddleCenter, plate: true);
+            d.Text(centre + new Vector2(0f, side * (LampPool + 8f)), name, TextAnchor.MiddleCenter, plate: true);
             if (on) DrawProbe(d, centre, ProbeClass.Light);
             d.Switch(key, new Rect(centre.x - LampPool, centre.y - LampPool, LampPool * 2f, LampPool * 2f), ref on);
         }
@@ -358,7 +359,7 @@ namespace SashaRX.UnityMeshLab
             d.Box(On(House), UiTheme.DiagramObject);
             d.Frame(On(House), UiTheme.DiagramWall, 2f);
             d.Text(House.center * GroundMetre, "house", TextAnchor.MiddleCenter);
-            d.Text(Shadow.center * GroundMetre, "shadow", TextAnchor.MiddleCenter);
+            d.Text(Shadow.center * GroundMetre, "shade", TextAnchor.MiddleCenter);
             d.Text(Canopy.center * GroundMetre, "canopy", TextAnchor.MiddleCenter);
             foreach (var at in groundFill.Concat(GroundRim)) DrawProbe(d, at * GroundMetre, ProbeClass.Fill);
             foreach (var at in groundEdges) DrawProbe(d, at * GroundMetre, ProbeClass.Light, Dot - 1f);
