@@ -479,8 +479,12 @@ namespace SashaRX.UnityMeshLab
                         else if (ZoneBelow[index] == NoFloor && onGround)
                             ground.Add(index);
                     }
+                    // Under a floor of the room's own (a stall raised over the street) the air over the ground is not the room's.
                     if (floor)
+                    {
+                        ground.RemoveRange(first, ground.Count - first);
                         floorColumns++;
+                    }
                     else if (ground.Count > first)
                         groundColumns++;
                 }
