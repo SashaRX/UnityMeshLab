@@ -535,8 +535,7 @@ namespace SashaRX.UnityMeshLab
                 if (!state.seenZones.Contains(key))
                     state.seenZones.Add(key);
             }
-            // Tick before the flag is cleared. SaveFlags writes the areas file and can throw; clearing the flag first
-            // would drop this scene's one tick until the areas were loaded again.
+            // Tick before the flag is cleared; a failed write of the areas file keeps the flag up (StructureTickDone).
             StructureTickDone();
             if (ticked.Count > 0)
                 UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked.Count, "room", "rooms")} read from the scene's structure (no rule names them) "
@@ -553,7 +552,16 @@ namespace SashaRX.UnityMeshLab
             if (!set.structureTickPending)
                 return;
             set.structureTickPending = false;
-            set.SaveFlags();
+            try
+            {
+                set.SaveFlags();
+            }
+            catch (Exception exception) when (exception is System.IO.IOException || exception is UnauthorizedAccessException)
+            {
+                // The run's result still stands; the flag stays up so the next Calculate decides again and writes it then.
+                set.structureTickPending = true;
+                UvtLog.Warn($"Light probes: the areas file could not be written ({exception.Message}); the next calculation decides the structure's rooms again.");
+            }
         }
 
         // The structure's rooms this calculation does not take (names: the rooms it takes) and that have no probe of their own

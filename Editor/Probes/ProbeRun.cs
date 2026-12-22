@@ -423,6 +423,10 @@ namespace SashaRX.UnityMeshLab
             Dictionary<string, bool> standing;
             lock (_standing)
                 standing = new Dictionary<string, bool>(_standing);
+            // A room whose calculation failed after its analysis has no decision: the next calculation takes it again.
+            if (rooms.Rooms != null)
+                foreach (var failed in rooms.Rooms.Where(room => room.Error != null))
+                    standing.Remove(failed.Zone);
             rooms.Standing = standing;
             var left = new HashSet<string>(standing.Where(pair => !pair.Value).Select(pair => pair.Key));
             if (left.Count == 0)
