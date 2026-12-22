@@ -87,9 +87,7 @@ $ownedBase = [IO.Path]::GetFullPath($WorkRoot).TrimEnd([IO.Path]::DirectorySepar
 # runners share WorkRoot, so a folder goes only when no run holds it: a run keeps its run.lock open, unshared, until it
 # ends, and the system lets the lock go with the process however it ends. A folder with no run.lock is an older copy
 # of this script's (or one being made this moment): it goes only when no Editor has its project open (Unity holds
-# Temp/UnityLockfile while it runs) and nothing was written in it for longer than a run may last, by the folder's own
-# time (its entries are made at start) and its unity.log's (written all through the run; a folder's time does not
-# change with what is written deeper in it).
+# Temp/UnityLockfile while it runs) and nothing was written anywhere in it for longer than a run may last.
 function Test-Held([string]$Path) {
     if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     try { [IO.File]::Open($Path, 'Open', 'ReadWrite', 'None').Dispose(); return $false }
@@ -109,8 +107,10 @@ function Remove-AbandonedProjects([string]$Base, [int]$IdleSeconds) {
             } else {
                 if (Test-Held (Join-Path $folder.FullName 'consumer/Temp/UnityLockfile')) { continue }
                 if ($folder.LastWriteTimeUtc -gt $idleSince) { continue }
-                $log = Join-Path $folder.FullName 'results/unity.log'
-                if ((Test-Path -LiteralPath $log -PathType Leaf) -and (Get-Item -LiteralPath $log).LastWriteTimeUtc -gt $idleSince) { continue }
+                # Anything written deeper in it (a copy still under way, the log, the import cache): a folder's own time only
+                # follows its own entries.
+                $latest = Get-ChildItem -LiteralPath $folder.FullName -Recurse -Force | Measure-Object -Property LastWriteTimeUtc -Maximum
+                if ($latest.Count -gt 0 -and $latest.Maximum -gt $idleSince) { continue }
             }
             Remove-Item -LiteralPath $folder.FullName -Recurse -Force
             Write-Output "Removed the generated project of an earlier run that did not remove it: $($folder.Name)"
