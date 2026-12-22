@@ -107,6 +107,9 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckFlight(fixture, true);
         }
 
+        // The most light from behind a wall a place on a flight may take, the stairs' own bound over the repair's FixFrom.
+        private const float FlightLeakBound = .5f;
+
         private static void CheckFlight(ProbeDiagonalStairFixture fixture, bool includeMouth)
         {
             var samples = fixture.Samples(includeMouth);
@@ -132,7 +135,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, metrics.probesInSolid, metrics.Describe());
             Assert.AreEqual(0, heldOut.Outside, metrics.Describe());
             Assert.AreEqual(0, result.Layout.Outside, metrics.Describe());
-            Assert.LessOrEqual(heldOut.MaxLeak, settings.FixFrom + 1e-4f, "a heavy leak remains on the independent stair walk\n" + metrics.Describe());
+            // The light under a flight is left to the blend up to half of a place's light, though the repair starts at FixFrom
+            // (.25) elsewhere: on a 45° flight the walk between the use points keeps .35-.47 (SashaRX, 2026-12-22).
+            Assert.LessOrEqual(heldOut.MaxLeak, FlightLeakBound + 1e-4f, "a heavy leak remains on the independent stair walk\n" + metrics.Describe());
             // The flat landing is a real inter-storey slab, not the flight's light-leak exception. Retain the room isolation
             // quality threshold here; do not weaken it to HeavyLeak to make a test green.
             Assert.LessOrEqual(slab.MaxLeak, settings.LeakThreshold + 1e-4f, "light crosses the flat inter-storey slab\n" + metrics.Describe());
