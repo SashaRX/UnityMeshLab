@@ -1318,9 +1318,12 @@ namespace SashaRX.UnityMeshLab
         // How far from a place the referee's probe it is blamed for may stand: the spacing its probes keep.
         private const float HarmReach = 4f;
 
-        // The referee's probes that harm the places beside them: a player place whose light from behind a wall grew by more than
-        // the measure's threshold (or that went over it) blames each referee's probe within HarmReach it sees only through a
-        // wall, unless the probe was put for that very place. Those are rejected; the count.
+        // The referee's probes that do more harm than good to the places around them. A player place whose light from behind
+        // a wall grew by more than the measure's threshold counts against each referee's probe within HarmReach it sees only
+        // through a wall; a place that came inside the probes, or whose light from behind a wall fell by more than the
+        // threshold, counts for each one within HarmReach it sees in the open. A probe with more against it than for it is
+        // rejected (a probe that keeps a street's places from a room's light may light a place in that room: both count).
+        // The count.
         internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
             ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default)
         {
@@ -1328,55 +1331,95 @@ namespace SashaRX.UnityMeshLab
                 return 0;
             // The referee's probes filed by cells of the reach: a place asks only the nine columns around it.
             var near = new Dictionary<Vector2Int, List<ProbeCandidate>>(GridKeyComparer.Cell2);
-            Vector2Int CellOf(Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / HarmReach), Mathf.FloorToInt(at.z / HarmReach));
-            foreach (var probe in added)
+            foreach (var probe in added.Where(probe => probe.status == ProbeCandidateStatus.Accepted))
             {
-                var key = CellOf(probe.position);
+                var key = HarmCell(probe.position);
                 if (!near.TryGetValue(key, out var list))
                     near[key] = list = new List<ProbeCandidate>();
                 list.Add(probe);
             }
-            var was = new Dictionary<Vector3, float>(ExactVector3Comparer.Instance);
-            foreach (var problem in before.Problems)
-                if (!problem.receiver.IsObject && problem.inside)
-                    was[problem.receiver.position] = problem.leak;
+            var was = Leaks(before);
+            var now = Leaks(after);
             float threshold = new ProbeLayoutSettings().LeakThreshold;
-            int count = 0;
-            for (int i = 0; i < after.Problems.Count; i++)
+            var score = new Dictionary<ProbeCandidate, (int against, int forIt, ProbeReceiver worst, float from, float to)>();
+            int i = 0;
+            foreach (var (receiver, (inside, leak)) in now)
             {
-                if ((i & 0xFF) == 0)
+                if ((i++ & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                var problem = after.Problems[i];
-                if (problem.receiver.IsObject || !problem.inside)
-                    continue;
-                was.TryGetValue(problem.receiver.position, out float old);
-                if (problem.leak > old + threshold)
-                    count += Blame(problem.receiver, old, problem.leak, near, CellOf(problem.receiver.position), geometry, barrier);
+                bool wasThere = was.TryGetValue(receiver, out var old);
+                if (inside && leak > (wasThere && old.inside ? old.leak : 0f) + threshold)
+                    Score(receiver, near, geometry, barrier, true, score, wasThere ? old.leak : 0f, leak);
+            }
+            foreach (var (receiver, (inside, leak)) in was)
+            {
+                if ((i++ & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                bool isThere = now.TryGetValue(receiver, out var current);
+                bool cameInside = !inside && (!isThere || current.inside);
+                bool lighter = inside && (!isThere || current.leak < leak - threshold);
+                if (cameInside || lighter)
+                    Score(receiver, near, geometry, barrier, false, score, leak, isThere ? current.leak : 0f);
+            }
+            int count = 0;
+            foreach (var entry in score.Where(entry => entry.Value.against > entry.Value.forIt))
+            {
+                var (against, forIt, worst, from, to) = entry.Value;
+                ProbeCandidateGenerator.Reject(entry.Key, $"Taken back: it lit {against} places through a wall (at {worst.position:F2} {from:0.00} → {to:0.00} "
+                    + $"of the light from behind one) and helped {forIt}");
+                count++;
             }
             return count;
         }
 
-        // The referee's probes in the nine columns around a place that got worse, within HarmReach, put for another place and
-        // seen from it only through a wall: rejected. The count.
-        private static int Blame(ProbeReceiver receiver, float old, float leak, Dictionary<Vector2Int, List<ProbeCandidate>> near, Vector2Int cell,
-            ProbeGeometryIndex geometry, ProbeSourceFilter barrier)
+        private static Vector2Int HarmCell(Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / HarmReach), Mathf.FloorToInt(at.z / HarmReach));
+
+        // A measure's player places that are problems, by position: inside the probes or not, the light from behind a wall.
+        private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality)
+        {
+            var leaks = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
+            foreach (var problem in quality.Problems.Where(problem => !problem.receiver.IsObject))
+                leaks[problem.receiver] = (problem.inside, problem.leak);
+            return leaks;
+        }
+
+        // Player places compared by position alone: the two measures build their own receivers.
+        private sealed class PlaceComparer : IEqualityComparer<ProbeReceiver>
+        {
+            public static readonly PlaceComparer Instance = new PlaceComparer();
+            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position);
+            public int GetHashCode(ProbeReceiver receiver) => ExactVector3Comparer.Instance.GetHashCode(receiver.position);
+        }
+
+        // The referee's probes within HarmReach of a place that changed, put for another place: against them where the place
+        // sees them only through a wall and got worse, for them where it sees them in the open and got better.
+        private static void Score(ProbeReceiver receiver, Dictionary<Vector2Int, List<ProbeCandidate>> near, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
+            bool worse, Dictionary<ProbeCandidate, (int against, int forIt, ProbeReceiver worst, float from, float to)> score, float from, float to)
         {
             var place = receiver.position;
-            int count = 0;
+            var cell = HarmCell(place);
             for (int column = 0; column < 9; column++)
             {
                 if (!near.TryGetValue(new Vector2Int(cell.x + column % 3 - 1, cell.y + column / 3 - 1), out var probes))
                     continue;
-                foreach (var probe in probes.Where(probe => probe.status == ProbeCandidateStatus.Accepted && (probe.found - place).sqrMagnitude >= 1e-6f
-                    && (probe.position - place).sqrMagnitude <= HarmReach * HarmReach))
+                foreach (var probe in probes.Where(probe => (probe.position - place).sqrMagnitude <= HarmReach * HarmReach))
                 {
-                    if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, receiver.own, out _))
+                    bool own = (probe.found - place).sqrMagnitude < 1e-6f;
+                    bool behind = !own && geometry != null && ProbeQuality.Wall(geometry, barrier, place, probe.position, receiver.own, out _);
+                    score.TryGetValue(probe, out var entry);
+                    if (worse && !own && (geometry == null || behind))
+                    {
+                        if (entry.worst == null || to - from > entry.to - entry.from)
+                            (entry.worst, entry.from, entry.to) = (receiver, from, to);
+                        entry.against++;
+                    }
+                    else if (!worse && (own || !behind))
+                        entry.forIt++;
+                    else
                         continue;
-                    ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {leak:0.00} of its light from behind one)");
-                    count++;
+                    score[probe] = entry;
                 }
             }
-            return count;
         }
 
         private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)

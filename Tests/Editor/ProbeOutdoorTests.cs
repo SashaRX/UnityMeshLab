@@ -1397,6 +1397,7 @@ namespace SashaRX.UnityMeshLab.Tests
             before.Problems.Add((own, true, .4f, 3));
             var after = new ProbeQualityReport();
             after.Problems.Add((Room(0f, "Area_4_5"), true, .45f, 3));
+            after.Problems.Add((Room(2f, "Area_4_6"), true, .4f, 3));
             ProbeCandidate Probe(float x, float found) => new ProbeCandidate
             {
                 position = new Vector3(x, 1.4f, 0f), found = new Vector3(found, 1.4f, 0f), status = ProbeCandidateStatus.Accepted,
@@ -1408,11 +1409,32 @@ namespace SashaRX.UnityMeshLab.Tests
 
             int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings);
 
-            Assert.AreEqual(1, takenBack);
+            Assert.AreEqual(1, takenBack, "the neighbour's probe: one place against it, none for it (Area_4_6's place still leaks .4)");
             Assert.AreEqual(ProbeCandidateStatus.Rejected, forNeighbour.status, "put for Area_4_6, lights Area_4_5");
             Assert.AreEqual(ProbeCandidateStatus.Accepted, forItself.status, "put for the harmed place itself");
             Assert.AreEqual(ProbeCandidateStatus.Accepted, far.status, "beyond the reach");
             StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
+        }
+
+        // A referee's probe that lights one place through a wall but brings two places inside the probes stays: it does more
+        // good than harm (the street's places it keeps from a room's light, Level_Plan 2026-12-22).
+        [Test]
+        public void TheRefereeKeepsAProbeThatHelpsMoreThanItHarms()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .05f, 3));
+            before.Problems.Add((At(1f), false, 0f, -1));
+            before.Problems.Add((At(3f), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(0f), true, .45f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(1f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
         }
 
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
