@@ -305,44 +305,15 @@ namespace SashaRX.UnityMeshLab
         // so is a flight with no room under it. Returns the number of rooms left, numbered 0 on.
         static int FlightsInOneRoom(IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, bool[] core, int[] label, int labels, float rise)
         {
-            int count = cells.Count;
             var steps = new bool[labels];
             var floorOf = new float[labels];
-            for (int r = 0; r < labels; r++)
-            {
-                steps[r] = true;
-                floorOf[r] = float.PositiveInfinity;
-            }
-            for (int i = 0; i < count; i++)
-            {
-                if (!core[i] || label[i] < 0) continue;
-                floorOf[label[i]] = Mathf.Min(floorOf[label[i]], cells[i].floor);
-                if (steps[label[i]] && !OnSteps(i, cells, neighbours, rise))
-                    steps[label[i]] = false;
-            }
-            if (!steps.Any(flight => flight))
+            if (!ReadCores(cells, neighbours, core, label, rise, steps, floorOf))
                 return labels;
             var into = new int[labels];
             for (int r = 0; r < labels; r++) into[r] = r;
-            int Root(int r)
-            {
-                while (into[r] != r) r = into[r];
-                return r;
-            }
             foreach (int r in Enumerable.Range(0, labels).Where(room => steps[room]).OrderByDescending(room => floorOf[room]).ThenBy(room => room))
             {
-                int best = -1;
-                for (int i = 0; i < count; i++)
-                {
-                    if (label[i] < 0 || Root(label[i]) != r) continue;
-                    foreach (int other in neighbours[i])
-                    {
-                        if (label[other] < 0) continue;
-                        int room = Root(label[other]);
-                        if (room != r && floorOf[room] < floorOf[r] && (best < 0 || floorOf[room] < floorOf[best] || floorOf[room] == floorOf[best] && room < best))
-                            best = room;
-                    }
-                }
+                int best = RoomUnder(r, neighbours, label, into, floorOf);
                 if (best >= 0)
                     into[r] = best;
             }
@@ -352,10 +323,49 @@ namespace SashaRX.UnityMeshLab
                 number[r] = into[r] == r ? left++ : -1;
             if (left == labels)
                 return labels;
-            for (int i = 0; i < count; i++)
+            for (int i = 0; i < label.Length; i++)
                 if (label[i] >= 0)
-                    label[i] = number[Root(label[i])];
+                    label[i] = number[Root(into, label[i])];
             return left;
+        }
+
+        // Each core room's lowest core floor, and whether its whole core stands on steps; false: no room's does.
+        static bool ReadCores(IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, bool[] core, int[] label, float rise, bool[] steps, float[] floorOf)
+        {
+            for (int r = 0; r < steps.Length; r++)
+            {
+                steps[r] = true;
+                floorOf[r] = float.PositiveInfinity;
+            }
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (!core[i] || label[i] < 0) continue;
+                int r = label[i];
+                floorOf[r] = Mathf.Min(floorOf[r], cells[i].floor);
+                steps[r] = steps[r] && OnSteps(i, cells, neighbours, rise);
+            }
+            return steps.Any(flight => flight);
+        }
+
+        // The room a room joined into another stands for.
+        static int Root(int[] into, int room)
+        {
+            while (into[room] != room) room = into[room];
+            return room;
+        }
+
+        // The room a room touches whose core lies lower than its own, the lowest of them (of two as low, the first); -1: none.
+        static int RoomUnder(int room, List<int>[] neighbours, int[] label, int[] into, float[] floorOf)
+        {
+            int best = -1;
+            for (int i = 0; i < label.Length; i++)
+            {
+                if (label[i] < 0 || Root(into, label[i]) != room) continue;
+                foreach (int other in neighbours[i].Where(place => label[place] >= 0).Select(place => Root(into, label[place])))
+                    if (other != room && floorOf[other] < floorOf[room] && (best < 0 || (floorOf[other], other).CompareTo((floorOf[best], best)) < 0))
+                        best = other;
+            }
+            return best;
         }
 
         // A flight of stairs between two storeys has no core of its own (it is narrower than a doorway, or its places are OnSteps) and the growth from
