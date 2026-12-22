@@ -57,6 +57,9 @@ namespace SashaRX.UnityMeshLab
         public bool selected;
         public Bounds bounds;
         public bool hasFreeSeed;
+        // The room stands on the ground: under its roof there is no floor of its own, and the air over what is there (the
+        // street's asphalt, a slab filed with the props) is taken as its own (GroundUnderRoofs).
+        public bool onGround;
         public bool hasReachSeed;
         public int freeCells;
         public int reachableCells;
@@ -192,6 +195,7 @@ namespace SashaRX.UnityMeshLab
             analysis.SealCracks(settings, cancel);
             analysis.Lap("Closing gaps", watch);
             analysis.AttributeColumns(cancel);
+            analysis.GroundUnderRoofs(cancel);
             analysis.Lap("Columns", watch);
             analysis.FloodFree(settings, cancel);
             analysis.ReclaimSealed(cancel);
@@ -422,6 +426,70 @@ namespace SashaRX.UnityMeshLab
                     ZoneBelow[index] = below;
                 }
             });
+        }
+
+        // A room that stands on the ground: a tent on the street's asphalt, a canopy's walls round a pavement, a garage whose slab
+        // is filed with its props. Under its roof there is no architecture, so its air had no floor (NoFloor) and was neither
+        // its volume nor a place to start its walk from. Where a room's roof in its box stands over such ground many times
+        // more than over a floor of its own (GroundOverFloor: by columns of the grid), the air between the ground and the roof
+        // is the room's. A building keeps its floor: the ground under its eaves and balconies stays outside, however wide
+        // they are beside a small house.
+        internal const int GroundOverFloor = 4;
+
+        private void GroundUnderRoofs(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int stride = grid.LayerStride;
+            for (int zone = 0; zone < Zones.Count; zone++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!Zones[zone].selected)
+                    continue;
+                var box = Zones[zone].bounds;
+                box.Expand(grid.CellSize * 2f);
+                var ground = new List<int>();
+                int groundColumns = 0, floorColumns = 0;
+                for (int column = 0; column < stride; column++)
+                {
+                    var foot = grid.Center(column);
+                    if (foot.x < box.min.x || foot.x > box.max.x || foot.z < box.min.z || foot.z > box.max.z)
+                        continue;
+                    // From the top: the cells under the room's own roof. From the bottom: those over the ground and no floor.
+                    int roof = -1;
+                    for (int y = grid.SizeY - 1; y >= 0 && roof < 0; y--)
+                    {
+                        int index = column + y * stride;
+                        if ((grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 && grid.Area[index] == zone && box.Contains(grid.Center(index)))
+                            roof = y;
+                    }
+                    if (roof < 0)
+                        continue;
+                    bool onGround = false, floor = false;
+                    int first = ground.Count;
+                    for (int y = 0; y < roof; y++)
+                    {
+                        int index = column + y * stride;
+                        if ((grid.Solid[index] & (byte)ProbeGeometryClass.Furniture) != 0)
+                            onGround = true;
+                        if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed) || !box.Contains(grid.Center(index)))
+                            continue;
+                        // Air over a floor of the room's own; a wall's column has none, so a wall is no floor.
+                        if (ZoneBelow[index] == zone)
+                            floor = true;
+                        else if (ZoneBelow[index] == NoFloor && onGround)
+                            ground.Add(index);
+                    }
+                    if (floor)
+                        floorColumns++;
+                    else if (ground.Count > first)
+                        groundColumns++;
+                }
+                if (groundColumns <= floorColumns * GroundOverFloor)
+                    continue;
+                foreach (int index in ground)
+                    ZoneBelow[index] = (short)zone;
+                Zones[zone].onGround = true;
+            }
         }
 
         // Flood from a seed in each selected zone through empty cells. A leak is free space that is not enclosed:
@@ -858,12 +926,14 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
                 // A roof over the room inside its box can hold more standing cells than the room's own floor, and a walk
-                // started on it never reaches the room: when the seed has no free air over it, a place to stand lower down
-                // under the room's free air is taken instead.
+                // started on it never reaches the room; so does a walk started in the next compartment of a room that is
+                // several behind one front (a row of stalls, floors at one height, the room's air found in another of them):
+                // when the seed has no free air over it, a place to stand under the room's free air is taken instead,
+                // whatever its height.
                 if (seed >= 0 && !UnderFreeAir(seed))
                 {
                     int under = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
-                    if (under >= 0 && under / grid.LayerStride < seed / grid.LayerStride)
+                    if (under >= 0)
                         seed = under;
                 }
                 Zones[zone].hasReachSeed = seed >= 0;

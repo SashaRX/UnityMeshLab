@@ -194,6 +194,94 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
         }
 
+        // Level_Plan's Military_Tent_A_3: a tent on the street's asphalt. Its walls and roof are its shell, the ground under it is
+        // no architecture, and the player walks in through its door. Its air is its volume and it is walked from inside.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomStandingOnTheGroundIsWalkedOverThatGround(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int ground = scene.Source(null, false, "Asphalt", 20f, .2f);
+            int tent = scene.Source("Area_Tent", true, "ShellTent", 8f, .1f);
+            scene.Box(new Vector3(-6f, -.2f, -6f), new Vector3(10f, 0f, 9f), ground);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), tent);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), tent);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), tent);
+            // The front has a door 1 m wide.
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(1.5f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(2.5f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(1.5f, 2f, -.2f), new Vector3(2.5f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3.2f), tent);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Tent" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_Tent");
+            string seen = $"on ground {zone.onGround}, free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, "
+                + $"reachable {zone.reachableCells}, standing {zone.standingCells}";
+
+            Assert.IsTrue(zone.onGround, "The tent stands on the ground: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The tent's air: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "Walked over the asphalt: " + seen);
+            Assert.Greater(zone.reachableCells, 0, "The tent is walked: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, -3f), ProbeCellStates.Free), "Not the street in front of it: " + seen);
+        }
+
+        // A building on the same ground keeps its own floor: the ground under its eaves is no part of it.
+        [TestCaseSource(nameof(Worlds))]
+        public void TheGroundUnderABuildingsEavesStaysOutside(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int ground = scene.Source(null, false, "Asphalt", 20f, .2f);
+            int house = scene.Source("Area_House", true, "ShellHouse", 8f, .2f);
+            scene.Box(new Vector3(-6f, -.4f, -6f), new Vector3(10f, -.2f, 9f), ground);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.2f), house);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), house);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), house);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), house);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), house);
+            // The roof reaches 1 m past the walls on every side.
+            scene.Box(new Vector3(-1.2f, 2.7f, -1.2f), new Vector3(5.2f, 2.9f, 4.2f), house);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_House" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_House");
+
+            Assert.IsFalse(zone.onGround, "The house has a floor of its own");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The house's air");
+            Assert.AreEqual(ProbeSpaceAnalysis.NoFloor, analysis.ZoneBelow[Cell(analysis, scene, new Vector3(-.7f, 1f, 1.5f))], "Under the eaves is no floor of the house");
+        }
+
+        // Level_Plan's FairStall: stalls in a row behind one front, read as one room, their floors at one height. The room's air
+        // is found in the larger stall, where shelves leave the player a strip to stand on; the walk's first start falls in the
+        // next stall, which has more floor and none of the room's air. The walk starts under the room's air.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomOfTwoCompartmentsIsWalkedWhereItsAirIs(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int stalls = scene.Source("Area_Stalls", true, "ShellStalls", 8.4f, .2f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(8.2f, 0f, 3.2f), stalls);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(8f, 0f, -.2f), new Vector3(8.2f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(8f, 2.7f, 0f), stalls);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(8f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(5f, 0f, 0f), new Vector3(5.2f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(8.2f, 2.9f, 3.2f), stalls);
+            // The larger stall's shelves stop the player on all but a strip 1 m wide by the partition.
+            var props = new ProbeTestGeometry(world);
+            int shelves = props.Source(null, false, "Shelves", 4f, 2.7f);
+            props.Box(new Vector3(0f, 0f, 0f), new Vector3(4f, 2.7f, 3f), shelves);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles.Concat(props.Triangles).ToArray(), new[] { "Area_Stalls" },
+                scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_Stalls");
+            string seen = $"free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, reachable {zone.reachableCells}, "
+                + $"standing {zone.standingCells}, closed {zone.closedToPlayer}";
+
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The room's air is in the larger stall: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(6.6f, 1f, 1.5f), ProbeCellStates.Free), "And not in the next one: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(4.5f, .3f, 1.5f), ProbeCellStates.Reachable), "Walked on the strip under its air: " + seen);
+            Assert.Greater(zone.reachableCells, 0, "The room is walked: " + seen);
+        }
+
         // Level_Plan's FairStall and the garage's Area_Service: closed rooms with nothing for the player to stand on inside. Their
         // enclosed air is their volume, so their corners and their fill get probes.
         [TestCaseSource(nameof(Worlds))]
@@ -308,6 +396,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, (colliders ?? scene).Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
                 settings ?? ProbeSpaceSettings.Prone(), CancellationToken.None);
             return (scene, analysis);
+        }
+
+        private static int Cell(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local)
+        {
+            Assert.IsTrue(analysis.Grid.TryCell(scene.At(local), out int index), $"{local} is outside the grid");
+            return index;
         }
 
         private static bool State(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local, ProbeCellStates state)
