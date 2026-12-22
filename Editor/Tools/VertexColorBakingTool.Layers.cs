@@ -890,12 +890,12 @@ namespace SashaRX.UnityMeshLab
         void RestoreLayerPreviewFor(bool showAgain)
         {
             RestoreLayerPreview();
-            if (showAgain && layerPreviewOn) EditorApplication.delayCall += ShowLayerPreviewAfterSave;
+            if (showAgain && layerPreviewOn) UiLater.Run(ShowLayerPreviewAfterSave);
         }
 
         // A save's own delayed steps (FbxSceneSaveGuard's Resume puts the scene edits' working meshes back) run
         // in the same delayed batch: the preview waits one batch more so its backups hold those meshes.
-        void ShowLayerPreviewAfterSave() => EditorApplication.delayCall += ShowLayerPreview;
+        void ShowLayerPreviewAfterSave() => UiLater.Run(ShowLayerPreview);
 
         // ── Apply ──
 

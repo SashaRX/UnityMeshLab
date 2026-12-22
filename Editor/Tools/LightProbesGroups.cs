@@ -103,12 +103,13 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
-        // EditorApplication's delayed calls are static: the tab joins and leaves them here, once at most.
+        // The delayed calls are the editor's, shared: the tab joins and leaves them here, once at most.
         static void AfterGui(EditorApplication.CallbackFunction call, bool on)
         {
-            EditorApplication.delayCall -= call;
             if (on)
-                EditorApplication.delayCall += call;
+                UiLater.RunOnce(call);
+            else
+                UiLater.Cancel(call);
         }
 
         // The read a frame asked for, after its GUI event. With the strip held by another job, the next tick asks again.

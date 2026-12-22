@@ -98,8 +98,7 @@ namespace SashaRX.UnityMeshLab
                 if (Pending.Count > 0)
                 {
                     // Delay also covers a canceled save with no sceneSaved/prefabSaved notification.
-                    EditorApplication.delayCall -= Resume;
-                    EditorApplication.delayCall += Resume;
+                    UiLater.RunOnce(Resume);
                 }
             }
         }
@@ -120,7 +119,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static void Resume()
         {
-            EditorApplication.delayCall -= Resume;
+            UiLater.Cancel(Resume);
             var pending = Pending.ToArray();
             Pending.Clear();
             foreach (var restore in pending) restore();

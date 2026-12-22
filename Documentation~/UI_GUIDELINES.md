@@ -28,6 +28,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
+| `UiLater` | Work put off until the current event is over, run at the editor's next update (`Run`, `RunOnce`, `Cancel`). Never `EditorApplication.delayCall` for work a user waits for: Unity holds it back while its window is not in focus |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
 Never in a tab: a `new Color(...)`, `GUI.backgroundColor` or `GUI.contentColor` set

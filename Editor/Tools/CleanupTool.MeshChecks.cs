@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         static readonly MeshCheck[] AllMeshChecks = (MeshCheck[])Enum.GetValues(typeof(MeshCheck));
 
         // A GUI action run after the current event, so data changes between two events.
-        static void Later(EditorApplication.CallbackFunction call) => EditorApplication.delayCall += call;
+        static void Later(EditorApplication.CallbackFunction call) => UiLater.Run(call);
 
         // ── Table ──
 
