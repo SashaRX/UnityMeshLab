@@ -1384,7 +1384,8 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
-        // wall from is taken back; the probe put for the place itself and one far from it stay (Area_4_5 on Level_Plan, 2026-12-22).
+        // wall from is taken back; the probe put for the place itself and one its blend does not read stay (Area_4_5 on
+        // Level_Plan, 2026-12-22).
         [Test]
         public void TheRefereeTakesBackAProbeThatLightsAPlaceBesideIt()
         {
@@ -1406,13 +1407,17 @@ namespace SashaRX.UnityMeshLab.Tests
             var forItself = Probe(0.2f, 0f);
             var far = Probe(12f, 12f);
             var added = new List<ProbeCandidate> { forNeighbour, forItself, far };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)>
+            {
+                (forNeighbour.position, .3f), (forItself.position, .1f), (new Vector3(-1f, 1.4f, 0f), .05f),
+            };
 
             int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings);
 
-            Assert.AreEqual(1, takenBack, "the neighbour's probe: one place against it, none for it (Area_4_6's place still leaks .4)");
+            Assert.AreEqual(1, takenBack, "the neighbour's probe: .3 against it, nothing for it (Area_4_6's place still leaks .4)");
             Assert.AreEqual(ProbeCandidateStatus.Rejected, forNeighbour.status, "put for Area_4_6, lights Area_4_5");
             Assert.AreEqual(ProbeCandidateStatus.Accepted, forItself.status, "put for the harmed place itself");
-            Assert.AreEqual(ProbeCandidateStatus.Accepted, far.status, "beyond the reach");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, far.status, "no vertex of the harmed place's tetrahedron");
             StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
         }
 
@@ -1430,10 +1435,54 @@ namespace SashaRX.UnityMeshLab.Tests
             after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
             after.Problems.Add((Room(2f), true, .4f, 3));
             var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(2f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, threshold * 1.5f) };
 
             int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
 
             Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
+        // A new probe turns the tetrahedra around it: a place beside it that got worse through a wall, from another probe of
+        // its new tetrahedron, does not blame the referee's probe that only stands near (the Level_Plan street, 2026-12-22).
+        [Test]
+        public void TheRefereeKeepsAProbeThePlaceBesideItDoesNotReadThroughAWall()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(4f), true, .5f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(0f), true, .45f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(4f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (new Vector3(-2f, 1.4f, 0f), .45f) };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
+        // A referee's probe weighed by the light it moves, not by the places it touches: it takes a large leak off its own
+        // place and lights three places beside it a little through a wall, and stays.
+        [Test]
+        public void TheRefereeWeighsAProbeByTheLightItMoves()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .67f, 3));
+            var after = new ProbeQualityReport();
+            var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, 0f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            foreach (float x in new[] { 1f, 2f, 3f })
+            {
+                after.Problems.Add((At(x), true, .25f, 3));
+                after.Behind[after.Problems[after.Problems.Count - 1].receiver] = new List<(Vector3, float)> { (probe.position, .15f) };
+            }
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack, "three places .15 each against it (.45), its own place .67 to under .1 for it (.57)");
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
         }
 
@@ -1451,6 +1500,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var after = new ProbeQualityReport();
             after.Problems.Add((At(0f), true, .45f, 3));
             var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(1f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .4f) };
 
             int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
 

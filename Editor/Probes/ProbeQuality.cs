@@ -46,6 +46,9 @@ namespace SashaRX.UnityMeshLab
         public const float PairDistance = .6f;
         // wall: the geometry source of the surface before the heaviest probe seen through one (-1: none).
         public readonly List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Problems = new List<(ProbeReceiver, bool, float, int)>();
+        // The probes a problem's receiver sees through a wall, each with its weight in the receiver's blend: who lights it
+        // from behind one (receivers inside the probes with light from behind a wall only).
+        public readonly Dictionary<ProbeReceiver, List<(Vector3 probe, float weight)>> Behind = new Dictionary<ProbeReceiver, List<(Vector3, float)>>();
 
         public int Problematic => PlayersOutside + PlayersLeaking + ObjectsOutside + ObjectsLeaking;
     }
@@ -286,11 +289,14 @@ namespace SashaRX.UnityMeshLab
                 int found = hull != null ? hull.Find(receiver.position, out weights) : -1;
                 bool inside = found >= 0;
                 int wall = -1;
-                float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall) : 0f;
+                List<(Vector3, float)> behind = null;
+                float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall, ref behind) : 0f;
                 if (inside && !(leak > settings.LeakThreshold))
                     continue;
                 CountProblem(report, receiver, inside);
                 report.Problems.Add((receiver, inside, leak, wall));
+                if (behind != null)
+                    report.Behind[receiver] = behind;
             }
             cancel.ThrowIfCancellationRequested();
             report.ClosePairs = ClosePairs(probes, ProbeQualityReport.PairDistance, prepared.AtOpenings, out report.OpeningPairs);
@@ -298,9 +304,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The weight of the probes of a receiver's tetrahedron that it sees only through a wall, and the surface before the
-        // heaviest of them (-1: none).
+        // heaviest of them (-1: none); behind takes each of them with its weight.
         static float LeakAt(ProbeLayout.Hull hull, int found, Vector4 weights, ProbeReceiver receiver, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
-            bool ownPassThrough, out int wall)
+            bool ownPassThrough, out int wall, ref List<(Vector3, float)> behind)
         {
             wall = -1;
             float leak = 0f, heaviest = 0f;
@@ -310,6 +316,7 @@ namespace SashaRX.UnityMeshLab
                 if (!Wall(geometry, barrier, receiver.position, target, ownPassThrough ? receiver.own : null, out var hit))
                     continue;
                 leak += weights[k];
+                (behind ??= new List<(Vector3, float)>(4)).Add((target, weights[k]));
                 if (weights[k] > heaviest)
                 {
                     heaviest = weights[k];
