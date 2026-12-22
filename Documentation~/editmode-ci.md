@@ -41,18 +41,37 @@ Every run also prints the log's lines from `Cleanup mono` on (at most 20): the
 threads Mono could not stop at exit and the debugger agent's last word. A
 shard that passes can be compared there with one that crashed on exit.
 
-What those lines have shown so far (December 2026). On the six native Windows
-runners (`<computer>-meshlab-<n>`, one machine) every shard ends with
-`abort_threads: Failed aborting id` for two threads, and, with the managed
-debugger on, with `debugger-agent: Unable to listen on N`; on the seventh
-runner, on another machine, no shard has either line. Shard 2 crashed on exit
-(code -1073741819, all its tests passed) on about a third of its runs on the
-six runners and never on the seventh; the one crashed log read ends at the
-`debugger-agent` line. The script therefore starts Unity with
-`-disableManagedDebugger`: the `debugger-agent` line is gone with it, and no
-test needs a debugger attached. The two threads Mono cannot abort stay on that
-machine; where they come from is not known. If a shard still crashes on exit
-with the debugger off, they are the next thing to look at.
+### The crash of shard 2 on exit (December 2026)
+
+On the six native Windows runners (`<computer>-meshlab-<n>`, one machine) shard
+2 often ended with code -1073741819 after all its tests passed. All six crash
+dumps kept there have the same stack on the main thread:
+
+```
+D3D12Core.dll+0x1f0a5            access violation, reading
+Unity!D3D12PipelineCacheLibrary::SaveCache
+Unity!D3D12PipelineCache::~D3D12PipelineCache
+Unity!GfxDeviceD3D12::~GfxDeviceD3D12
+Unity!DestroyGfxDevice
+Unity!Application::Exit
+```
+
+Unity 6000.2.6f2 saves its Direct3D 12 pipeline cache as it closes the graphics
+device, and the crash is inside Direct3D there. None of the package's code is on
+that stack, and every other thread was waiting. Why it happens on shard 2 and on
+that machine only is not known. The script therefore starts Unity with
+`-force-d3d11`, as the package's other test and benchmark scripts do: no
+Direct3D 12 device, no such cache. The exit code is still judged as before. The
+job log names the API the Editor ran on (`Graphics API:`).
+
+What this costs: CI no longer runs the GPU tests on Direct3D 12. For a change to
+a shader or a compute kernel run them there by hand, see
+`GRAPHICS_API_VALIDATION.md`. Try CI without the argument again after a Unity
+upgrade.
+
+The two `abort_threads: Failed aborting id` lines every shard has on that machine
+are not the crash: passing shards have them too. The script also passes
+`-disableManagedDebugger`; it was tried first and did not stop the crash.
 
 ## Fixture weights
 
