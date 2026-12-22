@@ -701,6 +701,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
         }
 
+        // Level_Plan's FairStall found by its contents (2026-12-22): four stalls' walls, floors and roofs among their crates in one
+        // StaticProps, 43 pieces of 89, so no layer is the shell. Its pieces are, the crates not: before, the calculation read
+        // every wall as furniture and found no room to stand in.
+        [Test]
+        public void AFoundRoomWhoseWallsAreFiledWithItsPropsHasThosePiecesAsItsShell()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int stall = Folder(nodes, "FairStall");
+            int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "StaticProps");
+            var crates = new List<int>();
+            for (int i = 0; i < 6; i++)
+                crates.Add(Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f));
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.AreEqual(ProbeStructureReason.Contents, report.Rooms.Single().reason);
+            CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellNodes, "The floor and the four walls");
+            CollectionAssert.IsEmpty(report.ShellNodes.Intersect(crates));
+            Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
+
+            // Taken (ProbeAreas: ShellObjects), the room is the same and no longer warned of.
+            foreach (int node in report.ShellNodes)
+                nodes[node].shellContainer = true;
+            var taken = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { stall }, taken.Rooms.Select(room => room.node));
+            Assert.IsFalse(taken.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer
+                && problem.severity == ProbeStructureSeverity.Warning));
+        }
+
         // Level_Plan's SM_Univer_Facade_G: one mesh is the building, a dozen parts of its windows are as large as walls.
         [Test]
         public void AShellCastAsOneMeshIsTheShellBesideManyWindowParts()

@@ -862,6 +862,29 @@ namespace SashaRX.UnityMeshLab
             return around.hasBounds && Footprint(around.bounds) >= settings.FloorShare * Footprint(totals[room].bounds) ? layers : new List<int>();
         }
 
+        // The models under a room that are pieces of a shell themselves (a wall, a slab, a shell cast as one mesh, by their shape),
+        // a room inside it left to itself. Not its box: one counter as large as a wall does not bound a room (ShellLayers).
+        private static List<int> ShellPieces(int room, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes, Total[] totals)
+        {
+            var pieces = new List<int>();
+            var stack = new Stack<int>(Enumerable.Reverse(children[room] ?? new List<int>()));
+            while (stack.Count > 0)
+            {
+                int node = stack.Pop();
+                if (nodes[node].room)
+                    continue;
+                if (nodes[node].model)
+                {
+                    if (IsShellLayer(totals[node]))
+                        pieces.Add(node);
+                    continue;
+                }
+                Push(stack, children[node]);
+            }
+            pieces.Sort();
+            return pieces;
+        }
+
         // The box a room, named or found, is judged by: its shell's, the containers read as the shell by their
         // contents with those the rules name, so the found rooms are the same before and after the structure is taken.
         private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children, ProbeStructureSettings settings)
@@ -954,7 +977,13 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
-                shellNodes.AddRange(ShellLayers(room.node, totals, children, settings));
+                var shell = ShellLayers(room.node, totals, children, settings);
+                // A found room whose walls are filed with its props (Level_Plan's FairStall: four stalls' walls, floors and roofs
+                // among their crates in one StaticProps, 43 pieces of 89): no layer is its shell, its pieces are. With none the
+                // calculation reads the room as all furniture, no wall to bound its air.
+                if (shell.Count == 0 && room.reason != ProbeStructureReason.Named && totals[room.node].shellNamed == 0)
+                    shell = ShellPieces(room.node, children, nodes, totals);
+                shellNodes.AddRange(shell);
                 foreach (var layer in layers)
                 {
                     found.TryGetValue(layer.Key, out var sum);
