@@ -303,17 +303,23 @@ namespace SashaRX.UnityMeshLab
         // furniture by class, but it separates the rooms like a wall).
         private static ProbeSourceFilter Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
         {
-            var closed = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
-                .Select(shell => { var bounds = shell.bounds; bounds.Expand(.1f); return bounds; }).ToList();
-            // A walkable opening's leaf too, a door that never opens and stops nobody (no collider on it): by its box round the
-            // opening's middle. Its triangles separate only where they are: a leaf across the opening closes it, an empty frame
-            // round it leaves the hole open (the candidates' Leaf asks for the leaf across it).
-            var walkable = space.Portals.Select(portal => portal.bounds).ToList();
-            bool Fills(Bounds group, Bounds portal) => group.Contains(portal.center)
-                && ProbeCandidateGenerator.LeafFits(group, Mathf.Max(portal.size.x, portal.size.z), portal.size.y);
+            // The openings closed for the player and the walkable ones, a door that never opens and stops nobody (no collider on
+            // it): a leaf is an object whose box stands round the opening's middle and fits the opening, as the candidates' Leaf
+            // has it. Its triangles separate only where they are: a leaf across the opening closes it, an empty frame round it
+            // leaves the hole open. Never by a box that only touches an opening: the ground, a hill, a pavement or a facade
+            // touches every opening near it and is no leaf (Level_Plan 2026-12-22: Mountain_2, Asphalt, curbs taken as walls).
+            var openings = space.ShellPortals.Where(shell => !space.Portals.Any(portal => portal.MatchesOpening(shell, space.Grid.CellSize)))
+                .Concat(space.Portals).Select(portal => portal.bounds).ToList();
+            bool Fills(Bounds group, Bounds portal)
+            {
+                var round = group;
+                round.Expand(ProbeCandidateGenerator.LeafDepth);
+                return round.Contains(portal.center)
+                    && ProbeCandidateGenerator.LeafFits(group, Mathf.Max(portal.size.x, portal.size.z), portal.size.y);
+            }
             var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
                 .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens
-                    && (closed.Any(bounds => bounds.Intersects(sources[source].groupBounds)) || walkable.Any(portal => Fills(sources[source].groupBounds, portal)))));
+                    && openings.Any(portal => Fills(sources[source].groupBounds, portal))));
             report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
             return new ProbeSourceFilter(source => Separates(sources[source], settings) || leaves.Contains(source));
         }
