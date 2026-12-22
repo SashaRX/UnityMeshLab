@@ -112,22 +112,21 @@ namespace SashaRX.UnityMeshLab
             StartBakeCheck(job, "The refinement could not start.");
         }
 
-        // A measure of the draft by the common measure as two phases of a job: Unity's tetrahedra and the colliders in a step on
-        // the main thread, the places and the objects on a worker. The draft's probes are read when the phase starts.
+        // A measure of the draft by the common measure as two phases of a job: Unity's tetrahedra and the colliders in steps on
+        // the main thread, the tetrahedra's lookup, the places and the objects on a worker. The draft's probes are read when the phase starts.
         static void AddDraftQualityPhases(UiJob job, string when, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
         {
-            ProbeQuality.Prepared prepared = null;
+            ProbeQuality.Preparing preparing = null;
             job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
                 {
-                    prepared = null;
-                    return wanted() ? PrepareDraftQuality(of.probes.Select(probe => probe.position).Distinct().ToArray(),
-                            of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene, value => prepared = value)
-                        : Enumerable.Repeat(1f, 1).GetEnumerator();
+                    preparing = wanted() ? DraftQualityPreparing(of.probes.Select(probe => probe.position).Distinct().ToArray(),
+                        of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene) : null;
+                    return preparing != null ? preparing.Steps() : Enumerable.Repeat(1f, 1).GetEnumerator();
                 })
                 .OnWorker($"The draft {when} the refinement: the places and the objects", worker =>
                 {
-                    if (prepared != null)
-                        take(ProbeQuality.Evaluate(prepared, check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+                    if (preparing != null)
+                        take(ProbeQuality.Evaluate(preparing.Finish(), check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
                 });
         }
 

@@ -264,9 +264,10 @@ namespace SashaRX.UnityMeshLab
         double quietSince, lastFrame;
         bool stallWarned;
 
-        // The stage's main-thread steps over StepBudgetSeconds: how many, and the longest.
+        // The stage's main-thread steps over StepBudgetSeconds: how many, the longest, and what that one was doing (Doing).
         int stepsOver;
         double longestStep;
+        string longestDoing;
 
         // A step on the main thread in flight: since when (Stopwatch ticks, 0 when none), which stage, how often the
         // watch thread has named it. Read by the watch thread.
@@ -281,6 +282,13 @@ namespace SashaRX.UnityMeshLab
         float holdFraction;
         string holdDetail;
         long holdQuietFrom;
+        // What the step says it is doing (Doing; null until it says) and since when, and the part of the step that took
+        // the longest so far: a step that says several things is named by the one most of its time went into.
+        // A part's time is counted as the step's is: without the user's in dialogs (holdDoingAnswered at its start).
+        // What a step does before it says anything has no name: when that is its longest part, the step is named as
+        // "before" the first thing it said (holdFirstDoing).
+        string holdDoing, holdLongestDoing, holdFirstDoing;
+        long holdDoingFrom, holdDoingAnswered, holdLongestDoingTicks;
 
         static Timer watch;
         static UiJob watched;
@@ -706,6 +714,37 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void Checkpoint() => At()?.CheckHold(false, 0f, null);
 
+        /// <summary>
+        /// What the main-thread step in flight is doing, in a few words ("the player's space of a box"): a stage made of
+        /// several kinds of steps says it at the start of each, and a step over <see cref="StepBudgetSeconds"/> is named
+        /// in the log with it, so the part to split is known from the report alone. A step that says several things is
+        /// named with the one that took the longest, or as "before" the first when most of its time went by before it said
+        /// anything. Nothing happens outside a job's main-thread step.
+        /// </summary>
+        internal static void Doing(string what)
+        {
+            var job = At();
+            if (job == null) return;
+            job.EndDoing();
+            if (job.holdDoing == null) job.holdFirstDoing = what;
+            job.holdDoing = what;
+        }
+
+        // The part of the step said last is over (another begins, or the step ends): kept when it is the longest so far.
+        void EndDoing()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long answered = UiHoldMeter.AnsweringNow();
+            long took = now - holdDoingFrom - (answered - holdDoingAnswered);
+            if (took > holdLongestDoingTicks)
+            {
+                holdLongestDoingTicks = took;
+                holdLongestDoing = holdDoing;
+            }
+            holdDoingFrom = now;
+            holdDoingAnswered = answered;
+        }
+
         // The job whose main-thread step is running on this thread, if any.
         static UiJob At()
         {
@@ -744,10 +783,13 @@ namespace SashaRX.UnityMeshLab
             holdPhase = stages[index].phase;
             holdFraction = float.NaN;
             holdDetail = null;
+            holdDoing = holdLongestDoing = holdFirstDoing = null;
+            holdLongestDoingTicks = 0;
             Volatile.Write(ref holdWarnings, 0);
             long now = Stopwatch.GetTimestamp();
+            holdDoingFrom = now;
             holdQuietFrom = now;
-            holdQuietAnswered = holdAnsweredFrom = UiHoldMeter.AnsweringNow();
+            holdQuietAnswered = holdAnsweredFrom = holdDoingAnswered = UiHoldMeter.AnsweringNow();
             Interlocked.Exchange(ref holdStarted, now);
         }
 
@@ -764,7 +806,12 @@ namespace SashaRX.UnityMeshLab
             if (held > StepBudgetSeconds)
             {
                 stepsOver++;
-                if (held > longestStep) longestStep = held;
+                if (held > longestStep)
+                {
+                    longestStep = held;
+                    EndDoing();
+                    longestDoing = holdLongestDoing ?? (holdFirstDoing != null ? "before " + holdFirstDoing : null);
+                }
             }
             if (Volatile.Read(ref holdWarnings) == 0) return;
             UvtLog.Info("[" + Title + "] The step of \"" + holdPhase + "\" that held the editor ended after "
@@ -886,10 +933,12 @@ namespace SashaRX.UnityMeshLab
             string phase = stages[index].phase;
             overBudget.Add(new KeyValuePair<string, double>(Title + " / " + phase, longestStep));
             UvtLog.Warn("[" + Title + "] \"" + phase + "\" held the editor " + Millis(longestStep) + " ms in one main-thread step"
+                + (longestDoing != null ? " (" + longestDoing + ")" : "")
                 + (stepsOver > 1 ? " (" + stepsOver + " steps over " + Millis(StepBudgetSeconds) + " ms)" : "")
                 + ". A step must stay under " + Millis(StepBudgetSeconds) + " ms: this stage is to be split into slices or moved to a worker.");
             stepsOver = 0;
             longestStep = 0;
+            longestDoing = null;
         }
 
         static string Millis(double seconds) => Math.Round(seconds * 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);

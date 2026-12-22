@@ -257,6 +257,81 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, ProbeQuality.Evaluate(few, receivers, geometry, barrier, settings).PlayersOutside);
         }
 
+        // The measure's main-thread half in a job's steps (Preparing): the tetrahedra in a step of their own, the colliders asked
+        // for when their step comes and a few hundred probes a step, the lookup made after them (a worker's part). What it
+        // prepares is what Prepare does in one call.
+        [Test]
+        public void TheMeasureIsPreparedInStepsAsInOneCall()
+        {
+            var settings = new ProbeLayoutSettings();
+            var probes = new List<Vector3>();
+            for (int i = 0; i < 700; i++)
+                probes.Add(new Vector3(i % 10, i / 100, i / 10 % 10 + (i % 7) * .01f));
+            // One put inside a moving object on purpose stands where the colliders' test says solid: it is not counted as one in a collider.
+            var inside = new[] { probes[8], new Vector3(99f, 0f, 0f) };
+            var openings = new[] { probes[5], probes[6] };
+            System.Func<Vector3, bool> solid = position => position.x > 7.5f;
+            // Tetrahedra of a known count, with no editor behind them: four probes in a row each.
+            ProbeLayout.Tetrahedralizer rows = (Vector3[] positions, out int[] indices, out Vector3[] outPositions) =>
+            {
+                outPositions = positions;
+                indices = Enumerable.Range(0, positions.Length / 4 * 4).ToArray();
+            };
+
+            var whole = ProbeQuality.Prepare(probes, settings, rows, solid, inside, openings);
+            int asked = 0, steps = 0, stepsBeforeColliders = -1, tested = 0, testedBefore = 0, mostInAStep = 0;
+            var preparing = new ProbeQuality.Preparing(probes, settings, rows, () =>
+            {
+                asked++;
+                return position =>
+                {
+                    tested++;
+                    return solid(position);
+                };
+            }, inside, openings);
+            using (var reading = preparing.Steps())
+            {
+                while (reading.MoveNext())
+                {
+                    steps++;
+                    if (asked > 0 && stepsBeforeColliders < 0)
+                        stepsBeforeColliders = steps - 1;
+                    mostInAStep = Mathf.Max(mostInAStep, tested - testedBefore);
+                    testedBefore = tested;
+                }
+                mostInAStep = Mathf.Max(mostInAStep, tested - testedBefore);
+            }
+            var prepared = preparing.Finish();
+
+            Assert.AreEqual(1, asked, "the colliders' test is made once");
+            Assert.GreaterOrEqual(stepsBeforeColliders, 2, "the tetrahedra are a step of their own, before the physics is asked for");
+            Assert.GreaterOrEqual(steps, stepsBeforeColliders + 1 + 700 / 256, "the probes in colliders a few hundred a step");
+            Assert.LessOrEqual(mostInAStep, 256, "no step asks the colliders of more than a few hundred probes");
+            Assert.AreEqual(699, tested, "every probe but the one inside on purpose is asked of the colliders");
+            Assert.AreEqual(whole.ProbesInColliders, prepared.ProbesInColliders);
+            Assert.AreEqual(139, prepared.ProbesInColliders, "x of 8 and 9 in every row of ten, but the one inside on purpose");
+            Assert.AreEqual(whole.ProbesInMovingObjects, prepared.ProbesInMovingObjects);
+            Assert.AreEqual(1, prepared.ProbesInMovingObjects);
+            Assert.AreEqual(175, prepared.Hull.Tetrahedra.Count);
+            Assert.AreEqual(whole.Hull.Tetrahedra.Count, prepared.Hull.Tetrahedra.Count);
+            for (int t = 0; t < whole.Hull.Tetrahedra.Count; t++)
+                CollectionAssert.AreEqual(whole.Hull.Tetrahedra[t], prepared.Hull.Tetrahedra[t]);
+            CollectionAssert.AreEquivalent(whole.AtOpenings, prepared.AtOpenings);
+            Assert.AreSame(probes, prepared.Probes);
+
+            // Fewer than four probes are no tetrahedron, and no colliders' test given asks nothing.
+            var few = new ProbeQuality.Preparing(probes.Take(3).ToList(), settings, rows, null);
+            using (var reading = few.Steps())
+            {
+                while (reading.MoveNext())
+                {
+                    // Run to its end.
+                }
+            }
+            Assert.IsNull(few.Finish().Hull);
+            Assert.AreEqual(0, few.Finish().ProbesInColliders);
+        }
+
         [Test]
         public void ACancelledMeasureStops()
         {
