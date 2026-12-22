@@ -336,6 +336,41 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsFalse(hall.Contains(Middle(cells[i])), $"The hall's box reaches the storey over it at ({cells[i].x}, {cells[i].z}).");
         }
 
+        // The same flight 2.5 m wide, wider than a doorway: its places are on steps and in no core, so it is not cut where a
+        // core on its upper treads met the hall's, and all of it is the hall's.
+        [Test]
+        public void AFlightWiderThanADoorwayIsTheRoomAtItsFootToo()
+        {
+            var cells = new List<ProbeRoomCell>();
+            cells.AddRange(Rect(0, 0, 24, 20, 0f));
+            int flightFrom = cells.Count;
+            for (int z = 20; z < 35; z++)
+                for (int x = 4; x < 9; x++)
+                    cells.Add(new ProbeRoomCell(x, z, (z - 19) * .2f, (z - 19) * .2f + 3f));
+            int flightTo = cells.Count;
+            cells.AddRange(Rect(0, 35, 24, 45, 3.2f));
+            var rooms = Find(cells);
+            Assert.AreEqual(2, rooms.Count);
+            var hall = rooms.Single(room => room.Cells.Contains(0));
+            for (int i = flightFrom; i < flightTo; i++)
+                Assert.IsTrue(hall.Cells.Contains(i), $"The flight's place ({cells[i].x}, {cells[i].z}) is the hall's.");
+            AssertHoldsItsPlaces(hall, cells);
+        }
+
+        // A flight wider than a doorway with no room at its head (its landing is none): one room, never two with the flight
+        // cut between a core on its lower treads and one on its upper.
+        [Test]
+        public void AWideFlightWithNoRoomAtItsHeadIsOneRoom()
+        {
+            var cells = new List<ProbeRoomCell>();
+            for (int z = 0; z < 20; z++)
+                for (int x = 0; x < 5; x++)
+                    cells.Add(new ProbeRoomCell(x, z, z * .26f, z * .26f + 4f));
+            var rooms = Find(cells);
+            Assert.AreEqual(1, rooms.Count);
+            Assert.AreEqual(cells.Count, rooms[0].Cells.Count);
+        }
+
         // A counter's top in the middle of a room, its places a step over the floor and too few to be a room (MinArea): no
         // room of its own, and the room round it is one box over it.
         [Test]

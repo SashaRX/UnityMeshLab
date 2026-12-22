@@ -175,7 +175,7 @@ namespace SashaRX.UnityMeshLab
                     if (across > half + 1e-4f)
                         wide[i] |= Side[d];
                 }
-                core[i] = clearance > half + 1e-4f;
+                core[i] = clearance > half + 1e-4f && !OnSteps(i, cells, neighbours, settings.StepHeight * .25f);
             }
 
             var label = new int[count];
@@ -282,7 +282,23 @@ namespace SashaRX.UnityMeshLab
             return rooms;
         }
 
-        // A flight of stairs between two storeys is narrower than a doorway, so it has no core of its own and the growth from
+        // Whether a place stands on a flight of stairs or a steep ramp: a place it is joined to lies lower than it by more than
+        // `rise`, and another higher. Such a place is in no core, however wide the flight: a core on the steps would make the
+        // upper part of a wide flight a room of its own, or the room upstairs, with the flight cut where the cores' growth met.
+        // The first and the last tread have a neighbour on one side only, and so has the edge of a podium a step high.
+        static bool OnSteps(int place, IReadOnlyList<ProbeRoomCell> cells, List<int>[] neighbours, float rise)
+        {
+            bool lower = false, higher = false;
+            float floor = cells[place].floor;
+            foreach (int other in neighbours[place])
+            {
+                lower |= cells[other].floor < floor - rise;
+                higher |= cells[other].floor > floor + rise;
+            }
+            return lower && higher;
+        }
+
+        // A flight of stairs between two storeys has no core of its own (it is narrower than a doorway, or its places are OnSteps) and the growth from
         // the rooms at its foot and at its head met halfway up it: the room upstairs took the upper half. A flight is part
         // of the room it rises from (its box holds the whole flight, as the room's walls do): a place lower than the floor
         // of its room's core (by more than `below`) is given instead to a room not above it that reaches it over such places,
