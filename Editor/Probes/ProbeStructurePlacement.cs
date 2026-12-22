@@ -528,7 +528,7 @@ namespace SashaRX.UnityMeshLab
                     length++;
                 }
                 float after = floors[(at + length) % count];
-                bool rise = Mathf.Max(high, after) - Mathf.Min(low, after) >= spacing;
+                bool rise = Mathf.Max(high, after) - Mathf.Min(low, after) >= spacing - Tolerance;
                 for (int j = 0; j < length; j++)
                     climbs[(at + j) % count] = rise;
             }

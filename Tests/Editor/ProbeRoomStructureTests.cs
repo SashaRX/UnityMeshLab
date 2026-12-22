@@ -121,10 +121,12 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AnUnevenStretchUnderARisesSpacingHasNoFootAndNoHead()
+        public void OnlyAStretchThatClimbsHasAFootAndAHead()
         {
             // A flight between two landings: its foot and its head.
             Assert.AreEqual(2, Ends(0f, 0f, 0f, 0f, .2f, .4f, .6f, .8f, 1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f));
+            // A rise of the spacing itself, as floats have it.
+            Assert.AreEqual(2, Ends(7.9f, 7.9f, 7.9f, 7.9f, 8.1f, 8.3f, 8.5f, 8.65f, 8.65f, 8.65f, 8.65f, 8.65f));
             // Rubble on a floor, .1 - .6 over it, between two level stretches a step apart.
             Assert.AreEqual(0, Ends(9.36f, 9.36f, 9.36f, 9.36f, 9.52f, 9.84f, 9.84f, 9.44f, 9.6f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f, 9.44f));
             // A ledge with no floor under it in the loop: two level stretches and what is between them, .99 in all.
