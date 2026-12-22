@@ -56,6 +56,12 @@ function Write-ExitLines([string]$Path) {
     Write-Output "unity.log, from Mono's cleanup on, $($lines.Count) line(s):"
     foreach ($line in $lines) { Write-Output "    > $line" }
 }
+# The graphics API the Editor really ran on, as its log names it at start.
+function Write-GraphicsApi([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path)) { return }
+    $line = Select-String -LiteralPath $Path -Pattern '^\s*Version:\s+(Direct3D.*|OpenGL.*|Vulkan.*)$' | Select-Object -First 1
+    if ($line) { Write-Output "Graphics API: $($line.Matches[0].Groups[1].Value.Trim())" }
+}
 # Output is cleared and written: never inside (or around) the template or the source, which stay untouched.
 function Test-Overlap([string]$a, [string]$b) {
     $sep = [IO.Path]::DirectorySeparatorChar
@@ -105,10 +111,10 @@ try {
     $lockfile = Join-Path $consumer 'Packages/packages-lock.json'
     if (Test-Path -LiteralPath $lockfile) { Remove-Item -LiteralPath $lockfile }
 
-    # No managed debugger. With its listen socket the Editor's shutdown on the native Windows runners ends with
-    # 'debugger-agent: Unable to listen', and the log of a run that crashed on exit with every test passed stops at
-    # that line. Without the socket the line is gone. The two threads Mono cannot abort there are not the debugger's.
-    $arguments = @('-batchmode','-disableManagedDebugger','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
+    # Direct3D 11: under Direct3D 12 this Editor can crash on exit, every test passed, as it saves its pipeline cache
+    # (D3D12PipelineCacheLibrary::SaveCache, exit code -1073741819; Documentation~/editmode-ci.md).
+    # No managed debugger: no test needs one, and its listen socket fails on the native Windows runners.
+    $arguments = @('-batchmode','-force-d3d11','-disableManagedDebugger','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'))
     if ($TestFilter) { $arguments += @('-testFilter',$TestFilter) }
     $start = [Diagnostics.ProcessStartInfo]::new($UnityPath)
@@ -124,6 +130,7 @@ try {
     # Before tests.xml is read: a crash in the middle of the run leaves none, or one cut short.
     if ($exitCode -notin 0, 2) { Write-LogTail (Join-Path $results 'unity.log') }
     Write-ExitLines (Join-Path $results 'unity.log')
+    Write-GraphicsApi (Join-Path $results 'unity.log')
     $testsPath = Join-Path $results 'tests.xml'
     if (!(Test-Path -LiteralPath $testsPath)) {
         $log = Join-Path $results 'unity.log'
