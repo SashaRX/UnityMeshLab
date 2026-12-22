@@ -497,8 +497,8 @@ namespace SashaRX.UnityMeshLab
         // and in a window's reveal over its sill, and by a wall the foot of the air a standing player reaches is rounded up
         // off the floor; read as floors, each gave the sites of a flight's foot and head (the probes round every window and
         // piece of furniture on Level_Plan, 2026-12-22). Two things are taken back to the floor beside them:
-        // a stretch raised by more than a step (`step`) over the sides at both its ends, which are floor (level, or within
-        // a step of a level stretch beside them) and stand within a step of each other, and no more than a step from flat:
+        // a stretch raised by more than a step (`step`) over the sides at both its ends, which are floor (level, within
+        // a step of a level stretch beside them, or the low place between two things) and stand within a step of each other, and no more than a step from flat:
         // the top of a thing. A flight is none: where a side takes two treads of a diagonal flight its head stands more
         // than a step over the treads at both its ends, but treads are no level floor;
         // what lies between two level stretches of one floor and leaves it by less than `spacing`: a low thing or a low
@@ -524,11 +524,19 @@ namespace SashaRX.UnityMeshLab
                     {
                         int at = ((side + direction * j) % count + count) % count;
                         if (Mathf.Abs(now[at] - now[side]) > step + Tolerance)
-                            return false;
+                            break;
                         if (ground[at])
                             return true;
                     }
-                    return false;
+                    // The floor between two things in a corner, shorter than a level stretch: lower by more than a step
+                    // than what stands at both its ends. A tread has a lower one at one end.
+                    int low = side, high = side;
+                    float top = now[side];
+                    for (int j = 1; j < count && Mathf.Abs(now[((low - 1) % count + count) % count] - now[(low % count + count) % count]) <= step + Tolerance; j++)
+                        top = Mathf.Max(top, now[((--low) % count + count) % count]);
+                    for (int j = 1; j < count && Mathf.Abs(now[(high + 1) % count] - now[high % count]) <= step + Tolerance; j++)
+                        top = Mathf.Max(top, now[(++high) % count]);
+                    return high - low + 1 < count && now[((low - 1) % count + count) % count] - top > step + Tolerance && now[(high + 1) % count] - top > step + Tolerance;
                 }
                 int first = -1;
                 for (int i = 0; i < count && first < 0; i++)

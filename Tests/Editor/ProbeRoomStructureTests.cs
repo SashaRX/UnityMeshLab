@@ -71,6 +71,12 @@ namespace SashaRX.UnityMeshLab.Tests
             // A table .8 high by the wall, and a sofa: its seat .4 and its back .9.
             CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f, 0f));
             CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, .4f, .4f, .9f, .9f, .9f, .9f, .9f, 0f, 0f, 0f));
+            // A table by one wall of a corner and a window's sill in the other, three sides of floor between them.
+            var corner = new System.Collections.Generic.List<float>();
+            foreach (var (floor, sides) in new[] { (.05f, 6), (.8f, 1), (.05f, 3), (.95f, 4), (.05f, 50) })
+                for (int i = 0; i < sides; i++)
+                    corner.Add(floor);
+            CollectionAssert.AreEqual(Enumerable.Repeat(.05f, 64).ToArray(), Walked(corner.ToArray()));
             // A counter long enough to be a level stretch of its own.
             CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 0f, 0f, 0f, 0f));
         }
