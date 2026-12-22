@@ -558,6 +558,10 @@ namespace SashaRX.UnityMeshLab
         // Whether a point lies in an Exclude area's box: no probe goes there.
         public bool InExcluded(Vector3 point) => Inside(_excluded, point) || (_volume != null && _volume.Count > 0 && !Inside(_volume, point));
 
+        // Whether a point stands in an Exclude area alone, whatever the calculation's volume: a room's place is measured
+        // wherever its room is, but no probe goes into an area its author excluded.
+        public bool InExcludedArea(Vector3 point) => Inside(_excluded, point);
+
         // The kinds of the open places (ProbePlaceKind). The surface must have its cover marked. Walls are what stops the light
         // by its geometry: what the Hierarchy files as architecture, and any static object at least a storey tall and wider than
         // RoomWallWidth that is no plant (sources as the geometry's triangles name them; null: every triangle). A room has

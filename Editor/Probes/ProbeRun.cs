@@ -1337,10 +1337,31 @@ namespace SashaRX.UnityMeshLab
                 }
                 candidates.AddRange(extra);
                 int added = extra.Count;
-                report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, added, settings));
                 if (added > 0)
                     foreach (string step in optimizer.Clear(candidates))
                         yield return step;
+                // The referee's probes measured with the set: one that a place it was not put for now sees through a wall, with
+                // more light from behind it than before, is taken back (a probe at a room's place by its wall lights the room
+                // beyond: Area_4_5 and CentralOffice on Level_Plan, 2026-12-22).
+                int takenBack = 0;
+                if (added > 0 && measured != null)
+                {
+                    yield return "the referee: its probes against the places beside them";
+                    var check = WholeCheck(optimizer, objects, geometry, sources, settings);
+                    ProbeQualityReport after = null;
+                    foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
+                        yield return step;
+                    var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(measured, after, extra, geometry, check.Barrier, settings, _cancel.Token), _cancel.Token);
+                    Track(harm);
+                    while (!harm.IsCompleted)
+                        yield return "the referee: its probes against the places beside them";
+                    Rethrow(harm);
+                    takenBack = harm.Result;
+                    if (takenBack > 0)
+                        foreach (string step in optimizer.Clear(candidates))
+                            yield return step;
+                }
+                report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, added, settings, takenBack));
                 foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report,
                     (quality, against) => { GroundPoints(report, optimizer, quality); whole(quality, against); }, surface))
                     yield return step;
@@ -1403,14 +1424,8 @@ namespace SashaRX.UnityMeshLab
             Func<Vector3, bool> solid, ProbeLayoutReport report, Action<ProbeQualityReport, ProbeQualityCheck> whole, ProbeOutdoorSurface surface)
         {
             yield return WholeSetStage;
-            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
-            var check = new ProbeQualityCheck
-            {
-                Receivers = QualityReceivers(optimizer.ComposeChecks, optimizer.Places, objects, settings),
-                Geometry = geometry, Sources = sources, Settings = layout, Barrier = ProbeQuality.Barrier(sources, layout, _roomDoorLeaves),
-            };
-            var probes = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position)
-                .Concat(fixedProbes).Distinct().ToArray();
+            var check = WholeCheck(optimizer, objects, geometry, sources, settings);
+            var probes = WholeProbes(candidates, fixedProbes);
             ProbeQuality.Prepared prepared = null;
             ProbeQualityReport quality = null;
             foreach (string step in Measured(probes, check, solid, (tetrahedra, measure) => (prepared, quality) = (tetrahedra, measure)))
@@ -1421,6 +1436,22 @@ namespace SashaRX.UnityMeshLab
             report.Notes.Add(ProbeResultSummary.Quality(quality));
             whole(quality, check);
         }
+
+        // The whole set's check: the rooms' player places, the open ground's and the objects, against what separates light.
+        private ProbeQualityCheck WholeCheck(ProbeOutdoorOptimizer optimizer, List<ProbeReceiver> objects, ProbeGeometryIndex geometry,
+            IReadOnlyList<ProbeGeometrySource> sources, ProbeOutdoorSettings settings)
+        {
+            var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
+            return new ProbeQualityCheck
+            {
+                Receivers = QualityReceivers(optimizer.ComposeChecks, optimizer.Places, objects, settings),
+                Geometry = geometry, Sources = sources, Settings = layout, Barrier = ProbeQuality.Barrier(sources, layout, _roomDoorLeaves),
+            };
+        }
+
+        private static Vector3[] WholeProbes(List<ProbeCandidate> candidates, Vector3[] fixedProbes) =>
+            candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position)
+                .Concat(fixedProbes).Distinct().ToArray();
 
         // One measure of a set by the common measure: Unity's tetrahedra and the colliders here, the receivers on a worker.
         private IEnumerable<string> Measured(Vector3[] probes, ProbeQualityCheck check, Func<Vector3, bool> solid,
