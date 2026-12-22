@@ -1208,7 +1208,11 @@ namespace SashaRX.UnityMeshLab
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
         // of air, no two places of one floor within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
-        // at the place itself. The probes added.
+        // at the place itself. A room's player place is in the same measure, the rooms' probes and the open ground's together:
+        // the rooms were placed before the open ground stood beside them, so a heavy leak there now is mostly the open ground's
+        // probe seen through the room's wall (Market on Level_Plan, 2026-12-22: 37 places by the rooms' probes, 253 with the
+        // street's). It gets a probe at the place too (never in an Exclude area), after the open ground's own; a room's place outside the probes stays the
+        // room's. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
             ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
         {
@@ -1227,7 +1231,7 @@ namespace SashaRX.UnityMeshLab
                 var at = problem.receiver.position;
                 if (Covered(put, spacing, settings.LevelGap, at))
                     continue;
-                if (RefereeProbes(problem, air, geometry, settings, candidates))
+                if (RefereeProbes(problem, air, geometry, settings, candidates, problem.receiver.zone != zone))
                     File(put, spacing, at);
             }
             return candidates.Count - before;
@@ -1235,12 +1239,13 @@ namespace SashaRX.UnityMeshLab
 
         // An outside place gets the column's pair, low and high over its floor, so the hull reaches over its own height; a
         // leaking place one probe at the place itself, its own height (Codex P2s on PR 969). Whether any was put.
+        // room: the place is a room's, in no air of the open ground: the geometry and the Exclude areas judge the spot.
         private static bool RefereeProbes((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, bool room)
         {
             var at = problem.receiver.position;
             if (problem.inside)
-                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow));
+                return RefereeProbe(problem, air, geometry, settings, candidates, (at.y, ProbeCandidatePurpose.OutdoorLow), room);
             float low = HeightFor(air, settings, at, settings.LowHeight);
             float high = HeightFor(air, settings, at, settings.HighHeight);
             bool placed = RefereeProbe(problem, air, geometry, settings, candidates, (low, ProbeCandidatePurpose.OutdoorLow));
@@ -1250,27 +1255,37 @@ namespace SashaRX.UnityMeshLab
             return placed;
         }
 
-        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first.
+        // The measure's heavy problem places of a zone's player: outside the probes first, then by the leak, worst first; then
+        // a room's player places with a heavy leak, worst first.
         private static List<(ProbeReceiver receiver, bool inside, float leak, int wall)> Heavy(ProbeQualityReport quality, ProbeOutdoorSettings settings, string zone) =>
-            quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone == zone && (!problem.inside || problem.leak > settings.HeavyLeak))
-                .OrderBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
+            quality.Problems.Where(problem => !problem.receiver.IsObject && (problem.receiver.zone == zone
+                    ? !problem.inside || problem.leak > settings.HeavyLeak
+                    : problem.receiver.zone != null && problem.inside && problem.leak > settings.HeavyLeak))
+                .OrderBy(problem => problem.receiver.zone == zone ? 0 : 1).ThenBy(problem => problem.inside ? 1 : 0).ThenByDescending(problem => problem.leak)
                 .ThenBy(problem => problem.receiver.position.x).ThenBy(problem => problem.receiver.position.z).ToList();
 
         // One referee's probe over the problem place at a height; false where the spot is excluded or in a surface.
         private static bool RefereeProbe((ProbeReceiver receiver, bool inside, float leak, int wall) problem, ProbeAirField air, ProbeGeometryIndex geometry,
-            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, (float y, ProbeCandidatePurpose purpose) at, bool room = false)
         {
             var place = problem.receiver.position;
             var position = new Vector3(place.x, at.y, place.z);
-            if (air.Surface.InExcluded(position) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+            if ((room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position)) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
                 return false;
             candidates.Add(new ProbeCandidate
             {
                 position = position, found = place, status = ProbeCandidateStatus.Accepted, purpose = at.purpose,
-                reason = RefereePrefix + (problem.inside ? "the place took light from behind a wall" : "the place was outside the probes"),
-                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's" : "The place stood outside the probes",
+                reason = RefereePrefix + RefereeReason(problem.receiver.zone, problem.inside, room),
+                check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's light" : "The place stood outside the probes",
             });
             return true;
+        }
+
+        private static string RefereeReason(string zone, bool inside, bool room)
+        {
+            if (room)
+                return $"the place of {zone} took light from behind a wall";
+            return inside ? "the place took light from behind a wall" : "the place was outside the probes";
         }
 
         // The height of a probe over a place: its cell of air at that height over the floor where the air holds one, else the
@@ -1291,12 +1306,122 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Max(floor.floor + .1f, Mathf.Min(floor.floor + height, floor.ceiling - .1f));
         }
 
-        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings)
+        internal static string RefereeNote(ProbeQualityReport quality, int added, ProbeOutdoorSettings settings, int takenBack = 0)
         {
             if (quality == null)
                 return "The referee: the set was not measured.";
             return $"The referee: the set as the structure placed it, {quality.PlayersOutside} player places outside the probes and {quality.PlayersLeaking} with light "
-                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall) got {added} probes at their places.";
+                + $"from behind a wall; heavy ones (outside, or over {settings.HeavyLeak:0.##} of the light through a wall, the rooms' places too) got {added} probes at their places"
+                + (takenBack > 0 ? $", {takenBack} of them taken back for lighting other places through a wall." : ".");
+        }
+
+        // How far from a place the referee's probe it is blamed for may stand: the spacing its probes keep.
+        private const float HarmReach = 4f;
+
+        // The referee's probes that do more harm than good to the places around them. A player place whose light from behind
+        // a wall grew by more than the measure's threshold counts against each referee's probe within HarmReach it sees only
+        // through a wall; a place that came inside the probes, or whose light from behind a wall fell by more than the
+        // threshold, counts for each one within HarmReach it sees in the open. A probe with more against it than for it is
+        // rejected (a probe that keeps a street's places from a room's light may light a place in that room: both count).
+        // The count.
+        internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
+            ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default)
+        {
+            if (before == null || after == null || added.Count == 0)
+                return 0;
+            // The referee's probes filed by cells of the reach: a place asks only the nine columns around it.
+            var near = new Dictionary<Vector2Int, List<ProbeCandidate>>(GridKeyComparer.Cell2);
+            foreach (var probe in added.Where(probe => probe.status == ProbeCandidateStatus.Accepted))
+            {
+                var key = HarmCell(probe.position);
+                if (!near.TryGetValue(key, out var list))
+                    near[key] = list = new List<ProbeCandidate>();
+                list.Add(probe);
+            }
+            var was = Leaks(before);
+            var now = Leaks(after);
+            float threshold = new ProbeLayoutSettings().LeakThreshold;
+            var score = new Dictionary<ProbeCandidate, (int against, int forIt, ProbeReceiver worst, float from, float to)>();
+            int i = 0;
+            foreach (var (receiver, (inside, leak)) in now)
+            {
+                if ((i++ & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                // A place missing from the measure before stood inside with no more than the threshold from behind a wall: a
+                // rise from just under it to just over it is no harm. One outside the probes before had no light to compare.
+                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : threshold;
+                if (inside && leak > oldLeak + threshold)
+                    Score(receiver, near, geometry, barrier, true, score, oldLeak, leak);
+            }
+            foreach (var (receiver, (inside, leak)) in was)
+            {
+                if ((i++ & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                bool isThere = now.TryGetValue(receiver, out var current);
+                bool cameInside = !inside && (!isThere || current.inside);
+                bool lighter = inside && (!isThere || current.leak < leak - threshold);
+                if (cameInside || lighter)
+                    Score(receiver, near, geometry, barrier, false, score, leak, isThere ? current.leak : 0f);
+            }
+            int count = 0;
+            foreach (var entry in score.Where(entry => entry.Value.against > entry.Value.forIt))
+            {
+                var (against, forIt, worst, from, to) = entry.Value;
+                ProbeCandidateGenerator.Reject(entry.Key, $"Taken back: it lit {against} places through a wall (at {worst.position:F2} {from:0.00} → {to:0.00} "
+                    + $"of the light from behind one) and helped {forIt}");
+                count++;
+            }
+            return count;
+        }
+
+        private static Vector2Int HarmCell(Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / HarmReach), Mathf.FloorToInt(at.z / HarmReach));
+
+        // A measure's player places that are problems, by position: inside the probes or not, the light from behind a wall.
+        private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality)
+        {
+            var leaks = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
+            foreach (var problem in quality.Problems.Where(problem => !problem.receiver.IsObject))
+                leaks[problem.receiver] = (problem.inside, problem.leak);
+            return leaks;
+        }
+
+        // Player places compared by position alone: the two measures build their own receivers.
+        private sealed class PlaceComparer : IEqualityComparer<ProbeReceiver>
+        {
+            public static readonly PlaceComparer Instance = new PlaceComparer();
+            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position);
+            public int GetHashCode(ProbeReceiver receiver) => ExactVector3Comparer.Instance.GetHashCode(receiver.position);
+        }
+
+        // The referee's probes within HarmReach of a place that changed, put for another place: against them where the place
+        // sees them only through a wall and got worse, for them where it sees them in the open and got better.
+        private static void Score(ProbeReceiver receiver, Dictionary<Vector2Int, List<ProbeCandidate>> near, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
+            bool worse, Dictionary<ProbeCandidate, (int against, int forIt, ProbeReceiver worst, float from, float to)> score, float from, float to)
+        {
+            var place = receiver.position;
+            var cell = HarmCell(place);
+            for (int column = 0; column < 9; column++)
+            {
+                if (!near.TryGetValue(new Vector2Int(cell.x + column % 3 - 1, cell.y + column / 3 - 1), out var probes))
+                    continue;
+                foreach (var probe in probes.Where(probe => (probe.position - place).sqrMagnitude <= HarmReach * HarmReach))
+                {
+                    bool own = (probe.found - place).sqrMagnitude < 1e-6f;
+                    bool behind = !own && geometry != null && ProbeQuality.Wall(geometry, barrier, place, probe.position, receiver.own, out _);
+                    score.TryGetValue(probe, out var entry);
+                    if (worse && !own && (geometry == null || behind))
+                    {
+                        if (entry.worst == null || to - from > entry.to - entry.from)
+                            (entry.worst, entry.from, entry.to) = (receiver, from, to);
+                        entry.against++;
+                    }
+                    else if (!worse && (own || !behind))
+                        entry.forIt++;
+                    else
+                        continue;
+                    score[probe] = entry;
+                }
+            }
         }
 
         private static void Note(Outcome outcome, ProbeStructurePlacementSettings structure)

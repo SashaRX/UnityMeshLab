@@ -1355,6 +1355,109 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("got 4 probes", ProbeStructurePlacement.RefereeNote(quality, added, settings));
         }
 
+        // A room's player place in the whole set's measure, lit through its wall by the open ground's probes: a heavy leak gets
+        // a probe at the place, in the room where the open ground's air is excluded; a light leak, an object and a room's place
+        // outside the probes (the room's own) get none (Market on Level_Plan, 2026-12-22).
+        [Test]
+        public void TheRefereeFixesARoomsPlaceTheOpenGroundLightsThroughItsWall()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var surface = ProbeOutdoorSurface.Build(scene.Build(), Region, null, null, settings, CancellationToken.None,
+                new List<ProbeTurnedBox> { new ProbeTurnedBox(new Vector3(36f, 1.5f, 20f), new Vector3(2f, 3f, 2f)) });
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            ProbeReceiver Room(float x, float z) => new ProbeReceiver { position = new Vector3(x, 1.4f, z), zone = "Market/Area_0_0" };
+            quality.Problems.Add((Room(20f, 20f), true, .6f, 3));
+            quality.Problems.Add((Room(24f, 20f), true, .2f, 3));
+            // In an Exclude area: measured, but no probe goes there (Graphify on PR 995).
+            quality.Problems.Add((Room(36f, 20f), true, .8f, 3));
+            quality.Problems.Add((Room(28f, 20f), false, 0f, -1));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(32f, 1.4f, 20f), zone = "Market/Area_0_0", name = "Crate" }, true, .9f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(1, added, "only the room's heavy leak outside the Exclude area");
+            Assert.Less((candidates[0].position - new Vector3(20f, 1.4f, 20f)).magnitude, .01f, "at the place itself, its own height");
+            StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
+        }
+
+        // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
+        // wall from is taken back; the probe put for the place itself and one far from it stay (Area_4_5 on Level_Plan, 2026-12-22).
+        [Test]
+        public void TheRefereeTakesBackAProbeThatLightsAPlaceBesideIt()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver Room(float x, string zone) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = zone };
+            var harmed = Room(0f, "Area_4_5");
+            var own = Room(2f, "Area_4_6");
+            var before = new ProbeQualityReport();
+            before.Problems.Add((harmed, true, .05f, 3));
+            before.Problems.Add((own, true, .4f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Room(0f, "Area_4_5"), true, .45f, 3));
+            after.Problems.Add((Room(2f, "Area_4_6"), true, .4f, 3));
+            ProbeCandidate Probe(float x, float found) => new ProbeCandidate
+            {
+                position = new Vector3(x, 1.4f, 0f), found = new Vector3(found, 1.4f, 0f), status = ProbeCandidateStatus.Accepted,
+            };
+            var forNeighbour = Probe(2f, 2f);
+            var forItself = Probe(0.2f, 0f);
+            var far = Probe(12f, 12f);
+            var added = new List<ProbeCandidate> { forNeighbour, forItself, far };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings);
+
+            Assert.AreEqual(1, takenBack, "the neighbour's probe: one place against it, none for it (Area_4_6's place still leaks .4)");
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, forNeighbour.status, "put for Area_4_6, lights Area_4_5");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, forItself.status, "put for the harmed place itself");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, far.status, "beyond the reach");
+            StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
+        }
+
+        // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
+        // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
+        [Test]
+        public void TheRefereeKeepsAProbeBesideAPlaceThatJustCrossedTheThreshold()
+        {
+            var settings = new ProbeOutdoorSettings();
+            float threshold = new ProbeLayoutSettings().LeakThreshold;
+            ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Room(2f), true, .4f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
+            after.Problems.Add((Room(2f), true, .4f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(2f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
+        // A referee's probe that lights one place through a wall but brings two places inside the probes stays: it does more
+        // good than harm (the street's places it keeps from a room's light, Level_Plan 2026-12-22).
+        [Test]
+        public void TheRefereeKeepsAProbeThatHelpsMoreThanItHarms()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .05f, 3));
+            before.Problems.Add((At(1f), false, 0f, -1));
+            before.Problems.Add((At(3f), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(0f), true, .45f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(1f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+
+            Assert.AreEqual(0, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
         // Sasha's picture (2026-12-17): a van on the open ground has probes at the corners of its box. A prop is no wall, so
         // the walls' corners never read it; its box in its own axes gives the four, parked aslant or not.
         [Test]
