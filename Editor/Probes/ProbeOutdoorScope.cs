@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
                     Add(ref everywhere, ref everywhereCount, collider.bounds);
                     bool taken = asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent))
                         : streets ? areas.InStreet(transform) || areas.InStreetBox(collider.bounds)
-                        : rules.ZoneOf(transform) == null;
+                        : rules.ZoneOf(transform) == null || areas != null && areas.OpenRooms.Contains(rules.ZoneRootOf(transform));
                     if (taken)
                         Add(ref outside, ref outsideCount, collider.bounds);
                 }
@@ -117,6 +117,9 @@ namespace SashaRX.UnityMeshLab
 
             // By the zone's object, not its name: two buildings may each hold a zone of one name.
             var open = new HashSet<Transform>(asked.Select(transform => rules.ZoneRootOf(transform)).Where(zone => zone != null));
+            // The rooms this calculation leaves to the open space.
+            if (areas != null)
+                open.UnionWith(areas.OpenRooms);
             foreach (var (zone, bounds) in ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false).OrderBy(zone => zone.zone.name, StringComparer.Ordinal))
             {
                 bool outsideVolume = areas != null && !areas.InVolume(bounds.center);

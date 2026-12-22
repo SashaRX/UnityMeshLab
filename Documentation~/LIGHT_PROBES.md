@@ -171,6 +171,16 @@ rules name, and the list of problems below follows at once, without **Analyse
 Again**. Any Rooms area can have **By structure** ticked; switch the area off
 or delete it to go back to the rules alone.
 
+A room the structure reads and the room list has not decided yet goes into the
+next **Calculate**, and that calculation decides it by the room's own space
+analysis: a room with a place the player reaches under its own air is ticked
+when the run ends, one with none (a box the player gets to only over its roof
+or a ledge) is no room. It gives its probes up before the open space is read,
+stays unticked, and its box is the open space's; the run's notes name it. A run
+that is cancelled or fails decides nothing. Ticking such a room in the list
+calculates it as a room from then on, and a room of the structure left
+unticked is always the open space's.
+
 Under the summary the section lists what is wrong with the structure for a
 calculation, each with **Select** for the objects it is about:
 

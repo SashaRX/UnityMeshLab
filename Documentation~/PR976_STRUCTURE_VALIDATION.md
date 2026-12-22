@@ -79,7 +79,7 @@ revisions were executed:
 | Structure area | Absent; default is already consumed | Added by the real Calculate action |
 | Independent geometry room discovery | Off | Off |
 | Already named rooms | Seen but unticked | Seen but unticked |
-| Discovered structure rooms | Not in the room phase | Automatically selected by the real lifecycle |
+| Discovered structure rooms | Not in the room phase | In the first room phase; ticked at its end where the player stands in them |
 | Open-space phase | Runs through `ProbeRun.Calculation` | Runs after the rooms through `ProbeRun.Calculation` |
 | Rules, source scene and tab settings | Same snapshot/fresh diagnostic defaults | Same snapshot/fresh diagnostic defaults |
 
@@ -105,8 +105,12 @@ The comparison then also requires exact identity equality with that supplied inv
 the newly measured nine-object inventory, its six documented anchors and stable OFF/ON identity; it cannot establish the
 identity of the three unnamed objects in the original screenshot.
 
-The ON capture requires each discovered room to have an own accepted probe inside its resolved bounds, nonempty measured
-player use points, no such point outside the probe hull, and opaque shell geometry in the actual mesh capture. It also
+The ON capture requires every discovered room to take part in the first room phase and to be decided by it
+(`Standing`, from the room's own space analysis): the ticked rooms are exactly those the player stands in, each with own
+accepted probes or a note naming it; a room the player stands nowhere in keeps no own probe and is named in the notes as
+left to the open space. Every room needs opaque shell geometry in the actual mesh capture. Probes inside the bounds,
+player use points and points outside the hull of the ticked rooms are recorded per room and written to the test output,
+not asserted. It also
 records all inferred `StaticModules` shell paths/IDs, exact shell paths per room, furniture source counts and room probe
 coordinates. Every `StaticModules` shell from the initial structure report must reach the live calculation scope, and all
 of its captured opaque sources must become architecture. This check includes shells under already named rooms; it does

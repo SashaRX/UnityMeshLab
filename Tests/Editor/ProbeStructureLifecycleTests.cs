@@ -318,9 +318,63 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(cancelled.Finished);
             Assert.IsNull(fixture.Running);
             Assert.IsNull(UiJob.Current);
-            Assert.IsFalse(fixture.Tool.Areas().structureTickPending, "The first start happened; its room ticks are already committed.");
-            Assert.IsTrue(fixture.Selected.Contains(room.name));
+            // The room is ticked by the run that tells whether the player stands in it: a cancelled one told nothing.
+            Assert.IsTrue(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending, "A cancelled run decides no room.");
+            Assert.IsFalse(fixture.Selected.Contains(room.name));
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.StartAndFinish(), room.name);
+            Assert.IsTrue(fixture.Selected.Contains(room.name));
+            Assert.IsFalse(fixture.Tool.Areas().structureTickPending);
+        }
+
+        // The structure reads a room whose floor is a collider with nothing drawn (the player stands on it under the roof), and
+        // the room's own space analysis finds no floor with free air over it, so the player reaches no place of the room's own.
+        // A room with no floor collider at all is not read as a room by the structure. seen: a key kept from an earlier
+        // session; else the rooms are new to the list, which ticks new rooms by itself.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ARoomWithNoFloorToStandOnIsLeftToTheOpenSpace(bool seen)
+        {
+            var standing = fixture.CreateRoom("Garage_Floor", Vector3.zero);
+            var nowhere = fixture.CreateRoom("Garage_NoFloor", Vector3.right * 9f, drawnFloor: false);
+            if (seen) fixture.Seen.AddRange(new[] { standing.name, nowhere.name });
+
+            var result = fixture.StartAndFinish();
+
+            CollectionAssert.AreEquivalent(new[] { standing.transform, nowhere.transform }, fixture.Scope.StructureRooms, "Both are read from the structure.");
+            Assert.IsNotNull(result.OpenSpace);
+            CollectionAssert.DoesNotContain(result.OpenSpace.Outdoor.Scope.InteriorNames, nowhere.name, "Left already in the run that decides it.");
+            CollectionAssert.AreEquivalent(new[] { standing.name }, fixture.Selected);
+            Assert.IsTrue(result.Standing[standing.name]);
+            Assert.IsFalse(result.Standing[nowhere.name], "Its own analysis finds the player nowhere in it.");
+            // Both are calculated by the run that decides them; the one left gives its probes up.
+            CollectionAssert.AreEquivalent(new[] { standing.name, nowhere.name }, (result.RoomsHalf ?? result).Zones);
+            Assert.IsTrue((result.RoomsHalf ?? result).Accepted.Any(candidate => candidate.zone == standing.name));
+            Assert.IsFalse(result.Accepted.Any(candidate => candidate.zone == nowhere.name), "A room left to the open space keeps no probe of its own.");
+            Assert.IsFalse(fixture.Tool.Areas().structureTickPending, "The default is decided: the next Calculate does not ask again.");
+
+            // Left, it is no longer an interior the open space keeps out of; and the user may still take it as a room.
+            var again = fixture.StartAndFinish();
+            Assert.IsNotNull(again.OpenSpace);
+            CollectionAssert.DoesNotContain(again.OpenSpace.Outdoor.Scope.InteriorNames, nowhere.name);
+            CollectionAssert.AreEquivalent(new[] { standing.name }, fixture.Selected);
+            fixture.Selected.Add(nowhere.name);
+            fixture.StartAndFinish();
+            CollectionAssert.AreEquivalent(new[] { standing.name, nowhere.name }, fixture.Selected);
+        }
+
+        // A room the user unticked by hand while the first decision was still pending (a cancelled run, then None) stays
+        // unticked: the calculation does not decide it for them.
+        [Test]
+        public void ARoomTheUserUntickedIsNotDecidedForThem()
+        {
+            var standing = fixture.CreateRoom("Garage_Floor", Vector3.zero);
+            fixture.Seen.Add(standing.name);
+            fixture.UserTicks.Add(standing.name);
+
+            var result = fixture.StartAndFinish();
+
+            CollectionAssert.DoesNotContain(fixture.Selected, standing.name);
+            Assert.IsFalse((result.RoomsHalf ?? result).Standing.ContainsKey(standing.name), "The run was not asked to decide it.");
         }
 
         [Test]
