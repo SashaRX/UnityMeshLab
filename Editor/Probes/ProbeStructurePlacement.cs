@@ -515,7 +515,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 1; i <= count; i++)
             {
                 int at = (first + i) % count;
-                if (level[at])
+                if (level[at] || !level[(at + count - 1) % count])
                     continue;
                 // `at`: the first side of an uneven stretch, the level side before it.
                 int length = 0;
@@ -531,7 +531,6 @@ namespace SashaRX.UnityMeshLab
                 bool rise = Mathf.Max(high, after) - Mathf.Min(low, after) >= spacing;
                 for (int j = 0; j < length; j++)
                     climbs[(at + j) % count] = rise;
-                i += length;
             }
             return climbs;
         }
