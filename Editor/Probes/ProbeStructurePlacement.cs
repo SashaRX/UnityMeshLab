@@ -1316,33 +1316,53 @@ namespace SashaRX.UnityMeshLab
         // the measure's threshold (or that went over it) blames each referee's probe within HarmReach it sees only through a
         // wall, unless the probe was put for that very place. Those are rejected; the count.
         internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
-            ProbeSourceFilter barrier, ProbeOutdoorSettings settings)
+            ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default)
         {
             if (before == null || after == null || added.Count == 0)
                 return 0;
+            // The referee's probes filed by cells of the reach: a place asks only the nine columns around it.
+            var near = new Dictionary<Vector2Int, List<ProbeCandidate>>(GridKeyComparer.Cell2);
+            Vector2Int CellOf(Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / HarmReach), Mathf.FloorToInt(at.z / HarmReach));
+            foreach (var probe in added)
+            {
+                var key = CellOf(probe.position);
+                if (!near.TryGetValue(key, out var list))
+                    near[key] = list = new List<ProbeCandidate>();
+                list.Add(probe);
+            }
             var was = new Dictionary<Vector3, float>(ExactVector3Comparer.Instance);
             foreach (var problem in before.Problems)
                 if (!problem.receiver.IsObject && problem.inside)
                     was[problem.receiver.position] = problem.leak;
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             int count = 0;
-            foreach (var problem in after.Problems)
+            for (int i = 0; i < after.Problems.Count; i++)
             {
+                if ((i & 0xFF) == 0)
+                    cancel.ThrowIfCancellationRequested();
+                var problem = after.Problems[i];
                 if (problem.receiver.IsObject || !problem.inside)
                     continue;
                 var place = problem.receiver.position;
                 was.TryGetValue(place, out float old);
                 if (problem.leak <= old + threshold)
                     continue;
-                foreach (var probe in added)
+                var cell = CellOf(place);
+                for (int dx = -1; dx <= 1; dx++)
+                for (int dz = -1; dz <= 1; dz++)
                 {
-                    if (probe.status != ProbeCandidateStatus.Accepted || (probe.found - place).sqrMagnitude < 1e-6f
-                        || (probe.position - place).sqrMagnitude > HarmReach * HarmReach)
+                    if (!near.TryGetValue(new Vector2Int(cell.x + dx, cell.y + dz), out var probes))
                         continue;
-                    if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, problem.receiver.own, out _))
-                        continue;
-                    ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {problem.leak:0.00} of its light from behind one)");
-                    count++;
+                    foreach (var probe in probes)
+                    {
+                        if (probe.status != ProbeCandidateStatus.Accepted || (probe.found - place).sqrMagnitude < 1e-6f
+                            || (probe.position - place).sqrMagnitude > HarmReach * HarmReach)
+                            continue;
+                        if (geometry != null && !ProbeQuality.Wall(geometry, barrier, place, probe.position, problem.receiver.own, out _))
+                            continue;
+                        ProbeCandidateGenerator.Reject(probe, $"Taken back: it lit the place at {place:F2} through a wall ({old:0.00} → {problem.leak:0.00} of its light from behind one)");
+                        count++;
+                    }
                 }
             }
             return count;

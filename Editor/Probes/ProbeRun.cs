@@ -1270,7 +1270,12 @@ namespace SashaRX.UnityMeshLab
                     ProbeQualityReport after = null;
                     foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
                         yield return step;
-                    takenBack = ProbeStructurePlacement.TakeBackHarm(measured, after, extra, geometry, check.Barrier, settings);
+                    var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(measured, after, extra, geometry, check.Barrier, settings, _cancel.Token), _cancel.Token);
+                    Track(harm);
+                    while (!harm.IsCompleted)
+                        yield return "the referee: its probes against the places beside them";
+                    Rethrow(harm);
+                    takenBack = harm.Result;
                     if (takenBack > 0)
                         foreach (string step in optimizer.Clear(candidates))
                             yield return step;
