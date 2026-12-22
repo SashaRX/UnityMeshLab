@@ -62,11 +62,14 @@ namespace SashaRX.UnityMeshLab
         public int InScope, WithinNear, WithinFar;
         public List<Vector3> Unmatched = new List<Vector3>();
 
-        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates.
-        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates)
+        // Reference points standing in the selected zones of the analysis, matched with the accepted candidates. leftOut: zones
+        // that are no rooms after all (left to the open space): their points are not the rooms' to match.
+        public static ProbeReferenceMatch Match(ProbeSpaceAnalysis analysis, IReadOnlyList<Vector3> reference, IEnumerable<ProbeCandidate> candidates,
+            ICollection<string> leftOut = null)
         {
             var grid = analysis.Grid;
-            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count).Where(i => analysis.Zones[i].selected));
+            var selected = new HashSet<int>(Enumerable.Range(0, analysis.Zones.Count)
+                .Where(i => analysis.Zones[i].selected && (leftOut == null || !leftOut.Contains(analysis.Zones[i].name))));
             var inScope = reference.Where(point => grid.TryCell(point, out int index)
                 && (selected.Contains(analysis.ZoneBelow[index]) || selected.Contains(analysis.ReachZone[index]))).ToList();
             var accepted = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted).Select(candidate => candidate.position).ToList();
@@ -441,7 +444,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     room.Result = new List<ProbeCandidate>();
                     room.Empty = $"{room.Zone}: no probes: {reason}.";
+                    // No room: its reference points are not the rooms' to match.
+                    room.Reference = new ProbeReferenceMatch();
                 }
+                rooms.Reference = ProbeReferenceMatch.Sum(rooms.Rooms.Where(room => room.Error == null && room.Reference != null).Select(room => room.Reference));
             }
             else
             {
@@ -451,6 +457,8 @@ namespace SashaRX.UnityMeshLab
                     candidate.status = ProbeCandidateStatus.Rejected;
                     candidate.reason = reason;
                 }
+                if (rooms.Analysis != null && rooms.ReferencePoints != null)
+                    rooms.Reference = ProbeReferenceMatch.Match(rooms.Analysis, ProbeReferenceMatch.Within(rooms.ReferencePoints, _rules.Areas), rooms.Candidates, left);
             }
             var kept = new HashSet<Vector3>(rooms.Accepted.Select(candidate => candidate.position), ExactVector3Comparer.Instance);
             rooms.Edges = rooms.Edges.Where(edge => kept.Contains(edge.a) && kept.Contains(edge.b)).ToList();
