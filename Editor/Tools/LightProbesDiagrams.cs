@@ -148,16 +148,21 @@ namespace SashaRX.UnityMeshLab
             var lens = new Rect(214f, 10f, 140f, 84f);
             float wall = lens.x + 30f;
             d.Box(lens, UiTheme.DiagramFloor);
-            DrawVoxels(d, new Rect(wall, lens.y, lens.xMax - wall, lens.height), state.cellSize * close, new Vector2(wall + LensGap * close + 26f, lens.center.y), 26f);
+            // A kept value may lie outside the slider's bounds, zero too: the voxels would never end.
+            float size = VoxelSize(state.cellSize);
+            DrawVoxels(d, new Rect(wall, lens.y, lens.xMax - wall, lens.height), size * close, new Vector2(wall + LensGap * close + 26f, lens.center.y), 26f);
             d.Box(new Rect(lens.x, lens.y, wall - lens.x, lens.height), UiTheme.DiagramWall);
-            float cell = wall + state.cellSize * close, under = lens.yMax + 8f;
+            float cell = wall + size * close, under = lens.yMax + 8f;
             d.Measure(CellKey, new Vector2(wall, under), new Vector2(cell, under));
-            d.Text(new Vector2(lens.x, under + 14f), Invariant($"{state.cellSize:0.###} m: a {LensGap * 100f:0} cm gap is {(state.cellSize <= LensGap ? "found" : "lost")}"),
+            d.Text(new Vector2(lens.x, under + 14f), Invariant($"{size:0.###} m: a {LensGap * 100f:0} cm gap is {(size <= LensGap ? "found" : "lost")}"),
                 lit: UiDiagram.IsHot(CellKey));
             d.Knob(CellKey, new Vector2(cell, under), true, close, ref state.cellSize, CellRange);
 
             DrawObjects(d);
         }
+
+        // The voxel a picture is drawn with: the kept size inside the slider's bounds.
+        internal static float VoxelSize(float kept) => Mathf.Clamp(kept, CellRange.Min, CellRange.Max);
 
         // The voxels a post fills, whole: those it touches.
         static void DrawVoxels(UiDiagram d, Rect area, float cell, Vector2 post, float radius)

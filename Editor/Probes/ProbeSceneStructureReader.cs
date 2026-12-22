@@ -74,6 +74,7 @@ namespace SashaRX.UnityMeshLab
         readonly ProbeSceneRules rules;
         readonly ProbeStructureSettings settings;
         readonly List<MeshRenderer> renderers = new List<MeshRenderer>();
+        readonly List<Material> materials = new List<Material>();
         readonly List<Collider> colliders = new List<Collider>();
         readonly List<MonoBehaviour> behaviours = new List<MonoBehaviour>();
         // Whether each object under the model in hand is ignored, itself or under an ignored one: asked once an object.
@@ -222,9 +223,28 @@ namespace SashaRX.UnityMeshLab
                     else { node.bounds = renderer.bounds; node.hasBounds = true; }
                 }
                 else
-                    ProbeSceneStructure.AddRenderer(node, renderer.bounds,
-                        GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI), settings);
+                {
+                    var bounds = renderer.bounds;
+                    bool baked = GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
+                    // The materials are asked for only where the answer counts.
+                    ProbeSceneStructure.AddRenderer(node, bounds, baked, settings, baked && ProbeSceneStructure.ShellSized(bounds) && Opaque(renderer));
+                }
             }
+        }
+
+        // Whether a submesh is drawn with no glass, as ProbeSceneCapture reads the calculation's geometry: a submesh past the
+        // renderer's materials is none.
+        bool Opaque(MeshRenderer renderer)
+        {
+            if (!renderer.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh == null)
+                return false;
+            renderer.GetSharedMaterials(materials);
+            for (int submesh = 0; submesh < filter.sharedMesh.subMeshCount; submesh++)
+            {
+                if (!rules.IsGlass(submesh < materials.Count ? materials[submesh] : null))
+                    return true;
+            }
+            return false;
         }
 
         // Whether an object under a model is ignored, itself or under an ignored one, up to the model. A model's renderers
@@ -295,7 +315,7 @@ namespace SashaRX.UnityMeshLab
         // Where a player stands under a roof in a box (ProbeStructureSettings.MinPlayerShare), read through the physics of the
         // scene's colliders that stop the player (ProbeColliderCapture.StopsPlayer: the hand-placed probes and an Exclude area's
         // objects left out): the share of the box's columns, at most PlayerColumns of them, where a ray down meets a floor that a
-        // player's capsule stands on, with a collider over the head within RoofReach. NaN when the box has no column. Main thread:
+        // player's capsule stands on, with a collider over the head within RoofReach. 0 in a box narrower than the player. Main thread:
         // a few hundred physics queries a box, asked only for the found rooms.
         public static Func<Bounds, float> PlayerSpace(Scene scene, ProbeSceneRules rules, ProbeStructureSettings settings = null)
         {
@@ -361,8 +381,9 @@ namespace SashaRX.UnityMeshLab
             {
                 float inset = settings.PlayerRadius;
                 float sizeX = box.size.x - 2f * inset, sizeZ = box.size.z - 2f * inset;
+                // Narrower than the player (a facade's shell): nobody stands in it, which is an answer and no box left unread.
                 if (sizeX <= 0f || sizeZ <= 0f)
-                    return float.NaN;
+                    return 0f;
                 float step = Mathf.Max(settings.PlayerColumnStep, Mathf.Sqrt(sizeX * sizeZ / settings.PlayerColumns));
                 int countX = Mathf.Max(1, Mathf.FloorToInt(sizeX / step) + 1), countZ = Mathf.Max(1, Mathf.FloorToInt(sizeZ / step) + 1);
                 float startX = box.center.x - (countX - 1) * step * .5f, startZ = box.center.z - (countZ - 1) * step * .5f;
