@@ -655,6 +655,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 "\"Mixed\" held the editor \\d+ ms in one main-thread step \\(the slow part\\)\\. A step must stay"));
             LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
                 "\"Silent\" held the editor \\d+ ms in one main-thread step\\. A step must stay"));
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Late\" held the editor \\d+ ms in one main-thread step \\(before a quick end\\)\\. A step must stay"));
             IEnumerator<float> Mixed()
             {
                 UiJob.Doing("a quick part");
@@ -669,14 +671,24 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return 1f;
             }
 
+            // Most of a step's time before it said anything: no part of it is named, the step is "before" the first.
+            IEnumerator<float> Late()
+            {
+                Busy(held);
+                UiJob.Doing("a quick end");
+                UiJob.Doing("a quicker one");
+                yield return 1f;
+            }
+
             job = new UiJob("Parts")
                 .InSlices("Mixed", Mixed)
-                .InSlices("Silent", () => Steps(1, _ => Busy(held)));
+                .InSlices("Silent", () => Steps(1, _ => Busy(held)))
+                .InSlices("Late", Late);
             Assert.IsTrue(job.Start(pump: false));
             Pump(job);
             // Outside a job's main-thread step it says nothing to nobody.
             UiJob.Doing("nothing in flight");
-            Assert.AreEqual(2, UiJob.OverBudget.Count);
+            Assert.AreEqual(3, UiJob.OverBudget.Count);
         }
 
         // The main thread kept busy for the given time, as a slow step keeps it.

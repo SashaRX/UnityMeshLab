@@ -173,6 +173,7 @@ namespace SashaRX.UnityMeshLab
             // The project's folder is asked here: the worker gets a path.
             string path = ProbeRunReport.PathOf(of);
             ProbeRunReport.Near near = null;
+            bool written = false;
             var job = new UiJob(ToolName)
                 .InSlices("The report: what stands around the unenclosed places", () => ProbeRunReport.ReadNear(of, scene, read =>
                 {
@@ -182,8 +183,11 @@ namespace SashaRX.UnityMeshLab
                 .OnWorker("The report: its lines written to the file", worker =>
                 {
                     var lines = ProbeRunReport.LinesWith(of, settings, near, stale, worker.Alive);
-                    worker.Token.ThrowIfCancellationRequested();
-                    WholeFile.WriteAllLines(path, lines);
+                    // Cancel is looked at once the lines stand in the temporary file: one asked before leaves the report
+                    // that was there. Past it only the swap is left, and a report that took the file's place is said
+                    // to be saved whatever the job ends as.
+                    WholeFile.WriteAllLines(path, lines, worker.Token);
+                    written = true;
                 });
             job.Then((outcome, error) =>
             {
@@ -192,7 +196,7 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Error($"Light Probes: the report was not written. {error?.Message}");
                     SetStatus($"The report was not written: {error?.Message}", true);
                 }
-                if (outcome != UiJobOutcome.Done)
+                if (!written)
                     return;
                 SetStatus($"Report saved: {path}", false);
                 EditorUtility.RevealInFinder(path);

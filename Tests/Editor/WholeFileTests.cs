@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -64,6 +66,33 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual("the old content", File.ReadAllText(path));
             CollectionAssert.AreEqual(new[] { "draft.json" }, Files(), "The half-written temporary file is gone");
+        }
+
+        [Test]
+        public void ACancelAskedWhileTheLinesAreWrittenLeavesTheOldFile()
+        {
+            string path = Path.Combine(folder, "report.txt");
+            WholeFile.WriteAllLines(path, new[] { "the old report" });
+            using (var cancel = new CancellationTokenSource())
+            {
+                // The cancel comes with the last line: after any look at the token before the write.
+                IEnumerable<string> Lines()
+                {
+                    yield return "half of";
+                    cancel.Cancel();
+                    yield return "the new";
+                }
+
+                Assert.Throws<OperationCanceledException>(() => WholeFile.WriteAllLines(path, Lines(), cancel.Token));
+
+                CollectionAssert.AreEqual(new[] { "the old report" }, File.ReadAllLines(path));
+                CollectionAssert.AreEqual(new[] { "report.txt" }, Files(), "The temporary file is gone");
+
+                // With no cancel asked the lines take the file's place.
+                using (var none = new CancellationTokenSource())
+                    WholeFile.WriteAllLines(path, new[] { "the new report" }, none.Token);
+                CollectionAssert.AreEqual(new[] { "the new report" }, File.ReadAllLines(path));
+            }
         }
 
         [Test]

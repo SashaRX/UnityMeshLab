@@ -285,7 +285,9 @@ namespace SashaRX.UnityMeshLab
         // What the step says it is doing (Doing; null until it says) and since when, and the part of the step that took
         // the longest so far: a step that says several things is named by the one most of its time went into.
         // A part's time is counted as the step's is: without the user's in dialogs (holdDoingAnswered at its start).
-        string holdDoing, holdLongestDoing;
+        // What a step does before it says anything has no name: when that is its longest part, the step is named as
+        // "before" the first thing it said (holdFirstDoing).
+        string holdDoing, holdLongestDoing, holdFirstDoing;
         long holdDoingFrom, holdDoingAnswered, holdLongestDoingTicks;
 
         static Timer watch;
@@ -716,13 +718,15 @@ namespace SashaRX.UnityMeshLab
         /// What the main-thread step in flight is doing, in a few words ("the player's space of a box"): a stage made of
         /// several kinds of steps says it at the start of each, and a step over <see cref="StepBudgetSeconds"/> is named
         /// in the log with it, so the part to split is known from the report alone. A step that says several things is
-        /// named with the one that took the longest. Nothing happens outside a job's main-thread step.
+        /// named with the one that took the longest, or as "before" the first when most of its time went by before it said
+        /// anything. Nothing happens outside a job's main-thread step.
         /// </summary>
         internal static void Doing(string what)
         {
             var job = At();
             if (job == null) return;
             job.EndDoing();
+            if (job.holdDoing == null) job.holdFirstDoing = what;
             job.holdDoing = what;
         }
 
@@ -779,7 +783,7 @@ namespace SashaRX.UnityMeshLab
             holdPhase = stages[index].phase;
             holdFraction = float.NaN;
             holdDetail = null;
-            holdDoing = holdLongestDoing = null;
+            holdDoing = holdLongestDoing = holdFirstDoing = null;
             holdLongestDoingTicks = 0;
             Volatile.Write(ref holdWarnings, 0);
             long now = Stopwatch.GetTimestamp();
@@ -806,7 +810,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     longestStep = held;
                     EndDoing();
-                    longestDoing = holdLongestDoing;
+                    longestDoing = holdLongestDoing ?? (holdFirstDoing != null ? "before " + holdFirstDoing : null);
                 }
             }
             if (Volatile.Read(ref holdWarnings) == 0) return;
