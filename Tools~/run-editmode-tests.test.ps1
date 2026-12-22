@@ -276,7 +276,7 @@ try {
             $entries = @($seen.packageEntries)
             foreach ($name in @('Editor', 'Editor.meta', 'Tests', 'package.json')) { Check ($entries -contains $name) "package copy lacks $name" }
             Check ($entries -notcontains 'Documentation~') 'package copy holds Documentation~'
-            Check ($seen.args.'-testPlatform' -eq 'EditMode' -and $seen.args.'-runTests' -eq $true -and $seen.args.'-batchmode' -eq $true) 'Unity arguments'
+            Check ($seen.args.'-testPlatform' -eq 'EditMode' -and $seen.args.'-runTests' -eq $true -and $seen.args.'-batchmode' -eq $true -and $seen.args.'-disableManagedDebugger' -eq $true) 'Unity arguments'
             Check (!$seen.args.PSObject.Properties['-testFilter']) 'an unfiltered run acquired a test filter'
         }
     }

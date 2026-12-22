@@ -105,7 +105,9 @@ try {
     $lockfile = Join-Path $consumer 'Packages/packages-lock.json'
     if (Test-Path -LiteralPath $lockfile) { Remove-Item -LiteralPath $lockfile }
 
-    $arguments = @('-batchmode','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
+    # No managed debugger: its agent's threads are the ones Mono cannot stop at exit (abort_threads: Failed aborting,
+    # then debugger-agent: Unable to listen), and the Editor's shutdown has crashed right there with every test passed.
+    $arguments = @('-batchmode','-disableManagedDebugger','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'))
     if ($TestFilter) { $arguments += @('-testFilter',$TestFilter) }
     $start = [Diagnostics.ProcessStartInfo]::new($UnityPath)
