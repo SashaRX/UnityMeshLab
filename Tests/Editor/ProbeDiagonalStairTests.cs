@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = fixture.Calculate();
             var settings = ProbeDiagonalStairFixture.Settings().Layout();
             Assert.AreEqual(.1f, settings.LeakThreshold, "keep the room/slab acceptance threshold");
-            Assert.AreEqual(.5f, settings.FixFrom, "keep the production heavy-leak repair threshold");
+            Assert.AreEqual(.25f, settings.FixFrom, "keep the production heavy-leak repair threshold");
             var heldOut = Measure(result, result.Candidates, samples.Select(sample => sample.Point), settings);
             var slabSamples = samples.Where(sample => IsSlabSample(sample.Kind)).Select(sample => sample.Point).ToArray();
             var slab = Measure(result, result.Candidates, slabSamples, settings);
@@ -147,11 +147,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(upper.Length, withoutUpper.Outside, "the upper-layer negative control must expose all missing coverage");
         }
 
-        // A measured .2 / .49 / .6 weight from a probe above a real stair landing. The receiver is below its slab, and three
+        // A measured .2 / .24 / .49 / .6 weight from a probe above a real stair landing (the repair starts past .25). The receiver is below its slab, and three
         // lower probes are in sight. Only the player sampling is disabled to isolate this one supported object receiver;
         // FixLeak, LeakThreshold, repair budgets, rollback and pruning are the production StructurePlacement settings.
         [TestCase(.2f, false)]
-        [TestCase(.49f, false)]
+        [TestCase(.24f, false)]
+        [TestCase(.49f, true)]
         [TestCase(.6f, true)]
         public void MeasuredStairSlabLeakUsesTheProductionIsolationThreshold(float upperWeight, bool mustFix)
         {
@@ -182,7 +183,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(before.Points[0].inside, "the real Unity tetrahedron must enclose the receiver");
             Assert.AreEqual(upperWeight, before.Points[0].leak, .001f, "the setup must actually exercise its declared leak, not just have no Isolation probes");
             Assert.Greater(before.Points[0].leak, settings.LeakThreshold);
-            Assert.AreEqual(.5f, settings.FixFrom, "this is the actual StructurePlacement threshold");
+            Assert.AreEqual(.25f, settings.FixFrom, "this is the actual StructurePlacement threshold");
 
             var repaired = RunSingleReceiver(result, candidates, receiver, settings);
             int retained = candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.Isolation);

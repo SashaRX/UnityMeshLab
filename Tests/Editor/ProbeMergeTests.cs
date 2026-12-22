@@ -188,13 +188,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 position = new Vector3(x, .9f, z + .5f), leakHit = new Vector3(x, .9f, z - settings.CornerOffset), leakFace = Vector3.forward, leak = leak, leakSlab = slab,
             };
 
-            Assert.IsTrue(optimizer.LeftToASupport(supports, By(.7f, 0f, .25f)), "a light leak 0.7 m along the wall");
+            Assert.IsTrue(optimizer.LeftToASupport(supports, By(.7f, 0f, .2f)), "a light leak 0.7 m along the wall");
             Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 0f, .6f)), "most of the place's light");
-            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 0f, .25f, slab: true)), "through a slab");
-            Assert.IsFalse(optimizer.LeftToASupport(supports, By(2f, 0f, .25f)), "further along the wall");
-            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 3f, .25f)), "by a pair that is no support");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 0f, .2f, slab: true)), "through a slab");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(2f, 0f, .2f)), "further along the wall");
+            Assert.IsFalse(optimizer.LeftToASupport(supports, By(.7f, 3f, .2f)), "by a pair that is no support");
             probes[0].status = ProbeCandidateStatus.Rejected;
-            Assert.IsFalse(optimizer.LeftToASupport(optimizer.SupportsStanding(probes), By(.7f, 0f, .25f)), "the support went");
+            Assert.IsFalse(optimizer.LeftToASupport(optimizer.SupportsStanding(probes), By(.7f, 0f, .2f)), "the support went");
             settings.SupportSpacing = 0f;
             Assert.IsNull(Optimizer(settings).SupportsStanding(probes));
         }
