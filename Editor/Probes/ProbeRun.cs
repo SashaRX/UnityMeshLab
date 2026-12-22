@@ -913,16 +913,16 @@ namespace SashaRX.UnityMeshLab
             return receivers.Where(receiver => !own.Any(centre => ProbeMovingCentres.Serves(centre, receiver.position))).ToList();
         }
 
-        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each under the first of the rooms whose box
-        // holds it, read once a run on the main thread. One outside the calculation's volume or in no room calculated is not
-        // the rooms': the volume ends the rooms' probes as it ends the open space's.
-        private List<(ProbeMovingCentre centre, string zone)> _filedCentres;
+        // The moving objects' probes of the rooms calculated (ProbeMovingCentres), each with the rooms whose box holds it in the
+        // order calculated, read once a run on the main thread. One outside the calculation's volume or in no room calculated
+        // is not the rooms': the volume ends the rooms' probes as it ends the open space's.
+        private List<(ProbeMovingCentre centre, string[] zones)> _filedCentres;
 
-        private List<(ProbeMovingCentre centre, string zone)> FiledCentres()
+        private List<(ProbeMovingCentre centre, string[] zones)> FiledCentres()
         {
             if (_filedCentres != null)
                 return _filedCentres;
-            _filedCentres = new List<(ProbeMovingCentre centre, string zone)>();
+            _filedCentres = new List<(ProbeMovingCentre centre, string[] zones)>();
             var centres = ProbeMovingCentres.Find(_scene, _rules, _settings.MinSpacing);
             if (centres.Count == 0)
                 return _filedCentres;
@@ -936,12 +936,17 @@ namespace SashaRX.UnityMeshLab
             {
                 if (_rules.Areas != null && !_rules.Areas.InVolume(centre.position))
                     continue;
-                string zone = _zones.FirstOrDefault(name => Holds(name, centre.position));
-                if (zone != null)
-                    _filedCentres.Add((centre, zone));
+                var holding = _zones.Where(name => Holds(name, centre.position)).ToArray();
+                if (holding.Length > 0)
+                    _filedCentres.Add((centre, holding));
             }
             return _filedCentres;
         }
+
+        // The room a filed centre's probe is under: the first of the rooms holding it that is a room. Where boxes overlap, a room
+        // decided none passes it to the next: that room's box keeps the centre out of the open space, so it is that room's.
+        // Null when every room holding it was decided none: the open space takes their boxes, and the centre with them.
+        private string OwnerOf(string[] zones) => zones.FirstOrDefault(zone => !NobodyStandsIn(zone));
 
         // Where a moving object's probe stands inside its model on purpose (its centre): the whole set's measure does not count
         // these as probes in colliders.
@@ -950,13 +955,13 @@ namespace SashaRX.UnityMeshLab
 
         // The moving objects' probes of the rooms calculated (ProbeMovingCentres): the centre of an object that is not baked (a
         // door on its network, a breakable pane, a crate), the sides of a leaf that takes part in the bake. Each filed under the
-        // first of the rooms whose box holds it. Added to the result as they are: no check moves or removes them.
+        // first of the rooms whose box holds it that is a room (OwnerOf). Added to the result as they are: no check moves or removes them.
         private void AddRoomCentres(List<ProbeCandidate> candidates, ProbeLayoutReport layout)
         {
             if (candidates == null || layout == null)
                 return;
-            // Not those of a room decided none: the open space read next holds its box, and their centres with it.
-            var filed = FiledCentres().Where(entry => !NobodyStandsIn(entry.zone)).ToList();
+            // Not those only rooms decided none hold: the open space read next holds their boxes, and the centres with them.
+            var filed = FiledCentres().Select(entry => (entry.centre, zone: OwnerOf(entry.zones))).Where(entry => entry.zone != null).ToList();
             foreach (var (centre, zone) in filed)
             {
                 candidates.Add(ProbeMovingCentres.Candidate(centre, zone));
