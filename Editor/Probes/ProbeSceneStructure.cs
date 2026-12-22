@@ -41,8 +41,8 @@ namespace SashaRX.UnityMeshLab
         public bool model;
         // Its own renderers (a model's: with those under it): all, by shape, and those baked into the lightmaps.
         public int renderers, walls, slabs, shells, baked;
-        // Those the calculation takes as a room's walls and floors with no container to say so: baked and at least
-        // ProbeGeometrySnapshot.ShellMinSize long (ProbeGeometrySnapshot.OwnShells).
+        // Those the calculation takes as a room's walls and floors with no container to say so: baked, not all of glass, and at
+        // least ProbeGeometrySnapshot.ShellMinSize long (ProbeGeometrySnapshot.OwnShells).
         public int ownShells;
         // The colliders that stop the player on it (a model's: with those under it); -1: not read (a node built by hand), taken
         // as holding one.
@@ -220,14 +220,18 @@ namespace SashaRX.UnityMeshLab
             return ProbeStructureShape.Small;
         }
 
-        // A renderer's box counted into its node.
-        public static void AddRenderer(ProbeStructureNode node, Bounds bounds, bool baked, ProbeStructureSettings settings)
+        // As long as a piece the calculation takes as a room's shell by itself (ProbeGeometrySnapshot.OwnShells).
+        public static bool ShellSized(Bounds bounds) =>
+            Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ProbeGeometrySnapshot.ShellMinSize;
+
+        // A renderer's box counted into its node. opaque: a part of it is no glass; glass is never a shell of its own.
+        public static void AddRenderer(ProbeStructureNode node, Bounds bounds, bool baked, ProbeStructureSettings settings, bool opaque = true)
         {
             node.renderers++;
             if (baked)
             {
                 node.baked++;
-                if (Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ProbeGeometrySnapshot.ShellMinSize)
+                if (opaque && ShellSized(bounds))
                     node.ownShells++;
             }
             switch (ShapeOf(bounds.size, settings))
@@ -676,7 +680,7 @@ namespace SashaRX.UnityMeshLab
                 strays.Add(node);
             }
             // After the huge and the inside are judged with them all: a car among the rooms still counts in the median footprint.
-            var closed = Closed(roomOf, totals, settings, playerShare);
+            var closed = Closed(roomOf, totals, children, settings, playerShare);
             foreach (var (node, _) in closed)
             {
                 roomOf.Remove(node);
@@ -695,15 +699,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The found rooms no player stands in under a roof: a car, a fence, a closed block. The rules' own rooms are never dropped.
-        private static List<(int node, float share)> Closed(Dictionary<int, ProbeStructureReason> roomOf, Total[] totals, ProbeStructureSettings settings,
-            Func<Bounds, float> playerShare)
+        private static List<(int node, float share)> Closed(Dictionary<int, ProbeStructureReason> roomOf, Total[] totals, List<int>[] children,
+            ProbeStructureSettings settings, Func<Bounds, float> playerShare)
         {
             var closed = new List<(int node, float share)>();
             if (playerShare == null)
                 return closed;
             foreach (int room in roomOf.Keys.Where(room => roomOf[room] != ProbeStructureReason.Named && totals[room].hasBounds).OrderBy(room => room).ToList())
             {
-                float share = playerShare(totals[room].bounds);
+                float share = playerShare(JudgedBox(room, totals, children, settings));
                 // Not read (no collider anywhere near, a box out of the physics' reach): no verdict.
                 if (float.IsNaN(share) || share < 0f)
                     continue;
@@ -736,8 +740,8 @@ namespace SashaRX.UnityMeshLab
             Total[] totals, List<int>[] children, ProbeStructureSettings settings)
         {
             var boxed = roomOf.Keys.Where(room => totals[room].hasBounds).OrderBy(room => room).ToList();
-            // A room the rules name by the box of its shell: its props may stand far from it, and a room beside it is no part of it.
-            var boxes = boxed.ToDictionary(room => room, room => roomOf[room] == ProbeStructureReason.Named ? JudgedBox(room, totals, children, settings) : totals[room].bounds);
+            // Every room by the box of its shell: its props may stand far from it, and a room beside it is no part of it.
+            var boxes = boxed.ToDictionary(room => room, room => JudgedBox(room, totals, children, settings));
             var holding = Holding(boxed, boxes, settings);
             // Dropping takes four rooms to judge by; a named room's exemption as the surroundings only the two inside it.
             var huge = boxed.Count < 4 ? Array.Empty<(int node, int holds, int of)>()
@@ -858,7 +862,7 @@ namespace SashaRX.UnityMeshLab
             return around.hasBounds && Footprint(around.bounds) >= settings.FloorShare * Footprint(totals[room].bounds) ? layers : new List<int>();
         }
 
-        // The box a named room is judged by against the found ones: its shell's, the containers read as the shell by their
+        // The box a room, named or found, is judged by: its shell's, the containers read as the shell by their
         // contents with those the rules name, so the found rooms are the same before and after the structure is taken.
         private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children, ProbeStructureSettings settings)
         {
@@ -1092,7 +1096,7 @@ namespace SashaRX.UnityMeshLab
                     severity = read ? ProbeStructureSeverity.Note : ProbeStructureSeverity.Warning,
                     text = $"{Plural(of.Count, "room has", "rooms have")} no shell container of the project's rules: {rooms}.{seen} "
                         + (read ? "The large baked ones of each room are read as its walls and floors."
-                            : "None is baked and large enough to be read as a wall or a floor by itself, so corners and openings may not be found. "
+                            : "None is baked, opaque and large enough to be read as a wall or a floor by itself, so corners and openings may not be found. "
                                 + "Name the container in the project's rules, or take the rooms by structure: what holds walls and floors is then read as the shell."),
                 });
             }
