@@ -98,14 +98,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.2f, range.Snap(3f), 1e-6f);
         }
 
-        // A kept voxel size of zero or less would draw voxels without end and hold the editor.
+        // A kept voxel size of zero or less would draw voxels without end and hold the editor, and no grid can be made of it.
         [TestCase(0f, .025f)]
         [TestCase(-1f, .025f)]
         [TestCase(.0001f, .025f)]
         [TestCase(.05f, .05f)]
         [TestCase(5f, .2f)]
-        public void ThePicturesVoxelStaysInsideTheSlidersBounds(float kept, float drawn) =>
+        public void ThePicturesVoxelStaysInsideTheSlidersBounds(float kept, float drawn)
+        {
             Assert.AreEqual(drawn, LightProbesTool.VoxelSize(kept), 1e-6f);
+            var stateType = typeof(LightProbesTool).GetNestedType("State", BindingFlags.NonPublic);
+            object state = System.Activator.CreateInstance(stateType, true);
+            stateType.GetField("cellSize").SetValue(state, kept);
+            var settings = (ProbeRunSettings)stateType.GetMethod("RunSettings").Invoke(state, null);
+            Assert.AreEqual(drawn, settings.Space.CellSize, 1e-6f, "the calculation takes the size the picture shows");
+        }
 
         [Test]
         public void ThePictureStandsBesideItsSettingsOnlyWhereBothFit()

@@ -267,7 +267,7 @@ namespace SashaRX.UnityMeshLab
                     case Pose.Custom: space = new ProbeSpaceSettings { PoseRadius = radius, PoseHeight = Mathf.Max(height, radius * 2f) }; break;
                     default: space = ProbeSpaceSettings.Prone(); break;
                 }
-                space.CellSize = cellSize;
+                space.CellSize = VoxelSize(cellSize);
                 return new ProbeRunSettings { Space = space, Margin = margin, ProxyMaxSize = proxyMaxSize, MinSpacing = minSpacing, RedundancyError = redundancyError,
                     GlassIsolates = glassIsolates, FillSpacing = Mathf.Max(0f, fillSpacing), LightSources = lightSources, BakeryLightSources = bakeryLights,
                     StructurePlacement = roomStructure };
