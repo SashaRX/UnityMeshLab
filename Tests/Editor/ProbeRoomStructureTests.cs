@@ -48,31 +48,53 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // What stands on the floor by a wall is no rise of the floor: the air over a table and in a window's reveal over its
-        // sill is reached with no walk onto them, and gives no probes "where the floor rises along the wall" (the probes round
-        // every window and piece of furniture on Level_Plan, 2026-12-22). The room's own corners stay.
+        // sill, and the foot of a standing player's reach rounded up by a wall, give no probes "where the floor rises along
+        // the wall" (the probes round every window and piece of furniture on Level_Plan, 2026-12-22). The room's own corners stay.
         [Test]
         public void ATableAndAWindowSillAreNoRiseOfTheFloor([Values(false, true)] bool standing)
         {
             var scene = ProbeTestGeometry.TwoRooms(Matrix4x4.identity);
             var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
                 standing ? ProbeSpaceSettings.Stand() : ProbeSpaceSettings.Prone(), CancellationToken.None);
-            var surface = ProbeOutdoorSurface.FromSpace(space, ProbeRoomStructure.ColumnSize, CancellationToken.None);
-            var perched = surface.Spans.Where(span => span.perched).ToList();
-            var walked = surface.Spans.Where(span => !span.perched).ToList();
-            Assert.IsNotEmpty(walked, "the room's floor");
-            var raised = new System.Collections.Generic.List<string>();
-            for (int column = 0; column < surface.ColumnCount; column++)
-                for (int at = surface.Start[column]; at < surface.Start[column + 1]; at++)
-                    if (!surface.Spans[at].perched && surface.Spans[at].floor >= .2f)
-                        raised.Add($"{surface.ColumnCenter(column)} floor {surface.Spans[at].floor:0.##} ceiling {surface.Spans[at].ceiling:0.##}");
-            Assert.IsEmpty(raised, "the floor the player walks is the room's:\n" + string.Join("\n", raised));
-            Assert.IsTrue(perched.All(span => span.floor > .5f), "air over the table (.8) and the sill (.9) only");
-
             var candidates = ProbeRoomStructure.Place(space, scene.Triangles, scene.Build(), scene.Sources, new ProbeCandidateSettings(), null, null, null, null,
                 CancellationToken.None);
             var rises = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains(ProbeStructurePlacement.RiseWords)).ToList();
             Assert.IsEmpty(rises, string.Join("\n", rises.Select(candidate => $"{candidate.position} {candidate.reason}")));
             Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.CornerLow));
+        }
+
+        private static float[] Walked(params float[] floors) => ProbeStructurePlacement.WalkedFloors(floors, ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing);
+
+        [Test]
+        public void AThingOnTheFloorIsTheFloorBesideIt()
+        {
+            // A table .8 high by the wall, and a sofa: its seat .4 and its back .9.
+            CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f, 0f));
+            CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, .4f, .4f, .9f, .9f, .9f, .9f, .9f, 0f, 0f, 0f));
+            // A counter long enough to be a level stretch of its own.
+            CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 0f, 0f, 0f, 0f));
+        }
+
+        [Test]
+        public void TheReachRoundedUpByAWallIsTheFloor()
+        {
+            // By a corner the foot of a standing player's reach stands .2 - .3 off the floor: reached by no step higher than
+            // the walk's, and back on the same floor.
+            CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .2f, .3f, .2f, 0f, 0f, 0f, 0f, 0f));
+        }
+
+        [Test]
+        public void AFlightKeepsItsFloors()
+        {
+            // Up a flight between two landings and down the drop behind the upper one: nothing is taken back.
+            var flight = new[] { 0f, 0f, 0f, 0f, .2f, .4f, .6f, .8f, 1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f };
+            CollectionAssert.AreEqual(flight, Walked(flight));
+            // A steep flight read two treads to a side, its head at the drop.
+            var steep = new[] { 0f, 0f, 0f, 0f, .5f, 1f, 1.5f, 2f };
+            CollectionAssert.AreEqual(steep, Walked(steep));
+            // A landing over the floor with its flight: raised at one end only by a step.
+            var gallery = new[] { 0f, 0f, 0f, 0f, 2.4f, 2.4f, 2.4f, 2.4f, 2.2f, 2f, 1.8f, 1.6f, 1.4f, 1.2f, 1f, .8f, .6f, .4f, .2f };
+            CollectionAssert.AreEqual(gallery, Walked(gallery));
         }
 
         [Test]

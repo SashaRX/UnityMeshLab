@@ -165,42 +165,6 @@ namespace SashaRX.UnityMeshLab
 
         public bool Has(int index, ProbeCellStates state) => (State[index] & (byte)state) != 0;
 
-        // The pose radius and the step height in cells, each with a cell of tolerance (Walked).
-        private int _walkReach, _walkStep;
-
-        // Whether the reachable cell stands on floor the player walks: a cell the walk stood in (ReachableStanding) within the
-        // pose radius of it across and a step of it in height. The reachable volume also holds air the player only leans or
-        // jumps into, with something else under it: over a sofa or a counter, in a window's reveal over its sill (ReachAir,
-        // the widening by the pose radius). A room where the player stands nowhere (its enclosed air taken as its volume,
-        // OpenClosedRooms) has no walked floor to tell that air from: every cell of it counts.
-        public bool Walked(int index)
-        {
-            short zone = ReachZone[index];
-            if (zone >= 0 && zone < Zones.Count && Zones[zone].standingCells == 0)
-                return true;
-            var grid = Grid;
-            grid.Coordinates(index, out int x, out int y, out int z);
-            for (int dy = -_walkStep; dy <= _walkStep; dy++)
-            {
-                int ny = y + dy;
-                if (ny < 0 || ny >= grid.SizeY)
-                    continue;
-                for (int dz = -_walkReach; dz <= _walkReach; dz++)
-                {
-                    int nz = z + dz;
-                    if (nz < 0 || nz >= grid.SizeZ)
-                        continue;
-                    for (int dx = -_walkReach; dx <= _walkReach; dx++)
-                    {
-                        int nx = x + dx;
-                        if (nx >= 0 && nx < grid.SizeX && Has(grid.Index(nx, ny, nz), ProbeCellStates.ReachableStanding))
-                            return true;
-                    }
-                }
-            }
-            return false;
-        }
-
         // triangles/sources: visible geometry (free space, leaks, offsets); colliders: what stops the player (standing and walking).
         public static ProbeSpaceAnalysis Run(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeTriangle[] colliders, ICollection<string> selectedZones,
             Bounds region, ProbeSpaceSettings settings, CancellationToken cancel, Action<string> progress = null)
@@ -221,8 +185,6 @@ namespace SashaRX.UnityMeshLab
             ComputeZoneBounds(triangles, sourceZones, zones);
 
             var analysis = new ProbeSpaceAnalysis(AlignedGrid(triangles, sourceZones, zones, region, settings), zones) { _progress = progress };
-            analysis._walkReach = Mathf.RoundToInt(settings.PoseRadius / analysis.Grid.CellSize) + 1;
-            analysis._walkStep = Mathf.FloorToInt(settings.StepHeight / analysis.Grid.CellSize) + 1;
             analysis.Lap("Grid", watch);
             ProbeVoxelizer.Rasterize(analysis.Grid, triangles, sources, sourceZones, cancel);
             ProbeVoxelizer.RasterizeMask(analysis.Grid, colliders, analysis.Collision, cancel);
