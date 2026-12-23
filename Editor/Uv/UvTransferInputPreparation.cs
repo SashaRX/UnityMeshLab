@@ -110,12 +110,76 @@ namespace SashaRX.UnityMeshLab
         {
             var importer = AssetImporter.GetAtPath(path) as ModelImporter;
             if (importer == null) throw new InvalidOperationException($"UV input importer disappeared: '{path}'.");
+            Remember(path, importer);
             UvtLog.Info($"[UV Input] Reimport '{path}': compression {importer.meshCompression} → Off, "
                 + $"optimization {importer.meshOptimizationFlags} → None, weld {importer.weldVertices} → false.");
             importer.meshCompression = ModelImporterMeshCompression.Off;
             importer.meshOptimizationFlags = 0;
             importer.weldVertices = false;
             AssetDatabase.WriteImportSettingsIfDirty(path);
+        }
+
+        // ── The settings turned off, to be put back when nothing came of the run ──
+
+        // As they were before the first run of this session, by the file's GUID.
+        const string TurnedOffKey = "MeshLab.UvInputImport.";
+
+        [Serializable]
+        sealed class ImportSettings
+        {
+            public int compression, optimization;
+            public bool weld;
+        }
+
+        static void Remember(string path, ModelImporter importer)
+        {
+            string key = TurnedOffKey + AssetDatabase.AssetPathToGUID(path);
+            // A second run finds them off already: what the first one found is what goes back.
+            if (!string.IsNullOrEmpty(SessionState.GetString(key, "")) || !NeedsPreparation(importer)) return;
+            SessionState.SetString(key, JsonUtility.ToJson(new ImportSettings
+            {
+                compression = (int)importer.meshCompression, optimization = (int)importer.meshOptimizationFlags, weld = importer.weldVertices,
+            }));
+        }
+
+        static ImportSettings Remembered(string path)
+        {
+            string json = SessionState.GetString(TurnedOffKey + AssetDatabase.AssetPathToGUID(path), "");
+            return string.IsNullOrEmpty(json) ? null : JsonUtility.FromJson<ImportSettings>(json);
+        }
+
+        /// <summary>The models of <paramref name="paths"/> whose import settings a run of this session turned off and that are still off.</summary>
+        internal static List<string> TurnedOffHere(IEnumerable<string> paths) => paths.Where(path => Remembered(path) != null
+            && AssetImporter.GetAtPath(path) is ModelImporter importer && !NeedsPreparation(importer)).ToList();
+
+        /// <summary>What was turned off on the model, in the words of its Inspector.</summary>
+        internal static string TurnedOffWords(string path)
+        {
+            var was = Remembered(path);
+            if (was == null) return "";
+            var words = new List<string>();
+            if (was.compression != 0) words.Add("Mesh Compression (" + (ModelImporterMeshCompression)was.compression + ")");
+            if (was.optimization != 0) words.Add("Optimize Mesh");
+            if (was.weld) words.Add("Weld Vertices");
+            return string.Join(", ", words);
+        }
+
+        /// <summary>The model's import settings as they were before the run; its import follows.</summary>
+        internal static void PutBack(string path)
+        {
+            var was = Remembered(path);
+            if (was == null || !(AssetImporter.GetAtPath(path) is ModelImporter importer)) return;
+            importer.meshCompression = (ModelImporterMeshCompression)was.compression;
+            importer.meshOptimizationFlags = (MeshOptimizationFlags)was.optimization;
+            importer.weldVertices = was.weld;
+            AssetDatabase.WriteImportSettingsIfDirty(path);
+            Keep(new[] { path });
+        }
+
+        /// <summary>The settings stay as they are now: the result made with them was saved.</summary>
+        internal static void Keep(IEnumerable<string> paths)
+        {
+            foreach (string path in paths) SessionState.EraseString(TurnedOffKey + AssetDatabase.AssetPathToGUID(path));
         }
 
         /// <summary>The reimport in the caller's call, every model in one batched import (batch mode, tests, a job already running).</summary>
