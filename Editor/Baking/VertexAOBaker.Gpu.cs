@@ -28,9 +28,7 @@ namespace SashaRX.UnityMeshLab
             Action<Dictionary<Mesh, float[]>> onComplete,
             Action<string> onError)
         {
-            var time = System.Diagnostics.Stopwatch.StartNew();
             var computeShader = FindComputeShader("VertexAORayTrace");
-            Took(time, "find the shader");
             if (computeShader == null)
             {
                 onError?.Invoke("Cannot find VertexAORayTrace compute shader.");
@@ -177,7 +175,6 @@ namespace SashaRX.UnityMeshLab
                 // Kernel indices alone do not prove support on the active API.
                 // Reject this backend before uploading geometry; the tool can
                 // then fall back to CPU on devices with tighter GPU limits.
-                var time = System.Diagnostics.Stopwatch.StartNew();
                 if (!cs.HasKernel("BakeAO") || !cs.HasKernel("FinalizeAO"))
                     throw new InvalidOperationException("Vertex AO kernels are missing or unsupported.");
                 bakeKernel = cs.FindKernel("BakeAO");
@@ -185,7 +182,6 @@ namespace SashaRX.UnityMeshLab
                 if (!cs.IsSupported(bakeKernel) || !cs.IsSupported(finalKernel))
                     throw new InvalidOperationException("Vertex AO kernels are unsupported or failed to compile.");
 
-                Took(time, "the kernels");
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
 
                 // Build combined BVH from all meshes
@@ -196,9 +192,7 @@ namespace SashaRX.UnityMeshLab
                 if (allVerts.Count == 0 || allTris.Count == 0)
                     throw new Exception("GPU bake did not receive any readable geometry.");
 
-                Took(time, "read the meshes");
                 var bvh = new TriangleBvh(allVerts.ToArray(), allTris.ToArray());
-                Took(time, "the tree");
 
                 var directions = MeshGeometry.SphereDirections(settings.sampleCount);
                 dirCount = directions.Length;
@@ -222,9 +216,7 @@ namespace SashaRX.UnityMeshLab
                 float groundY = settings.GroundY(combinedBounds);
 
                 // Upload the tree once (GpuBvh owns the buffers) and the directions
-                Took(time, "normals and directions");
                 gpuBvh = GpuBvh.TryCreate(bvh, faceNormals);
-                Took(time, "the tree to the GPU");
                 if (gpuBvh == null) throw new InvalidOperationException("GPU BVH unavailable (compute shaders unsupported or BvhQueries.compute missing).");
                 dirBuf = new ComputeBuffer(directions.Length, 12);
                 dirBuf.SetData(directions);
@@ -279,7 +271,6 @@ namespace SashaRX.UnityMeshLab
                 cs.SetFloat("_GroundY", groundY);
 
                 totalDispatches = slots.Length * totalBatches;
-                Took(time, "vertices to the GPU, bind");
             }
 
             public void Start()
@@ -314,14 +305,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             void Tick()
-            {
-                var was = phase;
-                var time = System.Diagnostics.Stopwatch.StartNew();
-                try { TickNow(); }
-                finally { if (time.Elapsed.TotalMilliseconds > 20) Took(time, "a tick, " + was); }
-            }
-
-            void TickNow()
             {
                 try
                 {
@@ -505,12 +488,6 @@ namespace SashaRX.UnityMeshLab
                     if (copy != null) UnityEngine.Object.DestroyImmediate(copy);
                 readableCopies.Clear();
             }
-        }
-
-        internal static void Took(System.Diagnostics.Stopwatch time, string what)
-        {
-            if (time.Elapsed.TotalMilliseconds > 3) UvtLog.Warn($"[AO time] {what}: {time.Elapsed.TotalMilliseconds:F0} ms");
-            time.Restart();
         }
 
         static ComputeShader FindComputeShader(string name) => ComputeShaders.Find(name);

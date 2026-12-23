@@ -1510,11 +1510,9 @@ namespace SashaRX.UnityMeshLab
 
         void ExecuteBake()
         {
-            var time = System.Diagnostics.Stopwatch.StartNew();
             CancelGpuJob();
             RestorePreview();
             bakeOutcome = applyOutcome = null;
-            VertexAOBaker.Took(time, "restore");
 
             // The root's list is read in the editor ticks after a change (RefreshHierarchyNow), with the user's ticks
             // kept: it is taken as it stands.
@@ -1539,11 +1537,8 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"[Vertex AO] Project color space: {PlayerSettings.colorSpace}. " +
                         $"AO values are linear in [0,1]; vertex color / UV writes store them as-is.");
 
-            VertexAOBaker.Took(time, "settings");
             var batches = BuildLodBatches(entries, settings);
-            VertexAOBaker.Took(time, "batches");
             RunBatches(batches, settings, entries, seedFromExisting: false);
-            VertexAOBaker.Took(time, "run batches, whole");
         }
 
         VertexAOSettings BuildSettingsFromUI() => new VertexAOSettings
@@ -2203,7 +2198,6 @@ namespace SashaRX.UnityMeshLab
                 foreach (var kvp in result)
                     pendingRawAO[kvp.Key] = kvp.Value;
 
-                var time = System.Diagnostics.Stopwatch.StartNew();
                 var faceArea = VertexAOBaker.ApplyFaceAreaCorrection(
                     result,
                     batch.targetMeshes,
@@ -2212,7 +2206,6 @@ namespace SashaRX.UnityMeshLab
                 if (pendingFaceAreaAO == null) pendingFaceAreaAO = new Dictionary<Mesh, float[]>();
                 foreach (var kvp in faceArea)
                     pendingFaceAreaAO[kvp.Key] = kvp.Value;
-                VertexAOBaker.Took(time, "the correction");
             }
             finally
             {
