@@ -129,6 +129,10 @@ namespace SashaRX.UnityMeshLab
         readonly List<PivotHierarchyDraft.Saved> history = new List<PivotHierarchyDraft.Saved>();
         string renameText;
         bool renameFocus;
+        // The field was drawn in this pass; the row to bring into view for it; a name typed whose edit is not made yet, and
+        // one refused since the last press of a mouse button.
+        bool renameDrawn, nameEnded, nameRefused;
+        int revealItem = -1;
         Vector2 dragFrom;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
         /// <summary>Folded nodes of the tree, by draft id.</summary>
@@ -633,7 +637,7 @@ namespace SashaRX.UnityMeshLab
             RestorePreferences();
             if (stale) ReadTarget();
             else if (maybeStale) Recheck();
-            resultDrawn = false;
+            resultDrawn = renameDrawn = false;
             if (target == null || target.instance == null)
             {
                 UiEmptyState.Draw("No model selected",
@@ -650,6 +654,7 @@ namespace SashaRX.UnityMeshLab
             DrawWaiting(target.fbxPath);
             UiSection.Gap();
             DrawModel();
+            PressedAnywhere();
             UiSection.Gap();
             switch (part)
             {
@@ -783,8 +788,10 @@ namespace SashaRX.UnityMeshLab
                 }
                 DrawTree();
             }, "The FBX behind the object selected in the scene, and what is in it. A change goes into the file, so every copy of the model changes.\n\n" + TreeTooltip,
-            "reStruct.Model");
+            ModelFold);
         }
+
+        const string ModelFold = "reStruct.Model";
 
         // Where a word about the model itself stands: under the first box of the part shown.
         Place PlaceOfPart => part == Part.Pivot ? Place.Pivot : part == Part.Tree ? Place.Tree : Place.Meshes;

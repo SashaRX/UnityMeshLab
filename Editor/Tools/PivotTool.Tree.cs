@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab
             picked.Add(0);
             selectedItem = pickedFrom = 0;
             singleOnUp = -1;
-            renaming = -1;
+            renaming = revealItem = -1;
         }
 
         // The draft's node standing for the picked model node.
@@ -69,6 +69,7 @@ namespace SashaRX.UnityMeshLab
         // The model whose tree is being written: an edit of it made now would be taken for a part of the write.
         string writingPath;
         bool WritingTree => writingPath != null && target != null && target.fbxPath == writingPath;
+        const string TreeWaits = "The tree is being written into the FBX: edit it again once that is over";
 
         /// <summary>
         /// One edit of the tree: done whole or not at all, kept for the session, to be taken back by Undo Edit; the part that
@@ -80,7 +81,7 @@ namespace SashaRX.UnityMeshLab
             ShowPart(Part.Tree);
             if (WritingTree)
             {
-                Say(Place.Tree, UiState.Warning, "The tree is being written into the FBX: edit it again once that is over");
+                Say(Place.Tree, UiState.Warning, TreeWaits);
                 return false;
             }
             var before = draft.Save();
@@ -200,6 +201,9 @@ namespace SashaRX.UnityMeshLab
             // The tree is what Names & Tree works in; the other parts pick a row in it, and leave their own fields in view.
             float most = part == Part.Tree ? UiTheme.StackedListHeight : UiTheme.StackedListHeight * .5f;
             float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, most);
+            // Only at a layout: the rows drawn after it are the ones it laid out.
+            if (revealItem >= 0 && Event.current.type == EventType.Layout)
+                UiKeys.Reveal(ref treeScroll, height, treeRows.FindIndex(r => r.id == revealItem));
             treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
             UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
             GUILayout.Space(first * UiTheme.RowHeight);
@@ -209,6 +213,15 @@ namespace SashaRX.UnityMeshLab
             for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth, focused);
             GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
             EditorGUILayout.EndScrollView();
+            if (revealItem >= 0 && Event.current.type == EventType.Repaint)
+            {
+                // The sidebar follows too: the buttons that start a rename stand under the tree.
+                int shown = treeRows.FindIndex(r => r.id == revealItem);
+                var view = GUILayoutUtility.GetLastRect();
+                if (shown >= 0) GUI.ScrollTo(new Rect(view.x, view.y + shown * UiTheme.RowHeight - treeScroll.y, view.width, UiTheme.RowHeight));
+                revealItem = -1;
+                Repaint();
+            }
             TreeKeys(height);
             if (hoverItem != hoverBefore) Repaint();
             if (Event.current.type == EventType.DragExited) dropTarget = -1;
@@ -225,16 +238,9 @@ namespace SashaRX.UnityMeshLab
             switch (key)
             {
                 case UiKey.Rename when id > 0:
-                {
-                    // The rename field stands on the row: a row scrolled out of view (or under a closed fold) is not
-                    // drawn, so it is brought into view first, or the rename does not start.
-                    int shown = treeRows.FindIndex(r => r.id == id);
-                    if (shown < 0) return;
-                    UiKeys.Reveal(ref treeScroll, viewHeight, shown);
                     StartRenaming(id);
                     UiKeys.Use(TreeKeysName);
                     return;
-                }
                 case UiKey.Delete when id > 0 || picked.Count > 1:
                     Later(() => DeletePicked(false));
                     UiKeys.Use(TreeKeysName);
@@ -431,9 +437,16 @@ namespace SashaRX.UnityMeshLab
                     e.Use();
                     break;
                 case EventType.MouseUp:
-                    if (singleOnUp == id && row.Contains(e.mousePosition)) { PickRow(id); Repaint(); }
-                    if (row.Contains(e.mousePosition)) singleOnUp = -1;
                     dragCandidate = -1;
+                    if (!row.Contains(e.mousePosition)) break;
+                    if (singleOnUp == id)
+                    {
+                        PickRow(id);
+                        // Used: the boxes after the tree go by the picked row, and were laid out for the one picked before.
+                        e.Use();
+                        Repaint();
+                    }
+                    singleOnUp = -1;
                     break;
                 case EventType.DragUpdated when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is List<int> dragged:
                     bool fits = dragged.All(d => InTree(d) && draft.MoveProblem(d, id) == null) && dragged.Any(d => draft.Items[d].parent != id);
@@ -522,7 +535,6 @@ namespace SashaRX.UnityMeshLab
             int added = -1;
             if (!ChangeTree(() => { added = draft.AddEmpty(parent); return null; },
                 () => $"A new empty node under '{draft.Items[parent].name}': name it, then drag nodes onto it. It is made with Apply Names & Hierarchy")) return;
-            folded.Remove(parent);
             PickRow(added);
             StartRenaming(added);
         }
@@ -562,13 +574,27 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        // The name is typed on the node's own row, and only a row in view is drawn: the tree's box is opened, the nodes over
+        // the row unfolded, and the tree scrolled to it, or there would be a rename with no field to type in or to end.
         void StartRenaming(int id)
         {
+            if (draft == null || id <= 0 || !InTree(id)) return;
             ShowPart(Part.Tree);
-            renaming = id;
-            renameText = draft.Items[id].name;
+            if (WritingTree)
+            {
+                Say(Place.Tree, UiState.Warning, TreeWaits);
+                return;
+            }
+            UiFolds.Set(ModelFold, true);
+            for (int over = draft.Items[id].parent; over >= 0; over = draft.Items[over].parent) folded.Remove(over);
+            revealItem = id;
             renameFocus = true;
             Repaint();
+            // Its name is being typed already: what is typed stays.
+            if (renaming == id) return;
+            if (renaming >= 0) EndRenaming(true);
+            renaming = id;
+            renameText = draft.Items[id].name;
         }
 
         // The name typed in place: Enter or a click away keeps it, Escape leaves the name as it was.
@@ -576,6 +602,7 @@ namespace SashaRX.UnityMeshLab
         {
             const string control = "PivotNodeRename";
             var e = Event.current;
+            renameDrawn = true;
             if (e.type == EventType.KeyDown && GUI.GetNameOfFocusedControl() == control)
             {
                 if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter) { EndRenaming(true); e.Use(); return; }
@@ -593,20 +620,44 @@ namespace SashaRX.UnityMeshLab
 
         void EndRenaming(bool keep)
         {
+            bool typed = keep && NameTyped;
             int id = renaming;
             renaming = -1;
-            GUI.FocusControl(null);
-            if (keep && id > 0 && InTree(id) && draft.Items[id].name != renameText)
+            // None outside an event of the window (the row's menu starts another rename): the new field takes the keyboard then.
+            if (Event.current != null) GUI.FocusControl(null);
+            if (typed)
             {
                 // After this event: the click that ended the name is still drawn to its end, and the message would come into it.
-                var named = draft;
-                string name = renameText;
+                string of = draftFor, was = draft.Items[id].name, name = renameText;
+                nameEnded = true;
                 Later(() =>
                 {
-                    if (ReferenceEquals(draft, named) && InTree(id)) ChangeTree(() => draft.Rename(id, name), () => $"'{name}' is written with Apply Names & Hierarchy");
+                    nameEnded = false;
+                    if (draft != null && draftFor == of && InTree(id) && draft.Items[id].name == was)
+                        nameRefused = !ChangeTree(() => draft.Rename(id, name), () => $"'{name}' is written with Apply Names & Hierarchy");
                 });
             }
             Repaint();
+        }
+
+        // Another name than the node's stands in the open field.
+        bool NameTyped => renaming > 0 && InTree(renaming) && draft.Items[renaming].name != renameText;
+
+        // A press anywhere in the window: the name it ends may be refused (EndRenaming), and one whose field is not drawn now,
+        // its row scrolled away or the tree's box closed, is ended here as the field itself would end it.
+        void PressedAnywhere()
+        {
+            if (Event.current.rawType != EventType.MouseDown) return;
+            nameRefused = false;
+            if (renaming >= 0 && !renameDrawn) EndRenaming(true);
+        }
+
+        // The click on Apply also ended the name being typed, and that edit went before this one. A name refused then stops
+        // the write: the refusal is what the user has to see, and the tree would be written without the name.
+        void ApplyTree()
+        {
+            if (nameRefused) return;
+            StartHierarchyWrite();
         }
 
         // What changes the draft, and the one write that takes it into the FBX.
@@ -643,7 +694,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             int count = draft.ChangeCount;
             if (UiActions.Primary(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy", HierarchyTooltip, HierarchyBlockedBy()))
-                Later(StartHierarchyWrite);
+                Later(ApplyTree);
             DrawResult(Place.Tree);
         }
 
@@ -684,8 +735,8 @@ namespace SashaRX.UnityMeshLab
 
         string HierarchyBlockedBy()
         {
-            if (!draft.Changed) return "Edit the tree first: drag a node, rename one or add an empty node";
-            if (renaming >= 0) return "Finish the name being typed";
+            // A name being typed is an edit too: the click on Apply ends it and writes it with the others.
+            if (!draft.Changed && !NameTyped && !nameEnded) return "Edit the tree first: drag a node, rename one or add an empty node";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
@@ -801,7 +852,8 @@ namespace SashaRX.UnityMeshLab
         bool StartHierarchyWrite(bool scenesSaved)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || draft == null || HierarchyBlockedBy() != null) return false;
+            // A rename opened meanwhile would lose what is typed in it: the tree is read anew after the write.
+            if (target == null || draft == null || renaming >= 0 || HierarchyBlockedBy() != null) return false;
             var steps = draft.Steps(out _);
             if (steps == null || steps.Count == 0) return false;
             string stepsKey = StepsKey(steps);
