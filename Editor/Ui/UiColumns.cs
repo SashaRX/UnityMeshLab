@@ -15,7 +15,8 @@
 //
 // The settings column scrolls by itself, up and down only; the result pane owns its
 // own scrolling (a list draws only the rows in view), so in a wide window it is not
-// wrapped.
+// wrapped. A tab whose settings are long hands its main action as the column's footer:
+// it stands under the scrolling part and is never scrolled out of view.
 using System;
 using UnityEditor;
 using UnityEngine;
@@ -88,15 +89,23 @@ namespace SashaRX.UnityMeshLab
             Draw(key, ref scroll, settings, result, WindowWidth);
 
         /// <summary>
+        /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, with <paramref name="footer"/> (the tab's main
+        /// action) under the settings, in view however far they are scrolled; in a narrow window it follows them.
+        /// </summary>
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, Action footer) =>
+            Draw(key, ref scroll, settings, result, WindowWidth, footer);
+
+        /// <summary>
         /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, in a part of the window
         /// <paramref name="window"/> wide: a step's content beside the list of steps (UiSteps).
         /// </summary>
-        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, float window)
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, float window, Action footer = null)
         {
             if (Stacked(window))
             {
                 scroll = BeginColumn(scroll);
                 Settings(settings, window);
+                if (footer != null) Settings(footer, window);
                 UiSection.Gap();
                 Result(result, ResultWidthFor(window, window), true);
                 EditorGUILayout.EndScrollView();
@@ -110,6 +119,7 @@ namespace SashaRX.UnityMeshLab
                     scroll = BeginColumn(scroll);
                     Settings(settings, width);
                     EditorGUILayout.EndScrollView();
+                    if (footer != null) Settings(footer, width);
                 }
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
                 if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);

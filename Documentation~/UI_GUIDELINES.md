@@ -14,7 +14,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
 | `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
 | `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Colour`, `Ramp` (a colour gradient), `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box). A `Check` label longer than the label column keeps all its words, the box after them |
-| `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window |
+| `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window; a tab with a long column hands its main action as the `footer`, which stays in view under the scrolling part |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
 | `UiStageRow` | A stage of a pipeline in a sidebar tab (Foliage Normals, Remesh & Bake, UV2 Transfer): `Header` (number, state icon, title, what the stage holds, "(settings changed)" while out of date; a fold kept per project; a switch for a stage that can be off), `Action` (the stage's button, its work in flight drawn on it in the state's colour) |
 | `UiCheckRow` | A check of a tab that checks and fixes (Cleanup, Prefab Builder): the state's icon, the name, what the last run found ("not checked", "OK", "3 meshes", "(out of date)" after a change), Show once the run found problems that have a place on the model, one button: Check, turning into Fix once the run found something a fix mends; `Summary` / `Counted` for a group's closed header |
@@ -133,7 +133,7 @@ Colour says what a button does, never which tab it is in.
 
 | Role | Colour | Used for |
 |------|--------|----------|
-| `Primary` | blue (0.35, 0.75, 1.0) | the tab's main action: Calculate, Generate, Run. One per screen |
+| `Primary` | blue (0.35, 0.75, 1.0) | the tab's main action: Calculate, Generate, Run. One per screen; one that replaces the user's files takes `UiRole.Overwrite` (`Primary(…, role)`) |
 | `Apply` | green (0.4, 0.8, 0.4) | writes the result or fixes what a check found: Apply, Fix, Save |
 | `Check` | pale blue (0.6, 0.75, 0.9) | looks and changes nothing: Check, Scan, Preview |
 | `Overwrite` | orange (0.95, 0.6, 0.2) | replaces a file on disk |

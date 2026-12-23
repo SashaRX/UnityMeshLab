@@ -37,13 +37,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The tab's main action. <paramref name="blockedBy"/> is what the user has to do
         /// first ("Select a LODGroup"): the button is off and the text stands under it.
+        /// <paramref name="role"/>: <see cref="UiRole.Overwrite"/> for a main action that replaces the user's files.
         /// </summary>
-        internal static bool Primary(string label, string tooltip, string blockedBy = null)
+        internal static bool Primary(string label, string tooltip, string blockedBy = null, UiRole role = UiRole.Primary)
         {
             bool blocked = !string.IsNullOrEmpty(blockedBy);
             bool pressed;
             using (new EditorGUI.DisabledScope(blocked))
-            using (new TintScope(UiRole.Primary))
+            using (new TintScope(role))
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
             UiLandmarks.MarkLast(label, tooltip);
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
