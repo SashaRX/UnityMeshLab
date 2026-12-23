@@ -7,7 +7,7 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // Remove Never Seen (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
+    // Make Prefabs Without Them (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
     // <Prefab>_removeInvisible, its LODGroup listing what is left, and the instances are the variant's. The prefab stays.
     public sealed class HiddenMeshVariantsTests
     {
@@ -72,10 +72,12 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static HiddenMeshVariants.Report Remove(params Renderer[] hidden)
         {
-            var report = new HiddenMeshVariants.Report();
-            var run = HiddenMeshVariants.Run(hidden, report);
-            while (run.MoveNext()) { }
-            return report;
+            var plan = new HiddenMeshVariants.Plan();
+            var look = HiddenMeshVariants.Look(hidden, plan);
+            while (look.MoveNext()) { }
+            var save = HiddenMeshVariants.Save(plan);
+            while (save.MoveNext()) { }
+            return plan.report;
         }
 
         static string[] Names(LOD lod) => lod.renderers.Select(r => r == null ? "(missing)" : r.name).ToArray();
@@ -305,6 +307,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, report.saved, "A level that still lists the panel would show it again: that variant is not this one.");
             Assert.AreEqual(0, report.reused);
             Assert.AreEqual(Folder + "/Concrete_Fence_A_removeInvisible_2.prefab", PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(instance));
+        }
+
+        [Test]
+        public void ALookAtThePrefabsChangesNothingAndSaysWhatCannotGo()
+        {
+            var instance = Instance();
+            var own = new GameObject("Scene crate", typeof(MeshFilter), typeof(MeshRenderer));
+            sceneObjects.Add(own);
+            var plan = new HiddenMeshVariants.Plan();
+
+            var look = HiddenMeshVariants.Look(new[] { Of(instance, "Fence_Back_LOD0"), own.GetComponent<Renderer>() }, plan);
+            while (look.MoveNext()) { }
+
+            Assert.AreEqual(1, plan.items.Count);
+            Assert.AreEqual(1, plan.items[0].instances.Count);
+            Assert.AreEqual(1, plan.report.notInPrefab);
+            StringAssert.Contains("1 in no prefab", plan.LeftWords());
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>(VariantPath), "Nothing is saved before the question.");
+            Assert.IsTrue(Of(instance, "Fence_Back_LOD0") != null);
+
+            Assert.IsNull(new HiddenMeshVariants.Plan().LeftWords());
         }
 
         [TestCase("Fence", "Fence_removeInvisible")]

@@ -2,7 +2,8 @@
 // prefab a Prefab Variant named <Prefab>_removeInvisible is saved beside it, without those renderers (their objects, where
 // nothing else is on them) and with its LODGroups listing what is left, and the scene's instances of the prefab that hide
 // the same meshes are swapped to it. One variant serves every instance with the same meshes hidden; another set of them
-// gets a variant of its own (_removeInvisible_2). The Visibility tab's "Remove Never Seen" runs it as a job, a variant a step.
+// gets a variant of its own (_removeInvisible_2). The Visibility tab's "Make Prefabs Without Them" runs it as two jobs: a
+// look at the prefabs (Look), so its question can say what will be saved, then a variant a step (Save).
 
 using System;
 using System.Collections.Generic;
@@ -41,8 +42,9 @@ namespace SashaRX.UnityMeshLab
             public int saved, reused;
             // Scene instances swapped to a variant, and the renderers that are gone from them (not the ones only turned off).
             public int instances, renderers;
-            // Hidden renderers left alone: in no prefab (a scene's own object, an object added to an instance).
-            public int notInPrefab;
+            // Hidden renderers left alone: in no prefab (a scene's own object, an object added to an instance), or in one of a
+            // package, where nothing can be saved beside it.
+            public int notInPrefab, inPackage;
             // Renderers another component needs: left in the variant, turned off.
             public int turnedOff;
             public readonly List<string> paths = new List<string>();
@@ -63,33 +65,68 @@ namespace SashaRX.UnityMeshLab
                 {
                     string made = saved > 0 ? $"Saved {saved} prefab variant(s)" : "Saved no new variant";
                     if (reused > 0) made += $", used {reused} saved before";
-                    words.Add($"{made}: {renderers} hidden mesh(es) gone from {instances} instance(s), now instances of the variants (Undo swaps them back).");
+                    words.Add($"{made}: {renderers} hidden mesh(es) gone from {instances} object(s) of the open scenes. Save the scene to keep it so; Undo puts the old prefabs back there.");
                 }
                 if (turnedOff > 0) words.Add($"{turnedOff} renderer(s) another component needs stay in their variants, turned off.");
-                if (notInPrefab > 0) words.Add($"{notInPrefab} hidden mesh(es) are in no prefab and stay: turn them off instead.");
+                string left = LeftWords();
+                if (left != null) words.Add(left);
                 if (problems.Count > 0) words.Add($"{problems.Count} prefab(s) failed, see the Console.");
                 if (saved + reused > 0) words.Add("Press Calculate to judge the level as it is now.");
                 return string.Join(" ", words);
             }
+
+            /// <summary>The hidden meshes no variant can go without, and what to do with them; null when there are none.</summary>
+            internal string LeftWords()
+            {
+                if (notInPrefab + inPackage == 0) return null;
+                var where = new List<string>();
+                if (notInPrefab > 0) where.Add($"{notInPrefab} in no prefab");
+                if (inPackage > 0) where.Add($"{inPackage} in a prefab of a package");
+                return $"{notInPrefab + inPackage} hidden mesh(es) stay ({string.Join(", ", where)}): turn them off instead.";
+            }
+        }
+
+        /// <summary>What a run would save, from a look at the hidden renderers' prefabs that changes nothing.</summary>
+        internal sealed class Plan
+        {
+            public readonly Report report = new Report();
+            public List<Item> items = new List<Item>();
+
+            public string LeftWords() => report.LeftWords();
         }
 
         /// <summary>
-        /// The whole run in steps: the hidden renderers sorted by prefab (a few a step), then a variant saved and its
-        /// instances swapped per step. Each value yielded is the progress, 0 to 1. Main thread.
+        /// The hidden renderers sorted by prefab into the plan, a few a step; nothing changes. Those in a package's prefab
+        /// are counted and left out. Each value yielded is the progress, 0 to 1. Main thread.
         /// </summary>
-        internal static IEnumerator<float> Run(IReadOnlyList<Renderer> hidden, Report report)
+        internal static IEnumerator<float> Look(IReadOnlyList<Renderer> hidden, Plan plan)
         {
             var perInstance = new Dictionary<GameObject, HashSet<Renderer>>();
             for (int i = 0; i < hidden.Count; i++)
             {
-                Sort(hidden[i], perInstance, report);
-                if ((i & 31) == 31) yield return .2f * i / hidden.Count;
+                Sort(hidden[i], perInstance, plan.report);
+                if ((i & 31) == 31) yield return (float)i / hidden.Count;
             }
-            var items = Items(perInstance);
+            plan.items = Items(perInstance);
+            foreach (var item in plan.items.Where(item => !InAssets(item)))
+                plan.report.inPackage += item.remove.Count * item.instances.Count;
+            plan.items.RemoveAll(item => !InAssets(item));
+        }
+
+        static bool InAssets(Item item) => item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal);
+
+        /// <summary>
+        /// The plan's variants saved and their instances swapped, a prefab a step. Each value yielded is the progress, 0 to 1.
+        /// Main thread.
+        /// </summary>
+        internal static IEnumerator<float> Save(Plan plan)
+        {
+            var items = plan.items;
+            var report = plan.report;
             for (int i = 0; i < items.Count; i++)
             {
                 // A step of its own for each variant: a prefab's save is one call Unity cannot split.
-                yield return .2f + .8f * i / items.Count;
+                yield return (float)i / items.Count;
                 try
                 {
                     Make(items[i], report);
@@ -158,7 +195,7 @@ namespace SashaRX.UnityMeshLab
         // One item: its variant found or saved, its instances swapped.
         static void Make(Item item, Report report)
         {
-            if (!item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal))
+            if (!InAssets(item))
                 throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
             // A variant used again may hold some of these renderers turned off, as the one saved here may: counted either way.
             string path = PathFor(item, out var variant, out int turnedOff);
