@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -78,10 +79,10 @@ namespace SashaRX.UnityMeshLab
             readonly BakeGeometry geometry = new BakeGeometry();
             IEnumerator<float> reading;
 
-            // The worker of Building and Correcting, and whether a cancel asks it to stop. It touches the geometry and
+            // The worker of Building and Correcting, and the cancel that stops it. It touches the geometry and
             // its own answers alone: the main thread takes them once it is over.
             Task worker;
-            volatile bool stopWorker;
+            readonly CancellationTokenSource stop = new CancellationTokenSource();
             TriangleBvh tree;
             Vector3[] faceNormals;
             Vector3[] directions;
@@ -229,11 +230,10 @@ namespace SashaRX.UnityMeshLab
                 geometry.Assemble();
                 if (geometry.Empty)
                     throw new InvalidOperationException("GPU bake did not receive any readable geometry.");
-                if (stopWorker) return;
-                tree = new TriangleBvh(geometry.AllVerts, geometry.AllTris);
+                tree = new TriangleBvh(geometry.AllVerts, geometry.AllTris, stop.Token);
                 // Asked here, so that the upload does not walk the tree for it.
                 _ = tree.Depth;
-                if (stopWorker) return;
+                stop.Token.ThrowIfCancellationRequested();
                 faceNormals = MeshGeometry.FaceNormals(geometry.AllVerts, geometry.AllTris);
                 directions = MeshGeometry.SphereDirections(settings.sampleCount);
             }
@@ -357,7 +357,7 @@ namespace SashaRX.UnityMeshLab
                     Cleanup();
                     return;
                 }
-                stopWorker = true;
+                stop.Cancel();
 
                 // Do not release buffers while previously queued dispatches or readbacks
                 // may still reference them. A readback queued after the dispatches acts as
@@ -508,6 +508,7 @@ namespace SashaRX.UnityMeshLab
                     data.CopyTo(aoData);
                     answers[slots[i].target] = aoData;
                 }
+                readbackRequests = null;
                 ReleaseBuffers();
 
                 if (hasError)
@@ -525,9 +526,8 @@ namespace SashaRX.UnityMeshLab
             // On a worker, which frees the tree it builds: Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
             void CorrectFaces(Dictionary<BakeGeometry.Target, float[]> answers)
             {
-                if (stopWorker) return;
-                using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris);
-                geometry.Correct(answers, corrected, rays, directions, settings, () => stopWorker);
+                using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris, stop.Token);
+                geometry.Correct(answers, corrected, rays, directions, settings, () => stop.IsCancellationRequested);
             }
 
             void TickCorrecting()
@@ -541,8 +541,8 @@ namespace SashaRX.UnityMeshLab
 
             void TickCancelling()
             {
-                // The worker reads the arrays and may hold a native tree: it ends first, within a face of the correction
-                // or with the tree it is building. What it threw meanwhile says nothing to anybody.
+                // The worker reads the arrays and may hold a native tree: it ends first, at the next node of the tree it
+                // builds or the next face it corrects. What it threw meanwhile says nothing to anybody.
                 if (worker != null && !worker.IsCompleted) return;
                 _ = worker?.Exception;
 
@@ -574,7 +574,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UvtLog.Error($"[Vertex AO] GPU bake stalled: {what} did not complete " +
                              $"within {kReadbackTimeoutSec:F0}s — releasing buffers.");
-                bool cancelled = phase == Phase.Cancelling || phase == Phase.Cancelled;
+                bool cancelled = phase == Phase.Cancelling;
                 phase = cancelled ? Phase.Cancelled : Phase.Done;
                 Cleanup();
                 if (!cancelled) onError?.Invoke($"GPU {what} timed out.");
@@ -589,8 +589,9 @@ namespace SashaRX.UnityMeshLab
                 reading = null;
                 tree = null;
                 faceNormals = directions = null;
-                // Behind a stalled GPU a worker is never left running: Building and Correcting ask the GPU nothing.
+                // No worker is left running here: only Building and Correcting have one, and a cancel waits for it.
                 geometry.Release();
+                stop.Dispose();
             }
 
             void ReleaseBuffers()

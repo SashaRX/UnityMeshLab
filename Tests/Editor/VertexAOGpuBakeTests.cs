@@ -1,9 +1,12 @@
-// VertexAOGpuBakeTests.cs — the GPU bake in its own parts (VertexAOBaker.GpuAOBakeJob): the face-area correction comes with
-// the answers, a mesh keeps what it had, and a cancel ends the job from every part of it without a callback.
+// VertexAOGpuBakeTests.cs — the GPU bake in its own parts (VertexAOBaker.GpuAOBakeJob): its answers are the CPU's, the
+// face-area correction comes with them, a mesh keeps what it had, and a cancel ends the job from every part of it without a
+// callback and gives back what it held.
 
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -35,6 +38,9 @@ namespace SashaRX.UnityMeshLab.Tests
             backfaceCulling = true, cosineWeighted = true, useGPU = true,
         };
 
+        static object Field(VertexAOBaker.GpuAOBakeJob job, string name) =>
+            typeof(VertexAOBaker.GpuAOBakeJob).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(job);
+
         [SetUp]
         public void NeedsAGpu()
         {
@@ -56,17 +62,25 @@ namespace SashaRX.UnityMeshLab.Tests
             var cube = Primitive(PrimitiveType.Cube);
             var bare = Primitive(PrimitiveType.Cube);
             bare.normals = null;
+            // Its top is far larger than its sides and is dark at the corners alone: what the correction is for.
+            var slab = Primitive(PrimitiveType.Cube);
             var targets = new List<(Mesh mesh, Matrix4x4 transform)>
             {
                 (plane, Matrix4x4.identity),
                 (cube, Matrix4x4.Translate(new Vector3(0f, 0.5f, 0f))),
                 (bare, Matrix4x4.Translate(new Vector3(2f, 0.5f, 0f))),
+                (slab, Matrix4x4.TRS(new Vector3(0f, 2f, 0f), Quaternion.identity, new Vector3(4f, 0.1f, 4f))),
             };
             var occluders = new List<(Mesh mesh, Matrix4x4 transform)>
             {
                 (Primitive(PrimitiveType.Cube), Matrix4x4.TRS(new Vector3(1.2f, 0.6f, 0.3f), Quaternion.Euler(0f, 30f, 0f), new Vector3(0.5f, 1.2f, 0.5f))),
             };
+            foreach (float x in new[] { -2f, 2f })
+                foreach (float z in new[] { -2f, 2f })
+                    occluders.Add((occluders[0].mesh, Matrix4x4.TRS(new Vector3(x, 2.05f, z), Quaternion.identity, Vector3.one * 0.4f)));
+            // A corner stands inside its box: only a box that is met from within darkens it.
             var settings = Settings();
+            settings.backfaceCulling = false;
             Dictionary<Mesh, float[]> raw = null;
             string error = null;
             int completions = 0;
@@ -78,13 +92,18 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsNull(error);
             Assert.AreEqual(1, completions);
-            Assert.AreEqual(3, raw.Count);
+            Assert.AreEqual(4, raw.Count);
+            var cpu = VertexAOBaker.BakeMultiMesh(targets, occluders, settings);
             Assert.AreEqual(0, bare.normals.Length, "a mesh without normals stays without them");
             var expected = VertexAOBaker.ApplyFaceAreaCorrection(raw, targets, occluders, settings);
             bool changed = false;
-            foreach (var mesh in new[] { plane, cube, bare })
+            foreach (var mesh in new[] { plane, cube, bare, slab })
             {
                 Assert.AreEqual(mesh.vertexCount, raw[mesh].Length);
+                // The two turn a vertex's rays by another angle each, so a few rays of the 64 may differ.
+                var apart = raw[mesh].Zip(cpu[mesh], (gpu, processor) => Mathf.Abs(gpu - processor)).ToList();
+                Assert.Less(apart.Average(), 0.03f, "the GPU's answers against the CPU's, on average");
+                Assert.Less(apart.Max(), 0.12f, "the GPU's answers against the CPU's, at most");
                 Assert.AreEqual(expected[mesh].Length, job.Corrected[mesh].Length);
                 for (int v = 0; v < raw[mesh].Length; v++)
                 {
@@ -103,7 +122,10 @@ namespace SashaRX.UnityMeshLab.Tests
             bool atOnce = part == "Compiling" || part == "Reading meshes" || part == "Handing";
             var plane = Primitive(PrimitiveType.Plane);
             int callbacks = 0;
-            var job = VertexAOBaker.StartGPUBake(new List<(Mesh, Matrix4x4)> { (plane, Matrix4x4.identity) }, Settings(),
+            // Four batches of rays, so that a cancel can meet the bake with one on its way.
+            var settings = Settings();
+            settings.sampleCount = 256;
+            var job = VertexAOBaker.StartGPUBake(new List<(Mesh, Matrix4x4)> { (plane, Matrix4x4.identity) }, settings,
                 _ => callbacks++, _ => callbacks++);
             Assert.IsNotNull(job);
             bool cancelled = false, overAtOnce = false;
@@ -112,6 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
             void CancelAtThePart()
             {
                 if (cancelled || !job.IsRunning || !job.StatusText.StartsWith(part, StringComparison.Ordinal)) return;
+                if (part == "Baking" && job.Progress <= 0f) return;
                 cancelled = true;
                 job.Cancel();
                 overAtOnce = !job.IsRunning;
@@ -135,6 +158,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(job.IsRunning);
             Assert.AreEqual(atOnce, overAtOnce);
             Assert.AreEqual(0, callbacks);
+            Assert.AreEqual(part == "Baking", Field(job, "hasCancellationBarrier"), "a batch on its way is waited for");
+            foreach (string held in new[] { "slots", "gpuBvh", "dirBuf" })
+                Assert.IsNull(Field(job, held), held + " is given back");
+            Assert.AreEqual(false, Field(job, "reloadLocked"), "scripts may reload again");
         }
     }
 }
