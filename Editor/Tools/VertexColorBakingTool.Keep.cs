@@ -1,7 +1,8 @@
 // VertexColorBakingTool.Keep.cs — what the Baking tab keeps and for how long: a baked result while the meshes it was
 // baked on stand as they were (another tab, a click on a part of the root, an Undo of something else change nothing for
-// it), what the window says of a result that is not saved yet and of a save, the settings between sessions, and the size
-// and the channels of the model the settings are for, read after a change of the model and never while drawing.
+// it), what the window says of work that is not saved yet, the settings between sessions, and the size and the channels of
+// the model the settings are for, read after a change of the model and never while drawing. What a save takes and what it
+// came to is VertexColorBakingTool.Save.cs's.
 
 using System;
 using System.Collections.Generic;
@@ -65,8 +66,6 @@ namespace SashaRX.UnityMeshLab
         // ── A result kept while its meshes stand ──
 
         Dictionary<Mesh, BakedMeshPrint> bakedPrints = new Dictionary<Mesh, BakedMeshPrint>();
-        // The result is only in memory: baked or changed since the last save.
-        bool aoUnsaved;
         bool resultCheckQueued;
 
         void PrintBakedMeshes()
@@ -102,6 +101,7 @@ namespace SashaRX.UnityMeshLab
                 if (VertexAOOccluders.TryGetRendererMesh(e.renderer, out var now) && now != null) model.Add(now);
             }
             KeepAoOf(model);
+            CountUnsaved();
             textureAo.KeepResultsOf(model);
             textureLight.KeepResultsOf(model);
             MeasureModel();
@@ -116,7 +116,7 @@ namespace SashaRX.UnityMeshLab
                 bakedPrints.TryGetValue(mesh, out var print) && !print.Holds(mesh)).ToList();
             if (gone.Count == 0) return;
             int all = bakedRawAO.Count;
-            bool unsaved = aoUnsaved;
+            bool unsaved = gone.Any(aoUnsaved.Contains);
             RestoreAoPreview();
             if (gone.Count == all) ClearResults();
             else
@@ -128,6 +128,7 @@ namespace SashaRX.UnityMeshLab
                     bakedFinalAO?.Remove(mesh);
                     bakedPrints.Remove(mesh);
                 }
+                aoUnsaved.ExceptWith(gone);
                 aoLodMapFor = null;
                 CountBakedVertices();
             }
@@ -152,7 +153,7 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 string words = BakeInFlight || TextureBakeRunning ? "the bake in flight" : null;
-                if (aoUnsaved) words = Joined(words, aoOrigin != null && aoOrigin.Thickness ? "the baked thickness" : "the baked occlusion");
+                if (aoUnsaved.Count > 0) words = Joined(words, aoOrigin != null && aoOrigin.Thickness ? "the baked thickness" : "the baked occlusion");
                 if (textureAo.Unsaved) words = Joined(words, "the baked occlusion texture");
                 if (textureLight.Unsaved) words = Joined(words, "the baked light texture");
                 if (stackOnlyHere) words = Joined(words, "the colour layers");
@@ -187,53 +188,6 @@ namespace SashaRX.UnityMeshLab
                 return $"Saves the baked values, as the preview shows them, into {TargetChannelName} of the model's FBX. The rest of the file stays.";
             }
         }
-
-        public string SaveBlockedBy
-        {
-            get
-            {
-                if (OnTextures) return $"Save the texture with '{TexturePanel.SaveLabel}' above.";
-                if (bakeKind == BakeKind.AO) { if (!HoldsSaveResult) return "Nothing baked yet."; }
-                else if (layerFailed) return "The stack could not be worked out: the Console says why.";
-                else if (layerInUse) { if (!LayerColorsReady) return "Wait for the stack to be worked out."; }
-                else if (!ActiveEntries().Any(IsSaveEntry)) return "Change the stack first: a save writes what the preview shows.";
-                return hierarchyMode ? "None of the FBX files of these meshes is ticked, or they have none."
-                    : "These meshes come from no FBX file: Apply writes into the meshes of the scene.";
-            }
-        }
-
-        // A save of the tab's own result is over: what it wrote is no longer only in memory. written holds the models' own
-        // files, also where the save went into new ones (not overwritten).
-        void SaveEnded(BakeKind kind, IReadOnlyList<string> written, int files, bool overwritten)
-        {
-            if (written == null || written.Count == 0) return;
-            if (!overwritten)
-            {
-                applyOutcome = (UiState.Ok, written.Count == 1 ? "Saved into a new FBX file. The model's own file did not change."
-                    : $"Saved into {written.Count} new FBX files. The models' own files did not change.");
-                if (kind == BakeKind.AO && written.Count >= files) aoUnsaved = false;
-                Repaint();
-                return;
-            }
-            bool whole = written.Count >= files;
-            string names = string.Join(", ", written.Take(NamedFiles).Select(System.IO.Path.GetFileName)) +
-                           (written.Count > NamedFiles ? $" and {written.Count - NamedFiles} more" : "");
-            applyOutcome = whole ? (UiState.Ok, "Saved into " + names + ".")
-                : (UiState.Warning, $"Saved into {names}. Files left as they were: {files - written.Count}.");
-            if (!whole) return;
-            if (kind == BakeKind.AO) aoUnsaved = false;
-            else
-            {
-                appliedLayerMeshes.Clear();
-                // The file's colours are the stack's now. Shown on, a stack that starts from the colours there would be
-                // laid over its own result.
-                layerInUse = false;
-                RestoreLayerPreview();
-            }
-            Repaint();
-        }
-
-        const int NamedFiles = 3;
 
         // ── What the last press of a button came to, in a line under it ──
 

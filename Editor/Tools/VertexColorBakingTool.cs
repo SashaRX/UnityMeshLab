@@ -662,7 +662,8 @@ namespace SashaRX.UnityMeshLab
         void ClearResults()
         {
             aoOrigin = null;
-            aoUnsaved = false;
+            aoUnsaved.Clear();
+            CountUnsaved();
             bakedPrints.Clear();
             bakedRawAO = null;
             aoLodMap = null;
@@ -1049,7 +1050,7 @@ namespace SashaRX.UnityMeshLab
             var batch = toExport.Select(v => { v.stack = v.stack?.Clone(); return v; }).ToList();
             var results = new List<VariantExportPipeline.Result>();
             var modelRoot = LayerModelRoot(entries);
-            var stackInput = LayerStackInput();
+            var stackInput = LayerStackInput(entries);
             var job = new UiJob("Export Variants")
                 .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
                     fbxExporter, sourceFbxPath, sourcePrefab, entries, batch,
@@ -1209,8 +1210,8 @@ namespace SashaRX.UnityMeshLab
                                   (aoOrigin.savedColliders ? ", taken from what is saved with the model." : "."));
             }
             UiStatus.Note($"It goes into {TargetChannelName}.");
-            if (aoUnsaved)
-                UiStatus.Line(UiState.Warning, "Not saved yet: Overwrite FBX below saves it.",
+            if (UnsavedWords(aoUnsavedInFbx, aoUnsavedInScene, bakedRawAO?.Count ?? 0) is string unsaved)
+                UiStatus.Line(UiState.Warning, unsaved,
                     "The result is kept while this window is open and the meshes stay as they are, also when another tab is opened.");
         });
 
@@ -1263,7 +1264,7 @@ namespace SashaRX.UnityMeshLab
         // An adjusted result is another one than what was baked, read or saved.
         void AdjustChanged()
         {
-            aoUnsaved = true;
+            if (bakedRawAO != null) MarkUnsaved(bakedRawAO.Keys);
             applyOutcome = null;
             ApplyBlur();
         }
@@ -1426,14 +1427,22 @@ namespace SashaRX.UnityMeshLab
                     SyncFbxOverwriteMap();
                     entries = entries.Where(e => fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) && use).ToList();
                 }
+                if (entries.Count == 0)
+                {
+                    applyOutcome = Refused(bakeKind == BakeKind.AO && applySelectedRendererOnly && applySelectedSubmeshOnly
+                        ? $"Nothing was saved: the selected object has no submesh {selectedSubmeshIndex}."
+                        : "Nothing was saved. " + SaveBlockedBy);
+                    Repaint();
+                    return;
+                }
                 int uv = bakeKind == BakeKind.AO ? VertexChannels.UvChannel(TargetChannel) : -1;
                 var intent = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 // The save takes the copies over: they are destroyed when its last file is written.
                 handedOff = true;
-                var kind = bakeKind;
-                int files = entries.Select(e => AssetDatabase.GetAssetPath(e.fbxMesh)).Where(SidecarStore.IsFbxPath)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                ctx.Assets.SaveToolEntries(entries, intent, overwriteSource, Release, written => SaveEnded(kind, written, files, overwriteSource));
+                var asked = AskSave(entries, overwriteSource);
+                applyOutcome = null;
+                var assets = ctx.Assets;
+                assets.SaveToolEntries(entries, intent, overwriteSource, Release, _ => SaveEnded(asked, assets.LastToolSave));
             }
             finally { if (!handedOff) Release(); }
         }
@@ -2357,7 +2366,9 @@ namespace SashaRX.UnityMeshLab
             PrintBakedMeshes();
             aoOrigin = pendingAoOrigin ?? new AoOrigin { settings = TraceSettings };
             pendingAoOrigin = null;
-            aoUnsaved = true;
+            // One mesh baked again: the others are as saved as they were.
+            var baked = new HashSet<Mesh>(entries.SelectMany(ResultMeshesOf));
+            MarkUnsaved(bakedRawAO.Keys.Where(baked.Contains));
             aoPreviewOn = true;
             bakeOutcome = applyOutcome = null;
 
@@ -2564,6 +2575,7 @@ namespace SashaRX.UnityMeshLab
             var channel = TargetChannel;
             LastAppliedTargetChannel = channel;
             var appliedMeshes = new HashSet<Mesh>();
+            var inScene = new List<Mesh>();
             int results = 0, inFbx = 0;
             var selectedRenderer = Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>()
@@ -2599,7 +2611,9 @@ namespace SashaRX.UnityMeshLab
                         continue;
                 }
                 results++;
+                // A mesh of the scene has no other place to be saved in than the scene.
                 if (targetMeshes.Any(m => m != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(m)))) inFbx++;
+                else inScene.Add(seedMesh);
                 foreach (var mesh in targetMeshes)
                 {
                     if (mesh == null) continue;
@@ -2632,8 +2646,7 @@ namespace SashaRX.UnityMeshLab
             // Applied to be seen under the model's own materials.
             aoPreviewOn = false;
             applyOutcome = AppliedOutcome(results, inFbx);
-            // A mesh of the scene has no other place to be saved in than the scene.
-            if (inFbx == 0) aoUnsaved = false;
+            if (!(applySelectedRendererOnly && applySelectedSubmeshOnly)) TakeAsSaved(inScene);
             Repaint();
         }
 

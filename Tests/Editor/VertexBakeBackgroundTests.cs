@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             tool.OnActivate(context, null);
             Set("bakedRawAO", new Dictionary<Mesh, float[]> { { first, new[] { 1f, 1f, 0f, 0f } }, { second, new[] { 0f, 0f, 1f, 1f } } });
-            Set("aoUnsaved", true);
+            Unsaved.UnionWith(Baked.Keys);
             Call("PrintBakedMeshes");
             Call("ApplyBlurInternal");
             return context;
@@ -145,6 +145,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void Call(string method) => typeof(VertexColorBakingTool).GetMethod(method, Private).Invoke(tool, null);
         Dictionary<Mesh, float[]> Baked => (Dictionary<Mesh, float[]>)Get("bakedRawAO");
+        HashSet<Mesh> Unsaved => (HashSet<Mesh>)Get("aoUnsaved");
 
         [Test]
         public void ARefreshOfTheSameMeshesKeepsTheResult()
@@ -166,6 +167,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var said = ((UiState state, string text)?)Get("bakeOutcome");
             Assert.AreEqual(UiState.Warning, said.Value.state);
             StringAssert.StartsWith("1 of 2 meshes changed", said.Value.text);
+            CollectionAssert.AreEquivalent(new[] { first }, Unsaved, "The other one still waits for a save");
         }
 
         [Test]
@@ -246,7 +248,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
                 tool.OnRefresh();
                 Assert.IsFalse(Background.Working, "The same object selected: an Undo or a save, and the meshes are read anew");
-                Set("aoUnsaved", false);
+                Unsaved.Clear();
                 Assert.AreSame(elsewhere, RootFor(elsewhere));
             }
             finally { Selection.activeGameObject = before; }

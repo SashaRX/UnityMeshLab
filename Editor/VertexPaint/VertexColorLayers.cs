@@ -319,6 +319,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// The colours the meshes carry come into the result: laid over its own result such a stack would count twice.
+        /// </summary>
+        public bool ReadsColours => startFromExisting || layers != null && layers.Exists(l => l != null && l.enabled &&
+            (l.source == VertexColorSourceKind.Existing || l.source == VertexColorSourceKind.Ramp && ReadsColour(l.field) ||
+             l.masks != null && l.masks.Exists(term => term != null && term.enabled && ReadsColour(term.field))));
+
+        static bool ReadsColour(VertexColorField field) =>
+            field != null && field.kind == VertexColorFieldKind.Channel && VertexChannels.IsColor(field.channel);
+
         /// <summary>A deep copy, to hand to a worker while the settings stay editable.</summary>
         public VertexColorStack Clone()
         {

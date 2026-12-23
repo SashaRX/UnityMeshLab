@@ -85,20 +85,117 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ASaveIntoTheModelsFilesEndsTheUnsavedWork()
+        public void ASaveIsOffWithTheReasonAndTheWayOut()
+        {
+            var tool = Painted(out var entry);
+            try
+            {
+                Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.AO);
+                Set(tool, "bakedFinalAO", new Dictionary<Mesh, float[]> { { entry.originalMesh, new float[3] } });
+                StringAssert.StartsWith("These meshes come from no FBX file", tool.SaveBlockedBy);
+                entry.include = false;
+                Assert.AreEqual("Every mesh with a result is left out: tick one in UV2 Transfer.", tool.SaveBlockedBy);
+                Set(tool, "applySelectedRendererOnly", true);
+                StringAssert.StartsWith("Selected Object Only is on", tool.SaveBlockedBy);
+                var batches = typeof(VertexColorBakingTool).GetField("pendingLodBatches", Private);
+                batches.SetValue(tool, Activator.CreateInstance(batches.FieldType));
+                Assert.AreEqual("Wait for the bake to end.", tool.SaveBlockedBy, "The result before it is not what is being baked");
+                batches.SetValue(tool, null);
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
+        // What a save was asked to write, as the tab hands it to itself for the end of the save.
+        static object Asked(params (string file, Mesh mesh)[] baked)
+        {
+            var type = typeof(VertexColorBakingTool).GetNestedType("AskedSave", BindingFlags.NonPublic);
+            var asked = Activator.CreateInstance(type, true);
+            Set(asked, "kind", VertexColorBakingTool.BakeKind.AO);
+            Set(asked, "overwritten", true);
+            var files = Get<Dictionary<string, List<Mesh>>>(asked, "files");
+            foreach (var (file, mesh) in baked) files[file] = new List<Mesh> { mesh };
+            return asked;
+        }
+
+        [Test]
+        public void ASaveEndsTheUnsavedWorkOfTheFilesItReachedAndOfNoOther()
         {
             var tool = new VertexColorBakingTool();
             Set(tool, "ctx", new UvToolContext());
-            Set(tool, "aoUnsaved", true);
-            var one = new[] { "Assets/Crate.fbx" };
-            Call(tool, "SaveEnded", VertexColorBakingTool.BakeKind.AO, new string[0], 1, true);
-            Assert.IsNotNull(tool.Unsaved, "Cancelled: nothing was written");
-            Call(tool, "SaveEnded", VertexColorBakingTool.BakeKind.AO, one, 2, true);
-            Assert.IsNotNull(tool.Unsaved, "One of two files");
-            Call(tool, "SaveEnded", VertexColorBakingTool.BakeKind.AO, one, 1, true);
+            Mesh crate = Triangle(), barrel = Triangle();
+            Call(tool, "MarkUnsaved", new List<Mesh> { crate, barrel });
+            var asked = Asked(("Assets/Crate.fbx", crate), ("Assets/Barrel.fbx", barrel));
+            (UiState state, string text) Said() => Get<(UiState state, string text)?>(tool, "applyOutcome").Value;
+
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { cancelled = true });
+            Assert.IsNotNull(tool.Unsaved);
+            Assert.AreEqual(UiState.Skipped, Said().state);
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd());
+            Assert.IsNotNull(tool.Unsaved, "Nothing was written");
+            Assert.AreEqual(UiState.Error, Said().state);
+
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { written = { "Assets/Crate.fbx" }, saved = { "Assets/Crate.fbx" } });
+            CollectionAssert.AreEquivalent(new[] { barrel }, Get<HashSet<Mesh>>(tool, "aoUnsaved"), "One of two files");
+            Assert.AreEqual(UiState.Warning, Said().state);
+            StringAssert.Contains("the result of 1 mesh", Said().text);
+
+            // The file holds the result already: nothing is written, and nothing is left to save.
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { upToDate = { "Assets/Barrel.fbx" }, saved = { "Assets/Barrel.fbx" } });
             Assert.IsNull(tool.Unsaved);
-            var said = Get<(UiState state, string text)?>(tool, "applyOutcome");
-            Assert.AreEqual((UiState.Ok, "Saved into Crate.fbx."), said.Value);
+        }
+
+        [Test]
+        public void ASaveOfOneSubmeshLeavesTheMeshUnsaved()
+        {
+            var tool = new VertexColorBakingTool();
+            Set(tool, "ctx", new UvToolContext());
+            var crate = Triangle();
+            Call(tool, "MarkUnsaved", new List<Mesh> { crate });
+            var asked = Asked(("Assets/Crate.fbx", crate));
+            Set(asked, "submeshOnly", true);
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { written = { "Assets/Crate.fbx" }, saved = { "Assets/Crate.fbx" } });
+            Assert.IsNotNull(tool.Unsaved);
+        }
+
+        [Test]
+        public void TheEndOfASaveIsSaidAsItWas()
+        {
+            static MeshAssetOperations.ToolSaveEnd End(string[] written = null, string[] unfinished = null, string[] upToDate = null)
+            {
+                var end = new MeshAssetOperations.ToolSaveEnd();
+                end.written.AddRange(written ?? new string[0]);
+                end.unfinished.AddRange(unfinished ?? new string[0]);
+                end.upToDate.AddRange(upToDate ?? new string[0]);
+                return end;
+            }
+            string[] crate = { "Assets/Crate.fbx" }, barrel = { "Assets/Barrel.fbx" };
+            Assert.AreEqual((UiState.Ok, "Saved into Crate.fbx."), VertexColorBakingTool.SavedOutcome(End(crate), 1, true, 0));
+            var same = VertexColorBakingTool.SavedOutcome(End(upToDate: crate), 1, true, 0);
+            Assert.AreEqual(UiState.Ok, same.state);
+            StringAssert.StartsWith("Crate.fbx already held this result", same.text);
+            var both = VertexColorBakingTool.SavedOutcome(End(crate, upToDate: barrel), 2, true, 0);
+            Assert.AreEqual((UiState.Ok, "Saved into Crate.fbx. Barrel.fbx already held it."), both);
+            var unfinished = VertexColorBakingTool.SavedOutcome(End(unfinished: crate), 1, true, 0);
+            Assert.AreEqual(UiState.Warning, unfinished.state);
+            StringAssert.Contains("Saved into Crate.fbx. An import setting of Crate.fbx", unfinished.text);
+            var part = VertexColorBakingTool.SavedOutcome(End(crate), 2, true, 0);
+            Assert.AreEqual(UiState.Warning, part.state);
+            StringAssert.Contains("Files left as they were: 1.", part.text);
+            StringAssert.Contains("The model's own file did not change", VertexColorBakingTool.SavedOutcome(End(crate), 1, false, 0).text);
+        }
+
+        [Test]
+        public void WhatIsLeftToSaveNamesTheButtonThatDoesIt()
+        {
+            Assert.IsNull(VertexColorBakingTool.UnsavedWords(0, 0, 3));
+            Assert.AreEqual("Not saved yet: Overwrite FBX below saves it.", VertexColorBakingTool.UnsavedWords(3, 0, 3));
+            StringAssert.StartsWith("Not saved yet (1 of 3 meshes)", VertexColorBakingTool.UnsavedWords(1, 0, 3));
+            string scene = VertexColorBakingTool.UnsavedWords(0, 2, 2);
+            StringAssert.StartsWith("Not applied yet", scene);
+            StringAssert.DoesNotContain("Overwrite FBX", scene, "There is no file to overwrite");
+            string mixed = VertexColorBakingTool.UnsavedWords(1, 1, 2);
+            StringAssert.Contains("Overwrite FBX", mixed);
+            StringAssert.Contains("Apply", mixed);
         }
 
         // ── Textures ──
@@ -180,13 +277,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var colours = VertexColorStackEval.Evaluate(stack, new VertexPaintModel(meshes));
             for (int i = 0; i < carried.Length; i++)
                 for (int c = 0; c < 4; c++) Assert.AreEqual(carried[i][c], colours[0][i][c], 1f / 255f);
-            Assert.IsNull(VertexColorBakingTool.ChangeOf(meshes, colours, true), "Nothing of them changes");
+            var held = new[] { carried };
+            Assert.IsNull(VertexColorBakingTool.ChangeOf(held, colours, true), "Nothing of them changes");
 
             stack.layers[0].color = new Color(.5f, .5f, 1f, 1f);
             colours = VertexColorStackEval.Evaluate(stack, new VertexPaintModel(meshes));
-            Assert.AreEqual("R and G will be changed.", VertexColorBakingTool.ChangeOf(meshes, colours, true));
+            Assert.AreEqual("R and G will be changed.", VertexColorBakingTool.ChangeOf(held, colours, true));
             var plain = VertexColorStackEval.Evaluate(VertexColorStack.Solid(Color.white), new VertexPaintModel(meshes));
-            Assert.AreEqual("R, G and B will be replaced.", VertexColorBakingTool.ChangeOf(meshes, plain, false));
+            Assert.AreEqual("R, G and B will be replaced.", VertexColorBakingTool.ChangeOf(held, plain, false));
         }
 
         [Test]
@@ -218,6 +316,151 @@ namespace SashaRX.UnityMeshLab.Tests
             VertexColorBakingTool.ChooseField(field, VertexColorFieldKind.Facing);
             Assert.AreEqual(.3f, field.edge, "An edge the user set stays");
         }
+
+        // The colours of a mesh: what they were, and what a stack that changes R alone made of them.
+        static readonly Color[] Before = { new Color(.2f, .4f, .6f, 1f), new Color(.8f, .8f, .8f, 1f) };
+        static readonly Color[] After = { new Color(.1f, .4f, .6f, 1f), new Color(.4f, .8f, .8f, 1f) };
+        static readonly string[] Key = { "crate" };
+
+        [Test]
+        public void AMeshThatHoldsTheStacksResultStartsFromItsColoursBefore()
+        {
+            var record = new VertexColorsBefore();
+            Assert.AreEqual(VertexColorsBefore.Held.Own, record.Start(Key, After, out var start, out _), "Nothing is known of it");
+            Assert.AreSame(After, start);
+
+            record.Keep(Key, Before, After);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(Key, After, out start, out bool stands));
+            CollectionAssert.AreEqual(Before, start);
+            Assert.IsTrue(stands);
+            Assert.AreEqual(VertexColorsBefore.Held.Own, record.Start(Key, Before, out start, out stands), "An Undo of the write");
+            Assert.AreSame(Before, start);
+            Assert.IsFalse(stands);
+        }
+
+        [Test]
+        public void AChannelChangedAfterTheStackIsTakenAsItIsNow()
+        {
+            var record = new VertexColorsBefore();
+            record.Keep(Key, Before, After);
+            var occlusionInG = After.Select(c => new Color(c.r, .1f, c.b, c.a)).ToArray();
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(Key, occlusionInG, out var start, out _));
+            Assert.AreEqual(new Color(.2f, .1f, .6f, 1f), start[0]);
+            Assert.AreEqual(new Color(.8f, .1f, .8f, 1f), start[1]);
+
+            var paintedOver = After.Select(c => new Color(.9f, c.g, c.b, c.a)).ToArray();
+            Assert.AreEqual(VertexColorsBefore.Held.Changed, record.Start(Key, paintedOver, out start, out _));
+            Assert.AreSame(paintedOver, start);
+        }
+
+        [Test]
+        public void AMeshWithoutColoursIsWithoutThemAgainUnderItsStack()
+        {
+            var record = new VertexColorsBefore();
+            record.Keep(Key, null, After);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(Key, After, out var start, out _));
+            Assert.IsNull(start);
+            Assert.AreEqual(VertexColorsBefore.Held.Own, record.Start(Key, null, out start, out _));
+        }
+
+        [Test]
+        public void AWriteUndoneLeavesTheOneBeforeIt()
+        {
+            var record = new VertexColorsBefore();
+            record.Keep(Key, Before, After);
+            var second = After.Select(c => new Color(0f, c.g, c.b, c.a)).ToArray();
+            record.Keep(Key, Before, second);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(Key, second, out var start, out bool stands));
+            CollectionAssert.AreEqual(Before, start);
+            Assert.IsTrue(stands);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(Key, After, out start, out stands));
+            CollectionAssert.AreEqual(Before, start);
+            Assert.IsFalse(stands, "The last write is gone from the mesh");
+        }
+
+        [Test]
+        public void TheColoursBeforeAreKeptBetweenSessions()
+        {
+            var record = new VertexColorsBefore();
+            Assert.IsFalse(VertexColorStackStore.SaveColours(folder, "crate", record, _ => true), "Nothing to keep");
+            var bright = new[] { new Color(1.75f, .5f, .25f, 1f), Color.white };
+            record.Keep(new[] { "id:5", "file:1" }, bright, After);
+            record.Keep(new[] { "file:2" }, null, After);
+            Assert.IsTrue(VertexColorStackStore.SaveColours(folder, "crate", record, key => !key.StartsWith("id:")));
+
+            var read = VertexColorStackStore.LoadColours(folder, "crate");
+            Assert.AreEqual(VertexColorsBefore.Held.Result, read.Start(new[] { "file:1" }, After, out var start, out _));
+            CollectionAssert.AreEqual(bright, start, "A colour past 1 too");
+            Assert.AreEqual(VertexColorsBefore.Held.Result, read.Start(new[] { "file:2" }, After, out start, out _));
+            Assert.IsNull(start);
+            Assert.AreEqual(VertexColorsBefore.Held.Own, read.Start(new[] { "id:5" }, After, out _, out _), "A name of the last session means another mesh now");
+
+            string path = VertexColorStackStore.ColoursPathFor(folder, "crate");
+            byte[] whole = File.ReadAllBytes(path);
+            File.WriteAllBytes(path, whole.Take(whole.Length - 3).ToArray());
+            Assert.IsTrue(VertexColorStackStore.LoadColours(folder, "crate").IsEmpty, "Cut off: nothing of it is taken");
+            Assert.IsTrue(VertexColorStackStore.LoadColours(folder, "barrel").IsEmpty);
+        }
+
+        [Test]
+        public void AStackKnowsWhetherItReadsTheColoursThere()
+        {
+            var stack = VertexColorStack.Solid(Color.red);
+            stack.startFromExisting = false;
+            Assert.IsFalse(stack.ReadsColours);
+            stack.startFromExisting = true;
+            Assert.IsTrue(stack.ReadsColours);
+            stack.startFromExisting = false;
+            var term = new VertexColorMaskTerm();
+            stack.layers[0].masks.Add(term);
+            Assert.IsFalse(stack.ReadsColours);
+            term.field.kind = VertexColorFieldKind.Channel;
+            term.field.channel = AOTargetChannel.VertexColorG;
+            Assert.IsTrue(stack.ReadsColours, "A mask of a colour channel");
+            term.field.channel = AOTargetChannel.UV0_X;
+            Assert.IsFalse(stack.ReadsColours);
+            stack.layers[0].source = VertexColorSourceKind.Existing;
+            Assert.IsTrue(stack.ReadsColours);
+            stack.layers[0].enabled = false;
+            Assert.IsFalse(stack.ReadsColours);
+        }
+
+        // Applied, left, read again: the same colours come out, not the stack laid over its own result.
+        [Test]
+        public void AStackAppliedAndReadAgainIsNotLaidOnTwice()
+        {
+            var tool = Painted(out var entry);
+            try
+            {
+                var mesh = entry.originalMesh;
+                mesh.colors = Enumerable.Repeat(new Color(.8f, .8f, .8f, 1f), 3).ToArray();
+                var stack = VertexColorStack.Solid(new Color(.5f, .5f, .5f, 1f));
+                stack.startFromExisting = true;
+                stack.layers[0].blend = VertexColorBlend.Multiply;
+                Set(tool, "layerStack", stack);
+                Color[] WorkedOut()
+                {
+                    tool.CheckLayerTargetsNow();
+                    var model = tool.ReadLayerModel();
+                    var colours = VertexColorStackEval.Evaluate(stack, model);
+                    Set(tool, "layerModel", model);
+                    Set(tool, "layerColors", colours);
+                    Set(tool, "layerDirty", false);
+                    return colours[0];
+                }
+                Call(tool, "ForgetLayers");
+                Assert.AreEqual(.4f, WorkedOut()[0].r, 2f / 255f);
+                Call(tool, "ApplyLayers");
+                Assert.AreEqual(.4f, mesh.colors[0].r, 2f / 255f, "The mesh holds the result");
+
+                Call(tool, "ForgetLayers");
+                Assert.AreEqual(.4f, WorkedOut()[0].r, 2f / 255f);
+                Call(tool, "ApplyLayers");
+                Assert.AreEqual(.4f, mesh.colors[0].r, 2f / 255f, "Applied twice is as applied once");
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
         // The colours the preview shows are what a save writes, applied or not; a stack nobody touched is not saved.
         [Test]
         public void AStackInUseIsSavedAsItIsShown()
