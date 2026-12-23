@@ -87,6 +87,8 @@ namespace SashaRX.UnityMeshLab
         int _cachedLodCount;
         int _cachedRendererCount;
         int cachedLodRendererKey;
+        // The object of the LODGroup last shown, by its ID: an Undo destroys the component, and a Redo may make the object anew.
+        int shownGroupRoot;
         int _checkerUvChannel = 1;
         bool _checkerColorMode;
         bool _checkerShowR = true;
@@ -400,6 +402,7 @@ namespace SashaRX.UnityMeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
+            if (ctx.LodGroup) shownGroupRoot = ctx.LodGroup.gameObject.GetInstanceID();
             reapplyPreview = true;
         }
 
@@ -468,16 +471,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The shown model's LODGroup as an Undo left it. A step that made the component anew (LodGroupUtility.Rebuild: Generate,
-        // Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model.
+        // Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model. Only on
+        // the same object: the LODGroups that Create LODGroup replaced below its root come back as models of their own.
         LODGroup GroupPutBack()
         {
-            if (ctx.StandaloneMesh) return null;
-            foreach (var entry in ctx.MeshEntries)
-            {
-                var group = entry.renderer ? entry.renderer.GetComponentInParent<LODGroup>() : null;
-                if (group != null && Array.Exists(group.GetLODs(), lod => lod.renderers != null && Array.IndexOf(lod.renderers, entry.renderer) >= 0)) return group;
-            }
-            return null;
+            if (ctx.StandaloneMesh || ctx.MeshEntries.Count == 0) return null;
+            var root = EditorUtility.InstanceIDToObject(shownGroupRoot) as GameObject;
+            return root ? root.GetComponent<LODGroup>() : null;
         }
 
         void OnGUI()
