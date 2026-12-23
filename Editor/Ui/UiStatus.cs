@@ -96,6 +96,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Repaint)
                 EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);
             GUILayout.Label(UiContent.Temp(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
+            UiLandmarks.MarkLast(text, tooltip);
         }
 
         /// <summary>How tall <see cref="Line"/> stands in this width, for a bar that takes its height from its words.</summary>
@@ -112,10 +113,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>
-        /// A message box, for what the user has to act on. An explanation of a field is
-        /// its tooltip, never a box. Nothing is drawn for an empty text.
-        /// </summary>
         /// <summary>A row's state in words, in the state's colour: the State column of a list.</summary>
         internal static void Text(UiState state, string text, float width, string tooltip = null)
         {
@@ -125,6 +122,10 @@ namespace SashaRX.UnityMeshLab
             GUI.contentColor = previous;
         }
 
+        /// <summary>
+        /// A message box, for what the user has to act on. An explanation of a field is
+        /// its tooltip, never a box. Nothing is drawn for an empty text.
+        /// </summary>
         internal static void Message(UiState state, string text)
         {
             if (string.IsNullOrEmpty(text)) return;

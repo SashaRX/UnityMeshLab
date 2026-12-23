@@ -170,7 +170,7 @@ namespace SashaRX.UnityMeshLab
             if (entry.lodIndex >= 0 && entry.lodIndex < ctx.LodCount && ctx.PreviewLod != entry.lodIndex)
             {
                 ctx.PreviewLod = entry.lodIndex;
-                if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(entry.lodIndex);
+                ctx.HoldSceneLod(entry.lodIndex);
             }
             if (Previewed(entry, IsolatedGroupKey())) return;
             ctx.IsolatedMeshGroup = -1;

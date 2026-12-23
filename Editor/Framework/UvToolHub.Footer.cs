@@ -24,7 +24,14 @@ namespace SashaRX.UnityMeshLab
             var exporter = ActiveTool as IUvToolFbxExport;
             bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
             bool hasFbx = ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
-            if ((!hasMeshEntries && exporter == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
+            if (modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
+            if (!hasMeshEntries && exporter == null)
+            {
+                // A tab that works on the whole hierarchy (reStruct) says "press Overwrite FBX below" for such a model too.
+                if (onlyMeshesBelow)
+                    UiStatus.Note($"To save changes of '{onlyMeshesBelow.name}' into its FBX, click one of its meshes in the Hierarchy: the save buttons then stand here.");
+                return;
+            }
 
             EditorGUILayout.Space(2);
             EditorGUI.DrawRect(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), UiTheme.StateColor(UiState.NotRun));

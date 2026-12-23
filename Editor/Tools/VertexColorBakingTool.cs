@@ -962,7 +962,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (hierarchyMode || ctx == null || level < 0 || level >= ctx.LodCount || ctx.PreviewLod == level) return;
             ctx.PreviewLod = level;
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(level);
+            ctx.HoldSceneLod(level);
         }
 
         public bool GetUvContent(List<MeshEntry> entries)

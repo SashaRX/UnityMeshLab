@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         // The object selected while the model shown is kept for the work on it; null when the window shows what is selected.
         GameObject heldBack;
         string heldWords;
+        // The object selected last, where it only holds meshes below it and has no LODGroup: the window shows none of them.
+        GameObject onlyMeshesBelow;
 
         void OnSelectionChange()
         {
@@ -83,6 +85,7 @@ namespace SashaRX.UnityMeshLab
                 _cachedLodCount = 0;
                 _cachedRendererCount = 0;
             }
+            onlyMeshesBelow = group == null && mesh == null ? go : null;
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
         }
 

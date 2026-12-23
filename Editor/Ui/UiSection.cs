@@ -17,6 +17,9 @@ namespace SashaRX.UnityMeshLab
     internal static class UiSection
     {
         internal const string TuningTitle = "Fine-tuning";
+        const string TuningHelp = "Settings that are right for most models as they stand. The title says (changed) while one of them is not at its default.";
+        const string DefaultsLabel = "Defaults";
+        const string DefaultsHelp = "Put every value of this section back to its default.";
         internal const string DebugTitle = "Debug";
 
         /// <summary>
@@ -121,13 +124,20 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 open = EditorGUILayout.Foldout(open, TuningText(isDefault), true, EditorStyles.foldoutHeader);
-                int title = UiLandmarks.MarkLast(TuningTitle);
+                int title = UiLandmarks.MarkLast(TuningTitle, TuningHelp);
                 if (!open) UiLandmarks.Ends(title);
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(isDefault))
-                    if (GUILayout.Button(new GUIContent("Defaults", "Put every value of this section back to its default."),
-                            EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth)))
+                {
+                    bool pressed = GUILayout.Button(new GUIContent(DefaultsLabel, DefaultsHelp), EditorStyles.miniButton,
+                        GUILayout.Width(UiTheme.DefaultsWidth));
+                    UiLandmarks.MarkLast(DefaultsLabel, DefaultsHelp);
+                    if (pressed)
+                    {
+                        UiLandmarks.Pressed(DefaultsLabel);
                         reset();
+                    }
+                }
             }
             return open;
         }

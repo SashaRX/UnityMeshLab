@@ -78,6 +78,18 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Set by the window, which knows the tabs; null where a context has none (batch, tests).</summary>
         internal Func<string> KeepsModel;
 
+        /// <summary>
+        /// The Scene view is held on one level of the shown model, whatever the distance (<see cref="HoldSceneLod"/>).
+        /// </summary>
+        internal bool SceneLodHeld { get; private set; }
+
+        /// <summary>Holds the Scene view on a level of the shown model; -1 lets it switch by distance again.</summary>
+        internal void HoldSceneLod(int level)
+        {
+            SceneLodHeld = level >= 0 && LodGroup != null;
+            if (LodGroup != null) LodGroup.ForceLOD(level);
+        }
+
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
         public int AtlasResolution;

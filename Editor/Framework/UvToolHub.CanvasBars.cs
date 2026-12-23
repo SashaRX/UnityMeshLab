@@ -30,10 +30,15 @@ namespace SashaRX.UnityMeshLab
                 bool source = i == ctx.SourceLodIndex;
                 using (Chosen(ctx.PreviewLod == i))
                     if (UiToolbar.Button(source ? "LOD" + i + "(S)" : "LOD" + i, source
-                            ? "Show LOD" + i + ". (S) marks the source: the level the other levels are made from."
-                            : "Show LOD" + i + " in the canvas and in the Scene view.", 58f))
+                            ? "Show LOD" + i + " in the canvas, and hold the Scene view on it. (S) marks the source: the level the other levels are made from."
+                            : "Show LOD" + i + " in the canvas, and hold the Scene view on it (Auto lets it switch by distance again).", 58f))
                         SetPreviewLod(i);
             }
+            if (ctx.LodGroup != null && ctx.LodCount > 1)
+                using (Chosen(!ctx.SceneLodHeld))
+                    if (UiToolbar.Button("Auto", "Let the Scene view switch the levels by distance again, as the game does. A press on a level holds it there. "
+                            + "The canvas goes on showing the level chosen.", 40f))
+                        ctx.HoldSceneLod(-1);
 
             GUILayout.Space(8);
             Rect line = GUILayoutUtility.GetRect(1, 18, GUILayout.Width(1));

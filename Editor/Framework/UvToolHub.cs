@@ -283,8 +283,7 @@ namespace SashaRX.UnityMeshLab
             RestoreLightmapPreview();
             if (canvas != null) canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
 
-            if (ctx?.LodGroup != null)
-                ctx.LodGroup.ForceLOD(-1);
+            ctx?.HoldSceneLod(-1);
 
             canvas?.Cleanup();
             DisposeUvQuality();
@@ -381,7 +380,7 @@ namespace SashaRX.UnityMeshLab
             RefreshToolsBehind();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(-1);
+            ctx.HoldSceneLod(-1);
             RestoreWorkingMeshes();
             reapplyPreview = true;
         }
@@ -618,7 +617,13 @@ namespace SashaRX.UnityMeshLab
             {
                 GUILayout.BeginArea(new Rect(canvasColumn - groupPanelW, slotTop, groupPanelW, slotHeight));
                 using (UiHoldMeter.Part("mesh list"))
-                    if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                    if (toolMeshPanel)
+                    {
+                        // The list is the tab's: the guide explains it on the tab's page.
+                        UiLandmarks.DrawnByWindow(false);
+                        meshPanel.DrawMeshPanel(groupPanelW);
+                        UiLandmarks.DrawnByWindow(true);
+                    }
                     else DrawMeshGroupPanel(groupPanelW);
                 GUILayout.EndArea();
             }
@@ -1897,11 +1902,13 @@ namespace SashaRX.UnityMeshLab
             // row already stood on it: before, the row switched only the Scene view there.
             foreach (var tool in tools) (tool as IUvToolPreviewLod)?.OnPreviewLodPicked(clamped);
             if (!changed) {
+                // The level the canvas stands on already, pressed after Auto: the Scene view goes back to it.
+                ctx.HoldSceneLod(clamped);
                 Repaint();
                 return;
             }
             canvas.ClearHoverState();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(clamped);
+            ctx.HoldSceneLod(clamped);
             // The canvas still lists the previous LOD's entries: CollectCanvasEntries
             // re-applies the active 3D preview next frame, to the renderers now shown.
             reapplyPreview = true;
