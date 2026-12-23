@@ -198,6 +198,59 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(second[2], Is.InRange(1, 120));
         }
 
+        static bool MadeWithOthers(LodGenerationTool tool)
+        {
+            tool.ReadGroup();
+            tool.ReadMadeWithOthers();
+            const string Said = "made with other settings";
+            if (tool.MadeWithOthers) StringAssert.Contains(Said, tool.SaveNote);
+            else StringAssert.DoesNotContain(Said, tool.SaveNote);
+            return tool.MadeWithOthers;
+        }
+
+        [Test]
+        public void SettingsChangedAfterGenerateAreSaidUntilTheNextOne()
+        {
+            var (tool, context) = CreateToolWithSource();
+            SetField(tool, "generateLodCount", 1);
+            Assert.IsFalse(MadeWithOthers(tool), "nothing made yet");
+            Generate(tool, 1);
+            Assert.IsFalse(MadeWithOthers(tool));
+
+            SetField(tool, "generateLodRatios", new[] { 1f / 3, .2f, .1f, .05f });
+            Assert.IsFalse(MadeWithOthers(tool), "the limit of a level that is not made");
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+            // An Undo of anything in the scene, or another model shown in between: the levels are the same ones.
+            context.Refresh(context.LodGroup);
+            tool.OnRefresh();
+            Assert.IsTrue(MadeWithOthers(tool));
+
+            Generate(tool, 1);
+            Assert.IsFalse(MadeWithOthers(tool), "made again with them");
+            SetField(tool, "generateLodCount", 2);
+            Assert.IsTrue(MadeWithOthers(tool), "one more level is asked for");
+            SetField(tool, "generateLodCount", 1);
+            Assert.IsFalse(MadeWithOthers(tool), "and not any more");
+        }
+
+        [Test]
+        public void ALevelBeforeTheStartIsNotSaidToBeMadeAgain()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            tool.ReadGroup();
+            tool.StartAt(2);
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsFalse(MadeWithOthers(tool), "LOD1 stays, whatever it was made with");
+            tool.StartAt(1);
+            Assert.IsTrue(MadeWithOthers(tool), "the next run would make it again, lighter");
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+        }
+
         [Test]
         public void Regenerate_KeepsEditedWorkingSourceAndItsBindings()
         {

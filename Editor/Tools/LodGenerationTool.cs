@@ -13,7 +13,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -85,6 +87,14 @@ namespace SashaRX.UnityMeshLab
         float[] groupHeights, plannedHeights;
         /// <summary>The group holds levels this tab made; it stands in a prefab, whose save would lose their meshes; its source level is a reduced one.</summary>
         bool holdsGenerated, inPrefab, sourceReduced;
+        /// <summary>
+        /// The settings each level in the scene was made with, by its object: an Undo or another model shown in between
+        /// neither loses nor mixes them.
+        /// </summary>
+        readonly Dictionary<int, string> madeWith = new Dictionary<int, string>();
+        /// <summary>The run in flight: where it starts, and the settings of each of its levels.</summary>
+        int runningStart;
+        string[] runningWith;
         /// <summary>What making the LODGroup left out, for the group it was made on.</summary>
         string createdWords;
         LODGroup createdGroup;
@@ -298,6 +308,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (groupStale) ReadGroup();
             if (plannedHeights == null || Event.current.type == EventType.Layout) ReadHeights();
+            if (Event.current.type == EventType.Layout) ReadMadeWithOthers();
 
             UiSection.Gap();
             DrawLevels();
@@ -338,7 +349,8 @@ namespace SashaRX.UnityMeshLab
                 if (Context?.LodGroup == null) return null;
                 string reduced = sourceReduced ? $" LOD{Context.SourceLodIndex}'s full mesh in the file is replaced by the reduced one." : "";
                 return holdsGenerated
-                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + reduced
+                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere +
+                      (MadeWithOthers ? " The levels were made with other settings than the tab has now." : "") + reduced
                     : "Saves what is on this model's meshes into its FBX. " + HeldElsewhere +
                       " The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
             }
@@ -839,6 +851,10 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
+            if (MadeWithOthers)
+                UiStatus.Line(UiState.Warning, "Levels here were made with other settings. Press Generate to make them again.",
+                    "The settings were changed after Generate. The scene holds, and a save writes, the levels made before."
+                    + (livePreview && previewStoppedKey == null ? " The preview in the 3D view shows the new ones." : ""));
             foreach (var r in lastResults) DrawCoreResult(r);
             DrawHeavyLevels();
             if (lastRenamed != null)
@@ -935,9 +951,80 @@ namespace SashaRX.UnityMeshLab
                 GetGenerationBaseline(out _, out int free, out _);
                 startLod = Mathf.Min(startLod, free);
             }
-            var job = LodPipelineOps.Job(ctx, startLod, BuildGenerationOptions(startLod), replaceGenerated: true, Finish, out string error);
+            var options = BuildGenerationOptions(startLod);
+            NoteRunning(startLod, options);
+            var job = LodPipelineOps.Job(ctx, startLod, options, replaceGenerated: true, Finish, out string error);
             if (job == null) Report(UiState.Error, error);
             return job;
+        }
+
+        // ── What the levels in the scene were made with ──
+
+        /// <summary>
+        /// The next Generate would make other levels than the scene holds: a setting was changed since they were made. The
+        /// levels before Start at stay, whatever they were made with, and do not count. Read on a layout event.
+        /// </summary>
+        internal bool MadeWithOthers { get; private set; }
+
+        internal void ReadMadeWithOthers()
+        {
+            MadeWithOthers = false;
+            if (!holdsGenerated || Context?.LodGroup == null) return;
+            var options = BuildGenerationOptions(baselineStartLod);
+            var made = generatedObjects;
+            var lods = Context.LodGroup.GetLODs();
+            for (int li = baselineStartLod; li < lods.Length; li++)
+                foreach (var renderer in lods[li].renderers)
+                    if (renderer && made.Contains(renderer.gameObject) && madeWith.TryGetValue(renderer.gameObject.GetInstanceID(), out string with)
+                        && with != LevelKey(options, li - baselineStartLod))
+                    {
+                        MadeWithOthers = true;
+                        return;
+                    }
+        }
+
+        // The run's settings as they are when it starts: they can be changed while it goes on.
+        void NoteRunning(int startLod, LodPipelineOps.Options options)
+        {
+            runningStart = startLod;
+            runningWith = Enumerable.Range(0, options.count).Select(i => LevelKey(options, i)).ToArray();
+        }
+
+        void NoteMade()
+        {
+            if (Context?.LodGroup == null || runningWith == null) return;
+            var lods = Context.LodGroup.GetLODs();
+            for (int i = 0; i < runningWith.Length && runningStart + i < lods.Length; i++)
+                foreach (var renderer in lods[runningStart + i].renderers)
+                    if (renderer && generatedObjects.Contains(renderer.gameObject)) madeWith[renderer.gameObject.GetInstanceID()] = runningWith[i];
+        }
+
+        // One level's limit and error with what a run's levels share: how many there are, the core's settings, the source
+        // level's reduction. As text.
+        static string LevelKey(LodPipelineOps.Options options, int level)
+        {
+            var key = new StringBuilder().Append(options.count);
+            AppendLevel(key, options, level);
+            AppendShared(key, options);
+            return key.ToString();
+        }
+
+        static void AppendLevel(StringBuilder key, LodPipelineOps.Options options, int level)
+        {
+            if (level >= options.count || level >= options.ratios.Length) return;
+            float error = options.pixelErrors != null && level < options.pixelErrors.Length ? options.pixelErrors[level] : options.core.pixelError;
+            key.Append('|').Append(options.ratios[level].ToString("R", CultureInfo.InvariantCulture)).Append('/').Append(error.ToString("R", CultureInfo.InvariantCulture));
+        }
+
+        static void AppendShared(StringBuilder key, LodPipelineOps.Options options)
+        {
+            var c = options.core;
+            key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
+               .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
+               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom).Append('|').Append(c.reachRatio);
+            if (options.reduceSource)
+                key.Append("|source ").Append(options.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
+                   .Append('/').Append(options.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
         }
 
         void Finish(UiJobOutcome outcome, LodPipelineOps.Result result, Exception failed)
@@ -946,6 +1033,7 @@ namespace SashaRX.UnityMeshLab
             MarkPreviewStale();
             if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
+                NoteMade();
                 // The levels before the start stayed, and so does what their own run said of them.
                 int first = result.perLod.Min(info => info.lodLevel);
                 lastResults.RemoveAll(r => r.lodLevel >= first || Context == null || first <= Context.SourceLodIndex + 1);
