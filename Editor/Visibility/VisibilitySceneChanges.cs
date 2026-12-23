@@ -231,6 +231,12 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // Behind the words of a file that changed: a search of the whole project for its uses would hold the editor.
+        const string NotChecked = " (whether this level uses it was not checked)";
+
+        /// <summary>Whether the words are of a file that was imported or deleted: the scenes themselves did not change.</summary>
+        internal static bool IsOfAFile(string what) => what != null && what.EndsWith(NotChecked, StringComparison.Ordinal);
+
         // The files a level's meshes and objects come from. Unity tells of an import as of no change in the scenes that use it.
         static readonly HashSet<string> GeometryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -239,16 +245,17 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The first of the assets imported or deleted that may be part of what a run read, in the same words; null: none is.
-        /// A model, a prefab, a mesh, a terrain's data, a NavMesh; whether the open scenes use it is not known, so it counts.
+        /// A model, a prefab, a mesh, a terrain's data, a NavMesh; whether the open scenes use it is not known, so it counts,
+        /// and the words say so (<see cref="NotChecked"/>).
         /// <paramref name="typeOf"/>: the main type of an .asset, which may be anything.
         /// </summary>
         internal static string Imported(IEnumerable<string> imported, IEnumerable<string> deleted, Func<string, Type> typeOf)
         {
             foreach (string path in imported)
-                if (IsGeometryFile(path) || IsAsset(path) && IsGeometryType(typeOf(path))) return "'" + Path.GetFileName(path) + "' was imported";
+                if (IsGeometryFile(path) || IsAsset(path) && IsGeometryType(typeOf(path))) return "'" + Path.GetFileName(path) + "' was imported" + NotChecked;
             foreach (string path in deleted)
                 // What a deleted .asset held cannot be asked; the light bake's own file held no geometry.
-                if (IsGeometryFile(path) || IsAsset(path) && Path.GetFileName(path) != "LightingData.asset") return "'" + Path.GetFileName(path) + "' was deleted";
+                if (IsGeometryFile(path) || IsAsset(path) && Path.GetFileName(path) != "LightingData.asset") return "'" + Path.GetFileName(path) + "' was deleted" + NotChecked;
             return null;
         }
 
