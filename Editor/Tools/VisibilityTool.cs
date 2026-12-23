@@ -350,8 +350,9 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            // A result out of date is watched on while the user takes it as it is: what changes next was not part of that.
-            bool result = Running || results != null && (!stale || useStale);
+            // A result out of date is watched on while the user takes it as it is, and while only other scenes put it out of
+            // date: what changes next was not part of that.
+            bool result = Running || results != null && (!stale || useStale || othersOnly);
             bool watched = result || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched) return;
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
@@ -391,12 +392,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The first change is the one named: the result was good until it. One the user took all the same (useStale) was taken
-        // as it was then: the next change is named, and asked about again.
+        // as it was then: the next change is named, and asked about again. So is one made beside other scenes (othersOnly).
         void MarkStale(string what)
         {
-            if (stale && !useStale) return;
+            if (stale && !useStale && !othersOnly) return;
             stale = true;
-            useStale = false;
+            useStale = othersOnly = false;
             staleWhy = what;
             if (!EditorApplication.isPlaying) VisibilityKeptResult.Changed(what);
         }
@@ -486,7 +487,7 @@ namespace SashaRX.UnityMeshLab
             results = found;
             resultScene = scene;
             resultSettings = settings;
-            stale = useStale = false;
+            stale = useStale = othersOnly = false;
             staleWhy = null;
             resultScenes = resultLoaded = toldLoaded = null;
             resultKept = false;
