@@ -157,11 +157,12 @@ CI-published binaries were used for the Unity acceptance gate.
 
 ## Generic_Cooler_01: a repair that was refused
 
-Status: experiment of 2026-10-06, before the recovery above. Deleting opposite faces gives a valid topology and loses up to 2.5–2.7 voxels of thin detail, so it is not in the package.
+Status: experiment of 2026-10-06, before the recovery above, which now handles such output. Refused: deleting pairs of opposite faces and collapsing the
+pinch edges left over. The topology was valid, but up to 2.5–2.7 voxels of thin detail went. The package removes only whole attached fin patches whose
+removal leaves a closed surface; it measures no distance.
 
-Status: reproduced; the solid voxel extraction problem is **not fixed** by 1.1.22.
-That version changes only preview orientation. The topology guard still rejects
-invalid output before trim and Simplify.
+At the time (1.1.22) the problem was reproduced and not fixed: that version changed only the preview's orientation, and the topology guard rejected the
+invalid output before Trim and Simplify.
 
 The supplied logs contain a separate request to display the source with zero
 scene-root rotation. Preview matrices now remove the root's scene translation and
@@ -239,7 +240,7 @@ The 512-resolution report had 145 boundary edges after fitting and 58 after retr
 
 `meshLabVoxelRemesh` used the Simplify cleanup floor (`extent² * FLT_EPSILON`) on the freshly generated voxel surface. Valid, positive-area sub-cell triangles were deleted. As the grid gets denser, more triangles fall below this model-wide threshold.
 
-Voxel cleanup now uses an area floor of zero: it retains finite positive-area triangles, removes exact collapses, compacts vertices and leaves the managed closed-surface/topology guard in place. Simplify/Unwrap cleanup retains its existing threshold. No position solving, voxel resolution, serialized settings or native ABI changes were made.
+Voxel cleanup now uses an area floor of zero: it retains finite positive-area triangles, removes exact collapses, compacts vertices and leaves the managed closed-surface/topology guard in place. Simplify and Unwrap kept their threshold then; since 2026-10-06 they have none either, see [Simplify](SIMPLIFY_TOPOLOGY.md#no-relative-area-floor-in-the-simplify-cleanup). No position solving, voxel resolution, serialized settings or native ABI changes were made.
 
 ### Reproduction and checks
 

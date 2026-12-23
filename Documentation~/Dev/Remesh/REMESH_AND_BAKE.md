@@ -18,7 +18,7 @@ not the strict geometry validation of Remesh/Reverse UV stages.
 
 ## Workflow
 
-The tab prepares the source and then runs four native/bake stages. **Prepare / inspect Cap & Bridge**
+The tab prepares the source and then runs four native/bake stages. **Prepare**
 in the Remesh section captures and filters the source, welds the geometry-only
 support and prepares the selected closures without invoking native Remesh. The
 **Cap / Bridge** preview shows all retained hierarchy nodes: grey original faces,
@@ -100,8 +100,8 @@ Before the UV stage the canvas shows the selected model as usual.
    closed, rounded blob that follows L- and T-shapes without the box
    decomposition's guesswork. Both proxy shapes bake the original's materials
    and lighting through the proxy projection described under **Bake**.
-   **Exclude parts smaller than** (a fraction of the capture diagonal) and
-   **Exclude rods thinner than** (in voxel cells) run before any shape over the
+   **Skip parts under** (a fraction of the capture diagonal) and
+   **Skip rods under (voxels)** run before any shape over the
    connected pieces of the capture — the connected components of the
    position-welded triangle graph, so a pipe goes even when it shares a mesh
    with the wall. A piece goes when its extent is under the size fraction, or
@@ -112,7 +112,7 @@ Before the UV stage the canvas shows the selected model as usual.
    glass pane or a decal has one thin extent and stays; pipes, cables, railings
    and bolts have two and go. The stage status reports how many pieces went,
    and a filter that would remove everything is skipped with a warning instead
-   of producing an empty remesh. **Highlight capture in Scene** paints the
+   of producing an empty remesh. **Highlight in Scene** paints the
    source in the Scene view as the remesh stage will see it, before any stage
    runs and live with the filter sliders: green = captured, orange = dropped
    as a small part, red = dropped as a rod, grey = renderer the capture skips
@@ -162,7 +162,12 @@ Before the UV stage the canvas shows the selected model as usual.
    large triangles while curved or detailed areas keep their density. *Maximum
    error* is relative to the mesh size. *Stop at triangles* ends simplification
    at that count or at the error limit, whichever comes first; 0 lets the error
-   alone decide. *Light/Strong* regularization evens out triangle sizes instead.
+   alone decide. The count is an early stop, not a budget, and is not guaranteed:
+   on one shelf (11,396 voxel faces, error 0.01) a stop of 1600 / 96 / 0 gave
+   1600 / 96 / 48 faces with RMS 2.47 / 2.19 / 4.57 mm, and a stop of 24 gave 52,
+   because error limits, topology retries and the fit to the source can end it
+   earlier (2026-10-06). *Maximum error* is a collapse metric, not a bound on each
+   vertex's distance to the source. *Light/Strong* regularization evens out triangle sizes instead.
    *Preserve folds* keeps sharp creases; *Remove small parts* drops tiny
    disconnected pieces. Turn *Simplify* off to unwrap the voxel mesh as is.
    Generated intermediate geometry (voxel, trim, boxes and simplify) always
@@ -210,7 +215,7 @@ Before the UV stage the canvas shows the selected model as usual.
    default and everything below describes it. *Foil*
    ([codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
    plugin) chooses its own seams and packing from Texture size and Atlas padding
-   alone: Reduce UV fragmentation and the island options of Islands & packing do
+   alone: Reduce fragmentation and the island options of Islands & packing do
    not apply; Max island area and border still limit Merge charts, and the
    packing options apply to Merge charts and to Final packing below. On the
    meshes compared so far it packed denser and ran
@@ -247,7 +252,7 @@ Before the UV stage the canvas shows the selected model as usual.
    chart/packing defaults while preserving texture size/padding, optimizer
    toggles, mesh, shading and bake settings. See the
    [settings comparison](../Uv/XATLAS_DEFAULTS.md) for the corpus and tradeoffs.
-   **Reduce UV fragmentation** is enabled by default, including restored settings.
+   **Reduce fragmentation** is enabled by default, including restored settings.
    It compares the requested unwrap with up to two chart-growth alternatives
    (max cost 5, normal deviation 2, roundness 0.01, normal seam 4, one iteration,
    straightness 6 or 10). It accepts a result only if neither the total island
@@ -266,12 +271,10 @@ Before the UV stage the canvas shows the selected model as usual.
    **Merge charts** (off by default) runs after the fragmentation search and
    deterministically merges adjacent island pairs: a Procrustes similarity
    (rotation + uniform scale + translation, no mirror) fits one chart's UVs onto
-   its neighbour through the seam vertices, the seam is snapped bit-exact onto
-   the acceptor's UVs, and the merge is accepted only within bounded seam
-   residual (≤ 0.02 of the acceptor's UV size), texel-density change (≤ 2×),
-   the island area/border limits, a full UV-triangle overlap test (contact along
-   the new seam is allowed, and the moved chart is also checked against itself
-   after the snap) and the same stretch bounds the fragmentation search uses.
+   its neighbour through the seam vertices, and the seam is snapped bit-exact onto
+   the acceptor's UVs. The two candidates it makes, their limits, what the atlas has
+   to pass and how often it is packed are in
+   [what the code does now](../Uv/CHART_MERGE.md#what-the-code-does-now).
    Before repacking merged charts through xatlas, a bounded distortion relax
    runs on the resulting UV islands. Relax moves
    free UV vertices while keeping joined seam copies exactly colocal, preserving
@@ -283,9 +286,8 @@ Before the UV stage the canvas shows the selected model as usual.
    Tangent frames are rebuilt
    from the final atlas layout — covering the fit rotation, the seam snap's
    per-vertex displacement and the packer's per-axis stretch alike — and any
-   anomaly reverts to the unmerged unwrap. Adds one xatlas pack pass on the
-   worker.
-   Baking first fills that padding, then applies **Dilation radius (px)**
+   anomaly reverts to the unmerged unwrap.
+   Baking first fills that padding, then applies **Dilation (px)**
    (default 64, 0 disables the extra pass). Dilation extends all maps into the
    remaining background from the nearest filled pixel within the additional
    radius, without changing island pixels or averaging normal-map directions.
@@ -438,7 +440,7 @@ Before the UV stage the canvas shows the selected model as usual.
    inside it contains the model, material, prefab and
    BaseColor/Normal/MetallicSmoothness/Occlusion PNGs plus a linear
    floating-point Emission EXR. Source files are never overwritten.
-   *Normalize size (saved at scale 1)* (default on) bakes the source root's
+   *Normalize transform* (default on) bakes the source root's
    world scale into the saved geometry — real size, identity transform — with
    normals and tangents taking the inverse scale and the winding flipping on a
    mirroring determinant; off keeps root-local geometry and carries the scale
@@ -610,10 +612,11 @@ compression or max-size settings.
   occlusion, emission and scalar metallic/smoothness from common property names;
   every such downgrade is logged as a warning. Result materials target Built-in
   and URP; HDRP export is not implemented.
-- Source snapshot/readback and export are synchronous editor operations.
+- Source snapshot and readback run on the main thread.
 - Cancellation is observed after the current native remesh/unwrap completes,
   and throughout CPU projection. Assembly reload is deferred while the job owns
-  native resources. Switching tabs requests cancellation and disposes previews.
+  native resources. Leaving the tab does not stop a run; closing the window or a
+  script reload does.
 - UV0 is newly generated; this feature does not generate/transfer lightmap UV2.
 - Output color/normal/material maps use 8-bit PNG; emission is float EXR.
 - Save creates assets, not a scene replacement. Asset export is not scene Undo;

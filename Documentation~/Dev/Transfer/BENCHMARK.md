@@ -18,7 +18,10 @@ to:
 2. Collect machine-readable metrics (CSV + JSON).
 3. Inspect remaining defects visually, filtered by category.
 
-## Pipeline state (2026-05)
+## Pipeline state in 2026-05 (history)
+
+The UV0 perturbation (step 2) and the aspect pass (step 3, pass 1) were removed since; the perturbation collapsed the texel density of models with many
+overlapping shells.
 
 Repack stage (single mesh OR multi-mesh joint atlas):
 
@@ -126,6 +129,10 @@ JSON output mirrors the CSV but nests `records[]` inside a run envelope.
 
 ## Protocol
 
+Before a model is blamed, three checks of the transfer itself: two runs give the same UV2 (compare a hash); LOD0 duplicated as `_LOD1` transfers with
+every shell matched and no issue; the model at ×0.01 and at ×100 gives the same metrics (a difference is an absolute threshold somewhere, see
+[METRICS_AUDIT](METRICS_AUDIT.md)).
+
 1. **Prepare a suite.**
    `Assets → Create → Mesh Lab → Sweep Test Suite`. Add one `TestCase` per
    model; set a short `label` (becomes `runLabel` in CSV), point `fbxAsset`
@@ -140,7 +147,7 @@ JSON output mirrors the CSV but nests `records[]` inside a run envelope.
 3. **Run the pipeline.** Enable *Project Settings ▸ Mesh Lab ▸ Developer ▸ Show
    Debug UI* first — recording is skipped entirely while it is off. Then click
    *Run Full Pipeline*. `BenchmarkRecorder` wraps
-   the call, writes `<projectRoot>/BenchmarkReports/{ts}_{lodGroup}_FullPipeline_{mode}.{csv,json}`
+   the call, writes `<projectRoot>/BenchmarkReports/run_{stamp}/{ts}_{lodGroup}_FullPipeline_{mode}.{csv,json}`
    when the run finishes.
 
 4. **Inspect visually.** Open *Transfer tab → Validation Overlay*. Toggle
@@ -187,9 +194,7 @@ sort is free.
 
 For cross-model regression coverage — running the full sweep matrix on
 every case in the suite without manually switching FBXes — use **Run
-Multi-Case (N × M)**. Located in the *Diagnostics* tab, right of the
-single-model **Run Sweep** button. `N` is the number of `cases`, `M` is
-the cell count.
+Benchmark (N cases)** in the *Diagnostics* tab. `N` is the number of `cases`.
 
 For each case the runner:
 
@@ -200,9 +205,9 @@ For each case the runner:
    `GetComponentInChildren<LODGroup>`. Skips the case with a warning if
    none found.
 3. Calls `ctx.Refresh(lg) + OnRefresh()` to wire it into the tool.
-4. Runs `ExecSweep(sweep)` against a per-case subdirectory
-   `BenchmarkReports/sweep_<ts>_<caseLabel>/` so each model gets its own
-   `summary.csv` + `winner.json` + `index.html`.
+4. Runs the suite's techniques into the case's own directory,
+   `BenchmarkReports/bench_<ts>/<idx>_<label>/{legacy,hier}/`: the sweep's
+   `summary.csv` + `winner.json` + `index.html` are under `legacy/`.
 5. Destroys the spawned root in a `finally` block and continues to the
    next case. Cancel via the progress strip stops between cases.
 
@@ -214,9 +219,9 @@ Cross-model analysis (pandas):
 ```python
 import pandas as pd, glob, re
 rows = []
-for csv in glob.glob('BenchmarkReports/sweep_*_*/*.csv'):
+for csv in glob.glob('BenchmarkReports/bench_*/*/legacy/**/*_sweep_*.csv', recursive=True):
     df = pd.read_csv(csv)
-    df['model'] = re.search(r'sweep_\d+_\d+_\d+_(.+?)/', csv).group(1)
+    df['model'] = re.search(r'bench_[^/\\]+[/\\]\d+_(.+?)[/\\]legacy', csv).group(1)
     rows.append(df)
 all = pd.concat(rows)
 all.groupby(['model','atlasRes','shellPad'])[
@@ -277,10 +282,10 @@ Before running a sweep, export the source-FBX characterization so the sweep
 numbers can be interpreted against each model's baseline.
 
 Menus:
-- `Mesh Lab → Export FBX Metrics (Selected Assets)` — select one or more
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Selected Assets)` — select one or more
   `.fbx` assets in the Project window, then run. Scans every LODGroup /
   Renderer inside each FBX.
-- `Mesh Lab → Export FBX Metrics (Scene LODGroup)` — select any GameObject
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Scene LODGroup)` — select any GameObject
   under a LODGroup in the Hierarchy, then run. Scans that LODGroup only.
 
 Output goes to `<projectRoot>/BenchmarkReports/FbxMetrics_{ts}/`:
@@ -296,7 +301,7 @@ Output goes to `<projectRoot>/BenchmarkReports/FbxMetrics_{ts}/`:
 
 Share both the FBX metrics CSV and the sweep CSVs when asking for analysis;
 joining on `(model, lodGroup, rendererName, lodIndex)` gives context for
-each sweep cell (e.g. `postRepackOverlaps=0` on a model with
+each sweep cell (e.g. `overlapShellPairs=0` on a model with
 `uv0AabbOverlapPairs=120` is a much stronger signal than on a model with 2).
 
 ### Log filters
@@ -353,7 +358,7 @@ ranges for review, but the current runner does not enforce them automatically.
   shells that don't cover the target UV0 region.
 - **severeMismatchCount:** 0 on source LOD. Non-zero on target LODs is a
   strong signal that a wedge / sibling got swapped — investigate the
-  specific shells (`shellMatchDistSqr` column).
+  specific shells.
 
 ## Sweep of 2026-04-19
 

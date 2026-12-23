@@ -1,7 +1,7 @@
 # Planar Cap in the Unity Remesh pipeline
 
 Managed integration is opt-in. In Remesh & Bake,
-enable **Close holes before remesh**, choose **Closure method**, and enter comma-separated **Closure loop numbers**
+enable **Close holes**, choose **Closure method**, and enter comma-separated **Loop numbers**
 (`0` for the single SandbagRoundedcorner floor opening). Numbers start at zero,
 ordered by the lowest welded vertex in each oriented boundary cycle. They belong
 to the current filtered capture; inspect the log again after changing the source.
@@ -92,13 +92,13 @@ Closure support acceptance does not certify downstream native union geometry.
 
 ## Visual preparation and multiple holes
 
-Use **Prepare / inspect Cap & Bridge** before **Remesh**. The separate **Cap / Bridge**
+Use **Prepare** before **Remesh**. The separate **Cap / Bridge**
 3D stage shows original faces grey, individual closure patches orange/purple and
 the original rims cyan. Refused contours are red; select their **Hole rim** entry
 to read the refusal reason. The summary counts refused contours, and the log and
 v3 geometry captures retain their original loop numbers and reasons.
 Use **Hole rim** to highlight all contours or one named node/loop at a time; these
-are the same loop numbers used by **Closure loop numbers**.
+are the same loop numbers used by **Loop numbers**.
 Preparation does not run the native plugin and permits unselected openings to
 remain. Solid Remesh checks completeness afterward; a
 refusal preserves this preview. Source FBX, imported meshes and scene renderers
@@ -177,10 +177,10 @@ contact auditing; old private captures do not fabricate missing mesh identities.
 
 The analytic external-mesh controls cover planar, two-plane, three-plane and
 Bridge preparation. A full native replay of the closed box plus an intersecting
-tetrahedron at resolution 64, Solve off, still produces nine open edges. The Cap
-support is valid and closed; the separate native output guard refuses that result.
-`NativeGuardStillRefusesMeasuredOpenUnionOfIntersectingClosedDonors` records this
-remaining limitation rather than claiming the whole Remesh succeeds.
+tetrahedron at resolution 64, Solve off, produced nine open edges at that revision,
+and the native output guard refused the result although the Cap support was valid and
+closed. Since the occupancy recovery ([SOLID_RECOVERY](SOLID_RECOVERY.md)) the same input
+gives a valid closed surface: `NativeGuardRecoversMeasuredUnionOfIntersectingClosedDonors`.
 
 ## Revision 3: Bridge, three planes and projected masks
 
@@ -235,7 +235,8 @@ FBX reference-build variants and static dependency/identifier gates pass.
 
 Every boundary sample is tested against its support plane. Noncollinear evidence
 must exceed a relative cross-product conditioning threshold of 1e-12; maximum
-plane residual is bounded by the rim bounding-box diagonal times 1e-5. Only rim
+plane residual is bounded by the rim bounding-box diagonal times 1e-3 or by **Cap plane
+tolerance**, whichever is larger (1e-5 before Cap revision 10). Only rim
 turns of at least 20 degrees may be arc endpoints, avoiding subdivision-generated
 fake junctions. Each arc must contain at least two edges, and its plane must
 differ from its neighbor by at least 20 degrees. The analyzer enumerates all
@@ -303,7 +304,8 @@ positions, UV0/UV2, normals, tangents, colors and material/lightmap references s
 in `node.source`; `node.support` holds the welded geometry and synthetic face range.
 
 A selected contour must be continuous, single-fan, simple in projection and wholly
-planar (maximum residual <= longest chord * 1e-5; non-collinear support required).
+planar (maximum residual <= longest chord * 1e-3 or **Cap plane tolerance**, whichever is
+larger; non-collinear support required).
 Constrained ear clipping retains every boundary edge/vertex. Exact Lawson incircle
 flips improve interior diagonals without changing those constraints. New triangles
 are wound opposite the source rim. Preparation is transactional: no candidate is
@@ -339,7 +341,8 @@ No source scene objects or source mesh assets are edited by preparation.
 
 New settings select `all` boundaries by default when Cap is enabled. Existing
 serialized numeric selections remain unchanged. The UI exposes **All boundaries**
-and **Cap plane tolerance**. The latter defaults to `0.00001` in source-local units
+and **Cap plane tolerance**. The latter defaults to `0.01` in source-local units (`0.00001` before Cap revision 10; saved
+settings that hold the old default migrate, [why](CAP_RESEARCH.md#near-planar-source-rims-relaxed-tolerance-2026-10-10))
 and sets a minimum for plane fitting in planar/local/three-plane preparation.
 Boundary positions remain unchanged, relative plane tolerance still applies,
 and exact topology/intersection checks remain mandatory. The tolerance is part of
@@ -382,15 +385,11 @@ one 47-edge planar bottom rim. Managed preparation welds 188 vertex copies and a
 45 triangles. Native remesh, Trim, Simplify and Unwrap succeed at **64 and 128**, both
 Solve off/on, with the captured 512 atlas and chart merging enabled.
 
-At **256**, both attempts still produce one duplicate face, two non-manifold edges
-and three disconnected vertex fans. The native guard rejects them before Trim.
-This is a measured unresolved native limitation, not a successful high-resolution
-Cap result. An optional private regression explicitly verifies that refusal.
-
-The earlier `DiagonalBoxKeepsCollapseBudgetAndUnwrapsWithoutOverlaps` test fails
-with invalid/unmapped native UV vertices both here and on untouched commit
-`31e9d11` in a separate Unity project. This pre-existing failure is retained and
-reported; neither the test nor the native guard is suppressed.
+Two limits measured then were solved later. At **256** both attempts produced one
+duplicate face, two non-manifold edges and three disconnected vertex fans: the fin
+cleanup removes them (`PrivateSandbag256RepairsOpposingFinBeforeTrim`). The test
+`DiagonalBoxKeepsCollapseBudgetAndUnwrapsWithoutOverlaps` failed with unmapped native
+UV vertices: [atlas conditioning](ATLAS_CONDITIONING.md) mended that.
 
 Run optional real-source replay by setting `MESH_LAB_CAP_SOURCE` to decoded
 `source.bin`, then running `RemeshPlanarCapTests` in the actual Unity EditMode runner.

@@ -741,8 +741,7 @@ the check.
 ## Shared LOD0 lightmap: collapsed shells take the LOD0 surface's UV2 — 2026-10-29
 
 Model K, Full Pipeline 1.2.86 with per-mesh repack, in a Bakery scene whose
-LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup, as in
-`LOD_SHARED_LIGHTMAP.md`). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
+LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
 in 9 rejected merged shells, and 4 force3D shells accepted as Poor collapse
 to a point (12 faces). The donor-seam trial was not accepted for this mesh,
 and before PR #363 the log did not say why. A kept-face rescue is undone

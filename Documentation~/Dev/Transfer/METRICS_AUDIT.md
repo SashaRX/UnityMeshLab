@@ -8,8 +8,9 @@ and the auto-tune score that picks the published attempt ignores some defects
 entirely. This document lists the definitions, the decisions each one drives,
 and concrete layouts the stages judge differently. It changes no code.
 
-Status on 2026-12-23: fix 1 of the proposed order (auto-tune judges stretch and bounds) and disagreement 7
-(zero-area 3D faces start the seam trial) are done, both on 2026-10-21, see `../../EXPERIMENTS.md`. The rest is open.
+Status on 2026-12-23. Done, all on 2026-10-21, see `../../EXPERIMENTS.md`: fix 1 (auto-tune judges stretch and bounds), disagreement 7 (zero-area 3D
+faces start the seam trial) and fix 3: a re-projection by the safety net is judged by `ShellLayoutScore`. Refused there: writing a rejected shell's candidate
+(PR #305) and an unjudged scan of small sources (PR #310). Open: fixes 2, 4, 5, 6 and 7. The tables describe `7aaecf9`.
 
 Line numbers refer to main at `7aaecf9`. File prefixes: `GST` =
 `Editor/GroupedShellTransfer.cs`, `UTW` = `Editor/Uv/UvTransferWorkflow.cs`,
@@ -19,8 +20,7 @@ Line numbers refer to main at `7aaecf9`. File prefixes: `GST` =
 `Editor/Diagnostics/TransferUvQuality.cs`, `ATS` = `Editor/Uv/AutoTuneScore.cs`.
 Items marked UNVERIFIED follow from reading the code but were not reproduced.
 
-Related: theme T3 ("absolute epsilons that don't scale") in
-`METRICS_AUDIT.md`.
+Related: theme T3 ("absolute epsilons that don't scale") of [the audit of 2026-07-18](#multi-agent-audit-of-2026-07-18).
 
 ## The four judges
 
@@ -195,7 +195,7 @@ furniture corpus (`report.py --baseline … --require-no-regressions`).
 
 ## Multi-agent audit of 2026-07-18
 
-Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells` (lines 380 and 400), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5289`), and in `HierarchicalRepack` the five separate pickers of the deepest LOD and the `0.35` UV-bbox cap (line 1758). Line numbers below are those of 2026-07-18.
+Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells` (lines 380 and 400), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5289`), and in `HierarchicalRepack` the five separate pickers of the deepest LOD, the `0.35` UV-bbox cap (line 1758), stage D stopping at a null middle LOD and voting without a normal gate (a thin panel's two sides mix), the floor of 3 samples per face, and a mesh without UV0 that never falls from `ProxyMode.Clean` to Auto; `BboxOverlapRatio` giving 0 for a degenerate box and `DetectFoldCount` taking its thresholds without a mesh. Check any other finding against the code before taking it as fixed. Line numbers below are those of 2026-07-18.
 
 > Multi-agent audit of BOTH transfer generations. 4 of 9 subsystem
 > reviewers completed (classic core, classic repack, SymSplit,
