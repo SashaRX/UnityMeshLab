@@ -288,6 +288,8 @@ namespace SashaRX.UnityMeshLab
         // Underside of whatever is over the floor; infinity under the sky.
         public float ceiling;
         public Vector3 normal;
+        // A room's place: how far its foot stands over the floor the player walks beside it, the top of a thing (ProbeRoomFloors).
+        public float raised;
         public bool reachable;
         // Reached by climbing onto a ledge, or walked to from one; then the floor the climb started from.
         public bool climbed;
@@ -440,28 +442,35 @@ namespace SashaRX.UnityMeshLab
             var start = new int[surface.ColumnCount + 1];
             var spans = new List<ProbeOutdoorSpan>();
             var column = new List<ProbeOutdoorSpan>();
+            var stood = new List<bool>();
+            var walked = new List<bool>();
             for (int c = 0; c < surface.ColumnCount; c++)
             {
                 if (c % surface.SizeX == 0)
                     cancel.ThrowIfCancellationRequested();
                 start[c] = spans.Count;
-                RoomColumn(space, region.min.y, surface.ColumnCenter(c), column);
+                RoomColumn(space, region.min.y, surface.ColumnCenter(c), column, stood);
                 // Top first, as the open ground's columns.
                 for (int i = column.Count - 1; i >= 0; i--)
+                {
                     spans.Add(column[i]);
+                    walked.Add(stood[i]);
+                }
             }
             start[surface.ColumnCount] = spans.Count;
             surface.Start = start;
             surface.Spans = spans.ToArray();
             surface.ReachableCount = spans.Count;
+            ProbeRoomFloors.Mark(space, surface, walked, cancel);
             return surface;
         }
 
         // The places of one column of a room's grid (`at` in the grid's frame), lowest first: each run of reachable cells, up to
-        // the first blocked cell.
-        private static void RoomColumn(ProbeSpaceAnalysis space, float bottom, Vector3 at, List<ProbeOutdoorSpan> column)
+        // the first blocked cell. stood: whether the player stands at each one's foot, within a step over it.
+        private static void RoomColumn(ProbeSpaceAnalysis space, float bottom, Vector3 at, List<ProbeOutdoorSpan> column, List<bool> stood)
         {
             column.Clear();
+            stood.Clear();
             var grid = space.Grid;
             float step = grid.CellSize;
             int levels = grid.SizeY;
@@ -481,8 +490,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 below = true;
                 int top = k + 1;
+                bool stands = space.Has(index, ProbeCellStates.ReachableStanding);
                 while (top < levels && CellAt(top, out int above) && !space.Blocked(above))
+                {
+                    stands |= (top - k) * step <= ProbeRoomFloors.Step && space.Has(above, ProbeCellStates.ReachableStanding);
                     top++;
+                }
+                stood.Add(stands);
                 column.Add(new ProbeOutdoorSpan
                 {
                     floor = bottom + k * step, ceiling = bottom + top * step, normal = Vector3.up, reachable = true, covered = true, kind = ProbePlaceKind.Room,

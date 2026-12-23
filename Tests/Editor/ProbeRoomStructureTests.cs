@@ -63,6 +63,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.CornerLow));
         }
 
+        // Places in a row, each open to the next, by the heights of their feet; `walked` where the player stands. How far each
+        // stands over the floor walked beside it.
+        private static float[] Raised(float[] feet, string walked)
+        {
+            var spans = feet.Select(foot => new ProbeOutdoorSpan { floor = foot, ceiling = 3f }).ToArray();
+            var links = feet.Select((_, i) => new[] { i - 1, i + 1 }.Where(next => next >= 0 && next < feet.Length).ToList()).ToArray();
+            ProbeRoomFloors.Mark(spans, links, walked.Select(place => place == 'w').ToArray());
+            return spans.Select(span => Mathf.Round(span.raised * 100f) / 100f).ToArray();
+        }
+
+        [Test]
+        public void TheTopOfAThingStandsOnTheFloorWalkedBesideIt()
+        {
+            CollectionAssert.AreEqual(new[] { 0f, .8f, .8f, 0f }, Raised(new[] { 0f, .8f, .8f, 0f }, "w--w"), "a table");
+            CollectionAssert.AreEqual(new[] { 0f, .8f, 1.6f }, Raised(new[] { 0f, .8f, 1.6f }, "w--"), "a box on a counter by the wall");
+            CollectionAssert.AreEqual(new[] { 0f, 1.1f, .9f, 1.3f, 0f }, Raised(new[] { 0f, 1.1f, .9f, 1.3f, 0f }, "w---w"), "rubble with no level top");
+            CollectionAssert.AreEqual(new[] { 0f, .3f }, Raised(new[] { 0f, .3f }, "w-"), "the reach rounded up by a wall");
+        }
+
+        [Test]
+        public void AFloorTheWalkDidNotEnterIsNoThing()
+        {
+            CollectionAssert.AreEqual(new float[7], Raised(new[] { 0f, .5f, 1f, 1.5f, 2f, 2.5f, 3f }, "wwwwwww"), "a flight walked up");
+            var flight = Raised(new[] { 0f, 0f, .4f, .8f, 1.2f, 1.6f }, "ww----");
+            CollectionAssert.AreEqual(new float[3], flight.Skip(3).ToArray(), "a flight the walk did not enter keeps its treads");
+            CollectionAssert.AreEqual(new float[3], Raised(new[] { 0f, 2.8f, 2.8f }, "w--"), "the storey over an open edge");
+            CollectionAssert.AreEqual(new float[2], Raised(new[] { 1f, 2f }, "--"), "a room walked nowhere");
+        }
+
         // The walked floors of a loop, the same wherever the loop starts.
         private static float[] Walked(params float[] floors)
         {

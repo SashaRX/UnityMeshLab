@@ -461,7 +461,11 @@ namespace SashaRX.UnityMeshLab
             int count = points.Count;
             var raw = new float[count];
             for (int i = 0; i < count; i++)
-                raw[i] = air.Surface.Spans[air.Cells[sides[i]].span].floor;
+            {
+                // The top of a thing is no floor of the loop: the floor walked beside it is.
+                var span = air.Surface.Spans[air.Cells[sides[i]].span];
+                raw[i] = span.floor - span.raised;
+            }
             var walked = WalkedFloors(raw, step, spacing);
             float Floor(int at) => walked[at];
             var level = Level(count, Floor);
