@@ -65,8 +65,8 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // The parts the LODGroup shows, by name: only a further LOD of one of those is a leftover.
-            var shownParts = new HashSet<string>(referenced.Select(go => MeshNaming.GroupKey(go.name) ?? ""), StringComparer.OrdinalIgnoreCase);
+            // The parts the LODGroup shows: only a further LOD of one of those is a leftover.
+            var shownParts = LodHierarchy.PartsShown(lodGroup);
 
             // Check for orphaned LOD objects
             for (int i = 0; hasLodGroup && i < root.childCount; i++)
@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
                     bool drawn = childRenderer.enabled && child.gameObject.activeInHierarchy;
                     // A part the LODGroup shows nothing of was left out of it on purpose (a LODGroup made by the names leaves
                     // out a part with fewer LODs) or forgotten: this may be all there is of it, so Fix never deletes it.
-                    bool leftover = orphanedFromPrefab || shownParts.Contains(MeshNaming.GroupKey(child.name) ?? "");
+                    bool leftover = orphanedFromPrefab || shownParts.Contains(LodHierarchy.PartOf(child, root));
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.OrphanedLod,
@@ -99,6 +99,7 @@ namespace SashaRX.UnityMeshLab
                             (drawn ? "so it is drawn at every distance" : "and turned off") +
                             (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
                         repair = leftover ? "deletes it" : null,
+                        LeftOut = leftover && IsMissingLod(child, root, referenced),
                     });
                 }
             }
@@ -183,6 +184,16 @@ namespace SashaRX.UnityMeshLab
             // Check root + direct children for characters an FBX node or an asset file may not keep
             CheckName(root.gameObject, issues);
             for (int i = 0; i < root.childCount; i++) CheckName(root.GetChild(i).gameObject, issues);
+        }
+
+        // An object in no level that is a LOD of its part the LODGroup shows no mesh for (one without a number is LOD0): the
+        // LODGroup's own line puts it into its level, so deleting it waits for the user's tick.
+        static bool IsMissingLod(Transform child, Transform root, HashSet<GameObject> referenced)
+        {
+            int level = MeshNaming.LodIndex(child.name);
+            var part = LodHierarchy.PartOf(child, root);
+            return level >= 0 && !referenced.Any(go => Mathf.Max(0, MeshNaming.LodIndex(go.name)) == level
+                && LodHierarchy.SamePart.Equals(LodHierarchy.PartOf(go.transform, root), part));
         }
 
         static void CheckName(GameObject go, List<Issue> issues)
