@@ -373,8 +373,8 @@ namespace SashaRX.UnityMeshLab
                     pendingNames.Remove(id);
         }
 
-        const string NormalizeTooltip = "With no _LOD ending on any child, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
-            "Else only adds the ending to those without: their level in the LODGroup, or _LOD0. " +
+        const string NormalizeTooltip = "With no _LOD ending on any mesh, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
+            "Else only adds the ending to those without: their level in the LODGroup. A mesh in no level stays as it is, drawn at every distance. " +
             "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
             "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
             "else each is half of the one before. Changes the object in the scene only. One Undo step.";
@@ -495,6 +495,7 @@ namespace SashaRX.UnityMeshLab
                     newMr.receiveShadows = rootMr.receiveShadows;
                     GameObjectUtility.SetStaticEditorFlags(lod0Child,
                         GameObjectUtility.GetStaticEditorFlags(root.gameObject));
+                    LodHierarchy.Replace(ctx.LodGroup, rootMr, newMr, "Move Root Mesh");
                     Undo.DestroyObjectImmediate(rootMr);
                 }
                 Undo.DestroyObjectImmediate(rootMf);
@@ -520,19 +521,25 @@ namespace SashaRX.UnityMeshLab
                 // Children with same or similar polycount are in the same LOD tier.
                 meshChildren.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
 
-                // If children already have valid _LOD{N} suffixes, just ensure suffix is correct
-                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
+                // If meshes already have valid _LOD{N} suffixes, here or in a group container, just ensure suffix is correct
+                var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
+                bool hasExistingLodNames = byName.Count > 0 || meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
 
                 if (hasExistingLodNames)
                 {
                     // Multi-mesh LODs: preserve names, only fix missing LOD suffix.
                     // Don't renumber — existing suffixes reflect the intended LOD level.
-                    // Without a suffix: the level the LODGroup shows it at, LOD0 when it shows it at none.
-                    var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
+                    // Without a suffix: the level the LODGroup shows it at. One it shows at none is drawn at every distance and
+                    // stays so, unless it is the LOD0 of a part with other LODs; an empty LODGroup takes them all as LOD0.
+                    var parts = LodHierarchy.PartsShown(ctx.LodGroup);
+                    bool empty = parts.Count == 0;
+                    parts.UnionWith(meshChildren.Where(m => MeshNaming.HasLodSuffix(m.t.name)).Select(m => LodHierarchy.PartOf(m.t, root)));
                     foreach (var (t, _) in meshChildren)
                     {
                         if (MeshNaming.HasLodSuffix(t.name)) continue;
-                        int level = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).DefaultIfEmpty(0).First();
+                        var shownAt = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).ToList();
+                        if (shownAt.Count == 0 && !empty && !parts.Contains(LodHierarchy.PartOf(t, root))) continue;
+                        int level = shownAt.DefaultIfEmpty(0).First();
                         Undo.RecordObject(t.gameObject, "Add LOD Suffix");
                         t.name = MeshNaming.LodName(t.name, level);
                     }

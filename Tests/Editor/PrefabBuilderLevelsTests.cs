@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -159,6 +160,73 @@ namespace SashaRX.UnityMeshLab.Tests
             instance.AddComponent<Light>();
             root.localScale = Vector3.one * 2f;
             Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "The root itself does not move.");
+        }
+
+        static GameObject Cube(string name, Transform parent)
+        {
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cube.name = name;
+            if (parent != null) cube.transform.SetParent(parent, false);
+            return cube;
+        }
+
+        static void Normalize(LODGroup lodGroup)
+        {
+            var ctx = new UvToolContext();
+            ctx.Refresh(lodGroup);
+            var tool = new PrefabBuilderTool();
+            tool.OnActivate(ctx, null);
+            try
+            {
+                typeof(PrefabBuilderTool).GetMethod("NormalizeHierarchy", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(tool, null);
+            }
+            finally { tool.OnDeactivate(); }
+        }
+
+        [Test]
+        public void NormalizeLeavesAMeshInNoLevelDrawnAtEveryDistance()
+        {
+            var root = new GameObject("Bench");
+            try
+            {
+                var frame0 = Cube("Frame_LOD0", root.transform).GetComponent<Renderer>();
+                var frame1 = Cube("Frame_LOD1", root.transform).GetComponent<Renderer>();
+                var sign = Cube("Sign", root.transform);
+                var lodGroup = root.AddComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { frame0 }), new LOD(.1f, new[] { frame1 }) });
+
+                // The second time the frame's levels stand in a group of their own, and only the sign right under the root.
+                for (int time = 0; time < 2; time++)
+                {
+                    Normalize(lodGroup);
+                    Assert.AreEqual("Sign", sign.name);
+                    var lods = lodGroup.GetLODs();
+                    Assert.AreEqual(2, lods.Length);
+                    CollectionAssert.AreEqual(new[] { frame0 }, lods[0].renderers, "In LOD0 alone the sign would be gone from LOD1 on.");
+                    CollectionAssert.AreEqual(new[] { frame1 }, lods[1].renderers);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void NormalizeMovesTheRootsMeshToAChildInItsLevel()
+        {
+            var root = Cube("Crate", null);
+            try
+            {
+                var body1 = Cube("Body_LOD1", root.transform).GetComponent<Renderer>();
+                var lodGroup = root.AddComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { root.GetComponent<Renderer>() }), new LOD(.1f, new[] { body1 }) });
+
+                Normalize(lodGroup);
+
+                var lods = lodGroup.GetLODs();
+                Assert.AreEqual(2, lods.Length);
+                CollectionAssert.AreEqual(new[] { root.transform.Find("Crate_LOD0").GetComponent<Renderer>() }, lods[0].renderers);
+                CollectionAssert.AreEqual(new[] { body1 }, lods[1].renderers);
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [Test]
