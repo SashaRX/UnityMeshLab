@@ -326,8 +326,8 @@ namespace SashaRX.UnityMeshLab
             using (var scope = UiList.Row(index == focus, focusedWindow == this))
             {
                 if (UiList.Pressed(ListKeys, scope.rect)) focus = index;
-                using (new EditorGUI.DisabledScope(!choice.Picks))
-                    row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
+                if (choice.Picks) row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
+                else GUILayout.Label(GUIContent.none, GUILayout.Width(CheckColumn));
                 GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.Width(FileColumn));
                 // The words take what the row leaves them and are cut there; the tooltip holds them whole.
                 var changes = GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.label, GUILayout.ExpandWidth(true));
