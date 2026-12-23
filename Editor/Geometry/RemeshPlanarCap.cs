@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<int> patchEnds = new List<int>();
             internal string Description => $"welded {weldedVertices} vertices; {loops} boundary loops; selection {selection}; added {addedFaces} faces; " +
                 $"{localPatches} local patches; {planeRechecks} fresh plane checks; {contactTests} exact contact tests; " +
-                (externalContacts?.faceElements != null ? $"{externalContacts.excludedElementPairs} pairs with other elements excluded from contact audit" :
+                (externalContacts?.faceElements != null ? $"{externalContacts.excludedElementPairs} pairs with other pieces excluded from contact audit" :
                     $"{externalContacts?.count ?? 0} non-blocking contacts with other source meshes") + $"; {loopFailures.Count} refused loops" +
                 $"; {bridgeCapFallbacks.Count} Bridge-to-Cap attempts; {surfaceCapFallbacks.Count} automatic Surface Caps" +
                 (selectionWarning == null ? "" : "; " + selectionWarning);

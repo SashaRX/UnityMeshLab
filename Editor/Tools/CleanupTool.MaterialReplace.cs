@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (modelMaterials.Count == 0)
                 {
-                    UiStatus.Note("The model's objects have no material.");
+                    UiStatus.Note(NothingToChange ?? "The model's objects have no material.");
                     return;
                 }
                 var names = modelMaterials.Select(m => m != null ? m.name : "(missing)").ToArray();

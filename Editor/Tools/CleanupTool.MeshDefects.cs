@@ -215,7 +215,8 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.UvArea => "Faces with area in 3D and none in the lightmap UV (UV1): they take no lightmap texels and smear the bake. " +
                 "Faces collapsed in UV0 alone are counted apart and are no defect: a palette or trim texture maps whole faces to one texel or a line.",
             MeshCheck.EmptySubmeshes => "Submeshes without a single index: their material slot draws nothing and costs a draw call.",
-            MeshCheck.BoneWeights => "Skinned vertices whose weights do not add up to 1, or with more than 4 influences (Unity's default skin quality drops the rest).",
+            MeshCheck.BoneWeights => "Vertices whose bone weights do not add up to 1, or with more than 4 influences (Unity's default skin quality drops the rest). "
+                + "Skinned meshes are not read in this tab: found only where a Mesh Renderer draws a mesh that has bone weights.",
             _ => $"Objects with a mirrored scale (normals and the bake turn inside out) or a size over {MeshDefects.LargestSize:N0} m or under 1 mm (most often the wrong units on import).",
         };
 

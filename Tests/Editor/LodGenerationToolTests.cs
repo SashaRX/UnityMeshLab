@@ -69,6 +69,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheHintSaysWhichObjectsHoldTheLods()
+        {
+            StringAssert.StartsWith("'Asset_LOD0' and the objects of its name beside it", LodGenerationTool.LodsHint("Asset_LOD0", 2));
+            StringAssert.StartsWith("2 objects under 'Asset' are named", LodGenerationTool.LodsHint("Asset", 2), "the parent is selected");
+            StringAssert.StartsWith("'Asset_LOD0' has no other LOD", LodGenerationTool.LodsHint("Asset_LOD0", 1));
+            StringAssert.StartsWith("One object under 'Asset'", LodGenerationTool.LodsHint("Asset", 1));
+        }
+
+        [Test]
+        public void TheTwoLodGroupButtonsSayWhatBecomesOfLodGroupsFurtherDown()
+        {
+            StringAssert.Contains("stays with its meshes", AddLodGroupOptions.AddTooltip);
+            StringAssert.Contains("is replaced by the new one", AddLodGroupOptions.CreateTooltip);
+            Assert.AreEqual("", AddLodGroupOptions.ReplacedWords(0));
+            StringAssert.Contains("The LODGroup below it is replaced", AddLodGroupOptions.ReplacedWords(1));
+            StringAssert.Contains("The 3 LODGroups below it are replaced", AddLodGroupOptions.ReplacedWords(3));
+        }
+
+        [Test]
         public void NormalizeSingleLodTransitionForGeneration_AutoCreatedGroup_RestoresLod0Transition()
         {
             var lods = new List<LOD> { new LOD(0.01f, new Renderer[0]) };

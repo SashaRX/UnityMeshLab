@@ -139,25 +139,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SectionResetsKeepTheSharedBakerySettingUntilGlobalReset()
+        public void DefaultsOfFineTuningPutBakeryLightsBackToo()
         {
             var stateType = typeof(LightProbesTool).GetNestedType("State", System.Reflection.BindingFlags.NonPublic);
             var state = System.Activator.CreateInstance(stateType, true);
             var bakery = stateType.GetField("bakeryLights");
+            bool IsDefault() => (bool)stateType.GetMethod("TuningIsDefault").Invoke(state, null);
             Assert.IsTrue((bool)bakery.GetValue(state), "on by default: it changes nothing where the scene has no Bakery");
+            Assert.IsTrue(IsDefault());
             bakery.SetValue(state, false);
+            Assert.IsFalse(IsDefault(), "the title of the fold says that something in it is changed");
             stateType.GetField("fillSpacing").SetValue(state, 7f);
-            stateType.GetField("outdoorSpacing").SetValue(state, 29f);
-            stateType.GetMethod("ResetRoomTuning").Invoke(state, null);
-            Assert.AreEqual(new ProbeRunSettings().FillSpacing, stateType.GetField("fillSpacing").GetValue(state));
-            Assert.IsFalse((bool)bakery.GetValue(state));
-            stateType.GetMethod("ResetOutdoorTuning").Invoke(state, null);
-            Assert.AreEqual(new ProbeOutdoorSettings().MaxSpacing, stateType.GetField("outdoorSpacing").GetValue(state));
-            Assert.IsFalse((bool)bakery.GetValue(state));
-            Assert.IsTrue((bool)stateType.GetMethod("OutdoorIsDefault").Invoke(state, null));
-            Assert.IsFalse((bool)stateType.GetMethod("IsDefault").Invoke(state, null));
-            stateType.GetMethod("ResetSettings").Invoke(state, null);
+            stateType.GetMethod("ResetTuning").Invoke(state, null);
             Assert.IsTrue((bool)bakery.GetValue(state));
+            Assert.AreEqual(new ProbeRunSettings().FillSpacing, stateType.GetField("fillSpacing").GetValue(state));
+            Assert.IsTrue(IsDefault());
         }
 
         [Test]

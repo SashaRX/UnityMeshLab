@@ -302,8 +302,8 @@ tooltip holds the detail.
   their boxes.
 * **Min probe distance, m**: of two probes of one room in line of sight closer
   than this one is unneeded.
-* **Unneeded: off by less**: how much the light at the places the player can be at
-  may change when a probe is removed. 0: none is.
+* **Openness off by less**: a probe is unneeded when the others tell how open its
+  place is to within this. 0: none is.
 * **Fill every, m** (3 by default; 0: off): volume fill. The corners, openings
   and furniture put probes along the walls and round objects; the open middle
   of a room gets a probe wherever a place is further than this from every other
@@ -331,8 +331,8 @@ tooltip holds the detail.
   same switch prefers the brightest active Bakery Direct Light as the single
   sun, with an approximate angular width from Shadow Spread; otherwise the
   Unity sun is used. The Bakery sun skips the reference root and ignored objects.
-  **Defaults** of Fine-tuning leave the switch as it is. Bakery Sky Light has no local probe and its cubemap is not
-  sampled by this visibility solver.
+  **Defaults** of Fine-tuning turn the switch on again. Bakery Sky Light has no local
+  probe and its cubemap is not sampled by this visibility solver.
 
 **Open ground**: on view, what of it is calculated (below) and **Open ground
 density**:
@@ -659,7 +659,8 @@ scene under `Library/` and survives closing the editor.
   Calculate step says so while the draft holds such probes.
 * **Pin All** pins every probe of the draft, so that a later **Take Result** keeps
   them all.
-* **Clear** empties the draft (Undo brings it back).
+* **Clear** empties the draft (Undo brings it back, also after another tab was shown, while the
+  scene and the window stay open).
 
 With **Editing in Scene** on: click selects a probe, Shift+click adds to the
 selection, the arrows move it, Ctrl+click on a surface puts a new probe 15 cm off

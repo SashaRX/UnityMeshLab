@@ -192,7 +192,9 @@ namespace SashaRX.UnityMeshLab
                 !Mathf.Approximately(lods[0].screenRelativeTransitionHeight, 0.01f))
                 return;
 
-            lods[0] = new LOD(0.5f, lods[0].renderers);
+            var lod = lods[0];
+            lod.screenRelativeTransitionHeight = 0.5f;
+            lods[0] = lod;
         }
 
         /// <summary>
@@ -216,6 +218,39 @@ namespace SashaRX.UnityMeshLab
                 heights[i] = i == 0 ? 0.5f : heights[i - 1] * 0.5f;
             if (count > 0 && cull > 0) heights[heights.Length - 1] = Mathf.Min(heights[heights.Length - 1], cull);
             return heights;
+        }
+
+        /// <summary>
+        /// <paramref name="lods"/> with an empty level after the last one, at the heights of <see cref="AppendedTransitions"/>:
+        /// it ends where the model was hidden, or lower where that is half of the level before it or more, and the level that
+        /// was last becomes a switch between levels.
+        /// </summary>
+        internal static LOD[] WithAddedLevel(LOD[] lods)
+        {
+            var levels = new List<LOD>(lods);
+            float hidden = lods.Length > 0 ? lods[lods.Length - 1].screenRelativeTransitionHeight : 0f;
+            NormalizeSingleLodTransitionForGeneration(levels, lods.Length);
+            var heights = AppendedTransitions(levels.Select(lod => lod.screenRelativeTransitionHeight).ToArray(), hidden, 1);
+            levels.Add(new LOD(0f, System.Array.Empty<Renderer>()));
+            return AtHeights(levels, heights);
+        }
+
+        /// <summary>
+        /// <paramref name="lods"/> without the level at <paramref name="index"/>, at the heights of
+        /// <see cref="TransitionsAfterRemoval"/>: the model is hidden where it was.
+        /// </summary>
+        internal static LOD[] WithoutLevel(LOD[] lods, int index)
+        {
+            var heights = TransitionsAfterRemoval(lods.Select(lod => lod.screenRelativeTransitionHeight).ToArray(),
+                lods.Select((_, i) => i != index).ToArray());
+            return AtHeights(lods.Where((_, i) => i != index), heights);
+        }
+
+        static LOD[] AtHeights(IEnumerable<LOD> lods, float[] heights)
+        {
+            var levels = lods.ToArray();
+            for (int i = 0; i < levels.Length; i++) levels[i].screenRelativeTransitionHeight = heights[i];
+            return levels;
         }
 
         /// <summary>

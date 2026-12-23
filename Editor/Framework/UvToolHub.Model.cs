@@ -157,6 +157,11 @@ namespace SashaRX.UnityMeshLab
                 if (words != null) heldWords = words;
                 else OnSelectionChange();
             }
+        }
+
+        // The line's own words set how tall it stands: measured with the interface's styles, so inside OnGUI only.
+        void MeasureHeldStrip()
+        {
             heldStripHeight = heldWords == null ? 0f : Mathf.Max(UiTheme.ActionHeight, UiStatus.LineHeight(HeldMessage,
                 BodyWidth - HeldButtonWidth - UiTheme.RowWideButtonWidth - UiTheme.SettingsChrome)) + 2f * UiTheme.RowGap;
         }

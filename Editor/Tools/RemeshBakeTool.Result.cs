@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
         void DrawResult(bool busy)
         {
             using var saving = new EditorGUI.DisabledScope(Busy || busy);
-            UiSection.Draw($"Result of {pipeline.ResultName}" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
+            UiSection.Draw($"Result of '{pipeline.ResultName}'" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
                 "The new model as the last run made it.", foldKey: "RemeshBake.Result");
         }
 
@@ -131,8 +131,13 @@ namespace SashaRX.UnityMeshLab
         string SaveTarget() => !saveFolderKnown ? null : saveFolder != null ? $"Saves {SavedFiles} to {saveFolder}." :
             $"Saves {SavedFiles} into a folder it asks for: the original has no folder of its own under Assets.";
 
-        string SaveBlock() => pipeline.IsRunning ? RunningBlock : Busy ? "The save is running." :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : null;
+        string SaveBlock()
+        {
+            if (pipeline.IsRunning) return RunningBlock;
+            if (Busy) return "The save is running.";
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? OtherWorkBlock;
+            return RemeshExporter.RenderPipelineProblem();
+        }
 
         string ReplaceBlock()
         {
@@ -223,7 +228,7 @@ namespace SashaRX.UnityMeshLab
                 var replaced = RemeshReplacement.Read(target);
                 int meshes = pipeline.Nodes.Count;
                 if (!FbxOverwritePrompt.Ask("Replace Source FBX", "the remeshed model in place of everything in the file; its textures, material and a prefab are saved beside it",
-                        new[] { (target, -1) }, rewrites: true, changes: replaced.Row(meshes), loses: replaced.Words(meshes)).Contains(target)) return;
+                        new[] { (target, -1) }, partial: false, rewrites: true, changes: replaced.Row(meshes), loses: replaced.Words(meshes)).Contains(target)) return;
             }
             Save(target);
         }
@@ -251,7 +256,7 @@ namespace SashaRX.UnityMeshLab
                 else Saved(prefab, outputFbxPath, said, then);
                 Repaint();
             });
-            if (!Run(save)) saveError = UiJob.BusyReason ?? "Another operation is running.";
+            if (!Run(save)) saveError = UiJob.BusyReason ?? OtherWorkBlock;
             Repaint();
         }
 

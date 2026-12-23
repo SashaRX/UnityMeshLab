@@ -40,8 +40,8 @@ namespace SashaRX.UnityMeshLab
         List<StepRow> stepRows = new List<StepRow>();
         HashSet<string> selectionKeys = new HashSet<string>(StringComparer.Ordinal);
         string selectionName, folderWithoutRecipe;
-        // The folder a recipe of its own can be made for, and the general recipe that takes its models now.
-        string ownFolder;
+        // The folder a recipe of its own can be made for, the general recipe that takes its models now, and why there is no such folder.
+        string ownFolder, ownProblem;
         PrepareRecipe generalRecipe;
         IReadOnlyList<string> lost = Array.Empty<string>();
         int withRecipe;
@@ -126,8 +126,8 @@ namespace SashaRX.UnityMeshLab
             selectionName = string.Join(", ", selection.GroupBy(s => s.target.Kind).Select(g => KindCount(g.Key, g.Count())));
             folderWithoutRecipe = selection.Where(s => s.chain.Recipe == null).Select(s => PrepareRecipes.FolderFor(s.target)).FirstOrDefault(f => f.Length > 0);
             // Offered once every model has a recipe: a folder that none takes is asked about first.
-            (generalRecipe, ownFolder) = selection.Count > 0 && withRecipe == selection.Count
-                ? (selection[0].chain.Recipe, PrepareRecipes.OwnFolder(selection[0].chain.Recipe, selection[0].target)) : (null, null);
+            (generalRecipe, ownFolder, ownProblem) = withRecipe < selection.Count ? (null, null, null) : PrepareRecipes.OwnForAll(selection
+                .Select(s => (s.chain.Recipe, PrepareRecipes.FolderFor(s.target), (IReadOnlyList<PrepareRecipes.Subject>)PrepareRecipes.Subjects(s.target))).ToList());
             var kinds = selection.Select(s => s.target.Kind).Distinct().ToList();
             // The steps of the first target; without one, of a recipe as a new project has it: what the tab would do.
             var steps = selection.Count > 0 ? selection[0].chain.Steps : new PrepareRecipe { colliderSurfaces = false }.Steps();
@@ -234,10 +234,12 @@ namespace SashaRX.UnityMeshLab
         // What must move, or needs other steps, takes a recipe of its own: the general one is for everything of its name.
         void DrawOwnRecipe()
         {
-            if (ownFolder == null) return;
-            if (!UiActions.Button("A Recipe of Their Own for This Folder…", $"For models that need other steps than the rest: what moves, for example, must not be Static. "
-                    + $"Copies the recipe '{generalRecipe.name}' for the models in '{ownFolder}' and under it, puts the copy before it, and opens the copy in Project Settings. "
-                    + $"The recipe '{generalRecipe.name}' stays as it is, and no model is changed."))
+            if (generalRecipe == null) return;
+            string copies = ownProblem != null ? "Copies the recipe they take now for the models of their folder." :
+                $"Copies the recipe '{generalRecipe.name}' for the models in '{ownFolder}' and under it, puts the copy before it, and opens the copy in Project Settings. "
+                + $"The recipe '{generalRecipe.name}' stays as it is, and no model is changed.";
+            if (!UiActions.Button("A Recipe of Their Own for This Folder…",
+                    "For models that need other steps than the rest: what moves, for example, must not be Static. " + copies, blockedBy: ownProblem))
                 return;
             var (folder, general) = (ownFolder, generalRecipe);
             Later(() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettings.AddRecipeFor(folder, general)));

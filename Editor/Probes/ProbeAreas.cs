@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using UnityEditor;
@@ -66,6 +67,25 @@ namespace SashaRX.UnityMeshLab
         public bool structure;
         // Where an area the user did not make came from, in words; empty: made by the user.
         public string note = "";
+
+        // What the area picked when a save of found rooms made it, as text (Picks): an area that picks something else now was
+        // changed by hand. Empty: made by the user, or saved before this was kept.
+        public string madeAs = "";
+
+        public bool IsAsMade => madeAs.Length > 0 && madeAs == Picks();
+
+        public void RememberAsMade() => madeAs = Picks();
+
+        // What the area picks, as text: its switch, its objects, its rule and its boxes to the millimetre.
+        private string Picks()
+        {
+            var words = new List<string> { enabled ? "on" : "off", structure ? "structure" : "", namePrefix, tag, layer.ToString(CultureInfo.InvariantCulture) };
+            words.AddRange(objects.Select(item => item.id));
+            foreach (var box in boxes)
+                foreach (float value in new[] { box.center.x, box.center.y, box.center.z, box.size.x, box.size.y, box.size.z, box.yaw })
+                    words.Add(value.ToString("0.000", CultureInfo.InvariantCulture));
+            return Hash128.Compute(string.Join("|", words)).ToString();
+        }
 
         public bool HasRule => !string.IsNullOrEmpty(namePrefix) || !string.IsNullOrEmpty(tag) || layer >= 0;
 
@@ -153,6 +173,7 @@ namespace SashaRX.UnityMeshLab
             {
                 area.objects ??= new List<ProbeAreaObject>();
                 area.boxes ??= new List<ProbeAreaBox>();
+                area.madeAs ??= "";
                 area.objects.RemoveAll(item => item == null);
                 area.boxes.RemoveAll(item => item == null);
             }

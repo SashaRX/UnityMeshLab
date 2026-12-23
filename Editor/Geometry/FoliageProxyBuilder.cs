@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             RemeshNative.CheckAvailable();
             var settings = new RemeshSettings { voxelResolution = resolution, solve = false, shell = false, trimToSource = false, simplify = false };
-            var result = RemeshNative.Voxelize(primitives.positions, primitives.indices, settings, token);
+            var result = RemeshNative.Voxelize(primitives.positions, primitives.indices, settings, token, FoliageNormalsWords.Detail);
             FoliageProxyBuilder.Validate(result, token, true);
             var before = FoliageProxyBuilder.BoundsOf(primitives.positions);
             var after = FoliageProxyBuilder.BoundsOf(result.positions);

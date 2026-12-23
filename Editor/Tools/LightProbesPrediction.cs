@@ -214,7 +214,8 @@ namespace SashaRX.UnityMeshLab
             if (picked == 0)
                 gapRoom = null;
             var labels = gapRoomLabels;
-            int chosen = UiFields.Popup("Room", "Narrow the list, the Scene view's marks and what the draft takes to one room's box", picked, labels);
+            int chosen = UiFields.Popup("Room", "Narrow the list, the Scene view's marks and what the draft takes to one room's box. Refine the Draft from the Bake "
+                + "then changes that room's probes only", picked, labels);
             if (chosen == picked)
                 return;
             gapRoom = chosen == 0 ? (BakedProbeCheck.Room?)null : rooms[chosen - 1].room;

@@ -1119,10 +1119,16 @@ namespace SashaRX.UnityMeshLab
                 status = "Saved " + (committedRequests.Count == 1 ? "1 texture" : committedRequests.Count + " textures") +
                     " to " + Path.GetDirectoryName(committedRequests[0].path);
             }
-            catch (OperationCanceledException) { status = "Cancelled: no file was changed."; cancelled = true; }
+            catch (OperationCanceledException)
+            {
+                status = "Cancelled: no file was changed.";
+                cancelled = true;
+                UvProgress.NoteCutShort();
+            }
             catch (Exception exception)
             {
                 error = exception.Message;
+                UvProgress.NoteCutShort();
                 UvtLog.Error("Texture packer: " + exception.Message);
             }
             finally

@@ -33,16 +33,17 @@ namespace SashaRX.UnityMeshLab {
             public int chartCount;
         }
 
+        const string OrStandard = " Or set 'Unwrap method' to Standard.";
+
         /// <summary>Throws with a plain reason when the plugin is missing or built for another ABI.</summary>
         internal static void CheckAvailable() {
             try {
                 int native = meshLabFoilVersion();
                 if (native != AbiVersion) {
-                    throw new InvalidOperationException("Unsupported foil native ABI: expected " + AbiVersion + ", the loaded plugin reports " + native +
-                        ". Update this package to the commit whose Build Native Libraries run finished, then restart Unity.");
+                    throw new InvalidOperationException(NativeLibraryWords.OtherVersion("foil", native, AbiVersion) + OrStandard);
                 }
             } catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException) {
-                throw new InvalidOperationException("The foil unwrapper needs the meshlab_foil native plugin. Install the binaries from Build Native Libraries for this commit, then restart Unity, or set 'Unwrap method' to Standard.", e);
+                throw new InvalidOperationException(NativeLibraryWords.Missing + OrStandard, e);
             }
         }
 

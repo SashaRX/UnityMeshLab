@@ -252,6 +252,9 @@ The window never freezes the editor.
   one over another when several run. A tab never draws a progress bar or a Cancel of
   its own: where its run was started it says in a line that it runs. Esc cancels. No
   modal progress dialog.
+- Such a run that ends cancelled or in an error says so with `OwnWorkCutShort`, so that a
+  lesson's step that waits for it is not taken as done; a job says it of itself, but not
+  one that could not start: the button's handler says it then.
 - A tab with steps also shows the work on the step it belongs to (`UiStep.Progress`):
   the done part of the step's button washed in the colour of the step's state, over a
   bar along its lower edge, pulsing as a working tab's button does.
