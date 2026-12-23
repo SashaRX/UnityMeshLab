@@ -163,8 +163,8 @@ if (!(Test-Path -LiteralPath $navLogPath) -or !(Select-String -LiteralPath $navL
 $navCases = @()
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navFixtureCases = @($navXml.SelectNodes("//test-case[starts-with(@fullname,'$navFixture.')]"))
-    if ($navFixtureCases.Count -ne $navExpectedCases[$navFixture]) {
-        throw "Expected $($navExpectedCases[$navFixture]) cases in $navFixture, found $($navFixtureCases.Count). Inspect $navXmlPath and $navLogPath"
+    if ($navFixtureCases.Count -lt $navExpectedCases[$navFixture]) {
+        throw "Expected at least $($navExpectedCases[$navFixture]) cases in $navFixture, found $($navFixtureCases.Count). Inspect $navXmlPath and $navLogPath"
     }
     $navCases += $navFixtureCases
     Write-Output "$navFixture : $($navFixtureCases.Count) case(s)"

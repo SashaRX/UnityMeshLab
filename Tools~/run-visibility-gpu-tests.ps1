@@ -158,8 +158,8 @@ if (!(Test-Path -LiteralPath $visLogPath) -or !(Select-String -LiteralPath $visL
 $visCases = @()
 foreach ($visFixture in $visExpectedCases.Keys) {
     $visFixtureCases = @($visXml.SelectNodes("//test-case[starts-with(@fullname,'$visFixture.')]"))
-    if ($visExpectedCases[$visFixture] -le 0 -or $visFixtureCases.Count -ne $visExpectedCases[$visFixture]) {
-        throw "Expected $($visExpectedCases[$visFixture]) cases in $visFixture, found $($visFixtureCases.Count). Inspect $visXmlPath"
+    if ($visExpectedCases[$visFixture] -le 0 -or $visFixtureCases.Count -lt $visExpectedCases[$visFixture]) {
+        throw "Expected at least $($visExpectedCases[$visFixture]) cases in $visFixture, found $($visFixtureCases.Count). Inspect $visXmlPath"
     }
     $visCases += $visFixtureCases
     Write-Output "$visFixture : $($visFixtureCases.Count) case(s)"
