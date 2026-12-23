@@ -1259,15 +1259,35 @@ namespace SashaRX.UnityMeshLab
         {
             var start = leak.center + leak.along * line;
             start.y = height;
-            var room = PlaceOnSide(space, geometry, settings, start, leak.inward, leak.roomZone, purpose);
+            bool onJamb = Mathf.Abs(line) > leak.width * .45f;
+            // Between the jambs no wall is near to keep the probe out of the reveal: it stands as deep in the room as the one
+            // on a jamb would, in front of the wall's face.
+            float depth = onJamb ? 0f : JambDepth(space, geometry, settings, leak, height, purpose);
+            var room = PlaceOnSide(space, geometry, settings, start + leak.inward * depth, leak.inward, leak.roomZone, purpose);
             if (room.status == ProbeCandidateStatus.Rejected || leak.glazed && settings.GlassIsolates)
                 return (room, null);
             // On a jamb the outer face's line stands off it by the offset, so the line from the room's probe passes the jamb
             // and does not graze it.
-            bool onJamb = Mathf.Abs(line) > leak.width * .45f;
             var outer = onJamb ? start - leak.along * (Mathf.Sign(line) * Mathf.Min(settings.Offset, leak.width * .25f)) : start;
             return (room, PlaceOutside(space, geometry, sources, settings, room.position, outer, -leak.inward,
                 purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh));
+        }
+
+        // How much deeper than the offset the places at an opening's jambs stand in the room, off its plane: the wall's face
+        // there. The shallower of the two, as a wardrobe by one jamb pushes that one further in.
+        private static float JambDepth(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeCandidateSettings settings, ProbeSpaceLeak leak, float height,
+            ProbeCandidatePurpose purpose)
+        {
+            float depth = float.MaxValue;
+            foreach (float jamb in new[] { -leak.width * .5f, leak.width * .5f })
+            {
+                var start = leak.center + leak.along * jamb;
+                start.y = height;
+                var place = PlaceOnSide(space, geometry, settings, start, leak.inward, leak.roomZone, purpose);
+                if (place.status != ProbeCandidateStatus.Rejected)
+                    depth = Mathf.Min(depth, Vector3.Dot(place.position - leak.center, leak.inward) - settings.Offset);
+            }
+            return depth < float.MaxValue ? Mathf.Max(0f, depth) : 0f;
         }
 
         // A window's bar, between two of its lights: how far apart two lights of one window stand.
