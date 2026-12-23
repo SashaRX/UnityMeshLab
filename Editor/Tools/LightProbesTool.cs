@@ -2193,6 +2193,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
+                ProbeSceneChanges.Remember(written);
                 DraftChanged();
                 DraftIsWritten();
                 overlapVersion = -1;

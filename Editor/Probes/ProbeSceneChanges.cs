@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -9,6 +10,34 @@ namespace SashaRX.UnityMeshLab
     // component that is neither a transform nor geometry. Reads Unity objects: main thread.
     internal static class ProbeSceneChanges
     {
+        // The objects of the probe groups a draft was written to, by instance ID, while they hold nothing but the group: deleted
+        // (an Undo of the write among it), an object cannot be asked any more what it was. The ID stays after its object: a Redo
+        // gives the object back under it, and it can go again.
+        static readonly HashSet<int> WrittenGroups = new HashSet<int>();
+
+        // A draft was written to this group: its deletion changes nothing a calculation read.
+        public static void Remember(LightProbeGroup written)
+        {
+            if (written == null || Matters(written.gameObject))
+                return;
+            if (WrittenGroups.Count == 0)
+            {
+                ObjectChangeEvents.changesPublished -= OnChanges;
+                ObjectChangeEvents.changesPublished += OnChanges;
+            }
+            WrittenGroups.Add(written.gameObject.GetInstanceID());
+        }
+
+        static void OnChanges(ref ObjectChangeEventStream stream) => ForgetGroupsWithGeometry();
+
+        // A model put on or under such a group since makes its deletion one that counts. Looked at after every change: only then
+        // is the object still there to be asked.
+        internal static void ForgetGroupsWithGeometry() => WrittenGroups.RemoveWhere(id =>
+        {
+            var group = EditorUtility.InstanceIDToObject(id) as GameObject;
+            return group != null && Matters(group);
+        });
+
         // One batch of changes, as ObjectChangeEvents.changesPublished gives it. Changes to assets are not looked at.
         public static bool Affects(ref ObjectChangeEventStream stream, Scene scene)
         {
@@ -40,10 +69,10 @@ namespace SashaRX.UnityMeshLab
                         stream.GetChangeGameObjectParentEvent(i, out var parent);
                         if ((parent.previousScene == scene || parent.newScene == scene) && Matters(EditorUtility.InstanceIDToObject(parent.instanceId))) return true;
                         break;
-                    // What was destroyed or replaced cannot be asked what it was.
+                    // What was destroyed or replaced cannot be asked what it was; a group the tab wrote is known.
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                        if (destroyed.scene == scene) return true;
+                        if (destroyed.scene == scene && !WrittenGroups.Contains(destroyed.instanceId)) return true;
                         break;
                     case ObjectChangeKind.UpdatePrefabInstances:
                         stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
