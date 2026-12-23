@@ -56,8 +56,6 @@ namespace SashaRX.UnityMeshLab
             internal TriangleStatus[] Status(MeshEntry entry, int faceCount)
             {
                 if (entry == null) return null;
-                var own = entry.transferState?.triangleStatus;
-                if (own != null && own.Length > 0) return own;
                 var tr = entry.shellTransferResult;
                 if (tr == null) { status.Remove(entry); return null; }
                 if (status.TryGetValue(entry, out var slot) && slot.tr == tr && slot.faces == faceCount) return slot.status;

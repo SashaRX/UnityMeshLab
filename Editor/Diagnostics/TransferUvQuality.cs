@@ -106,8 +106,6 @@ namespace SashaRX.UnityMeshLab
             return min > 0 ? Math.Sqrt(max / min) : double.PositiveInfinity;
         }
 
-        /// <summary>Separates nonfinite input from finite values that may represent a collapsed face.</summary>
-
         /// <summary>Builds the shared intrinsic frame in double precision to avoid Float32 shear on thin triangles.</summary>
         internal static (double length,double x,double y) WorldFrame(Vector3 a,Vector3 b,Vector3 c,Matrix4x4 matrix)
         {

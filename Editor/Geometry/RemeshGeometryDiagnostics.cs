@@ -34,11 +34,6 @@ namespace SashaRX.UnityMeshLab
         // rejected raw voxel never reaches Capture and its reproducible input is lost.
         internal static string CaptureFailure(Vector3[] sourcePositions, int[] sourceIndices,
             RemeshNative.IndexedMesh raw, RemeshNative.IndexedMesh input, RemeshSettings settings,
-            string stage, string node, string reason, int resolution, uint initialFlags, uint resultFlags)
-            => CaptureFailure(sourcePositions, sourceIndices, raw, input, settings, stage, node, reason, resolution, initialFlags, resultFlags, null);
-
-        internal static string CaptureFailure(Vector3[] sourcePositions, int[] sourceIndices,
-            RemeshNative.IndexedMesh raw, RemeshNative.IndexedMesh input, RemeshSettings settings,
             string stage, string node, string reason, int resolution, uint initialFlags, uint resultFlags, RemeshPlanarCap.Support support,
             int[] sourceFaceOwners = null)
         {

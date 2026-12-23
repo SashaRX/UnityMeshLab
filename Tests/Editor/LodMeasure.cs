@@ -1,16 +1,15 @@
 using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.UnityMeshLab.Tests
 {
     /// <summary>
     /// How far a generated level is from its source, measured on the surfaces: the two-sided
     /// distance between them (sampled, through <see cref="TriangleBvh"/>), how far the
     /// source's shape edges are from the level's, the share of needle triangles, how far the
-    /// outline moves in six views. Pure data: the tests and the report read the same numbers.
+    /// outline moves in six views. Pure data.
     /// </summary>
     internal static class LodMeasure
     {
@@ -263,14 +262,6 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             return d;
-        }
-
-        /// <summary>Every list of a level's submeshes as one list.</summary>
-        internal static int[] Flatten(int[][] submeshes)
-        {
-            var all = new List<int>();
-            foreach (var list in submeshes) all.AddRange(list);
-            return all.ToArray();
         }
     }
 }

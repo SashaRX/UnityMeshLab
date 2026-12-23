@@ -261,8 +261,8 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheRootAndAMissingNodeAreRefused()
         {
-            StringAssert.Contains("file's name", FbxNodeRename.Refusal(model, new[] { new FbxNodeRename.Change(".", "X") }));
-            StringAssert.Contains("not a node", FbxNodeRename.Refusal(model, new[] { new FbxNodeRename.Change("Nope[0]", "X") }));
+            StringAssert.Contains("file's name", FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change(".", "X") }).refusal);
+            StringAssert.Contains("not a node", FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Nope[0]", "X") }).refusal);
         }
 
         [Test]
@@ -822,6 +822,9 @@ namespace SashaRX.UnityMeshLab.Tests
         static PivotHierarchyDraft.Step MoveHierarchyNode(string path, string parent)
             => new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Move, path = path, parentPath = parent };
 
+        static PivotHierarchyDraft.Step RemoveHierarchyNode(string path)
+            => new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Remove, path = path };
+
         static PivotHierarchyDraft.Step RenameHierarchyNode(string path, string name)
         {
             var step = new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Rename };
@@ -922,7 +925,7 @@ namespace SashaRX.UnityMeshLab.Tests
             FbxNodeRename.Outcome first = null;
             bool nextCalled = false;
             var job = FbxNodeRename.Stages(new UiJob("Hierarchy test"), model, "Removing",
-                () => FbxNodeRename.RemoveNode(model, "Missing[0]"), took => first = took);
+                () => FbxNodeRename.ApplyHierarchy(model, new[] { RemoveHierarchyNode("Missing[0]") }), took => first = took);
             FbxNodeRename.Stages(job, model, "Renaming", () =>
             {
                 nextCalled = true;
@@ -1164,7 +1167,7 @@ namespace SashaRX.UnityMeshLab.Tests
             PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
             UnityEngine.Object.DestroyImmediate(instance);
 
-            var outcome = FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Crate[0]");
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { MoveHierarchyNode("Holder[0]/Pin[0]", "Crate[0]") });
             Assert.IsTrue(outcome.Done, outcome.refusal);
 
             var pin = Deep(Model.transform, "Pin");
@@ -1185,7 +1188,7 @@ namespace SashaRX.UnityMeshLab.Tests
             PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
             UnityEngine.Object.DestroyImmediate(instance);
 
-            var outcome = FbxNodeRename.AddEmpty(model, "Holder[0]", "Group");
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { AddHierarchyNode("Holder[0]", "Group") });
             Assert.IsTrue(outcome.Done, outcome.refusal);
 
             var group = Deep(Model.transform, "Group");
@@ -1195,7 +1198,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(group.GetComponent<MeshFilter>());
             Assert.IsNotNull(Deep(AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform, "Pin").GetComponent<BoxCollider>(),
                 "a component added to another node stays on it");
-            StringAssert.Contains("cannot be empty", FbxNodeRename.AddEmpty(model, ".", " ").refusal);
+            StringAssert.Contains("cannot be empty", FbxNodeRename.ApplyHierarchy(model, new[] { AddHierarchyNode(".", " ") }).refusal);
         }
 
         [Test]
@@ -1207,11 +1210,11 @@ namespace SashaRX.UnityMeshLab.Tests
             PrefabUtility.SaveAsPrefabAsset(instance, variantPath);
             UnityEngine.Object.DestroyImmediate(instance);
 
-            StringAssert.Contains("root", FbxNodeRename.RemoveNode(model, ".").refusal);
-            Assert.IsFalse(FbxNodeRename.RemoveNode(model, "Holder[0]").Done, "the variant's collider on Pin would be lost");
+            StringAssert.Contains("cannot remove '.'", FbxNodeRename.ApplyHierarchy(model, new[] { RemoveHierarchyNode(".") }).refusal);
+            Assert.IsFalse(FbxNodeRename.ApplyHierarchy(model, new[] { RemoveHierarchyNode("Holder[0]") }).Done, "the variant's collider on Pin would be lost");
             Assert.IsNotNull(Deep(Model.transform, "Pin"), "a refused removal leaves the file as it was");
 
-            var outcome = FbxNodeRename.RemoveNode(model, "Other[0]");
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { RemoveHierarchyNode("Other[0]") });
             Assert.IsTrue(outcome.Done, outcome.refusal);
             Assert.IsNull(Deep(Model.transform, "Other"), "the node leaves the file");
             Assert.IsNotNull(Deep(Model.transform, "Crate"));
@@ -1819,18 +1822,10 @@ namespace SashaRX.UnityMeshLab.Tests
             UnityEngine.Object.DestroyImmediate(instance);
             var before = File.ReadAllBytes(model);
 
-            var outcome = FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Crate[0]");
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { MoveHierarchyNode("Holder[0]/Pin[0]", "Crate[0]") });
             Assert.IsFalse(outcome.Done);
             StringAssert.Contains("override the place", outcome.refusal);
             CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
-        }
-
-        [Test]
-        public void TheRootAMoveUnderItselfAndUnderTheSameParentAreRefused()
-        {
-            StringAssert.Contains("pick a part", FbxNodeRename.Reparent(model, ".", "Crate[0]").refusal);
-            StringAssert.Contains("below it", FbxNodeRename.Reparent(model, "Holder[0]", "Holder[0]/Pin[0]").refusal);
-            StringAssert.Contains("already", FbxNodeRename.Reparent(model, "Holder[0]/Pin[0]", "Holder[0]").refusal);
         }
 
         [Test]

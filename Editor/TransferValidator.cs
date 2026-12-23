@@ -53,13 +53,17 @@ namespace SashaRX.UnityMeshLab
             public float[] texelDensityRatios;
 
             // Shell-level stats
+            [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
             public float[] shellMedianStretch;   // indexed by target shell
+            [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
             public int[] shellInvertedCount;
 
+            [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
             public bool HasIssues => invertedCount > 0 || stretchedCount > 0
                                   || zeroAreaCount > 0 || oobCount > 0
                                   || overlapShellPairs > 0;  // diff-src only
 
+            [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
             public string Summary =>
                 $"Tri:{totalTriangles} Clean:{cleanCount} " +
                 $"Inv:{invertedCount} Stretch:{stretchedCount} " +

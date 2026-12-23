@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 Assert.AreEqual(0, Uv0Analyzer.Analyze(mesh).falseSeamPairs);
                 Assert.IsNull(Uv0Analyzer.GetFalseSeamVertices(mesh));
-                Assert.IsFalse(Uv0Analyzer.WeldInPlace(mesh), "A weld must not close a lightmap seam.");
+                Assert.IsFalse(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict), "A weld must not close a lightmap seam.");
                 Assert.AreEqual(6, mesh.vertexCount);
             }
             finally { Object.DestroyImmediate(mesh); }
@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 Assert.AreEqual(2, Uv0Analyzer.Analyze(mesh).falseSeamPairs);
-                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh));
+                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict));
                 Assert.AreEqual(4, mesh.vertexCount);
 
                 var lightmap = new List<Vector2>();
@@ -124,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
             mesh.triangles = new[] { 0, 2, 1, 3, 5, 4 };
             try
             {
-                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh));
+                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict));
                 Assert.AreEqual(4, mesh.vertexCount);
                 Assert.AreEqual(1, mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord3), "The scalar channel stays scalar.");
                 Assert.AreEqual(VertexAttributeFormat.Float16, mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord4),
@@ -143,24 +143,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
             }
             finally { Object.DestroyImmediate(mesh); }
-        }
-
-        [Test]
-        public void WeldUv0KeepsALightmapSeamToo()
-        {
-            var mesh = Build(new[] { new Vector2(0, 0), new Vector2(.5f, 0), new Vector2(.5f, .5f),
-                                     new Vector2(.6f, .6f), new Vector2(.9f, .9f), new Vector2(.6f, .9f) });
-            Mesh welded = null;
-            try
-            {
-                welded = Uv0Analyzer.WeldUv0(mesh);
-                Assert.AreEqual(6, welded.vertexCount);
-            }
-            finally
-            {
-                if (welded != null) Object.DestroyImmediate(welded);
-                Object.DestroyImmediate(mesh);
-            }
         }
     }
 }

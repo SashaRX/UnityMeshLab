@@ -50,7 +50,6 @@ namespace SashaRX.UnityMeshLab
                 count = count,
                 ratios = new[] { 1f / 3, 1f / 9, 1f / 27, 1f / 81 },
                 pixelErrors = new[] { 1f, 1f, 1f, 1f },
-                firstGeneratedLod = 1,
                 core = LodPipelineOps.CoreOptions.Default,
             };
         }
@@ -145,7 +144,6 @@ namespace SashaRX.UnityMeshLab
                 // The caller chose the file: the save overwrites it and asks nothing.
                 context.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
                 int start = context.SourceLodIndex + 1;
-                options.firstGeneratedLod = start;
                 run = LodPipelineOps.Run.Plan(context, start, options, replaceGenerated: false, out string error);
                 if (run == null)
                 {

@@ -19,6 +19,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Sample point type ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public enum SampleType
     {
         Vertex,
@@ -28,6 +29,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Region signature: minimal ID for source area ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public struct RegionSignature
     {
         public int componentId;   // reserved for multi-component
@@ -62,6 +64,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── UV shell data (extended from UvShellExtractor.UvShell) ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public class UvShellData
     {
         public int shellId;
@@ -77,6 +80,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Per-triangle metrics ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public struct TriangleMetrics
     {
         public float perimeterUV;
@@ -85,6 +89,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Source mesh prepared data ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public class SourceMeshData
     {
         // Raw mesh references
@@ -119,6 +124,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Point binding: sample on target → source correspondence ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public struct PointBinding
     {
         public int targetTriangleId;
@@ -143,6 +149,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Border pair for repair ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public struct BorderPair
     {
         public int targetBorderPrimId;
@@ -154,6 +161,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Per-triangle transfer result ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public struct TriangleTransferResult
     {
         public int triangleId;
@@ -166,6 +174,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     // ─── Target mesh transfer state (lives across stages) ───
+    [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public class TargetTransferState
     {
         public Mesh mesh;

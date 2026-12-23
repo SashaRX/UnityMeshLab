@@ -30,7 +30,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Greater(report.degenerateTriangles, 0, "The case needs a triangle with no UV0 area.");
                 Assert.IsFalse(report.HasFalseSeams);
                 Assert.IsFalse(CleanupTool.IsWeldCandidate(mesh, WeldMode.Strict), "The Cleanup scan offers no weld for it.");
-                Assert.IsFalse(Uv0Analyzer.WeldInPlace(mesh), "A weld leaves such a mesh as it is.");
+                Assert.IsFalse(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict), "A weld leaves such a mesh as it is.");
                 Assert.AreEqual(4, mesh.vertexCount);
             }
             finally { Object.DestroyImmediate(mesh); }
@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 Assert.IsTrue(Uv0Analyzer.Analyze(mesh).HasFalseSeams);
                 Assert.IsTrue(CleanupTool.IsWeldCandidate(mesh, WeldMode.Strict), "The Cleanup scan offers the weld.");
-                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh));
+                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict));
                 Assert.AreEqual(4, mesh.vertexCount);
                 Assert.IsFalse(CleanupTool.IsWeldCandidate(mesh, WeldMode.Strict), "After the weld the scan offers no weld again.");
             }

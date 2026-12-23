@@ -202,7 +202,7 @@ its result into `Plugins/` unless `MESHLAB_COPY_PLUGINS` is off.
 
 What is left open of the December 2026 audit of the code, checked again on 23 December 2026:
 
-- **Transfer core.** 44 files, about 30,700 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files
+- **Transfer core.** 44 files, about 30,600 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files
   moved along, and no other change in the same pull request.
 - **Mesh work inside tabs.** `NormalizeHierarchy`, `GroupMeshChildrenByMaterial` and `NormalizeChildScales` are methods of
   `PrefabBuilderTool` (LOD Setup); hull reports and convex or simplified colliders are made in `CollisionMeshTool`. They

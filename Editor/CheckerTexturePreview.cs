@@ -460,25 +460,6 @@ namespace SashaRX.UnityMeshLab
 
         public static bool IsActive => isActive;
 
-        /// <summary>Tries to read the renderer's captured slots for the checker preview.</summary>
-        /// <param name="renderer">The renderer whose preview backup is requested.</param>
-        /// <param name="materials">Captured slots, or live slots with this preview removed for asset writes; null if no backup exists.</param>
-        /// <param name="forAssetWrite">Whether to preserve assignments made after the preview was applied.</param>
-        /// <returns>True if a backup exists for the renderer.</returns>
-        internal static bool TryGetOriginalMaterials(Renderer renderer, out Material[] materials, bool forAssetWrite = false)
-        {
-            foreach (var backup in backups)
-                if (backup.renderer == renderer)
-                {
-                    materials = forAssetWrite
-                        ? PreviewSafetyGuard.MaterialsForWrite(renderer, backup.origMaterials, checkerMat)
-                        : backup.origMaterials;
-                    return true;
-                }
-            materials = null;
-            return false;
-        }
-
         /// <summary>Appends the checker preview layer captured for the renderer, if one exists.</summary>
         /// <param name="renderer">The renderer whose preview backup is requested.</param>
         /// <param name="layers">The destination list; existing entries are retained.</param>

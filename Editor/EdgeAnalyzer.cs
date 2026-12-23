@@ -177,6 +177,7 @@ namespace SashaRX.UnityMeshLab
         //  planned "split UV shells along hard edges" feature.
         // ═══════════════════════════════════════════════════════════
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static HashSet<int> FindHardEdgeVertices(
             Mesh mesh, float angleThresholdDeg = 1f)
         {
@@ -211,6 +212,7 @@ namespace SashaRX.UnityMeshLab
         //  FindBorderVertices: vertices on mesh boundary edges (1 face)
         // ═══════════════════════════════════════════════════════════
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static HashSet<int> FindBorderVertices(Mesh mesh)
         {
             var result = new HashSet<int>();

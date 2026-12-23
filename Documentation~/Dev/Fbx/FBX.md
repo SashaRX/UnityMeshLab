@@ -200,7 +200,8 @@ Read this before changing any code that writes an FBX.
 1. No second writer. A new kind of change is a field of `FbxStructurePlan`, a channel of `FbxExportIntent` or an edit of
    `FbxNodeRename`. Nothing outside `FbxExport` calls `ModelExporter`.
 2. A save touches only what its intent names. Never pass `All` for a change of one channel: it carries unrelated edits
-   into the file.
+   into the file. A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and tangent flags;
+   an intent that also names `Materials`, `Collision`, `Hierarchy` or `LodGroup` is refused in the log.
 3. The file is replaced whole or not at all: written to `<file>.tmp`, its header checked, swapped in. The `.meta`
    survives byte for byte, and with it the GUID. A failure after the swap is a `PostCommitException` that says what is
    left to do by hand; it is never reported as "not written".

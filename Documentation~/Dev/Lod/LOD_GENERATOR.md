@@ -124,7 +124,7 @@ below 3.
 | `Editor/Lod/LodFeatures.cs` | Hard edges, seams, borders, corners |
 | `Editor/Lod/LodReducer.cs` | One run of the native simplifier |
 | `Editor/Lod/LodChain.cs` | The levels: error, ceilings, retries, what is let go |
-| `Editor/Lod/LodMeasure.cs`, `LodDistance.cs` | Measures against the source |
+| `Editor/Lod/LodDistance.cs` | Measures against the source |
 | `Editor/Lod/LodReport.cs` | A level's result in words |
 | `Editor/Lod/LodSourceCache.cs`, `LodSourceReductions.cs` | What is kept between runs; the full mesh behind a reduced LOD0 |
 | `Editor/Lod/ModelLods.cs` | The levels of a model asset, for Prepare |
@@ -134,6 +134,6 @@ below 3.
 Everything from `LodSurface` to `LodReport` is pure data and runs on a worker, except `LodMeshIo`: it reads and makes Unity
 meshes, on the main thread.
 
-Tests: `LodChainTests`, `LodMeasureTests` and `LodDistanceFallbackTests` work on shapes made in code (`LodTestShapes`,
+Tests: `LodChainTests`, `LodMeasureTests` (with `LodMeasure`) and `LodDistanceFallbackTests` work on shapes made in code (`LodTestShapes`,
 `LodFurnitureShapes`). `LodCoreGenerateTests`, `LodGenerationToolTests`, `LodLivePreviewTests`, `LodReduceSourceTests` and
 `LodSaveSourceRenameTests` run the stages on objects in a scene.

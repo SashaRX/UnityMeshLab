@@ -535,17 +535,9 @@ namespace SashaRX.UnityMeshLab
             public bool isTarget;
         }
 
-        // The open scenes' objects a run reads, in the order it reads them, and their terrains.
-        static List<Listed> ListObjects(VisibilitySettings settings, out List<Terrain> terrains)
-        {
-            var listing = new Listing(settings);
-            ProbeHierarchyWalk.Drain(listing.Run(null));
-            terrains = listing.Terrains;
-            return listing.Result;
-        }
-
         /// <summary>
-        /// ListObjects in steps: the open scenes' hierarchies walked a few objects a step (the LODGroups, renderers and
+        /// The open scenes' objects a run reads, in the order it reads them, and their terrains, in steps:
+        /// the hierarchies walked a few objects a step (the LODGroups, renderers and
         /// terrains in GetComponentsInChildren order), then the objects listed from them. A step is yielded whenever due says
         /// so; an object destroyed between two steps is left out. Main thread.
         /// </summary>
