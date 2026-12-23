@@ -2418,6 +2418,8 @@ namespace SashaRX.UnityMeshLab
             pendingAoOrigin = null;
             // One mesh baked again: the others are as saved as they were.
             var baked = new HashSet<Mesh>(entries.SelectMany(ResultMeshesOf));
+            // A mesh left out of this bake has no result any more: nothing of it waits for a save.
+            aoUnsaved.IntersectWith(bakedRawAO.Keys);
             MarkUnsaved(bakedRawAO.Keys.Where(baked.Contains));
             aoPreviewOn = true;
             bakeOutcome = applyOutcome = null;
