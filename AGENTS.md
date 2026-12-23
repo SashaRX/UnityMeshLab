@@ -9,7 +9,7 @@ Start here, then read `CLAUDE.md` for the code rules and the map of `Editor/`, a
 - **Identity, assemblies, CI workflows, versions, where documents go**: `.claude/skills/repo-conventions/SKILL.md`.
 - **Naming, version gates, anti-patterns**: `.claude/skills/_shared/`.
 - **Checklists** (undo, prefab, batch, release): `.claude/skills/_checklists/`.
-- **How the parts work and why**: `Documentation~/Dev/README.md`, the index of the developer notes. The interface: `Documentation~/UI_GUIDELINES.md`.
+- **How the parts work and why**: `Documentation~/Dev/README.md`, the index of the developer notes. The interface: `Documentation~/Dev/UI_GUIDELINES.md`.
 
 ## Package-specific zones
 
@@ -26,12 +26,12 @@ Start here, then read `CLAUDE.md` for the code rules and the map of `Editor/`, a
 ## Domain-specific hard rules (not covered by skills)
 
 - **Native plugins**: never commit a `Plugins/*.dll`, `*.so` or `*.dylib` by hand; `build-native.yml` builds them from `Native~/`.
-- **Transfer pipeline experiments**: read `Documentation~/EXPERIMENTS.md` before modifying `GroupedShellTransfer`, `XatlasRepack`, or `SymmetrySplitShells`. One experiment per PR, documented in `Documentation~/EXPERIMENTS.md`.
+- **Transfer pipeline experiments**: read `Documentation~/Dev/EXPERIMENTS.md` before modifying `GroupedShellTransfer`, `XatlasRepack`, or `SymmetrySplitShells`. One experiment per PR, documented in `Documentation~/Dev/EXPERIMENTS.md`.
 - **LODGroup lifecycle**: call `RestoreWorkingMeshes()` before clearing or switching LODGroup context.
 - **LOD / collision naming**: `Name_LOD{N}` (e.g., `Chair_LOD0`), `Name_COL` or `Name_COL_Hull{N}`. `MeshNaming` is the only reader of names; the group key is `MeshNaming.GroupKey()`.
 - **Sidecar assets**: `ModelName_uv2data.asset` keeps UV2 and collision data beside the FBX. One written by an older version has to load.
 - **The main thread**: nothing holds it. Long work is a `UiJob`; `Tools~/check_main_thread.py` refuses a new blocking call, and `Tools~/main_thread_holds.txt` only shrinks.
-- **Interface**: drawn through `Editor/Ui/` and `UiTheme`, by the rules of `Documentation~/UI_GUIDELINES.md`.
+- **Interface**: drawn through `Editor/Ui/` and `UiTheme`, by the rules of `Documentation~/Dev/UI_GUIDELINES.md`.
 - **FBX exporter**: code gated by `#if LIGHTMAP_UV_TOOL_FBX_EXPORTER`.
 - **Logging**: `UvtLog.Info` / `UvtLog.Warn` / `UvtLog.Error` (prefix `[MeshLab]`).
 - **Sonar findings** (self-hosted SonarQube; the runbook is `docs/sonar-autofix.md` of SashaRX/Space, the tools are in `Tools~/`, their config in `~/.config/meshlab/`): fixed or left alone, never suppressed: no `NOSONAR`, `#pragma warning disable`, `SuppressMessage`, exclusions or issue status changes to get green. The rule policy itself (rules off, rules advisory) lives in the scanner's begin step of `.github/workflows/sonar-static-analysis.yml` and `ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`, decided per rule with a written reason.

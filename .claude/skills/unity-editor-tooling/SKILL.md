@@ -6,7 +6,7 @@ paths: ["**/Editor/**/*.cs"]
 
 # unity-editor-tooling
 
-How interface code is written here. The full rules are in `Documentation~/UI_GUIDELINES.md`; `CLAUDE.md` names every type of the layer. Read those two before a new tab. This file is the short way in: the shape of a tab, the shape of its work, and what CI refuses.
+How interface code is written here. The full rules are in `Documentation~/Dev/UI_GUIDELINES.md`; `CLAUDE.md` names every type of the layer. Read those two before a new tab. This file is the short way in: the shape of a tab, the shape of its work, and what CI refuses.
 
 The whole interface is IMGUI inside one window, `UvToolHub`. There is no UI Toolkit in the package, and no second window for a new feature: it becomes a tab, or a part of one.
 
@@ -118,5 +118,5 @@ python3 Tools~/check_tool_dependencies.py
 
 ## Further reading
 
-- `Documentation~/UI_GUIDELINES.md`
+- `Documentation~/Dev/UI_GUIDELINES.md`
 - `_shared/anti-patterns.md`

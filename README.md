@@ -31,7 +31,7 @@ Mesh tools share one canvas with a **UV | 3D** switch at its bottom centre (also
 * **UV** shows the preview LOD's UV layout: shells, wire, island borders, UDIM tiles, spot picking, a checker or texture background.
 * **3D** is an orbitable lit view of the same meshes (drag orbits, middle button / alt-drag pans, scroll zooms, `F` or a middle double-click frames) with *Shaded* (scene materials), *Vert Colors*, *Normals*, *Tangents* and *UV0–UV3* shading, offered only where a mesh carries the data, a wire overlay and a Lit toggle.
 * Tools feed the canvas: Remesh & Bake shows its stage result and cage there, Prefab Builder paints its edge classes and problem dots, and the result's UV layout is drawn on the model.
-* **UV quality** gives an approximate 0–100 lightmap assessment of the displayed UVs. Click for bbox packing, stretch, density spread, defects, LOD0 correspondence and an occupancy map. Ordered Reverse detail overlaps are listed separately. [Measurements and limits](Documentation~/LIGHTMAP_UV_QUALITY.md).
+* **UV quality** gives an approximate 0–100 lightmap assessment of the displayed UVs. Click for bbox packing, stretch, density spread, defects, LOD0 correspondence and an occupancy map. Ordered Reverse detail overlaps are listed separately. [Measurements and limits](Documentation~/Dev/Uv/LIGHTMAP_UV_QUALITY.md).
 
 ## Texture Channel Packer
 
@@ -41,7 +41,7 @@ Sources are read without copying or importing them into the project. Choose whol
 RGB or individual source channels (including alpha), resize to shared X/Y dimensions
 with a default 1:1 lock, and save 32-bit TGA RLE. Naming supports an optional `T_`
 prefix, suffix dropdowns, and the selected FBX's name/folder with leading `SM_`
-removed. See [inputs, channel selection and export](Documentation~/TEXTURE_CHANNEL_PACKER.md).
+removed. See [what it reads and how it writes](Documentation~/Dev/Surface/TEXTURE_PACKER.md).
 
 ## UV2 Transfer
 
@@ -78,7 +78,7 @@ A model without LODs (an interior part, a prop) needs no LODGroup. Select a mesh
 ## LOD Generation
 
 * Generate LOD meshes from LOD0 with the LOD core (meshoptimizer): each level as light as an error of about a pixel at the height it starts to show allows, shape edges and texture / lightmap seams kept, the triangle ratio a ceiling
-* Each level reports its triangles, its measured error and what held it; see [how the generator works](Documentation~/LOD_GENERATOR.md)
+* Each level reports its triangles, its measured error and what held it; see [how the generator works](Documentation~/Dev/Lod/LOD_GENERATOR.md)
 * Detects LOD siblings (as siblings or children) and creates the LODGroup; a root that already carries a mesh is moved into a `_LOD0` child
 * Generated LODs are saved as `.asset` files and optionally added to the LODGroup
 
@@ -99,7 +99,7 @@ Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the br
 
 Selected meshes and submesh/material regions are processed across all matching LODs in the same LODGroup or named sibling chain. **LOD0 proxy source** builds the proxy from the lowest available level while Apply and both Save actions include all matching levels. **Preview LOD** displays one level at a time; material references preserve the selection when submesh slots differ between LODs.
 
-Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes or materials, choose **Voxel Envelope**, **Sphere** or **Hemisphere**, then **One Click: Build + Transfer**. The root-local pipeline captures renderer correspondence and transfers explicit normals from the proxy's nearest triangles. The voxel mode scatters spheres, extracts a closed envelope, smooths it with Taubin passes, then remeshes the surface into approximately uniform triangles before transfer. **Remesh Proxy** controls target edge length, iterations, tangential relaxation and triangle budget; diagnostics compare edge/area variation and surface deviation. Sphere and open hemisphere proxies support automatic selected-geometry fitting, per-axis Object Bounding Box fitting, or manual center/radius; the hemisphere also supports rotation and an open base at the bottom of the fitted box. Bounding-box fitting stretches the surface and uses its correct smooth normals while transfer remains limited to selected faces and matching LODs. The shared 3D canvas shows cards, samples, smoothed/remeshed proxy with wire edges and before/after normals. Apply supports Undo; **Save Mesh Asset** creates separate `_FoliageNormals.asset` meshes, and **Save Separate FBX** creates `_FoliageNormals.fbx` variants through the existing document writer (requires Unity FBX Exporter and source Normals = Import). FBX saving writes only foliage normals and their tangent frames, preserving UVs, vertex colours, control points, original polygons, materials, hierarchy and excluded normals. Source geometry and transforms remain unchanged except for vertex duplication required to isolate selected faces in the working Unity mesh; the FBX keeps its original control points. See [workflow, spaces, diagnostics and limitations](Documentation~/FOLIAGE_NORMALS.md).
+Select a foliage root in the **Foliage Normals** tab, filter triangle submeshes or materials, choose **Voxel Envelope**, **Sphere** or **Hemisphere**, then **One Click: Build + Transfer**. The root-local pipeline captures renderer correspondence and transfers explicit normals from the proxy's nearest triangles. The voxel mode scatters spheres, extracts a closed envelope, smooths it with Taubin passes, then remeshes the surface into approximately uniform triangles before transfer. **Remesh Proxy** controls target edge length, iterations, tangential relaxation and triangle budget; diagnostics compare edge/area variation and surface deviation. Sphere and open hemisphere proxies support automatic selected-geometry fitting, per-axis Object Bounding Box fitting, or manual center/radius; the hemisphere also supports rotation and an open base at the bottom of the fitted box. Bounding-box fitting stretches the surface and uses its correct smooth normals while transfer remains limited to selected faces and matching LODs. The shared 3D canvas shows cards, samples, smoothed/remeshed proxy with wire edges and before/after normals. Apply supports Undo; **Save Mesh Asset** creates separate `_FoliageNormals.asset` meshes, and **Save Separate FBX** creates `_FoliageNormals.fbx` variants through the existing document writer (requires Unity FBX Exporter and source Normals = Import). FBX saving writes only foliage normals and their tangent frames, preserving UVs, vertex colours, control points, original polygons, materials, hierarchy and excluded normals. Source geometry and transforms remain unchanged except for vertex duplication required to isolate selected faces in the working Unity mesh; the FBX keeps its original control points. See [workflow, spaces, diagnostics and limitations](Documentation~/Dev/Surface/FOLIAGE_NORMALS.md).
 
 ## Collision Mesh Generation
 
@@ -121,7 +121,7 @@ Three modes for generating physics collision meshes from any LOD:
 * Presets are kinds of object: each sets Body and the model's row, and leaves the other rows as they are. **Static Prop** (a proxy at 2%), **Architecture** (a proxy at 1% that leaves out nothing over 1% of the size: steps, sills, railings stay), **Rubble** (a wrap, for a heap, a ruin, parts that cross), **Dynamic Prop** (a compound of at most 8 convex shapes a part), **Dynamic Simple** (one hull a part). **Surface** is the Simplified mode.
 * A proxy, a wrap and a LOD are kept as one mesh (`MeshCollider(convex=false)`), one shape as a hull and a compound as a hull per shape (`_COL_Hull0`, `_COL_Hull1` …, `MeshCollider(convex=true)`; in Prepare a box becomes a BoxCollider, a sphere a SphereCollider, a capsule along an axis a CapsuleCollider). The plan is saved in the sidecar with the collision it made.
 * A collision mesh made by hand leaves the FBX with the save once a method is named for its part and a collider is made in its place (one of the whole model: once every part has one). The result says which mesh leaves and which stays and why. A result with no mesh (every part None) is saved too: it takes the collision saved for the model away.
-* Measured against hand-made colliders, with the survey of how engines and tools make colliders: [design and numbers](Documentation~/COLLISION_PROXY.md).
+* Measured against hand-made colliders, with the survey of how engines and tools make colliders: [design and numbers](Documentation~/Dev/Collision/COLLISION.md).
 
 ### Simplified (non-convex)
 * Aggressively simplifies the source mesh via meshoptimizer
@@ -159,7 +159,7 @@ Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLa
 
 The exit code is 1 when a model was not applied (with `-preparePreview`: would be refused), else 0.
 
-For a game's surface component on the colliders, see [surface binding: configuration and limits](Documentation~/PREPARE_SURFACE_BINDING.md): mixed materials, surfaces already set, a root that already has its collider.
+A game's surface component goes on the colliders by the settings in Project Settings ▸ Mesh Lab ▸ Prepare: Collider Surfaces.
 
 ## Cleanup
 
@@ -343,10 +343,10 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 
 * [Remesh & Bake](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
 * [Solid voxel recovery](Documentation~/Dev/Remesh/SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
-* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
-* [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
-* [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
-* [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
+* [Transfer pipeline experiments](Documentation~/Dev/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
+* [Light Probes](Documentation~/Dev/Probes/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
+* [FBX files: how they are written and their rules](Documentation~/Dev/Fbx/FBX.md)
+* [Vertex colours and vertex AO](Documentation~/Dev/Surface/VERTEX_PAINT.md)
 * [Engineering notes](Documentation~/Dev/README.md) — how the transfer, Remesh & Bake and their UV work inside, what was measured, what was tried
 * [CHANGELOG](CHANGELOG.md)
 

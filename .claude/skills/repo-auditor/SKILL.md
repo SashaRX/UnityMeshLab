@@ -13,7 +13,7 @@ CI already checks that each `.meta` file exists, the JSON, the compile, the test
 |---|---|
 | `CLAUDE.md`, `AGENTS.md`, `.claude/skills/` | Does each type, method, file and script they name exist? Do two of them say different things? |
 | `Documentation~/Dev/` | Does a document describe what the code does today? Is it a status report, or a plan that was carried out or dropped? Is it in the index? |
-| `Documentation~/EXPERIMENTS.md` | Does each experiment still say what was tried and why it was dropped? It is kept so that nobody repeats it: never cut for length. |
+| `Documentation~/Dev/EXPERIMENTS.md` | Does each experiment still say what was tried and why it was dropped? It is kept so that nobody repeats it: never cut for length. |
 | `.meta` files | Do two of them have the same GUID? Did a file that was moved or edited get a new one? No check in CI looks at GUIDs. |
 | `README.md`, the guide, `package.json` | Are the words those of the interface? Are the version, the install line and the list of tabs right? |
 | comments and headers in `Editor/`, `Tools~/`, `.github/` | A size, a time or a count that was true once; a pull request number where the reason should stand |
@@ -23,7 +23,7 @@ CI already checks that each `.meta` file exists, the JSON, the compile, the test
 ## How to look
 
 ```bash
-# relative links of the documents that lead nowhere (text like [merged](x,y) in the changelog is no link)
+# relative links of the documents that lead nowhere (an index in brackets followed by parentheses, as the changelog has, is no link)
 python3 - <<'PY'
 import re, subprocess
 from pathlib import Path

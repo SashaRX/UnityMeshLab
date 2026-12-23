@@ -62,7 +62,7 @@ The Sonar runbook is `docs/sonar-autofix.md` of SashaRX/Space; here the tools ar
 
 - `Documentation~/Guide/`: the user's guide.
 - `Documentation~/Dev/`: notes for people who change the code, indexed in its `README.md`.
-- `Documentation~/EXPERIMENTS.md`: the log of experiments. Read it before changing the transfer pipeline, add to it after one.
+- `Documentation~/Dev/EXPERIMENTS.md`: the log of experiments. Read it before changing the transfer pipeline, add to it after one.
 
 ## Further reading
 

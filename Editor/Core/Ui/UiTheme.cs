@@ -2,7 +2,7 @@
 //
 // A tab never writes a colour literal, a button height or a field width: it names
 // a role (UiRole) or a state (UiState) and the theme answers. The rules behind the
-// numbers are in Documentation~/UI_GUIDELINES.md.
+// numbers are in Documentation~/Dev/UI_GUIDELINES.md.
 using UnityEditor;
 using UnityEngine;
 

@@ -156,7 +156,7 @@ plus twice the face's gap to LOD0 in texels of LOD0's lightmap there. It is a
 candidate too. With per-face output each row also has `faceGapTexels`, so another
 factor can be tried on a capture without a new run.
 
-Two more candidates take that match apart (see `Documentation~/EXPERIMENTS.md`).
+Two more candidates take that match apart (see `Documentation~/Dev/EXPERIMENTS.md`).
 `candidate:lod0-match-facing-gap` reads it at the nearest LOD0 point that faces the
 same way as the level's face, so a board's end is not matched against the board it
 lies on. `candidate:lod0-remainder-gap` takes off the slide first: how far the

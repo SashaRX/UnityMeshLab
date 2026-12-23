@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         public bool reduceUvFragmentation = true;
         // Merge adjacent islands after the unwrap when their seam aligns within bounded
         // stretch and texel density, then re-pack the atlas. Deterministic; off while
-        // the chart-merge experiment runs (Documentation~/EXPERIMENTS.md).
+        // the chart-merge experiment runs (Documentation~/Dev/EXPERIMENTS.md).
         public bool mergeCharts;
         // Regenerated after the UV cut, weighted per this mode (Blender Weighted
         // Normal analog); smooth inside every split group, hard across every split.

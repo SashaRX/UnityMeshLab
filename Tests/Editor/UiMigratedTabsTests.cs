@@ -8,7 +8,7 @@ namespace SashaRX.UnityMeshLab.Tests
     /// <summary>
     /// A tab that moved to the shared interface layer stays on it: its file holds no colour
     /// literal, no tint of its own, no numeric size, no help box, no file written in place and no copy of a helper
-    /// (Documentation~/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
+    /// (Documentation~/Dev/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
     /// </summary>
     public class UiMigratedTabsTests
     {

@@ -1,5 +1,5 @@
 // UvTransferWorkflow.Panel.cs — the UV2 Transfer tab's sidebar, drawn through the shared layer (Editor/Ui,
-// Documentation~/UI_GUIDELINES.md): two pages, Setup (the model, its LODs and the pipeline's stages) and Transfer
+// Documentation~/Dev/UI_GUIDELINES.md): two pages, Setup (the model, its LODs and the pipeline's stages) and Transfer
 // (what each target LOD took, the quality report, Apply UV2). The pipeline's five stages are UiStageRow headers
 // like Remesh & Bake's and Foliage Normals': number, state, title, what the stage holds, "(settings changed)"
 // while its result is older than its settings, a switch for the Full Pipeline run. Every Repack setting stands
