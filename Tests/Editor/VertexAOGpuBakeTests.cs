@@ -81,6 +81,8 @@ namespace SashaRX.UnityMeshLab.Tests
             // A corner stands inside its box: only a box that is met from within darkens it.
             var settings = Settings();
             settings.backfaceCulling = false;
+            // The two turn a vertex's rays by another angle each: with the tab's own 256 a few rays that differ weigh little.
+            settings.sampleCount = 256;
             Dictionary<Mesh, float[]> raw = null;
             string error = null;
             int completions = 0;
@@ -100,7 +102,6 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var mesh in new[] { plane, cube, bare, slab })
             {
                 Assert.AreEqual(mesh.vertexCount, raw[mesh].Length);
-                // The two turn a vertex's rays by another angle each, so a few rays of the 64 may differ.
                 var apart = raw[mesh].Zip(cpu[mesh], (gpu, processor) => Mathf.Abs(gpu - processor)).ToList();
                 Assert.Less(apart.Average(), 0.03f, "the GPU's answers against the CPU's, on average");
                 Assert.Less(apart.Max(), 0.12f, "the GPU's answers against the CPU's, at most");
