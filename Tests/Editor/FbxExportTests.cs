@@ -49,6 +49,29 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static List<Vector2> Uv(Mesh m, int channel) { var l = new List<Vector2>(); m.GetUVs(channel, l); return l; }
 
+        // ── the import's material remaps ──
+
+        [Test]
+        public void ARemapOfAMaterialTheModelShowsIsKept()
+        {
+            var wood = new Material(Shader.Find("Hidden/InternalErrorShader")) { name = "Wood" };
+            var collision = new Material(wood) { name = "Collision" };
+            scratch.Add(wood);
+            scratch.Add(collision);
+            var model = Node("Crate", null);
+            Node("Crate_LOD0", model.transform, Quad("Crate_LOD0"), renderer: true).GetComponent<Renderer>().sharedMaterial = wood;
+            var hulls = Node("Crate_COL", model.transform);
+            Node("Part", hulls.transform, Quad("Part"), renderer: true).GetComponent<Renderer>().sharedMaterial = collision;
+
+            var shown = FbxExport.ShownMaterials(model);
+            CollectionAssert.AreEquivalent(new[] { wood }, shown, "what stands under a collision node is not drawn");
+            Assert.IsFalse(FbxExport.IsStrayRemap("Lit", wood, shown), "the model would lose the material the user gave it");
+            Assert.IsTrue(FbxExport.IsStrayRemap("Lit", collision, shown));
+            Assert.IsTrue(FbxExport.IsStrayRemap("No Name", null, shown));
+            Assert.IsFalse(FbxExport.IsStrayRemap("Steel", collision, shown), "a name the file gives itself");
+            CollectionAssert.IsEmpty(FbxExport.ShownMaterials(null));
+        }
+
         // ── names ──
 
         [TestCase("Scene", true)]
