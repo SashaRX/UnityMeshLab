@@ -698,27 +698,6 @@ namespace SashaRX.UnityMeshLab
             WarnOfTriangulation(targetFbxPath, before, after);
         }
 
-        /// <summary>
-        /// <see cref="Write"/> in steps, for a new file (no replace): the source's polygons counted
-        /// (<paramref name="polygonsOf"/>, null for none), the export, the seam pass and the count over the written file
-        /// on a worker when <paramref name="sliced"/>; the quads and n-gons that became triangles warned of.
-        /// </summary>
-        internal static IEnumerator<float> WriteSteps(string fbxPath, GameObject root, string polygonsOf, bool sliced)
-        {
-            var settings = FbxWriteSettings.FromProject();
-            Dictionary<string, (int quads, int ngons)> before = null, after = null;
-            if (polygonsOf != null)
-            {
-                string source = PhysicalOrNull(polygonsOf);
-                using var count = Piece(sliced, "Counting the file's polygons", () => CountOrNull(source, polygonsOf), counted => before = counted, .1f);
-                while (count.MoveNext()) yield return count.Current;
-            }
-            using (var steps = WrittenSteps(fbxPath, root, settings, false, before != null, counted => after = counted, sliced))
-                while (steps.MoveNext()) yield return steps.Current;
-            RequireFbxFile(fbxPath);
-            WarnOfTriangulation(fbxPath, before, after);
-        }
-
         // The export to path in one main-thread step, then the passes over the written file: the seams kept apart (the
         // document read and edited as pure work, its save on the main thread, which resolves and imports the file's
         // media through the AssetDatabase), then the units converted and its polygons counted as pure file work.

@@ -2575,7 +2575,7 @@ namespace SashaRX.UnityMeshLab
                 tempRoot.name = prefab.name;
                 FbxExport.PromoteRootMeshToLod0Child(tempRoot);
                 collisions = PrepareExportHierarchy(tempRoot, sourceFbxPath, entries, tempMeshes, batch);
-                write = WriteHierarchyExportSteps(exportPath, tempRoot, overwriteSource, sourceFbxPath, sliced);
+                write = WriteHierarchyExportSteps(exportPath, tempRoot, sourceFbxPath, sliced);
               }
               catch (Exception ex) { UvtLog.Error("[FBX Export] Export failed: " + ex); failed = true; }
               if (write != null)
@@ -2635,19 +2635,17 @@ namespace SashaRX.UnityMeshLab
             path != null && (path.StartsWith(AssetPathPrefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith("Assets\\", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("Packages\\", StringComparison.OrdinalIgnoreCase));
 
-        // A source is replaced in one rename once its new file is complete and checked
-        // (FbxExport.WriteAtomic); a new file is written in place. Either way the rebuild is
-        // compared with the source's polygons, to warn of those that became triangles.
-        IEnumerator<float> WriteHierarchyExportSteps(string path, GameObject root, bool overwriteSource, string sourceFbxPath, bool sliced)
+        // The file is replaced in one rename once the new one is complete and checked (FbxExport.WriteAtomic): the
+        // source, and an FBX already at the path chosen for a new file, whose .meta (its GUID and import settings) stays.
+        // The rebuild is compared with the source's polygons, to warn of those that became triangles.
+        IEnumerator<float> WriteHierarchyExportSteps(string path, GameObject root, string sourceFbxPath, bool sliced)
         {
             if (HierarchyWriter != null)
             {
                 HierarchyWriter(path, root);
                 yield break;
             }
-            using var steps = overwriteSource
-                ? FbxExport.WriteAtomicSteps(path, root, false, null, sourceFbxPath, null, sliced)
-                : FbxExport.WriteSteps(path, root, sourceFbxPath, sliced);
+            using var steps = FbxExport.WriteAtomicSteps(path, root, false, null, sourceFbxPath, null, sliced);
             while (steps.MoveNext()) yield return steps.Current;
         }
 
