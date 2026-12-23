@@ -127,7 +127,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: messages stand under the box they belong to, and Show Backup stays until the next write.
 - reStruct: Pick is now Place by, New pivot (m) is Move by (m), and the button Centre is Box Centre.
 - reStruct and Baking: a part of a mesh that touches no other is called a piece, as in Collision. Split Elements is Split into Pieces, Take elements out is Take pieces out, Show Elements is Show Pieces, and Element in the palettes and fields of Baking's colours is Piece.
-- reStruct: the tooltip of Merge Meshes says that only a node that goes into another may have no children, and the one of Split into Pieces that a mesh of more than 64 pieces is refused.
+- reStruct: the tooltip of Merge Meshes says that a node with children cannot go into another, while the one that stays may have them, and the one of Split into Pieces that a mesh of more than 64 pieces is refused.
 - Collision: the tab starts with What Is It?, the kinds of object with Automatic first; the three ways to make collision stand in the fold How to Make It as Per Part, One Surface and Cut into Convex Pieces.
 - Collision: Body is The Object (Stands Still, Moves), Keep Hand-made is Keep Existing, and what is inside a part is called a piece everywhere.
 - Collision: the settings of convex pieces have labels and stand together above Generate, with the chosen preset pressed.
