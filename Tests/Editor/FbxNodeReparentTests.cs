@@ -1,4 +1,4 @@
-// FbxNodeReparentTests.cs — FbxNodeRename.Reparent on real imported FBX files whose nodes inherit
+// FbxNodeReparentTests.cs — a move of FbxNodeRename.ApplyHierarchy on real imported FBX files whose nodes inherit
 // their parent's scale otherwise than as a product of matrices (FBX inherit types Rrs, RrSs, RSrs),
 // under mirrored and non-uniformly scaled parents. A move the file cannot hold is refused with every
 // file (FBX, its .meta, variant, scene) left byte for byte as it was; a move it can hold keeps every
@@ -25,7 +25,8 @@ namespace SashaRX.UnityMeshLab.Tests
         const FbxTransform.EInheritType Rrs = FbxTransform.EInheritType.eInheritRrs;
         const FbxTransform.EInheritType RrSs = FbxTransform.EInheritType.eInheritRrSs;
         const FbxTransform.EInheritType RSrs = FbxTransform.EInheritType.eInheritRSrs;
-        const string PartPath = "Part[0]", MountPath = "Mount[0]";
+        static readonly PivotHierarchyDraft.Step[] PartUnderMount =
+            { new PivotHierarchyDraft.Step { kind = PivotHierarchyDraft.StepKind.Move, path = "Part[0]", parentPath = "Mount[0]" } };
         static readonly string[] NodeNames = { "Part", "Tip", "Mount", "Other" };
 
         // Part (moved, Tip below it) goes under Mount; Other holds a collider of Part's mesh.
@@ -287,7 +288,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = Take();
             var bytes = Files.ToDictionary(f => f, File.ReadAllBytes);
 
-            var outcome = FbxNodeRename.Reparent(model, PartPath, MountPath);
+            var outcome = FbxNodeRename.ApplyHierarchy(model, PartUnderMount);
 
             Assert.IsFalse(outcome.Done, "the move must be refused");
             StringAssert.Contains(why, outcome.refusal);
@@ -318,7 +319,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = Take();
             string variantBefore = File.ReadAllText(variantPath);
 
-            var outcome = FbxNodeRename.Reparent(model, PartPath, MountPath);
+            var outcome = FbxNodeRename.ApplyHierarchy(model, PartUnderMount);
 
             Assert.IsTrue(outcome.Done, outcome.refusal);
             Assert.AreEqual(1, outcome.renamed);

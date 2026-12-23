@@ -984,7 +984,7 @@ namespace SashaRX.UnityMeshLab
         /// Sync entry point — reads mesh data on the calling thread (must be
         /// the editor main thread) then runs the transfer algorithm inline.
         /// Used by tests and any synchronous caller. Interactive UI paths
-        /// should call <see cref="TransferAsync"/> so the editor main thread
+        /// should call <see cref="TransferAsyncWithDiagnostics"/> so the editor main thread
         /// is free during the algorithm's heavy compute.
         /// </summary>
         public static TransferResult Transfer(Mesh targetMesh, Mesh sourceMesh,
@@ -1023,6 +1023,7 @@ namespace SashaRX.UnityMeshLab
         /// body forward to Unity's Progress API; the calls are wrapped in
         /// try/catch so a non-main-thread Progress.Report no-op cleanly.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Task<TransferResult> TransferAsync(Mesh targetMesh, Mesh sourceMesh,
             List<OverlapSourceHint> previousLodHints = null,
             List<CrossLodMatchHint> previousLodMatchHints = null,
@@ -5803,6 +5804,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Legacy overload
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static TransferResult Transfer(Mesh targetMesh, SourceShellInfo[] sourceInfos)
         {
             return new TransferResult { uv2 = new Vector2[targetMesh.vertexCount], verticesTotal = targetMesh.vertexCount };

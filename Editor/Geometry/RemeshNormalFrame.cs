@@ -54,12 +54,6 @@ namespace SashaRX.UnityMeshLab
         internal static Frame Interpolate(Vector3[] normals, Vector4[] tangents, int[] indices, int face, Vector3 bary, Mode mode)
             => Interpolate(normals, tangents, indices, face, bary, mode, Matrix4x4.identity);
 
-        internal static Frame Interpolate(RemeshNative.Geometry geometry, Vector4[] tangents, int face, Vector3 bary, Mode mode, Matrix4x4 objectToWorld)
-        {
-            if (geometry == null) throw new ArgumentNullException(nameof(geometry));
-            return Interpolate(geometry.normals, tangents, geometry.indices, face, bary, mode, objectToWorld);
-        }
-
         internal static Frame Interpolate(Vector3[] normals, Vector4[] tangents, int[] indices, int face, Vector3 bary, Mode mode, Matrix4x4 objectToWorld)
         {
             if (normals == null || tangents == null || indices == null || normals.Length != tangents.Length || indices.Length % 3 != 0)

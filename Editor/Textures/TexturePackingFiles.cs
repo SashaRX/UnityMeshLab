@@ -538,6 +538,7 @@ namespace SashaRX.UnityMeshLab
             finally { Free(result); }
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static bool SameSource(string source, string destination)
         {
             return string.Equals(ResolveExistingFile(source), ResolveExistingFile(destination),

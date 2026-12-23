@@ -1051,10 +1051,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Möller–Trumbore ray-triangle intersection.
-        /// Returns true if hit, with t (distance), u, v (barycentric of B, C).
-        /// </summary>
-        /// <summary>
         /// Per-ray part of the watertight ray–triangle test (Woop, Benthin, Wald, JCGT
         /// 2013): the ray's dominant axis kz, the other two in winding-preserving order
         /// (swapped when the ray points down kz), and the shear that maps the ray onto
@@ -1206,10 +1202,6 @@ namespace SashaRX.UnityMeshLab
             public int triCount;
         }
 
-        /// <summary>
-        /// Serialize BVH data for GPU compute shader.
-        /// Returns: nodes array, triangle index remapping, vertices, triangle indices.
-        /// </summary>
         /// <summary>Levels below the root (0 for a lone root). The GPU traversal keeps a
         /// fixed stack and drops what it cannot push, so <see cref="GpuBvh"/> checks this.</summary>
         public int Depth
@@ -1239,6 +1231,10 @@ namespace SashaRX.UnityMeshLab
             return depth;
         }
 
+        /// <summary>
+        /// Serialize BVH data for GPU compute shader.
+        /// Returns: nodes array, triangle index remapping, vertices, triangle indices.
+        /// </summary>
         public void GetGPUData(out GPUNode[] gpuNodes, out int[] gpuTriIndices,
             out Vector3[] gpuVerts, out int[] gpuTris)
         {

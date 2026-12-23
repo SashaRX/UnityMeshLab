@@ -416,12 +416,6 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
 
-            internal List<long> WalkAll()
-            {
-                Step(null, 0);
-                return watchedIds;
-            }
-
             bool ShowsModelMesh(Transform t)
             {
                 var filter = t.GetComponent<MeshFilter>();

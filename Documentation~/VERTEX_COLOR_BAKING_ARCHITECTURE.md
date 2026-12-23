@@ -87,7 +87,7 @@ per variant" design:
 - One `Color` per variant, not a stack.
 - AO and Solid live in two disjoint UI branches with no shared compute
   primitive.
-- `VariantExportPipeline.BakeSolidColorOnEntries` is hardcoded to
+- `VariantExportPipeline.BakeSolidColorOnEntries` (since removed) was hardcoded to
   uniform `Color32` — there is no place for a second stage.
 - Bake writes `mesh.colors32` directly, so blends across stages are
   not expressible.

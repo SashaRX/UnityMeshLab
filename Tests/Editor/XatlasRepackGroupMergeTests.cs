@@ -447,7 +447,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void PostPackDensityCorrection_KeepsEachSplitChartCentroidFixed()
         {
             var method = typeof(XatlasRepack).GetMethod(
-                "ApplyPostPackDensityCorrection",
+                "ApplyPostPackDensityCorrectionToTarget",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             Assert.IsNotNull(method);
 
@@ -477,7 +477,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Vector2 secondCentroid = (uv2[3] + uv2[4] + uv2[5]) / 3f;
 
             int modified = (int)method.Invoke(null,
-                new object[] { uv2, tris, positions, shells, chartIds, "split-chart-test" });
+                new object[] { uv2, tris, positions, shells, chartIds, "split-chart-test", 0d, 0f, null, 0, Vector2.zero });
 
             Assert.AreEqual(1, modified);
             Assert.That(Vector2.Distance(firstCentroid, (uv2[0] + uv2[1] + uv2[2]) / 3f), Is.LessThan(1e-5f));
@@ -488,7 +488,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void PostPackDensityCorrection_DoesNotPullAConcaveChartOntoTheChartInItsHole()
         {
             var method = typeof(XatlasRepack).GetMethod(
-                "ApplyPostPackDensityCorrection",
+                "ApplyPostPackDensityCorrectionToTarget",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             Assert.IsNotNull(method);
 
@@ -528,7 +528,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var uv2 = uv.ToArray();
             var triangles = tris.ToArray();
 
-            method.Invoke(null, new object[] { uv2, triangles, positions, shells, chartIds, "concave-chart-test" });
+            method.Invoke(null, new object[] { uv2, triangles, positions, shells, chartIds, "concave-chart-test", 0d, 0f, null, 0, Vector2.zero });
 
             // Centroid x 0.5: the full shrink (1/√2) puts the outer edge at 0.146 and crosses
             // the square, half of it (0.854) at 0.073, a quarter (0.927) at 0.037.

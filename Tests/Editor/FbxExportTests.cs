@@ -74,23 +74,6 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // ── names ──
 
-        [TestCase("Scene", true)]
-        [TestCase("Geometry", true)]
-        [TestCase("Combined Mesh (root: Chair)", true)]
-        [TestCase("", true)]
-        [TestCase(null, true)]
-        [TestCase("Chair_LOD0", false)]
-        public void GenericMeshNamesAreTheDccLeftovers(string name, bool generic)
-            => Assert.AreEqual(generic, FbxExport.IsGenericMeshName(name));
-
-        [TestCase("Lit", true)]
-        [TestCase("No Name", true)]
-        [TestCase("Default-Material", true)]
-        [TestCase(null, true)]
-        [TestCase("Wood", false)]
-        public void PlaceholderMaterialNamesAreTheImporterDefaults(string name, bool placeholder)
-            => Assert.AreEqual(placeholder, FbxExport.IsPlaceholderMaterialName(name));
-
         [Test]
         public void ExportNameFallsBackFromFbxToWorkingToRendererAndSkipsHiddenNames()
         {

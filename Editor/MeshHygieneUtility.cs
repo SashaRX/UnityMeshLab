@@ -184,9 +184,6 @@ namespace SashaRX.UnityMeshLab
             return (int)(count / 3L);
         }
 
-        /// <summary>The triangles as a mesh of their own, every attribute copied (see <see cref="MeshSplitMerge.ExtractSubmesh"/>).</summary>
-        internal static Mesh ExtractSubmesh(Mesh source, int[] tris) => MeshSplitMerge.ExtractSubmesh(source, tris);
-
         /// <summary>
         /// Whether two meshes are the same shape: every position within a ten-thousandth of the mesh's size of its
         /// counterpart, and the same triangles in the same order. A mesh with Read/Write off is read through
