@@ -134,6 +134,8 @@ namespace SashaRX.UnityMeshLab
             ctx.KeepsModel = WhyModelIsKept;
             ctx.NamesUnsaved = next => HeldOnModel(tools, ShownModel, next);
             ctx.DropsUnsaved = DropUnsavedOnModel;
+            ctx.NamesUnsavedIn = files => HeldOnImport(tools, ShownModel,
+                root => SidecarStore.FbxPaths(root).Exists(path => files.Contains(path, StringComparer.OrdinalIgnoreCase)));
             ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
@@ -2253,7 +2255,7 @@ namespace SashaRX.UnityMeshLab
             if (files.Count == 0) { UpdateSelectedSidecar(); return; }
             string busy = UiJob.BusyReason;
             if (busy != null) ShowNotification(new GUIContent(busy));
-            else if (SavedUv2Removal.Ask(ctx, files, ctx.UnsavedWork()) && !SavedUv2Removal.Start(ctx, files))
+            else if (SavedUv2Removal.Ask(ctx, files, ctx.UnsavedIn(files)) && !SavedUv2Removal.Start(ctx, files))
                 ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
         }
 
