@@ -9,6 +9,12 @@ using SashaRX.UnityMeshLab;
 
 // Run in a dedicated test project. Geometry captures contain two Int32 counts,
 // XYZ float positions, then triangle Int32 indices; no scene or asset is modified.
+// -executeMethod VoxelBoundaryReplay.Run: a source through Voxelize, Trim, Simplify and the source fit, each stage's topology in the log.
+//   MESHLAB_REMESH_CAPTURE   a captured stage (remesh_*.bin, format 1) with its settings, source, raw voxels and trimmed mesh; without it:
+//   MESHLAB_BOUNDARY_SOURCE  the source geometry, and MESHLAB_BOUNDARY_SETTINGS its RemeshSettings as JSON
+//   MESHLAB_BOUNDARY_OUTPUT  the folder for source / raw / trim / ordinary / refined and native-before-guard.bin, the native result untouched
+// -executeMethod VoxelBoundaryReplay.UnwrapSaved: unwraps the saved ordinary and refined meshes with Merge charts off and on, checks every
+// source corner and the whole atlas for overlaps, and saves the UV captures Tools~/render_remesh_log_diagnostics.py draws.
 public static class VoxelBoundaryReplay
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
