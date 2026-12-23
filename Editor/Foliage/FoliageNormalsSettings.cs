@@ -102,7 +102,7 @@ namespace SashaRX.UnityMeshLab
             Range(lambda, .001f, .6f, nameof(lambda)); Range(mu, -.65f, -.001f, nameof(mu));
             if (-mu < lambda) throw new ArgumentException("Taubin compensation must be at least lambda in magnitude.");
             if (!automaticProxyTriangleBudget && (maximumProxyTriangles < 4 || maximumProxyTriangles > HardProxyTriangleCap))
-                throw new ArgumentException($"Proxy triangle budget must be 4–{HardProxyTriangleCap:N0}.");
+                throw new ArgumentException($"{FoliageNormalsWords.TriangleLimit} must be between 4 and {HardProxyTriangleCap:N0}.");
             if (remeshProxy) ValidateRemesh();
             if (!sampleByCount && (minimumSamplesPerIsland < 1 || minimumSamplesPerIsland > 100))
                 throw new ArgumentException($"Minimum samples per island must be 1–100; got {minimumSamplesPerIsland}.");

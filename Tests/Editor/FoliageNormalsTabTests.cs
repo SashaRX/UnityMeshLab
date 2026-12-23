@@ -45,6 +45,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheGuessIsOfferedAgainAfterAWrongTick()
+        {
+            var materials = Array.ConvertAll(new[] { "Oak_Leaves", "Oak_Bark", "Oak_Twig" }, name => new Material(Shader.Find("Standard")) { name = name });
+            Material leaves = materials[0], bark = materials[1];
+            try
+            {
+                var likely = FoliageLeafMaterials.Guess(materials);
+                CollectionAssert.AreEqual(new[] { leaves }, likely);
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, materials), "all are ticked");
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new[] { bark }), "the wrong one was unticked");
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new Material[0]));
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new[] { leaves }), "the guess is ticked");
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, new Material[0], materials), "nothing looks like leaves");
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, materials, new[] { bark }), "a guess that takes everything is none");
+            }
+            finally { foreach (var material in materials) Object.DestroyImmediate(material); }
+        }
+
+        [Test]
         public void ADeletedMaterialLeavesTheListsAndTheTicks()
         {
             using var leaf = new FoliageNormalTransferTests.Fixture();

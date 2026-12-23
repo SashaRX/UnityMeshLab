@@ -334,7 +334,7 @@ namespace SashaRX.UnityMeshLab
                 ClearFromCore(Stage.Envelope);
                 EnvelopeBudgetExceeded = e;
                 rejectedEnvelopeKey = EnvelopeRecoveryKey(live, root);
-                Status = e.Message + $" Voxel resolution {live.voxelResolution} was kept.";
+                Status = e.Message + $" {FoliageNormalsWords.Detail} {live.voxelResolution} was kept.";
                 Fail(e.Message, Stage.Envelope);
                 UvtLog.Warn("[Foliage] " + Status);
                 return false;

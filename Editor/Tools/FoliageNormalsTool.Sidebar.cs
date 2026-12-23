@@ -114,20 +114,28 @@ namespace SashaRX.UnityMeshLab
             foreach (var material in availableMaterials)
                 changed |= Tick(ticked, material, material.name, "Ticked: the parts with this material are leaves.");
             if (changed) TakeMaterials(ticked.ToArray());
-            var leaves = availableMaterials.Where(ticked.Contains).Select(material => material.name).ToArray();
+            var leaves = availableMaterials.Where(ticked.Contains).ToArray();
             if (leaves.Length == 0) UiStatus.Line(UiState.Warning, NoMaterial);
             else if (leaves.Length < availableMaterials.Length)
-                UiStatus.Line(UiState.Ok, $"Leaves: {Listed(leaves)}. The other materials keep their normals.");
-            else if (availableMaterials.Length > 1) DrawAllTaken();
+                UiStatus.Line(UiState.Ok, $"Leaves: {Listed(Names(leaves))}. The other materials keep their normals.");
+            else if (availableMaterials.Length > 1)
+                UiStatus.Line(UiState.Warning, $"All {availableMaterials.Length} materials are taken as leaves. Untick the trunk and the branches: they would be lit like leaves.");
+            DrawLikelyLeaves(leaves);
         }
 
-        void DrawAllTaken()
+        // Offered whatever is ticked, so a wrong tick can be taken back to the guess; not while the ticks are the guess.
+        void DrawLikelyLeaves(IReadOnlyList<Material> ticked)
         {
-            UiStatus.Line(UiState.Warning, $"All {availableMaterials.Length} materials are taken as leaves. Untick the trunk and the branches: they would be lit like leaves.");
-            if (likelyLeaves.Length == 0 || likelyLeaves.Length == availableMaterials.Length) return;
-            if (UiActions.Row("Likely Leaves Only", $"Tick only {Listed(likelyLeaves.Select(material => material.name).ToArray())}: by the names, and by the cut-out cards leaves are drawn on.",
+            if (!OffersLikelyLeaves(availableMaterials, likelyLeaves, ticked)) return;
+            if (UiActions.Row("Likely Leaves Only", $"Tick only {Listed(Names(likelyLeaves))}: by the names, and by the cut-out cards leaves are drawn on.",
                     UiTheme.RowWideButtonWidth)) TakeMaterials((Material[])likelyLeaves.Clone());
         }
+
+        /// <summary>Whether a guess can be offered: some of the materials look like leaves and some do not, and not just those are ticked.</summary>
+        internal static bool OffersLikelyLeaves(IReadOnlyCollection<Material> all, IReadOnlyCollection<Material> likely, IReadOnlyList<Material> ticked) =>
+            likely.Count > 0 && likely.Count < all.Count && !new HashSet<Material>(likely).SetEquals(ticked);
+
+        static string[] Names(Material[] materials) => Array.ConvertAll(materials, material => material.name);
 
         void TakeMaterials(Material[] leaves)
         {
@@ -140,7 +148,7 @@ namespace SashaRX.UnityMeshLab
         {
             var ticked = new List<int>(settings.submeshes);
             for (int i = 0; i < submeshNames.Length; i++)
-                Tick(ticked, i, submeshNames[i], "Ticked: this part of the mesh is leaves. In the other LODs the parts with the same material are taken.");
+                Tick(ticked, i, submeshNames[i], "Ticked: this part of the mesh is leaves. In the other LODs the parts with the same material are taken, so leaves and wood need materials of their own.");
             settings.submeshes = ticked.ToArray();
             if (!SubmeshTicked) UiStatus.Line(UiState.Warning, NoSubmesh);
         }
@@ -178,7 +186,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawShapeChoice()
         {
-            settings.normalSource = (FoliageNormalSource)UiFields.Popup("Shape",
+            settings.normalSource = (FoliageNormalSource)UiFields.Popup(Words.CrownShape,
                 "What the leaves take their direction from. Wrapped Around the Leaves: a closed surface that follows the crown. " +
                 "Sphere, Hemisphere: one round shape stretched to the size of the crown, made at once; good for a bush or a clump of grass.",
                 (int)settings.normalSource, SourceNames);
@@ -446,7 +454,7 @@ namespace SashaRX.UnityMeshLab
             var stage = StageRow(Stage.Capture, "Reads the leaves of every LOD. The scene does not change.");
             if (!UiStageRow.Header(Fold + "Capture", stage, false)) return;
             settings.lod0Only = UiFields.Check("Shape from LOD0 only",
-                "On: the shape is built from the most detailed level. Off: from the leaves of every level together. All levels get the new normals either way.", settings.lod0Only);
+                "On: the shape is built from the most detailed level of each part of the plant. Off: from the leaves of every level together. All levels get the new normals either way.", settings.lod0Only);
             DrawObjects();
             if (UiStageRow.Action("Read Leaves", "Read the leaves again. Drops what every later stage made.", stage, busy ?? NothingTicked)) RunFrom(Stage.Capture);
         }
