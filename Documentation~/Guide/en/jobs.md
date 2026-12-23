@@ -84,12 +84,12 @@ What was made by hand stays: Prepare makes LODs, lightmap UVs and collision only
 ## The light of a level
 
 1. Everything that stands still has lightmap UVs and is static. For many models use Prepare.
-2. [Light Probes](light-probes.md): place the probes that light what moves, and write them to a group.
-3. Bake the light in Unity (Window > Rendering > Lighting).
-4. Come back to Light Probes: its last step finds the probes that came out wrong.
-5. [Visibility](visibility.md): find what the player never sees and turn it off.
+2. [Visibility](visibility.md): find what the player never sees and turn it off.
+3. [Light Probes](light-probes.md): place the probes that light what moves, and write them to a group.
+4. Bake the light in Unity (Window > Rendering > Lighting).
+5. Come back to Light Probes: its last step finds the probes that came out wrong.
 
-> What is never seen can still throw a shadow or keep the sun out of a room. **Keep their shadows** in Visibility leaves the shadows. After you turn objects off, bake again and look at the light.
+> What is never seen can still throw a shadow or keep the sun out of a room. **Keep their shadows** in Visibility leaves the shadows. If you turn objects off after a bake, bake again and look at the light.
 
 ## The model was exported again
 

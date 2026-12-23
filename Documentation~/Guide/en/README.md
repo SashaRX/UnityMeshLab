@@ -43,8 +43,8 @@ The tabs of the group **Level**.
 
 | Page | What it is for | Lesson |
 |---|---|---|
-| [Light Probes](light-probes.md) | Place the probes that light what moves | [LPMIN min](lessons/light-probes.md) |
-| [Visibility](visibility.md) | Find what the player never sees | [VISMIN min](lessons/visibility.md) |
+| [Light Probes](light-probes.md) | Place the probes that light what moves | [10 min](lessons/light-probes.md) |
+| [Visibility](visibility.md) | Find what the player never sees | [10 min](lessons/visibility.md) |
 
 ## For the whole project
 

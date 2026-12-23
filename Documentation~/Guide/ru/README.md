@@ -43,8 +43,8 @@
 
 | Страница | Для чего | Урок |
 |---|---|---|
-| [Light Probes](light-probes.md) | Расставить пробы, которые освещают движущиеся объекты | [LPMIN мин](lessons/light-probes.md) |
-| [Visibility](visibility.md) | Найти то, чего игрок никогда не видит | [VISMIN мин](lessons/visibility.md) |
+| [Light Probes](light-probes.md) | Расставить пробы, которые освещают движущиеся объекты | [10 мин](lessons/light-probes.md) |
+| [Visibility](visibility.md) | Найти то, чего игрок никогда не видит | [10 мин](lessons/visibility.md) |
 
 ## Для всего проекта
 

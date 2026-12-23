@@ -1,4 +1,4 @@
-<!-- page order=930 -->
+<!-- page order=200 -->
 # Project Settings and menus
 
 What holds for the whole project: which tabs are shown, how files are saved, the recipes of Prepare, how a level is read. And what each item of the Mesh Lab menus does.
@@ -77,21 +77,25 @@ What a tab starts with. A change counts from the next time the Mesh Lab window i
 | **Occlusion Channel** | Where the tab Baking writes its shading: Vertex Color (at first) or a UV set. |
 | **Occlusion Component** | Which number of that channel takes it: R (at first), G, B, A or all three colours. For a UV set X or Y. |
 
-### Light Probes: Scene
+### Scene Rules
 
-How the tabs [Light Probes](light-probes.md) and [Visibility](visibility.md) read your level by the names of its objects. Fill it in once for a project. Names must match exactly, capital letters too. Several names stand with commas between them. The names there at first are examples: put in your own.
+How the tabs [Light Probes](light-probes.md) and [Visibility](visibility.md) read your level: which objects are rooms, which hold the walls, what is one piece of furniture.
+
+Both tabs work without any names. A new project has example names from another one here: put in yours, or empty the fields that do not fit your levels. Names must match exactly, capital letters too. Several stand with commas between them.
+
+"No active object of this name in the open scene" under a field means that nothing in the scene you have open is called this. It is a leftover example, a typing error, or a name of another level.
 
 | Control | What it does |
 |---|---|
-| **Zone Prefix** | An object whose name begins with this is a room. At first `Area_`. Empty: the level has no rooms by name. |
+| **Room Name Prefix** | An object whose name begins with this is a room, and Light Probes lists it by its name. At first `Area_`. Empty: no room is known by its name, and the tab finds the rooms by itself. |
 | **Open Ground Container** | What is named as a room but stands under an object of this name is the street, not a room. At first `OutdoorArea`. |
 | **Shell Container** | What stands under it is walls, floors and ceilings. The rest is furniture. At first `StaticModules`. |
-| **Object Container** | Each object directly under it counts as one thing, for example a chair with all its parts. At first `StaticModules`, `StaticProps`, `DynamicProps`. |
-| **Glass Word** | A material with this word in its name is glass: a window and not a wall. Capital letters do not matter here. |
+| **Object Container** | Each object directly under it counts as one thing, for example a chair with all its parts. What stands under none of them counts with the topmost object it is in. At first `StaticModules`, `StaticProps`, `DynamicProps`. |
+| **Glass Word** | A material with this word in its name is glass: a window and not a wall. Capital letters do not matter here. At first `glass`. |
 | **Transparent Is Glass** | On (at first): every transparent material is glass, whatever its name. Turn it off when walls or leaves have transparent materials. |
-| **Ignored Namespace** | Objects with a component of this C# namespace are left out, for example the helpers of another probe tool. Ask a programmer. |
-| **Probe at Centre** | Components of things that move or break, such as a door. An object that has one gets a light probe in its middle. Empty at first. |
-| **Reference Root** | The top object of probes placed by hand, to compare a result with. Not needed for ordinary work. |
+| **Ignored Namespace** | Objects with a component of this C# namespace are left out, for example the helpers of another probe tool. Ask a programmer. At first `MagicLightProbes`. |
+| **Probe at Centre** | Components of things that move or break, such as a door: the name of the script. An object that has one gets a light probe in its middle, and a door leaf that is part of the bake gets two, one on each side. Empty at first. |
+| **Reference Root** | The top object of probes placed by hand, marked by sphere colliders, to compare a result with. Not needed for ordinary work. At first `Probs`. |
 | **Player Layer** | The layer of the player's body. What does not collide with it does not stop the player. Layer 3 at first, so check it before the first run: with a wrong layer walls may not stop the player. |
 
 ### Prepare: Recipes
@@ -212,6 +216,16 @@ An item is grey while nothing it can work on is selected. A selected scene objec
 |---|---|
 | **Open Mesh Lab** | Opens the window. |
 | **Validate Models** | Checks the selected models and prefabs by the requirements of their recipes. Changes nothing. The result opens in the tab Prepare. |
+| **Check Meshes Edited Outside Unity** | Looks at the selected meshes, models or scene objects for the damage another program often does when it saves a mesh. A message says how many are damaged, the Console names each with its problem. Changes nothing. |
+| **Project Settings…** | Opens this page of the project settings. |
+
+What **Check Meshes Edited Outside Unity** finds. The settings named here are those of MeshLab (meshlab.net), a separate program that only shares the name with this tool:
+
+- "UV seams likely merged": the texture slides along the seams. Leave out Merge Close Vertices and Remove Duplicate Vertices, or merge at a very small distance.
+- "normals likely recalculated": the model looks faceted. Export with UseExistingNormals on.
+- "UV1 is all zero" or "degenerate triangles": the second UV set is lost or flat. Do not make it with Flat Plane.
+- "outside [0..1]": the second UV set sticks out of its square. Normalize it.
+- "mesh is not readable": turn on Read/Write in the model's import settings and check again.
 
 ### Prepare
 
@@ -231,29 +245,13 @@ The same runs as in the tab [Prepare](prepare.md), over the selection, with all 
 | **Move Collision to Model Origin on Import (Sidecar)** | The same without a change to the FBX: it is done anew at every import. Needs **Sidecar UV2 Mode**, and models that lie under Assets. |
 | **Stop Moving Collision on Import (Sidecar)** | Ends that. Grey when the selected models are not moved on import. |
 
-### Validators
-
-| Item | What it does |
-|---|---|
-| **Check Imported MeshLab Artifacts** | For models that went through the desktop program MeshLab (meshlab.net), which only shares the name with this tool. Looks for the usual damage and writes it to the Console, with `[MeshLabValidator]` before each line. Changes nothing. |
-
-What it finds, and what to change in the desktop program:
-
-- "UV seams likely merged": the texture slides along the seams. Leave out Merge Close Vertices and Remove Duplicate Vertices, or merge at a very small distance.
-- "normals likely recalculated": the model looks faceted. Export with UseExistingNormals on.
-- "UV1 is all zero" or "degenerate triangles": the second UV set is lost or flat. Do not make it with Flat Plane.
-- "outside [0..1]": the second UV set sticks out of its square. Normalize it.
-- "mesh is not readable": turn on Read/Write in the model's import settings and check again.
-
 ### Diagnostics
 
-Measurements for the work on Mesh Lab itself. You do not need them to prepare models.
+Last in the menu, for the work on Mesh Lab itself, like the tab Diagnostics. Grey until **Show Debug UI** is on. You do not need it to prepare models.
 
 ## The menu Assets > Mesh Lab
 
 The same menu opens with the right mouse button in the **Project** window. It holds **Validate Models** and the three items that move collision, as above.
-
-**Assets > Create > Mesh Lab > UV2 Data (internal)** makes an empty sidecar. Mesh Lab makes these files itself, so you never need it.
 
 Mesh Lab adds nothing to the menu **GameObject** and to the menus of components.
 
