@@ -45,6 +45,8 @@ namespace SashaRX.UnityMeshLab
         public bool Shows;
         /// <summary>Show is on.</summary>
         public bool Shown;
+        /// <summary>What Show does besides, a sentence more in its tooltip; null for nothing.</summary>
+        public string ShowNote;
         /// <summary>A fix exists for what the run found: the button is Fix.</summary>
         public bool Fixable;
         public string FixTooltip;
@@ -121,7 +123,7 @@ namespace SashaRX.UnityMeshLab
             if (check.Shows && check.Run != UiCheckRun.NotChecked && check.Found > 0)
             {
                 bool show = check.Shown;
-                if (UiActions.Chip(ref show, "Show", ShowTooltip))
+                if (UiActions.Chip(ref show, "Show", ShowTooltip + check.ShowNote))
                     press = show ? UiCheckPress.Show : UiCheckPress.Hide;
             }
 

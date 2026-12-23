@@ -62,6 +62,7 @@ namespace SashaRX.UnityMeshLab
                 StatusTooltip = issues ? LevelTip(level) + RowTooltip(check) : null,
                 Shows = Draws(check),
                 Shown = shownCheck == check,
+                ShowNote = ctx != null && ctx.LodCount > 1 ? RowShowNote : null,
                 // Capture this when drawing the button: a later check may find new issues, but that must
                 // not turn a click labelled Check into permission to edit the mesh.
                 Fixable = OffersFix(check),
