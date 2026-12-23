@@ -276,13 +276,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ReportSaysHowFarAboveItsTargetALevelStands()
+        public void ReportSaysHowFarAboveItsLimitALevelStands()
         {
             var level = new LodLevel { triangles = 4362, ceiling = 263, error = .00858f, tolerance = .0194f, pixel = .00374f };
             string note = LodReport.Note(level);
             Assert.That(note, Does.StartWith("4"));
-            Assert.That(note, Does.Contain("its target of"));
+            Assert.That(note, Does.Contain("its limit of"));
             Assert.That(note, Does.Not.Contain(" of 263 tris"));
+        }
+
+        [Test]
+        public void AWarningsReasonFitsOneShortSentence()
+        {
+            var fine = new LodLevel { triangles = 200, ceiling = 263 };
+            Assert.That(LodReport.Short(fine), Is.Null, "a level as it was asked has nothing to say");
+
+            var held = new LodLevel { triangles = 2600, ceiling = 1300, limit = LodLimit.Uv0Seam, trianglesWithoutHold = 1400 };
+            Assert.That(LodReport.Short(held), Does.StartWith("Held by texture (UV0) seams (without them about 1"));
+
+            var heavier = new LodLevel { triangles = 2600, ceiling = 1300, limit = LodLimit.Tolerance };
+            Assert.That(LodReport.Short(heavier), Does.StartWith("Held by the surface"));
+
+            var lightmap = new LodLevel { triangles = 1200, ceiling = 1300, released = LodFeatures.Holds.Uv2Seam };
+            Assert.That(LodReport.LightmapSeamsLetGo(lightmap), Is.True);
+            Assert.That(LodReport.Short(lightmap), Does.Contain("UV2 Transfer"));
+
+            Assert.That(LodReport.Short(new LodLevel { triangles = 100, ceiling = 50, unreduced = true }), Does.Contain("source's faces"));
         }
 
         [Test]
