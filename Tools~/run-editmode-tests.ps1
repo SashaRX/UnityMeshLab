@@ -154,6 +154,8 @@ try {
     $manifestPath = Join-Path $consumer 'Packages/manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
     $manifest.dependencies['com.sasharx.unitymeshlab'] = 'file:' + $packageRoot.Replace('\','/')
+    # The Visibility lesson needs a NavMesh (this branch only).
+    $manifest.dependencies['com.unity.modules.ai'] = '1.0.0'
     $testables = @()
     if ($manifest.ContainsKey('testables')) { $testables = @($manifest.testables) }
     if ($testables -notcontains 'com.sasharx.unitymeshlab') { $testables += 'com.sasharx.unitymeshlab' }

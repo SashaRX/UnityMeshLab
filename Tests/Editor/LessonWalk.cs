@@ -55,10 +55,11 @@ namespace SashaRX.UnityMeshLab.Tests
             if (GuideLibrary.Book == null) { Finish(); Assert.Fail("no guide"); }
             var lessons = GuideLibrary.Book.Lessons.Select(l => l.Id).ToList();
             Say("lessons: " + string.Join(", ", lessons));
-            string only = Environment.GetEnvironmentVariable("MESHLAB_LESSON");
+            // The lessons of this run; none named: all of them.
+            string[] only = { "remesh", "texture", "visibility", "baking" };
             foreach (string id in lessons)
             {
-                if (!string.IsNullOrEmpty(only) && !id.Contains(only)) continue;
+                if (only.Length > 0 && !only.Any(id.Contains)) continue;
                 if (EditorApplication.timeSinceStartup > budgetUntil) { Say("OUT OF TIME before " + id); break; }
                 yield return Walk(id);
             }
@@ -83,6 +84,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var run = Run();
             if (run == null) { Fault("the lesson did not start"); yield break; }
             int count = run.Lesson.Steps.Count;
+            bool given = false;
             for (int i = 0; i < count; i++)
             {
                 run = Run();
@@ -94,8 +96,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 double came = EditorApplication.timeSinceStartup;
                 yield return Wait(1.2);
                 // What the step asks of the reader outside the tab: a model in the scene, a file in the project.
-                if ((step.Done == GuideStepDone.Model || step.Done == GuideStepDone.Visible && i <= 1) && (model != null || asset != null))
+                if ((step.Done == GuideStepDone.Model || i <= 2) && !given && (step.Done != GuideStepDone.Tab) && (model != null || asset != null)
+                    && (step.Done != GuideStepDone.Press))
                 {
+                    given = true;
                     Try("the selection", () =>
                     {
                         if (asset != null) Selection.activeObject = asset; else Selection.activeGameObject = model;
@@ -137,6 +141,11 @@ namespace SashaRX.UnityMeshLab.Tests
                     }
                 }
                 yield return Shot($"{name}-{i + 1:00}");
+                if (name == "texture-packer" && step.Title.StartsWith("Drop", StringComparison.Ordinal))
+                {
+                    yield return DropMasks();
+                    yield return Shot($"{name}-{i + 1:00}b");
+                }
                 string seen = target.Length == 0 ? "no target" : !found ? "NOT FOUND" : !reached ? $"only '{mark.Label}'" : $"'{mark.Label}'{(mark.OnScreen ? "" : " NOT IN VIEW")} at {mark.Rect.x:F0},{mark.Rect.y:F0} {mark.Rect.width:F0}x{mark.Rect.height:F0}";
                 Say($"  {i + 1}. {step.Title} [{step.Done}] {target}: {seen}");
                 if (target.Length > 0 && Same(i) && (!found || !reached || !mark.OnScreen)) Fault($"'{step.Title}': target '{target}' {seen}");
@@ -165,6 +174,15 @@ namespace SashaRX.UnityMeshLab.Tests
                     if (Same(i)) Try("next", () => Move(i + 1));
                 }
                 Say($"     {EditorApplication.timeSinceStartup - came:F1} s");
+            }
+            // The first bake of a session compiles its shader: is the second one as heavy for the editor?
+            if (name == "baking" && UiLandmarks.Find(UiLandmarks.Shown, new[] { "Bake Vertex AO" }, out var again, out bool there) && there)
+            {
+                errorsSeen.Clear();
+                where = "baking, a second time";
+                yield return Click(again);
+                yield return Wait(1);
+                yield return Until(() => !Working(), 120);
             }
             // Nothing of a lesson may run on into the next one.
             yield return Until(() => !Working(), 120);
@@ -208,6 +226,30 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void Send(EventType type, Vector2 at) => Try("the mouse", () =>
             hub.SendEvent(new Event { type = type, mousePosition = at, button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 }));
+
+        // Three grey pictures onto R, G and B of the mask, as they come from the desktop or the Project window.
+        IEnumerator DropMasks()
+        {
+            foreach (string channel in new[] { "R", "G", "A" })
+            {
+                string file = Path.GetFullPath($"{Folder}/Grey_{channel}.png");
+                Try("a grey picture", () =>
+                {
+                    var grey = new Texture2D(64, 64, TextureFormat.RGB24, false);
+                    grey.SetPixels32(Enumerable.Range(0, 64 * 64).Select(p => { byte v = (byte)(p % 64 * 4); return new Color32(v, v, v, 255); }).ToArray());
+                    File.WriteAllBytes(file, grey.EncodeToPNG());
+                    Object.DestroyImmediate(grey);
+                });
+                if (!UiLandmarks.Find(UiLandmarks.Shown, new[] { "Mask (MRCA)", channel }, out var row, out bool there) || !there) { Fault("no row " + channel); continue; }
+                Vector2 at = new Vector2(row.Rect.x + 64, row.Rect.center.y + 12) + Offset();
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.paths = new[] { file };
+                Send(EventType.DragUpdated, at);
+                yield return null;
+                Send(EventType.DragPerform, at);
+                yield return Wait(1);
+            }
+        }
 
         // The window's own zero inside its view, which has the window's title bar over it.
         Vector2 Offset()
