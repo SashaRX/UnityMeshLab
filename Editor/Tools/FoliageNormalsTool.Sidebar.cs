@@ -361,12 +361,12 @@ namespace SashaRX.UnityMeshLab
                 return row;
             }
             row.State = UiState.Ok;
-            Describe(row, stage);
+            Describe(ref row, stage);
             if (StaleStage is Stage stale && stage >= stale) row.State = UiState.Stale;
             return row;
         }
 
-        void Describe(UiStage row, Stage stage)
+        void Describe(ref UiStage row, Stage stage)
         {
             switch (stage)
             {
@@ -385,7 +385,8 @@ namespace SashaRX.UnityMeshLab
                 case Stage.Smooth when pipeline.SmoothDiagnostics != null:
                     row.Summary = $"volume changed by {pipeline.SmoothDiagnostics.VolumeChange:0.0%}";
                     break;
-                case Stage.Remesh when pipeline.Remeshed != null:
+                // Turned off, the stage hands the smoothed shape on and holds nothing of its own.
+                case Stage.Remesh when pipeline.RemeshDiagnostics != null:
                     row.Summary = $"{pipeline.Remeshed.TriangleCount:N0} triangles";
                     break;
                 case Stage.Transfer when pipeline.TransferDiagnostics != null:

@@ -140,6 +140,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
         }
 
+        [UnityTest]
+        public IEnumerator AStageSaysWhatItHoldsAndWarnsOfLeavesOutOfReach()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.SetRoot(leaf.root);
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+            Assert.AreEqual("1 mesh", tool.StageRow(Stage.Capture, null).Summary);
+            Assert.AreEqual($"{tool.pipeline.Envelope.TriangleCount:N0} triangles", tool.StageRow(Stage.Envelope, null).Summary);
+            var normals = tool.StageRow(Stage.Transfer, null);
+            Assert.AreEqual($"{tool.pipeline.TransferDiagnostics.transferred:N0} vertices", normals.Summary);
+            Assert.AreEqual(UiState.Ok, normals.State);
+            tool.pipeline.TransferDiagnostics.misses = 3;
+            normals = tool.StageRow(Stage.Transfer, null);
+            Assert.That(normals.Summary, Does.EndWith(", 3 too far"));
+            Assert.AreEqual(UiState.Warning, normals.State);
+        }
+
         // ── Its place in the window and in the scene ──
 
         [UnityTest]
