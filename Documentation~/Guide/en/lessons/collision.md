@@ -81,7 +81,7 @@ The 3D view shows the model with the lines of its collision on it. You can also 
 
 Press **Collision Only** over the canvas: these surfaces are what the game will collide with. **Model + Collision** brings the model back.
 
-If the buttons are grey, a setting changed since, or every part is set to None: press **Generate** again. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
+If the buttons are grey, a setting changed since: press **Generate** again. If they stay grey, every part is set to None: pick the row in **Parts**, set **Method** to Proxy and press **Generate** again. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
 
 ## Save it if you want to keep it
 <!-- step tab=collision_mesh target="Overwrite FBX" done=next -->
