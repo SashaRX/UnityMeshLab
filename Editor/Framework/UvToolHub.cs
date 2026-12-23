@@ -1509,8 +1509,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = Event.current;
                 viewport.PrepareRect(rect, e.type);
-                topologyPreview.Input(viewport, e, items);
+                // The tab first: a click it waits for (a point for the pivot, an element) is its own, also with Pick or Holes of
+                // the bar on. It uses such a click, and those two then leave it; every other click reaches them as before.
                 if (rect.Contains(e.mousePosition)) (ActiveTool as IUvTool3DInput)?.On3DInput(viewport, e);
+                topologyPreview.Input(viewport, e, items);
                 if (inspectMesh && e.type == EventType.MouseDown && e.button == 0 && e.control && rect.Contains(e.mousePosition) &&
                     viewport.TryScreenRay(e.mousePosition, out var origin, out var direction)) {
                     if (inspection.Pick(items, origin, direction, out int item)) { inspectedItem = item; Repaint(); }
