@@ -100,6 +100,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Places", UiSection.HeaderText("Places", null, false));
             Assert.AreEqual("Fine-tuning", UiSection.TuningText(true));
             Assert.AreEqual("Fine-tuning (changed)", UiSection.TuningText(false));
+            Assert.AreEqual("Player (changed)", UiSection.BoxText("Player", false, false));
+            Assert.AreEqual("Player", UiSection.BoxText("Player", false, true), "Open, Defaults beside the title says it");
+            Assert.AreEqual("Player", UiSection.BoxText("Player", true, false));
         }
 
         [Test]

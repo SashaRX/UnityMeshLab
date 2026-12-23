@@ -116,6 +116,46 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The same box with a way back: Defaults at the right of its title
+        /// puts the box's values back, and the closed header says "(changed)" while one of them differs.
+        /// </summary>
+        internal static bool FoldBox(string key, string title, Func<string> summary, Action body, bool isDefault, Action reset,
+            bool openByDefault = true)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                bool open = UiFolds.Get(key, openByDefault), now;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    now = EditorGUILayout.Foldout(open, HeaderText(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open),
+                        true, BoxTitleStyle);
+                    UiLandmarks.MarkLast(title);
+                    DefaultsButton(isDefault, reset);
+                }
+                UiFolds.Set(key, now);
+                if (now) body();
+                return now;
+            }
+        }
+
+        // Always there, off while nothing differs: a control that came and went would move the keyboard's field while a value is typed.
+        static void DefaultsButton(bool isDefault, Action reset)
+        {
+            using (new EditorGUI.DisabledScope(isDefault))
+                if (GUILayout.Button(new GUIContent("Defaults", isDefault ? "Every value of this section is at its default."
+                        : "Put every value of this section back to its default."), EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth)))
+                {
+                    // The field being typed in would write its text back over the default.
+                    GUIUtility.keyboardControl = 0;
+                    reset();
+                    GUI.changed = true;
+                }
+        }
+
+        /// <summary>A box's title, with "(changed)" while it is closed over a value that is not its default.</summary>
+        internal static string BoxText(string title, bool isDefault, bool open) => isDefault || open ? title : title + " (changed)";
+
+        /// <summary>
         /// The fold for what rarely changes. Its header says "(changed)" while a value
         /// differs from the defaults, and Defaults puts them back.
         /// </summary>
