@@ -62,6 +62,10 @@ namespace SashaRX.UnityMeshLab
         public LightProbeGroup writeTarget;
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
+        // The number of the last edit, in the Undo snapshot with the probes, and the one this draft last stood at: another
+        // number after an Undo or a Redo means that the step was the draft's.
+        [SerializeField] private int edit;
+        [NonSerialized] private int knownEdit;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
         [NonSerialized] private bool _keepOldFile;
         // What the file at savedFile holds: this draft at savedVersion, its write target and taken result then. A copy made by
@@ -70,6 +74,21 @@ namespace SashaRX.UnityMeshLab
         [NonSerialized] private int savedVersion;
         [NonSerialized] private LightProbeGroup savedTarget;
         [NonSerialized] private string savedResultId;
+
+        // A copy and a draft that lived through a script reload stand where their numbers say.
+        void OnEnable() => knownEdit = edit;
+
+        /// <summary>An edit was made: called between the edit's Undo.RecordObject and the end of its event.</summary>
+        public void Edited() => edit = knownEdit = knownEdit + 1;
+
+        /// <summary>Whether the Undo or the Redo just made was a step of this draft; asked again, it is not.</summary>
+        public bool TookUndo()
+        {
+            if (edit == knownEdit)
+                return false;
+            knownEdit = edit;
+            return true;
+        }
 
         public static ProbeDraft Create(string scenePath)
         {
@@ -514,11 +533,9 @@ namespace SashaRX.UnityMeshLab
             if (back.Length != probes.Count)
                 throw new InvalidOperationException($"The group {target.name} holds {back.Length} probes after the write instead of {probes.Count}.");
             float worst = probes.Select((probe, i) => (probe.position - back[i]).magnitude).Max();
-            if (writeTarget != target)
-            {
-                Undo.RecordObject(this, "Set the draft's write target");
-                writeTarget = target;
-            }
+            Undo.RecordObject(this, "Set the draft's write target");
+            writeTarget = target;
+            Edited();
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undo);
             written = target;

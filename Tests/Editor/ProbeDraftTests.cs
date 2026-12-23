@@ -553,6 +553,38 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), World(draft.writeTarget));
         }
 
+        // The window leaves the model it shows alone after a step that was the draft's (IUvToolUndo).
+        [Test]
+        public void TheDraftKnowsItsOwnUndoSteps()
+        {
+            var draft = Draft();
+            var other = new GameObject("Lamp");
+            _created.Add(other);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(draft, "Add a probe");
+            draft.Add(Vector3.up, null);
+            draft.Edited();
+            Undo.FlushUndoRecordObjects();
+            Undo.IncrementCurrentGroup();
+            draft.Write("Probes_Test", out var written);
+            _created.Add(written.gameObject);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(other.transform, "Move a lamp");
+            other.transform.position = Vector3.right;
+            Undo.FlushUndoRecordObjects();
+            Assert.IsFalse(draft.TookUndo(), "nothing undone yet");
+
+            Undo.PerformUndo();
+            Assert.IsFalse(draft.TookUndo(), "the lamp's step");
+            Undo.PerformUndo();
+            Assert.IsTrue(draft.TookUndo(), "the write");
+            Assert.IsFalse(draft.TookUndo(), "answered once a step");
+            Undo.PerformUndo();
+            Assert.IsTrue(draft.TookUndo(), "the probe added");
+            Undo.PerformRedo();
+            Assert.IsTrue(draft.TookUndo(), "and put back");
+        }
+
         [Test]
         public void AnExistingGroupTakesTheDraftInItsOwnSpace()
         {

@@ -35,6 +35,8 @@ namespace SashaRX.UnityMeshLab
         ProbeAreaSet areas;
         // The same areas as Undo steps, while the tab shows them.
         ProbeAreaUndo areasUndo;
+        // An Undo step of the areas was read back and the window was not told yet (TakeUndo).
+        bool areasUndone;
         // The scene the areas belong to: an untitled scene keeps its areas when it is first saved under a path.
         Scene areasScene;
         // A box moved or sized by its handles since the mouse went down: written when the drag ends.
@@ -96,6 +98,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene() || !areasUndo.Restore(areas))
                 return;
+            areasUndone = true;
             ChooseArea(ChosenArea(areas));
             missingObjects = null;
             SaveAreas();

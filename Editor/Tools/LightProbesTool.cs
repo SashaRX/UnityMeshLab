@@ -16,7 +16,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
-    internal sealed partial class LightProbesTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences
+    internal sealed partial class LightProbesTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences, IUvToolUndo
     {
         // The noun every count of probes in the tab is written with.
         const string Probe = "probe", Probes = "probes";
@@ -1743,6 +1743,27 @@ namespace SashaRX.UnityMeshLab
             return draft;
         }
 
+        /// <summary>
+        /// A step of the draft, of the areas or of a probe group: nothing of the model the other tabs work on. What the step
+        /// changes here is followed by the tab's own OnUndoRedo.
+        /// </summary>
+        public bool TakeUndo()
+        {
+            UndoAreas();
+            bool took = areasUndone;
+            areasUndone = false;
+            return (draft != null && draft.TookUndo()) | took;
+        }
+
+        // A step of the scene's probe groups, which the draft holds nothing of: it takes the step's number, for TakeUndo.
+        void CountUndoStep(string name)
+        {
+            if (draft == null)
+                return;
+            Undo.RecordObject(draft, name);
+            draft.Edited();
+        }
+
         void OnUndoRedo()
         {
             UndoAreas();
@@ -1753,10 +1774,16 @@ namespace SashaRX.UnityMeshLab
             draft.version++;
             if (!draftMessageIsError)
                 SetDraftMessage("", false);
-            DraftChanged();
+            FollowDraft();
         }
 
         internal void DraftChanged()
+        {
+            draft.Edited();
+            FollowDraft();
+        }
+
+        void FollowDraft()
         {
             RefinementInputsChanged();
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);

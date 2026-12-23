@@ -365,6 +365,8 @@ namespace SashaRX.UnityMeshLab
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
             int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
                 Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList()));
+            if (removed > 0)
+                CountUndoStep("Remove duplicate light probes");
             SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
             groupInfos = null;
             SceneView.RepaintAll();
@@ -490,7 +492,9 @@ namespace SashaRX.UnityMeshLab
             if (ParentInactive(group) || ProbeGroupsOverview.IsActive(group) == on)
                 return;
             var gameObject = group.gameObject;
-            Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, on ? "Switch a probe group on" : "Switch a probe group off");
+            string step = on ? "Switch a probe group on" : "Switch a probe group off";
+            Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, step);
+            CountUndoStep(step);
             group.enabled = on;
             // Off is the component only: the GameObject may hold other components and children. On also wakes a GameObject left off.
             if (on)
