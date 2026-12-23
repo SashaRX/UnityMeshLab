@@ -15,7 +15,8 @@
 #
 # Every top-level entry of the repository is either shipped or kept on main; a
 # new one is refused until it is put in one of the two lists, so nothing a
-# project needs is left out and nothing heavy slips in unnoticed.
+# project needs is left out and nothing heavy slips in unnoticed. A folder a
+# project reads inside one that is kept back is named in SHIP_INSIDE.
 set -euo pipefail
 
 # Shipped: what a project needs (a `.meta` next to an entry goes with it).
@@ -31,6 +32,12 @@ SHIP=(
   LICENSE.md
   "Third Party Notices.md"
   THIRD-PARTY-NOTICES.md
+)
+
+# Shipped out of a folder that is kept on main: the guide the window shows beside
+# its tabs (Editor/Guide/GuideLibrary.cs reads it from the package).
+SHIP_INSIDE=(
+  Documentation~/Guide
 )
 
 # Kept on main only: development, research and the tests. The tests install
@@ -92,6 +99,12 @@ git read-tree "$commit"
 if [ "${#drop[@]}" -gt 0 ]; then
   git --literal-pathspecs rm -r -q --cached -- "${drop[@]}"
 fi
+for folder in "${SHIP_INSIDE[@]}"; do
+  # A revision from before the folder has nothing to put back.
+  if git cat-file -e "$commit:$folder" 2>/dev/null; then
+    git read-tree --prefix="$folder/" "$commit:$folder"
+  fi
+done
 tree=$(git write-tree)
 unset GIT_INDEX_FILE
 
@@ -102,5 +115,5 @@ fi
 
 sum() { git ls-tree -r -l "$1" | awk '{ n++; s += $4 } END { printf "%d files, %.1f MB", n, s / 1048576 }'; }
 echo "Package: $(sum "$tree"); the whole revision: $(sum "$commit")" >&2
-echo "Kept on main only: ${drop[*]:-nothing}" >&2
+echo "Kept on main only: ${drop[*]:-nothing} (but ${SHIP_INSIDE[*]})" >&2
 echo "$tree"
