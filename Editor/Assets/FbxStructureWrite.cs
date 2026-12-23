@@ -2613,7 +2613,7 @@ namespace SashaRX.UnityMeshLab
             if (FbxStructureEdit.HasDeformers(mesh))
                 throw new FbxStructureRefusalException($"'{name}' is skinned or has blend shapes; geometry made from it cannot be placed through its import");
             bool given = node != null;
-            node ??= string.IsNullOrEmpty(sourcePath) ? FbxStructureEdit.NodeOf(mesh, name) : CollisionNode(mesh, sourcePath);
+            node ??= string.IsNullOrEmpty(sourcePath) ? FbxStructureEdit.NodeOf(mesh, name) : CollisionNode(document, mesh, sourcePath);
             node = node
                 ?? throw new FbxStructureRefusalException($"'{name}' is instanced by several nodes and none is named after it");
 
@@ -2632,62 +2632,49 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
-        static FbxNode CollisionNode(FbxMesh mesh, string path)
+        // The node of the mesh at a path of the document, as ImportedCollisionDocumentPath gave it when the collision was saved.
+        static FbxNode CollisionNode(FbxSourceDocument document, FbxMesh mesh, string path)
         {
-            FbxNode found = null;
-            for (int i = 0; i < mesh.GetNodeCount(); i++)
-            {
-                var node = mesh.GetNode(i);
-                string candidate = CollisionNodePath(node);
-                bool matches = candidate == path;
-                if (!matches) continue;
-                if (found != null) throw new FbxStructureRefusalException($"collision path '{path}' matches multiple FBX nodes");
-                found = node;
-            }
-            return found ?? throw new FbxStructureRefusalException($"collision path '{path}' has no source node in the FBX");
+            var node = FbxNodeRename.FbxNodeAt(document.Scene.GetRootNode(), path);
+            return node != null && node.GetMesh() == mesh ? node
+                : throw new FbxStructureRefusalException($"collision path '{path}' has no source node in the FBX");
         }
 
         // Resolve the import's omitted outer wrapper once, while saving metadata.
         // Later document writes use the exact saved path; new ancestors cannot
         // masquerade as an arbitrary wrapper through a suffix match.
         internal static string ImportedCollisionDocumentPath(FbxSourceDocument document, string importedPath)
+            => string.IsNullOrEmpty(importedPath) ? null : ImportedCollisionNode(document, importedPath).path;
+
+        static (FbxNode node, string path) ImportedCollisionNode(FbxSourceDocument document, string importedPath)
         {
-            if (string.IsNullOrEmpty(importedPath)) return null;
-            var root = document.Scene.GetRootNode();
-            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
-            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) : null;
-            if (importedPath != "." && wrappedPath != null) wrappedPath += "/" + importedPath;
-            string found = null;
-            foreach (var mesh in document.Meshes)
-                for (int i = 0; i < mesh.GetNodeCount(); i++)
-                {
-                    string candidate = CollisionNodePath(mesh.GetNode(i));
-                    if (candidate != importedPath && candidate != wrappedPath) continue;
-                    if (found != null && found != candidate)
-                        throw new FbxStructureRefusalException($"collision import path '{importedPath}' matches multiple FBX nodes");
-                    found = candidate;
-                }
-            return found ?? throw new FbxStructureRefusalException($"collision import path '{importedPath}' has no source node in the FBX");
+            var found = AtImportedPath(document, importedPath, true);
+            return found.node != null ? found
+                : throw new FbxStructureRefusalException($"collision import path '{importedPath}' has no source node in the FBX");
         }
 
-        static string CollisionNodePath(FbxNode node)
+        // The node at a path below the imported root, and its path in the document: the path as it is, or behind the
+        // file's one top node, which Unity's import leaves out. Followed from the top a name at a time: writing out the
+        // path of every node to compare it walks the siblings of each, which grows with the square of the file's objects.
+        static (FbxNode node, string path) AtImportedPath(FbxSourceDocument document, string importedPath, bool meshOnly)
         {
-            var parts = new List<string>();
-            while (node.GetParent() != null)
+            var root = document.Scene.GetRootNode();
+            string wrappedPath = null;
+            if (root.GetChildCount() == 1)
             {
-                var parent = node.GetParent();
-                int ordinal = 0;
-                for (int i = 0; i < parent.GetChildCount(); i++)
-                {
-                    var sibling = parent.GetChild(i);
-                    if (sibling == node) break;
-                    if (sibling.GetName() == node.GetName()) ordinal++;
-                }
-                parts.Add(CollisionHierarchyAnalyzer.PathPart(node.GetName(), ordinal));
-                node = parent;
+                wrappedPath = CollisionHierarchyAnalyzer.PathPart(root.GetChild(0).GetName(), 0);
+                if (importedPath != ".") wrappedPath += "/" + importedPath;
             }
-            parts.Reverse();
-            return parts.Count == 0 ? "." : string.Join("/", parts);
+            FbxNode At(string path)
+            {
+                var node = path != null ? FbxNodeRename.FbxNodeAt(root, path) : null;
+                return node != null && meshOnly && node.GetMesh() == null ? null : node;
+            }
+            var own = At(importedPath);
+            var wrapped = At(wrappedPath);
+            if (own != null && wrapped != null)
+                throw new FbxStructureRefusalException($"collision import path '{importedPath}' matches multiple FBX nodes");
+            return own != null ? (own, importedPath) : (wrapped, wrappedPath);
         }
 
         /// <summary>
@@ -2787,7 +2774,7 @@ namespace SashaRX.UnityMeshLab
         static Reference RootPlacementTarget(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
             string importedPath, bool preserveHierarchy)
         {
-            var node = MeshNodeAt(document, ImportedCollisionDocumentPath(document, importedPath))
+            var node = (string.IsNullOrEmpty(importedPath) ? null : ImportedCollisionNode(document, importedPath).node)
                 ?? throw new FbxStructureRefusalException($"collision path '{importedPath}' has no mesh node in the FBX");
             string name = node.GetName();
             var mesh = node.GetMesh();
@@ -2799,15 +2786,6 @@ namespace SashaRX.UnityMeshLab
             if (refusal != null) throw new FbxStructureRefusalException($"'{name}' {refusal}");
             var (fit, reverse) = FitOf(mesh, tag, name);
             return new Reference { name = name, mesh = mesh, node = node, fit = fit, reverse = reverse, instanceResolved = true };
-        }
-
-        // The mesh node at a document path (CollisionNodePath), or null.
-        static FbxNode MeshNodeAt(FbxSourceDocument document, string path)
-        {
-            foreach (var mesh in document.Meshes)
-                for (int i = 0; i < mesh.GetNodeCount(); i++)
-                    if (CollisionNodePath(mesh.GetNode(i)) == path) return mesh.GetNode(i);
-            return null;
         }
 
         // Why resetting the node's transform would not put its mesh at the imported root's
@@ -2993,27 +2971,7 @@ namespace SashaRX.UnityMeshLab
         // The node at a path below the imported root: the file's own path, or the one behind the wrapper node
         // Unity's import leaves out (as ImportedCollisionDocumentPath reads a source's), whatever the node holds.
         static FbxNode NodeAtImportedPath(FbxSourceDocument document, string importedPath)
-        {
-            if (string.IsNullOrEmpty(importedPath) || importedPath == ".") return null;
-            var root = document.Scene.GetRootNode();
-            var wrapper = root.GetChildCount() == 1 ? root.GetChild(0) : null;
-            string wrappedPath = wrapper != null ? CollisionHierarchyAnalyzer.PathPart(wrapper.GetName(), 0) + "/" + importedPath : null;
-            FbxNode found = null;
-            var pending = new Stack<FbxNode>();
-            pending.Push(root);
-            while (pending.Count > 0)
-            {
-                var node = pending.Pop();
-                for (int i = 0; i < node.GetChildCount(); i++) pending.Push(node.GetChild(i));
-                if (node == root) continue;
-                string candidate = CollisionNodePath(node);
-                if (candidate != importedPath && candidate != wrappedPath) continue;
-                if (found != null)
-                    throw new FbxStructureRefusalException($"collision import path '{importedPath}' matches multiple FBX nodes");
-                found = node;
-            }
-            return found;
-        }
+            => string.IsNullOrEmpty(importedPath) || importedPath == "." ? null : AtImportedPath(document, importedPath, false).node;
 
         // Whether a node is one of the nodes, or stands under one.
         static bool Under(FbxNode node, List<FbxNode> nodes)

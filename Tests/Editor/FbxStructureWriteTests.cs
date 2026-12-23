@@ -1015,6 +1015,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Structure_APathThatIsTwoNodesOfTheFile_RefusesTheSave()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            // The file's one top node holds a node of its own name: the path is the top node's, and its child's behind it.
+            var group = FbxStructureEdit.FindNodes(document.Scene, "Group").Single();
+            group.SetName("Rock_Collider");
+            group.AddChild(FbxNode.Create(document.Scene, "Rock_Collider"));
+            using var plan = new FbxStructurePlan();
+            plan.removedHandMade.Add("Rock_Collider[0]");
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxStructureWrite.Apply(document,
+                new Dictionary<string, FbxChannelWrite.Tagged>(), plan, new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+            StringAssert.Contains("matches multiple FBX nodes", error.Message);
+            Assert.AreEqual(2, FbxStructureEdit.FindNodes(document.Scene, "Rock_Collider").Count);
+        }
+
+        [Test]
         public void Structure_ACollisionMeshMadeByHandTheFileDoesNotHave_ChangesNothing()
         {
             using var document = FbxSourceDocument.Load(WriteSource());
