@@ -89,8 +89,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// An empty level added after the last, ending where the model was hidden before
-        /// (<see cref="LodGroupUtility.WithAddedLevel"/>); false when the group holds the most levels already.
+        /// An empty level added after the last; the model is never hidden sooner than before
+        /// (<see cref="LodGroupUtility.WithAddedLevel"/>). False when the group holds the most levels already.
         /// </summary>
         internal static bool AddLevel(LODGroup lodGroup)
         {

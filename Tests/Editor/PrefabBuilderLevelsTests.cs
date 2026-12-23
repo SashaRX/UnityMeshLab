@@ -86,6 +86,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnAddedLevelNeverHidesTheModelSooner()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            // Unity's own distances of a new LODGroup: half of the level before the new one is under the 10 % it was hidden at.
+            lodGroup.SetLODs(new[] { new LOD(.6f, lods[0].renderers), new LOD(.3f, lods[1].renderers), new LOD(.1f, new Renderer[0]) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .6f, .3f, .15f, .075f }).Within(1e-5f));
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) { fadeTransitionWidth = .4f } });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.AreEqual(.4f, lodGroup.GetLODs()[0].fadeTransitionWidth, 1e-5f, "The level keeps its cross-fade.");
+        }
+
+        [Test]
         public void AfterARemovedLevelTheModelIsHiddenWhereItWas()
         {
             var lodGroup = instance.GetComponent<LODGroup>();

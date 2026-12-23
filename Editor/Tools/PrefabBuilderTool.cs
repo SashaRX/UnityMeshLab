@@ -956,7 +956,7 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             if (UiActions.Button("+ Add LOD Level", "Add an empty level after the last one; move objects into it with the arrows. Until then the model is not drawn " +
-                        "where that level is shown. The level before it may switch earlier to make room for it; the model is hidden at the same distance as before. " +
+                        "where that level is shown. The level before it may switch earlier to make room for it; the model is never hidden sooner than before. " +
                         "New lighter meshes are made in LOD Gen. " + UiEditTarget.UndoWords(target), UiRole.Neutral,
                     lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : ctx.ModelKeptBy))
                 AddLodLevel();

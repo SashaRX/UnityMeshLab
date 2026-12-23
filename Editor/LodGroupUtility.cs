@@ -192,7 +192,9 @@ namespace SashaRX.UnityMeshLab
                 !Mathf.Approximately(lods[0].screenRelativeTransitionHeight, 0.01f))
                 return;
 
-            lods[0] = new LOD(0.5f, lods[0].renderers);
+            var lod = lods[0];
+            lod.screenRelativeTransitionHeight = 0.5f;
+            lods[0] = lod;
         }
 
         /// <summary>
@@ -220,7 +222,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <paramref name="lods"/> with an empty level after the last one, at the heights of <see cref="AppendedTransitions"/>:
-        /// it ends where the model was hidden, and the level that was last becomes a switch between levels.
+        /// it ends where the model was hidden, or lower where that is half of the level before it or more, and the level that
+        /// was last becomes a switch between levels.
         /// </summary>
         internal static LOD[] WithAddedLevel(LOD[] lods)
         {

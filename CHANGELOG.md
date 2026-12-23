@@ -210,7 +210,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: the empty state no longer sends the user to UV2 Transfer to select a model.
 - LOD Gen: replacing a level is refused when its object carries a collider, a light, a script or other objects that would be lost with it.
 - LOD Setup: removing a level puts its objects into the level before it (LOD0's into the next). They stayed in no level and were drawn at every distance.
-- LOD Setup: + Add LOD Level and Remove keep the size below which the model is hidden. An added level could show only between two sizes hardly apart, and removing the last level made the model vanish earlier.
+- LOD Setup: Remove keeps the size below which the model is hidden; removing the last level made the model vanish earlier. + Add LOD Level makes room for the new level, which could show only between two sizes hardly apart, and never hides the model sooner.
 - LOD Gen: with the parent of the LOD objects selected it no longer speaks of objects beside it.
 - LOD Setup: Normalize keeps the LOD distances while the number of levels stays, reads meshes with Read/Write off, changes nothing when a step fails, and is off with the reason when it would move or resize an object.
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
