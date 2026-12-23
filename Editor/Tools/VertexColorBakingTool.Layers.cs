@@ -589,7 +589,8 @@ namespace SashaRX.UnityMeshLab
         // A field's kind and settings, then its shape in a fold.
         static void DrawField(VertexColorField field, string shapeFold)
         {
-            field.kind = UiFields.Choice("Field", "What the value at a vertex is read from.", field.kind);
+            var kind = UiFields.Choice("Field", "What the value at a vertex is read from.", field.kind);
+            if (kind != field.kind) ChooseField(field, kind);
             switch (field.kind)
             {
                 case VertexColorFieldKind.Linear:
@@ -615,7 +616,7 @@ namespace SashaRX.UnityMeshLab
                     field.channel = UiFields.Choice("Channel", "The colour or UV component read.", field.channel);
                     break;
                 case VertexColorFieldKind.Facing:
-                    field.direction = UiFields.Vector("Direction", "1 where the surface faces it, 0 where it faces away.", field.direction);
+                    field.direction = UiFields.Vector("Direction", "1 where the surface faces it, 0.5 where it stands along it, 0 where it faces away.", field.direction);
                     break;
             }
             if (!UiSection.Fold(shapeFold, "Shape", false, ShapeSummary(field))) return;
@@ -639,6 +640,19 @@ namespace SashaRX.UnityMeshLab
         // In the order of VertexColorWrap.
         static readonly string[] PatternLabels = { "Once", "Stripes", "Mirrored Stripes" };
         const float FirstStripes = 4f;
+
+        // Half of Facing is a surface that stands along the direction: cut there, the sides of a crate would count as its top.
+        // This edge takes what leans up to about 50 degrees from the direction.
+        internal const float FacingEdge = .8f;
+        static readonly float FirstEdge = new VertexColorField().edge;
+
+        /// <summary>Another field: an edge the user did not move goes where the new one is cut well.</summary>
+        internal static void ChooseField(VertexColorField field, VertexColorFieldKind kind)
+        {
+            float before = field.kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            if (field.edge == before) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            field.kind = kind;
+        }
 
         /// <summary>Stripes start with more than one, so that the choice shows; once is once.</summary>
         internal static void ChoosePattern(VertexColorField field, VertexColorWrap pattern)

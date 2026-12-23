@@ -205,6 +205,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1f, field.repeat);
         }
 
+        [Test]
+        public void AFieldOfFacingStartsWithTheSidesLeftOut()
+        {
+            var field = new VertexColorField { cut = VertexColorCut.Step };
+            VertexColorBakingTool.ChooseField(field, VertexColorFieldKind.Facing);
+            Assert.AreEqual(VertexColorFieldKind.Facing, field.kind);
+            Assert.Greater(field.edge, .5f, "A side stands along the direction: half");
+            VertexColorBakingTool.ChooseField(field, VertexColorFieldKind.Noise);
+            Assert.AreEqual(.5f, field.edge);
+            field.edge = .3f;
+            VertexColorBakingTool.ChooseField(field, VertexColorFieldKind.Facing);
+            Assert.AreEqual(.3f, field.edge, "An edge the user set stays");
+        }
         // The colours the preview shows are what a save writes, applied or not; a stack nobody touched is not saved.
         [Test]
         public void AStackInUseIsSavedAsItIsShown()
