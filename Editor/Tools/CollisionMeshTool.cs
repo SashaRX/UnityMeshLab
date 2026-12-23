@@ -426,7 +426,10 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                if (mode != CollisionMode.Parts) return "These settings are kept on this computer, the same for every model of this project.";
+                // The way is one of the settings, which are the project's: the next model opens in it, and has to say so.
+                if (mode != CollisionMode.Parts)
+                    return $"{ModeOptions[Array.IndexOf(ModeOrder, mode)].text} and its settings are kept for the whole project, on this computer, not with the model: " +
+                        "every model you pick opens this way until you press another kind of object above.";
                 if (!CollisionPlan.SetsAnything(plan)) return null;
                 if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
                 return planHasSidecar || PostprocessorDefineManager.IsEnabled()

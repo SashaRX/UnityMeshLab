@@ -180,6 +180,8 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
             tool.ApplyKind("Surface");
             StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
+            StringAssert.StartsWith("One Surface", tool.KeptWhere);
+            StringAssert.Contains("every model you pick opens this way", tool.KeptWhere, "and so is the way itself: the next model is not Automatic");
         }
 
         [Test]
