@@ -177,8 +177,8 @@ namespace SashaRX.UnityMeshLab
         const string MergeTooltip =
             "Puts the meshes of the rows picked together (Ctrl / Cmd or Shift + click) into the mesh of the row clicked last: polygons with their UVs, normals " +
             "and colours, each on its own material, where they are now. That node keeps its name; the other nodes leave the FBX.\n\n" +
-            "Not possible for nodes with children, skinned meshes, a mesh several nodes show, LODs of different levels, and where a scene or prefab uses what " +
-            "would leave. Undo does not take the file back (Show Backup).";
+            "Not possible for a node with children that would go into another (the one that stays may have them), skinned meshes, a mesh several nodes show, " +
+            "LODs of different levels, and where a scene or prefab uses what would leave. Undo does not take the file back (Show Backup).";
 
         // The rows picked beside the one that stays, in the tree's order.
         List<int> MergedAway() => draft.Walk().Select(w => w.item.id).Where(id => id != selectedItem && picked.Contains(id)).ToList();
