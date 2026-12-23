@@ -45,6 +45,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 while (!run.IsCompleted) yield return null;
                 Assert.IsTrue(run.Result, pipeline.Status);
                 Assert.AreEqual("the remeshed model", unsaved.Unsaved);
+                Assert.AreSame(house, ((IUvToolWorkRoot)tool).WorkRoot, "The window goes back to the original the result was made from.");
                 foreach (var stage in Stages)
                     Assert.That(tool.StageRow(stage).State, Is.EqualTo(UiState.Ok).Or.EqualTo(UiState.Warning), stage.ToString());
 
@@ -66,6 +67,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
 
                 unsaved.DropUnsaved();
                 Assert.IsNull(unsaved.Unsaved); Assert.AreEqual(0, pipeline.Nodes.Count);
+                Assert.IsNull(((IUvToolWorkRoot)tool).WorkRoot);
                 Assert.AreSame(tree, tool.Source, "The selection the work kept back is taken once it is dropped.");
             }
             finally
@@ -92,6 +94,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 Assert.IsTrue(run.Result, pipeline.Status);
                 pipeline.MarkSaved();
                 Assert.IsNull(((IUvToolUnsaved)tool).Unsaved);
+                Assert.IsNull(((IUvToolWorkRoot)tool).WorkRoot, "A saved result keeps the window with no model.");
                 Selection.activeGameObject = tree; tool.FollowSelection();
                 Assert.AreSame(tree, tool.Source);
                 Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Bake), "The result is still there to look at.");

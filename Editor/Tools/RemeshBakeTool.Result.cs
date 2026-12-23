@@ -32,6 +32,10 @@ namespace SashaRX.UnityMeshLab
 
         string IUvToolUnsaved.Unsaved => pipeline.Unsaved ? "the remeshed model" : null;
 
+        // The result is of the original it was made from, whatever the window shows: a root of several meshes without a
+        // LODGroup is no model the window can show at all.
+        GameObject IUvToolWorkRoot.WorkRoot => pipeline.Unsaved ? pipeline.CapturedSource : null;
+
         void IUvToolUnsaved.DropUnsaved()
         {
             if (Busy || pipeline.IsRunning) return;

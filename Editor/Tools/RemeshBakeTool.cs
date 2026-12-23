@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class RemeshBakeTool : MeshLabTab, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences,
-        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved
+        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved, IUvToolWorkRoot
     {
         public override string ToolName => "Remesh & Bake";
         public override string ToolId => "remesh_bake";

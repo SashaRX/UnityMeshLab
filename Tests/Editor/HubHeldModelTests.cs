@@ -171,6 +171,39 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(root, Selection.activeGameObject, "Go Back selects the root the work is on");
         }
 
+        // The usual original of Remesh & Bake: a root of several meshes without a LODGroup, no model the window can show.
+        [Test]
+        public void GoBackToARemeshedRootKeepsTheResult()
+        {
+            var house = new GameObject("House");
+            owned.Add(house);
+            var wall = Model("Wall");
+            wall.transform.SetParent(house.transform);
+            Model("Roof").transform.SetParent(house.transform);
+            var remesh = hub.FindTool<RemeshBakeTool>();
+            var pipeline = (RemeshPipeline)typeof(RemeshBakeTool).GetField("pipeline", Private).GetValue(remesh);
+            void Set(string property, object value) =>
+                typeof(RemeshPipeline).GetProperty(property, Private | BindingFlags.Public).SetValue(pipeline, value);
+
+            Select(house);
+            Set("CapturedSource", house);
+            Set("Unsaved", true);
+            Select(wall);
+            Assert.IsNull(Field("heldWords"), "A part of the original is no other model for its result");
+            Select(house);
+            Assert.IsNull(Field("heldWords"));
+
+            Select(barrel);
+            Assert.AreEqual("the remeshed model (Remesh & Bake)", Field("heldWords"));
+            StringAssert.Contains("'House' stays", (string)typeof(UvToolHub).GetProperty("HeldMessage", Private).GetValue(hub));
+            Call("SelectShownModel");
+            Assert.AreSame(house, Selection.activeGameObject);
+            Assert.IsTrue(pipeline.Unsaved, "Go Back loses nothing");
+            Call("OnSelectionChange");
+            Assert.IsNull(Field("heldWords"), "Back on the original there is nothing to decide");
+            Assert.IsTrue(pipeline.Unsaved);
+        }
+
         [Test]
         public void UnityAsksBeforeItClosesAWindowWithUnsavedWork()
         {
