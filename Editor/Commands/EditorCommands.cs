@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
             yield return new MeshLabCommand("guide.read",
                 "A page of Mesh Lab's guide as Markdown: what a tab does, when to use it, what each of its controls does, what to do when something goes wrong. Without a page: the list of pages.",
                 CommandEffect.ReadOnly, ReadGuide,
-                CommandParameter.Text("page", "The page's name as the list gives it, as prepare, jobs, words or lessons/first-look."),
+                CommandParameter.Text("page", $"The page's name as the list gives it, as prepare, jobs, words or {GuideLibrary.FirstLesson}."),
                 CommandParameter.Text("language", "The language of the page.").OneOf(new[] { "en", "ru" }).Otherwise("en"))
             {
                 Gives = "The page's text and its file; or every page with its title.",

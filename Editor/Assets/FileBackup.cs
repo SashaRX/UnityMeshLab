@@ -11,6 +11,10 @@
 // Begin opens a backup and makes it the current one of the thread that opened it (the main thread's write): Keep, called
 // by the code that writes a file, copies into the current backup and does nothing when there is none. Add copies into a
 // given backup from any thread (a worker copies a large scene before the main thread saves it).
+//
+// A command that prepares many models (prepare.apply) makes one backup of its own for all of them. While it runs, what any
+// other backup keeps goes into that one too (Collect), so that everything the command changed is in one folder, whatever
+// is pruned here meanwhile.
 
 using System;
 using System.Collections.Generic;
@@ -30,6 +34,8 @@ namespace SashaRX.UnityMeshLab
         // A backup handed from one stage of a write to the next (the scenes copied before their save, then the write itself):
         // the next Begin for the same model goes on in it instead of a new folder.
         [ThreadStatic] static FileBackup carried;
+        // The backup that holds every other's files too while a command's run goes on; read on the workers that copy.
+        static volatile FileBackup collecting;
 
         /// <summary>The folder of the last backup that kept a file, for the tab's Show Backup; null before any.</summary>
         internal static string Last { get; private set; }
@@ -140,6 +146,12 @@ namespace SashaRX.UnityMeshLab
             backup?.Dispose();
         }
 
+        /// <summary>
+        /// Every file any backup keeps from now on goes into <paramref name="backup"/> too, until that one is closed, or with
+        /// null until now. Its README is written again with each: the editor may not live to close it.
+        /// </summary>
+        internal static void Collect(FileBackup backup) => collecting = backup;
+
         /// <summary>The current backup of this thread, or null.</summary>
         internal static FileBackup Current => current;
 
@@ -169,21 +181,26 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(path)) return;
             string full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
-            AddOne(full);
-            if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) AddOne(full + ".meta");
+            bool isNew = AddOne(full);
+            if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) isNew |= AddOne(full + ".meta");
+            var all = collecting;
+            if (all == null) return;
+            if (!ReferenceEquals(all, this)) all.Add(full);
+            else if (isNew) all.WriteReadme();
         }
 
-        void AddOne(string full)
+        // Whether the file was not kept yet.
+        bool AddOne(string full)
         {
             string relative = Relative(full);
             lock (kept)
             {
-                if (disposed || kept.ContainsKey(full)) return;
+                if (disposed || kept.ContainsKey(full)) return false;
                 if (!File.Exists(full))
                 {
                     // New with the write (a sidecar made, its .meta with it): to restore, it is deleted.
                     kept[full] = (relative, null);
-                    return;
+                    return true;
                 }
                 string copy = Path.Combine(folder, "files", relative.Replace('/', Path.DirectorySeparatorChar));
                 try
@@ -196,6 +213,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     failures.Add($"'{relative}' could not be copied ({ex.Message})");
                 }
+                return true;
             }
         }
 
@@ -254,6 +272,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// Writes the README of what is kept so far: a backup whose write is long says how to put its files back also when the
+        /// editor ends before the write does. File work alone: any thread. False when it could not be written.
+        /// </summary>
+        internal bool WriteReadme()
+        {
+            if (!Any && CopyFailures().Count == 0) return true;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                WholeFile.WriteAllText(Path.Combine(folder, "README.txt"), Readme());
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Backup] {what}: the backup's README could not be written in '{folder}' ({ex.Message})");
+                return false;
+            }
+        }
+
         /// <summary>Writes the README of a backup that kept anything, drops the oldest backups past <see cref="KeepCount"/>.</summary>
         public void Dispose()
         {
@@ -263,23 +301,21 @@ namespace SashaRX.UnityMeshLab
                 disposed = true;
             }
             LeaveCurrent(this);
+            LeaveCollecting(this);
             if (!Any && failures.Count == 0) return;
-            try
-            {
-                Directory.CreateDirectory(folder);
-                WholeFile.WriteAllText(Path.Combine(folder, "README.txt"), Readme());
-                Kept(folder);
-                UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
-                foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
-                // The oldest backups go on a worker: a backup can hold a scene of many megabytes, and deleting folders
-                // is file work alone, which the editor need not wait for. The newest are kept by name, this one among them.
-                string root = Path.Combine(projectRoot, FolderName);
-                System.Threading.Tasks.Task.Run(() => Prune(root, KeepCount));
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                UvtLog.Warn($"[Backup] {what}: the backup's README could not be written in '{folder}' ({ex.Message})");
-            }
+            if (!WriteReadme()) return;
+            Kept(folder);
+            UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
+            foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
+            // The oldest backups go on a worker: a backup can hold a scene of many megabytes, and deleting folders
+            // is file work alone, which the editor need not wait for. The newest are kept by name, this one among them.
+            string root = Path.Combine(projectRoot, FolderName);
+            System.Threading.Tasks.Task.Run(() => Prune(root, KeepCount));
+        }
+
+        static void LeaveCollecting(FileBackup backup)
+        {
+            if (ReferenceEquals(collecting, backup)) collecting = null;
         }
 
         /// <summary>Drops the backup of a write that wrote nothing after all: no folder, no README.</summary>
@@ -298,6 +334,7 @@ namespace SashaRX.UnityMeshLab
                 disposed = true;
             }
             LeaveCurrent(this);
+            LeaveCollecting(this);
             try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
         }

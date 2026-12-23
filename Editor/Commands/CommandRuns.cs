@@ -25,8 +25,11 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The longest result an answer holds, in characters of JSON; a longer one is given in short, with the file it is in.</summary>
         internal const int AnswerLength = 24000;
 
-        /// <summary>How many records, and how many folders of copies, are kept: the oldest go when a run that writes files begins.</summary>
-        internal const int RecordsKept = 50, CopiesKept = 10;
+        /// <summary>
+        /// How many records are kept, and how many folders of copies however old, and for how many days each: the oldest go
+        /// when a run that writes files begins.
+        /// </summary>
+        internal const int RecordsKept = 50, CopiesKept = 10, CopiesKeptDays = 7;
 
         // A job's first frames are given in the call that starts it: a short read is over by then, and the caller needs no
         // second call. No longer in all than one step of a job may take.
@@ -177,17 +180,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Deletes the oldest records and copies past what is kept. Files only, no Unity object: a run's worker stage calls it,
-        /// since the copies of many models take a while.
+        /// Deletes the oldest records and copies past what is kept, but never the record of <paramref name="needed"/>, the
+        /// run the one that begins is carrying on. Files only, no Unity object: a run's worker stage calls it, since the
+        /// copies of many models take a while.
         /// </summary>
-        internal static void DropOld()
+        internal static void DropOld(string needed)
         {
             if (!Directory.Exists(Folder)) return;
             try
             {
                 // An id begins with its time: the order of the names is that of the runs.
-                foreach (string file in Directory.GetFiles(Folder, "*.json").OrderByDescending(f => f, StringComparer.Ordinal).Skip(RecordsKept)) File.Delete(file);
-                foreach (string copies in Directory.GetDirectories(Folder).OrderByDescending(f => f, StringComparer.Ordinal).Skip(CopiesKept)) Directory.Delete(copies, true);
+                foreach (string file in Directory.GetFiles(Folder, "*.json").OrderByDescending(f => f, StringComparer.Ordinal).Skip(RecordsKept))
+                    if (Path.GetFileNameWithoutExtension(file) != needed) File.Delete(file);
+                // The copies of one task's runs, told to a person as the way back, outlive the task.
+                var old = DateTime.UtcNow.AddDays(-CopiesKeptDays);
+                foreach (string copies in Directory.GetDirectories(Folder).OrderByDescending(f => f, StringComparer.Ordinal).Skip(CopiesKept))
+                    if (Directory.GetLastWriteTimeUtc(copies) < old) Directory.Delete(copies, true);
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
@@ -215,7 +223,7 @@ namespace SashaRX.UnityMeshLab
             id = (id ?? "").Trim();
             var run = id.Length == 0 ? Current ?? Last : known.TryGetValue(id, out var found) ? found : null;
             if (run != null) return Answer(run);
-            if (id.Length == 0) return Unknown("No command that takes time has run since the scripts were loaded: give the run's id.");
+            if (id.Length == 0) return Unknown($"No command that takes time has run since the scripts were loaded: give the run's id. The last {RecordsKept} runs are in {Folder}, a .json file each, named by date and time.");
             var record = Record(id);
             if (record == null) return Unknown($"There is no run {id}. The last {RecordsKept} are kept in {Folder}.");
             if (record.TryGetValue("result", out object result))
@@ -253,7 +261,8 @@ namespace SashaRX.UnityMeshLab
             if (record.TryGetValue("state", out object state) && state as string == CommandRun.Word(CommandState.Running) && !known.ContainsKey(id))
             {
                 record["state"] = CommandRun.Word(CommandState.Failed);
-                record["error"] = "The editor reloaded its scripts or was closed while it ran: it did not end, and what it had done by then is not known. Look at the project's changed files.";
+                record["error"] = "The editor reloaded its scripts or was closed while it ran: it did not end, and what it had done by then is not known. Look at the project's changed files."
+                    + (Directory.Exists(CopiesOf(id)) ? $" The files as they were before it are in {CopiesOf(id)}; README.txt there says how to put them back." : "");
                 record.Remove("progress");
                 record.Remove("next");
             }

@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodStep : ISlicedImporterStep
     {
         internal const string StepName = "LOD";
-        const string Check = "LOD";
+        const string Check = "LOD", NamesCheck = "LOD0 name";
 
         /// <summary>Makes a model's levels by its settings, in steps; <see cref="ModelLods.Make"/> unless a test gives another.</summary>
         internal delegate IEnumerator<float> Maker(string modelPath, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over);
@@ -90,6 +90,13 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LODs: it stays as it is");
                 return false;
             }
+            // Said before the run as a warning, not after it as a promise that was not kept.
+            string refusal = planned ? ModelLods.Refusal(model) : null;
+            if (refusal != null)
+            {
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs yet, and none can be made: {refusal}");
+                return false;
+            }
             if (planned)
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
                     $"no LODs yet: {MeshValidation.Plural(count, "LOD is", "LODs are")} made as LOD Gen does and written into the FBX");
@@ -117,8 +124,12 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 if (!over)
+                {
+                    Renamed(model, made, report);
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
+                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, "
+                        + (made == null || made.renamed.Count == 0 ? "the model is as it was" : "only its source nodes were renamed"));
+                }
             }
             Report(model, made, report);
         }
@@ -130,6 +141,8 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Warning, Subject(model), Check, "no LODs were made (see the Console); the model is as it was");
                 return;
             }
+            // Also when no level was written: the file, and what uses the model, hold the new names then.
+            Renamed(model, made, report);
             var lines = made.levels.Select(Line).ToList();
             int levels = made.levels.Select(level => level.lodLevel).Distinct().Count();
             if (made.written)
@@ -138,15 +151,19 @@ namespace SashaRX.UnityMeshLab
             else
                 report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs were written: {made.refusal ?? "see the Console"}; "
                     + (made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})"), lines);
-            if (made.written && made.renamed.Count > 0)
-                report.Add(PrepareLevel.Changed, Subject(model), Check,
-                    $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
             if (made.written && made.ungrouped)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
                     "the FBX holds the LODs, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
                     + "has unsaved changes), so the import makes no LOD Group and every LOD shows at once. Save the scene, then save the model from LOD Gen");
             foreach (var level in made.levels.Where(level => level.targetNotReached && !string.IsNullOrEmpty(level.reductionNote)))
                 report.Add(PrepareLevel.Warning, $"'{level.meshName}'", Check, level.reductionNote);
+        }
+
+        static void Renamed(string model, ModelLods made, PrepareReport report)
+        {
+            if (made == null || made.renamed.Count == 0) return;
+            report.Add(PrepareLevel.Changed, Subject(model), NamesCheck,
+                $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
         }
 
         // "SM_Bench_LOD1: 1 200 → 380 triangles (32%)".

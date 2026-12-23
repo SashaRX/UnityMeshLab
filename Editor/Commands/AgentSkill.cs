@@ -32,15 +32,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// How the copies in <paramref name="project"/> stand: missing when one of the folders has none, differing when one is
-        /// another version's or was edited.
+        /// How the copies in <paramref name="project"/> stand: differing when one is another version's or was edited, also
+        /// where the other folder has none (it would be written over), missing when a folder has none.
         /// </summary>
         internal static State StateIn(string project, string source)
         {
             string text = Text(source);
             var copies = Folders.Select(folder => Path.Combine(project, folder, File)).ToList();
-            if (!copies.All(System.IO.File.Exists)) return State.Missing;
-            return copies.All(copy => Text(copy) == text) ? State.Current : State.Differs;
+            var there = copies.Where(System.IO.File.Exists).ToList();
+            if (there.Any(copy => Text(copy) != text)) return State.Differs;
+            return there.Count == copies.Count ? State.Current : State.Missing;
         }
 
         // Version control may give a project's files other line ends than the package's.

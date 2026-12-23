@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -47,10 +48,11 @@ namespace SashaRX.UnityMeshLab
             var problems = new List<string>();
             foreach (string name in arguments.Texts(Models))
             {
-                string problem = targets.Add(name.Trim(), toWrite);
+                string problem = targets.Add(name.Trim());
                 if (problem != null) problems.Add(problem);
             }
             if (arguments.Flag(Selection)) targets.AddSelection();
+            if (toWrite) problems.AddRange(targets.NotOurs());
             if (problems.Count > 0) throw new CommandRefusedException(string.Join(" ", problems));
             if (targets.All.Count == 0 && targets.folders.Count == 0)
                 throw new CommandRefusedException(arguments.Flag(Selection)
@@ -59,7 +61,21 @@ namespace SashaRX.UnityMeshLab
             return targets;
         }
 
-        string Add(string name, bool toWrite)
+        // What of the targets lies in a package, named, selected or the model a prefab or an object is made from: its files are
+        // not the project's to change, and an update of the package would take the change back.
+        IEnumerable<string> NotOurs()
+        {
+            bool Ours(string path) => path == null || path == "Assets" || path.StartsWith("Assets/", StringComparison.Ordinal);
+            foreach (string folder in folders.Where(f => !Ours(f))) yield return $"'{folder}' is not under Assets: a package's files are not changed.";
+            foreach (var target in All)
+            {
+                string model = target.ModelPath;
+                if (!Ours(target.AssetPath)) yield return $"'{target.AssetPath}' is not under Assets: a package's files are not changed.";
+                else if (!Ours(model)) yield return $"'{PrepareAnswers.NameOf(target)}' is made from '{model}', which is not under Assets: a package's files are not changed.";
+            }
+        }
+
+        string Add(string name)
         {
             if (name.StartsWith(ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -69,7 +85,6 @@ namespace SashaRX.UnityMeshLab
             }
             string path = ProjectPath(name);
             if (path == null) return $"There is no asset at '{name}': models.find lists the models.";
-            if (toWrite && !path.StartsWith("Assets/", StringComparison.Ordinal) && path != "Assets") return $"'{path}' is not under Assets: a package's files are not changed.";
             if (AssetDatabase.IsValidFolder(path))
             {
                 folders.Add(path);
@@ -119,20 +134,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The object at <paramref name="path"/> (Root/Child) in the open scenes. Null with the <paramref name="problem"/> when
-        /// there is none, or when several have that path: which is meant is not guessed.
+        /// The object at <paramref name="path"/> (Root/Child) in the prefab that is open for editing, else in the open scenes:
+        /// what stands in the Hierarchy. Null with the <paramref name="problem"/> when there is none, or when several have
+        /// that path: which is meant is not guessed.
         /// </summary>
         internal static GameObject InScenes(string path, out string problem)
         {
-            string[] names = (path ?? "").Trim().Trim('/').Split('/');
+            string rest = (path ?? "").Trim().Trim('/');
             var found = new List<GameObject>();
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null) Find(stage.scene.GetRootGameObjects(), rest, found);
+            bool inPrefab = found.Count > 0;
+            for (int i = 0; !inPrefab && i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
-                if (!scene.isLoaded) continue;
-                IEnumerable<GameObject> level = scene.GetRootGameObjects().Where(root => root.name == names[0]);
-                foreach (string name in names.Skip(1)) level = level.SelectMany(parent => ChildrenOf(parent, name)).ToList();
-                found.AddRange(level);
+                if (scene.isLoaded) Find(scene.GetRootGameObjects(), rest, found);
             }
             problem = found.Count == 1 ? null
                 : found.Count == 0 ? $"No open scene has an object '{path}'."
@@ -140,10 +156,15 @@ namespace SashaRX.UnityMeshLab
             return found.Count == 1 ? found[0] : null;
         }
 
-        static IEnumerable<GameObject> ChildrenOf(GameObject parent, string name)
+        // An object's own name may have a slash in it: the name is taken off the front of what is left of the path.
+        static void Find(IEnumerable<GameObject> level, string rest, List<GameObject> found)
         {
-            foreach (Transform child in parent.transform)
-                if (child.name == name) yield return child.gameObject;
+            foreach (var node in level)
+            {
+                if (node.name == rest) found.Add(node);
+                else if (rest.StartsWith(node.name + "/", StringComparison.Ordinal))
+                    Find(node.transform.Cast<Transform>().Select(child => child.gameObject), rest.Substring(node.name.Length + 1), found);
+            }
         }
 
         /// <summary>

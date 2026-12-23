@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
                 "Lists the models of a folder and everything under it, each with the Prepare recipe that takes it.",
                 CommandEffect.ReadOnly, Find,
                 CommandParameter.Text("folder", "The folder to look in.").Otherwise("Assets"),
-                CommandParameter.Text("name", "Only models of this name: * stands for any run of characters, ? for one, ; parts several. SM_* is every SM_ model."),
+                CommandParameter.Text("name", "Only models of this name, with the file's ending or without: * stands for any run of characters, ? for one, ; parts several. SM_* is every SM_ model, *.fbx every FBX."),
                 CommandParameter.Whole("limit", "The most to list; all are counted.", 1, 5000).Otherwise(FindLimit))
             {
                 Gives = "The number of models and, for each, its path, its file's size and its recipe (null: no recipe takes it, Prepare leaves it as it is unless one is named).",
@@ -33,7 +33,7 @@ namespace SashaRX.UnityMeshLab
                 CommandEffect.ReadOnly, ModelFacts.Inspect,
                 CommandParameter.Text(PrepareAnswers.Model, $"A model or a prefab (Assets/…), or an object of an open scene as {CommandTargets.ScenePrefix}Root/Child.").Needed())
             {
-                Gives = "The facts by subject. Lengths are in metres.",
+                Gives = "The facts by subject. size is the first level's, in metres, as the model stands in a scene: y is up. Of a long list the first 100 rows, with the number of the others beside it.",
                 Example = "{\"model\": \"Assets/Props/SM_Chair.fbx\"}",
                 TakesTime = true,
             };
@@ -57,6 +57,7 @@ namespace SashaRX.UnityMeshLab
             string folder = CommandTargets.ProjectPath(asked);
             if (folder == null || !AssetDatabase.IsValidFolder(folder)) throw new CommandRefusedException($"There is no folder '{asked}'.");
             string pattern = run.Arguments.Text("name");
+            bool named = !string.IsNullOrWhiteSpace(pattern);
             int limit = run.Arguments.Whole("limit") ?? (int)FindLimit;
             // The recipes are edited while the worker reads: it takes copies of what decides the match.
             var recipes = MeshLabProjectSettings.Instance.recipes.Where(r => r != null)
@@ -70,7 +71,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (count % 64 == 0) worker.Alive();
                     string name = Path.GetFileNameWithoutExtension(path);
-                    if (!string.IsNullOrWhiteSpace(pattern) && !PrepareRecipes.NameMatches(pattern, name)) continue;
+                    // With its ending too: *.fbx and SM_Chair.fbx are how a caller asks as well.
+                    if (named && !PrepareRecipes.NameMatches(pattern, name) && !PrepareRecipes.NameMatches(pattern, Path.GetFileName(path))) continue;
                     count++;
                     if (models.Count >= limit) continue;
                     string under = path.Substring(0, path.LastIndexOf('/'));
@@ -81,7 +83,7 @@ namespace SashaRX.UnityMeshLab
                         ["recipe"] = recipes.FirstOrDefault(r => r.Matches(name, under))?.name,
                     });
                 }
-            }), outcome => run.Answer($"{MeshValidation.Plural(count, "model", "models")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.",
+            }), outcome => run.Answer($"{MeshValidation.Plural(count, "model", "models")}{(named ? $" named {pattern}" : "")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.",
                 new Dictionary<string, object> { ["count"] = count, [PrepareAnswers.Models] = models }));
         }
 
@@ -93,29 +95,37 @@ namespace SashaRX.UnityMeshLab
             var chains = new List<(PrepareTarget target, PrepareChain chain)>();
             var results = new List<PrepareResult>();
             var failed = new List<object>();
+            var stopped = new List<PrepareTarget>();
+            void Fails(PrepareTarget target, Exception error)
+            {
+                failed.Add(Failed(target, error));
+                stopped.Add(target);
+            }
             run.StartJob(targets.Stages(new UiJob("Agent: Check Models"))
                 .InSlices("Finding each model's recipe", () => targets.Chains(target => PrepareRunner.Chain(target).ChecksOnly(), chains))
-                .InSlices("Checking the models", () => PrepareJob.Targets(chains, false, results.Add, (target, error) => failed.Add(Failed(target, error)))),
+                .InSlices("Checking the models", () => PrepareJob.Targets(chains, false, results.Add, Fails)),
                 outcome =>
                 {
                     int errors = results.Count(r => r.BlocksApply), warnings = results.Count(r => !r.BlocksApply && r.Level == PrepareLevel.Warning);
                     var told = new Dictionary<string, object> { ["outcomes"] = PrepareAnswers.Counts(results) };
-                    AddTo(told, failed, targets.All.Count - results.Count - failed.Count);
+                    var reached = new HashSet<PrepareTarget>(results.Select(r => r.Target).Concat(stopped));
+                    var notReached = targets.All.Where(t => !reached.Contains(t)).Select(t => (object)PrepareAnswers.NameOf(t)).ToList();
+                    AddTo(told, failed, notReached);
                     run.Answer($"{MeshValidation.Plural(results.Count, "model", "models")} checked: {errors} with errors, {warnings} with warnings, {results.Count - errors - warnings} passed.",
-                        With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = results.Select(PrepareAnswers.Of).ToList() }),
-                        failed.Count == 0 && results.Count + failed.Count == targets.All.Count,
-                        brief: () => With(told, PrepareAnswers.InShort(results)));
+                        With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results) }),
+                        failed.Count == 0 && notReached.Count == 0,
+                        brief: () => PrepareAnswers.InShort(told, results));
                 });
         }
 
         internal static object Failed(PrepareTarget target, Exception error)
             => new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(target), ["error"] = $"{error.GetType().Name}: {error.Message}" };
 
-        /// <summary>What a run did not come through: the models an error stopped at, and how many were not reached.</summary>
-        internal static void AddTo(Dictionary<string, object> told, List<object> failed, int notReached)
+        /// <summary>What a run did not come through: the models an error stopped at, and those that were not reached.</summary>
+        internal static void AddTo(Dictionary<string, object> told, List<object> failed, List<object> notReached)
         {
             if (failed.Count > 0) told["failed"] = failed;
-            if (notReached > 0) told["not_reached"] = notReached;
+            if (notReached.Count > 0) told["not_reached"] = notReached;
         }
 
         internal static Dictionary<string, object> With(Dictionary<string, object> told, Dictionary<string, object> more)

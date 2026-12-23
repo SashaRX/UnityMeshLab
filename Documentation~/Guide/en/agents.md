@@ -25,9 +25,9 @@ Mesh Lab itself opens no network port and sends nothing anywhere. What the agent
 
 ## What it does alone, and what it asks
 
-An agent looks and checks freely: nothing changes. Before it changes models it makes a preview, the same as **Preview** in the tab, and is told to show you the files and wait for your word. Mesh Lab carries out only that preview: when a model, a file or the recipe has changed since, it refuses, and the agent has to preview again.
+An agent looks and checks freely: nothing changes. Before it changes models it makes a preview, the same as **Preview** in the tab, and is told to show you the files and wait for your word. Mesh Lab carries out only that preview: when a model, a file or the recipe has changed since, or when Prepare would now do anything else than it showed, it refuses, and the agent has to preview again.
 
-Files have no Undo, so Mesh Lab copies each file before it changes it. The copies are in `Library/MeshLab/Commands`, a folder for each run, with a `README.txt` that says how to put them back. The last ten runs are kept. Version control is still the better way back: commit before you let an agent change many models.
+Files have no Undo, so Mesh Lab copies each file before it changes it, also the scenes and prefabs it rewrites when a node of the model takes a new name. The copies are in `Library/MeshLab/Commands`, a folder for each run, with a `README.txt` that says how to put them back. They are kept for a week, those of the last ten runs longer. Version control is still the better way back: commit before you let an agent change many models.
 
 While a command works, its progress and **Cancel** are at the bottom of the Mesh Lab window, as with your own work. One long operation runs at a time: the agent waits for yours, and you for its. A question Mesh Lab would ask you is never shown during such a run. It counts as answered with Cancel, and the agent is told what the question was.
 
@@ -62,11 +62,11 @@ Without an open editor, for a build server:
 Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
 ```
 
-Leave `-quit` out: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.
+Leave `-quit` out, the command is refused with it: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.
 
 ## If something is off
 
-- **The agent does not know Mesh Lab.** Look in **Edit > Project Settings > Mesh Lab > AI Agents** whether its instructions are in the project. Start a new chat after you add them.
+- **The agent does not know Mesh Lab.** Look in **Edit > Project Settings > Mesh Lab > AI Agents** whether its instructions are in the project. Start a new chat after you add them. When the Unity project is in a subfolder of its repository, start the agent in the Unity project's folder, or copy the two folders to the root of the repository.
 - **"The instructions in the project are not this version's."** Mesh Lab was updated. Press **Add Agent Instructions** once more.
 - **The agent says it cannot reach the editor.** Unity must be open with this project, and the Unity CLI or the MCP server connected. The agent's own help says how to connect one.
 - **The agent is refused because something runs.** Look at the bottom of the Mesh Lab window. When your work there is done, ask again.

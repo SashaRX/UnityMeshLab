@@ -253,6 +253,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SourceNodesRenamedBeforeTheMakingFailedOrStopped_AreAChangeOfTheModel()
+        {
+            ModelLods Renamed()
+            {
+                var made = new ModelLods { refusal = "the FBX was not written" };
+                made.renamed.Add("Ball_LOD0");
+                return made;
+            }
+            var making = new Making { answer = Renamed };
+            var refused = Applied(new LodStep(make: making.Make, levelsOf: _ => 1));
+            StringAssert.Contains("Ball_LOD0", refused.Lines.Single(l => l.level == PrepareLevel.Changed).message);
+            Assert.AreNotEqual("LOD", refused.Lines.Single(l => l.level == PrepareLevel.Changed).check, "the names are changed, no LOD was made");
+            StringAssert.Contains("only its source nodes were renamed", refused.Lines.Single(l => l.level == PrepareLevel.Warning).message);
+
+            // Told as soon as the file holds the names, then stopped.
+            IEnumerator<float> Stopped(string path, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over)
+            {
+                over(Renamed());
+                yield return .3f;
+                yield return .6f;
+            }
+            var report = new PrepareReport(Model);
+            using (var run = new LodStep(make: Stopped, levelsOf: _ => 1).ApplySteps(Context(), report))
+                Assert.IsTrue(run.MoveNext());
+            Assert.AreEqual(1, report.Count(PrepareLevel.Changed), report.ToString());
+            StringAssert.Contains("stopped before its end", report.Lines.Single(l => l.level == PrepareLevel.Warning).message);
+        }
+
+        [Test]
         public void InTheStepsOfAJob_TheMakingGivesTheEditorItsFrames_AndStoppedItSaysSo()
         {
             var making = new Making();

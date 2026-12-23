@@ -214,16 +214,17 @@ namespace SashaRX.UnityMeshLab
                 if (log.Count > 0) answer["log"] = log.ToList();
                 if (logged > log.Count) answer["log_left_out"] = logged - log.Count;
             }
-            if (Result != null)
-            {
-                if (shorten && Brief != null) answer["result_in_short"] = Brief();
-                if (whole || !shorten) answer["result"] = Result;
-                else answer["result_left_out"] = LeftOut;
-            }
-            if (whole && Kept.Count > 0) answer["kept"] = Kept;
+            // Before the result: whatever cuts a long answer off leaves these.
             if (file != null) answer["file"] = file;
             if (Next != null) answer["next"] = Next;
             else if (!Over) answer["next"] = $"It goes on in the editor. Ask again with MeshLabAgent.Status(\"{Id}\"); MeshLabAgent.Cancel(\"{Id}\") stops it.";
+            if (Result != null)
+            {
+                if (!whole && shorten) answer["result_left_out"] = LeftOut;
+                if (shorten && Brief != null) answer["result_in_short"] = Brief();
+                if (whole || !shorten) answer["result"] = Result;
+            }
+            if (whole && Kept.Count > 0) answer["kept"] = Kept;
             return answer;
         }
 

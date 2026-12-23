@@ -75,8 +75,9 @@ namespace SashaRX.UnityMeshLab
         /// Makes <paramref name="options"/>' levels of the model at <paramref name="modelPath"/> and writes them into its FBX,
         /// in steps that yield their progress from 0 to 1. <paramref name="sliced"/>: the steps are a job's (the levels made
         /// and the file read on workers, the editor drawing meanwhile); else they run in the call that drains them.
-        /// <paramref name="over"/> hears the result; it is not called when the steps are stopped first, and the model is
-        /// then as it was: its file is written in the last steps.
+        /// <paramref name="over"/> hears the result at the end; where source nodes were renamed in the file first, it hears it
+        /// then too, as far as it came. When the steps are stopped, what it heard last is what became of the model: nothing
+        /// heard, and the model is as it was, since the levels are written in the last steps.
         /// </summary>
         internal static IEnumerator<float> Make(string modelPath, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over)
         {
@@ -118,6 +119,7 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 }
                 result.renamed.AddRange(renames.Select(change => change.name));
+                over(result);
                 asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
                 if (asset == null)
                 {
@@ -211,6 +213,21 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
+        /// <summary>
+        /// Why levels cannot be made of the model at <paramref name="modelPath"/>, as far as its hierarchy tells before the
+        /// making starts; null when nothing speaks against it.
+        /// </summary>
+        internal static string Refusal(string modelPath)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (asset == null) return null;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (SourceRenames(asset, out string named) == null) return named;
+#endif
+            Sources(asset, out _, out string refusal, "levels");
+            return refusal;
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         /// <summary>
         /// The renames the model's source nodes need before levels can be written beside them: each mesh node the levels are
@@ -264,8 +281,19 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static LODGroup Group(GameObject root, out string refusal, string what = "levels")
         {
+            var own = Sources(root, out var meshes, out refusal, what);
+            if (refusal != null || own != null) return own;
+            var made = root.AddComponent<LODGroup>();
+            made.SetLODs(new[] { new LOD(.01f, meshes.ToArray()) });
+            return made;
+        }
+
+        // What the levels are made of, changing nothing: the meshes, and the one LOD group that holds them (null: there is
+        // none yet), or the refusal.
+        static LODGroup Sources(GameObject root, out List<Renderer> meshes, out string refusal, string what)
+        {
             refusal = null;
-            var meshes = root.GetComponentsInChildren<MeshFilter>(true)
+            meshes = root.GetComponentsInChildren<MeshFilter>(true)
                 .Where(filter => filter.sharedMesh != null && !MeshNaming.IsCollision(filter.name))
                 .Select(filter => filter.GetComponent<MeshRenderer>()).Where(renderer => renderer != null)
                 .Cast<Renderer>().ToList();
@@ -275,12 +303,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             var groups = root.GetComponentsInChildren<LODGroup>(true);
-            if (groups.Length == 0)
-            {
-                var made = root.AddComponent<LODGroup>();
-                made.SetLODs(new[] { new LOD(.01f, meshes.ToArray()) });
-                return made;
-            }
+            if (groups.Length == 0) return null;
             if (groups.Length > 1)
             {
                 refusal = $"the model has {groups.Length} LOD groups; a batch makes {what} of a model with one or none";

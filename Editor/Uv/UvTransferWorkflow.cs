@@ -379,6 +379,9 @@ namespace SashaRX.UnityMeshLab
         bool scoringAttempt;
         // Whether the last full pipeline stopped at a cancel request rather than a failure.
         bool fullPipelineCancelled;
+        // The run was given up by whoever started it (a job that was cancelled), whatever operation is in flight.
+        bool stopAsked;
+        bool StopAsked => stopAsked || UvProgress.CancelRequested;
 
         // ── Preview ──
         // Three mutually-exclusive preview modes. Only one should be active at a time.
@@ -578,13 +581,13 @@ namespace SashaRX.UnityMeshLab
         // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
         // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
         // True when every step ran; false when a Cancel stopped the stage part-way.
-        static async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
+        async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
         {
             foreach (var _ in steps)
             {
                 if (!useAsync) continue;
                 await Task.Yield();
-                if (UvProgress.CancelRequested) return false;
+                if (StopAsked) return false;
             }
             return true;
         }
@@ -1154,7 +1157,7 @@ namespace SashaRX.UnityMeshLab
             if (useAsync) await Task.Yield();
 
             await RunInitialPipelineStages(useAsync);
-            if (UvProgress.CancelRequested)
+            if (StopAsked)
             {
                 // Analyze / Weld stopped between meshes: some are welded and some not, so every working
                 // mesh goes back to the file's, as the run found it.

@@ -157,6 +157,10 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var command in CommandCatalogue.All.Where(c => c.Guide != null))
                 foreach (string language in new[] { "en", "ru" })
                     Assert.IsTrue(File.Exists(Path.Combine(GuideLibrary.Root, language, command.Guide + ".md")), $"{command.Id}: {language}/{command.Guide}");
+            // The pages named as examples of a page's name.
+            string about = CommandCatalogue.Find("guide.read").Parameters.Single(p => p.Name == "page").About;
+            foreach (string page in Regex.Match(about, "as (prepare.*)[.]").Groups[1].Value.Split(new[] { ", ", " or " }, StringSplitOptions.None))
+                Assert.IsTrue(File.Exists(Path.Combine(GuideLibrary.Root, "en", page + ".md")), page);
         }
 
         // ── Arguments ──
@@ -311,6 +315,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("failed", answer["state"]);
             StringAssert.Contains("it did not end", (string)answer["error"]);
             Assert.IsFalse(answer.ContainsKey("progress"));
+            StringAssert.DoesNotContain("README", (string)answer["error"], "it had copied nothing");
+
+            Directory.CreateDirectory(CommandRuns.CopiesOf(id));
+            StringAssert.Contains(CommandRuns.CopiesOf(id), (string)JsonText.ParseObject(MeshLabAgent.Status(id))["error"], "the way back is told");
+        }
+
+        [Test]
+        public void TheRecordAnApplyIsMadeFromAndRecentCopiesAreNotCleanedUp()
+        {
+            const string id = "19990101-000000-1";
+            Directory.CreateDirectory(CommandRuns.Folder);
+            var young = new List<string>();
+            // Older by name than every run there is, and one over the number that is kept of each.
+            for (int i = 0; i <= CommandRuns.RecordsKept; i++) young.Add(FormattableString.Invariant($"20000101-{i:000000}-1"));
+            runs.Add(id);
+            runs.AddRange(young);
+            foreach (string run in young.Prepend(id)) File.WriteAllText(CommandRuns.FileOf(run), "{}");
+            foreach (string run in young.Take(CommandRuns.CopiesKept + 1).Prepend(id)) Directory.CreateDirectory(CommandRuns.CopiesOf(run));
+            Directory.SetLastWriteTimeUtc(CommandRuns.CopiesOf(id), DateTime.UtcNow.AddDays(-CommandRuns.CopiesKeptDays - 1));
+
+            CommandRuns.DropOld(id);
+
+            Assert.IsTrue(File.Exists(CommandRuns.FileOf(id)), "the preview that is being carried out");
+            Assert.IsFalse(File.Exists(CommandRuns.FileOf(young[0])), "the oldest of the others goes");
+            Assert.IsFalse(Directory.Exists(CommandRuns.CopiesOf(id)), "old copies past the number kept go");
+            Assert.IsTrue(Directory.Exists(CommandRuns.CopiesOf(young[0])), "copies of the last days stay, however many");
         }
 
         [Test]
@@ -327,6 +357,63 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(answer.ContainsKey("result"));
             Assert.AreEqual("x", answer["result_in_short"]);
             Assert.AreEqual(text, JsonText.ParseObject(File.ReadAllText((string)answer["file"]))["result"]);
+            Assert.Less(answer.Keys.ToList().IndexOf("file"), answer.Keys.ToList().IndexOf("result_in_short"), "the file is named before what may be cut off");
+        }
+
+        [Test]
+        public void AListInShortSaysHowManyItLeavesOut()
+        {
+            object rows = Enumerable.Range(0, PrepareAnswers.RowsInShort + 5).Select(i => (object)i).ToList();
+
+            var cut = PrepareAnswers.Cut(new Dictionary<string, object> { ["writes"] = rows, ["also"] = new List<object> { "x" } });
+
+            Assert.AreEqual(PrepareAnswers.RowsInShort, ((List<object>)cut["writes"]).Count);
+            Assert.AreEqual(5, cut["writes_left_out"]);
+            Assert.IsFalse(cut.ContainsKey("also_left_out"));
+        }
+
+        [Test]
+        public void ABatchCallThatQuitsItselfIsSeen()
+        {
+            Assert.IsTrue(MeshLabAgent.Quits(new[] { "Unity", "-batchmode", "-Quit" }));
+            Assert.IsFalse(MeshLabAgent.Quits(new[] { "Unity", "-batchmode", "-quitTimeout", "600" }));
+        }
+
+        // ── What a preview named, held against the plan made again and against what was done ──
+
+        static PreparePromise Promise(string subject, string message = "made", string step = "Materials", string check = "Material", string details = "")
+            => new PreparePromise(step, subject, check, message, details);
+
+        static List<string> NotKept(IEnumerable<PreparePromise> promises, bool made, params PrepareLine[] report)
+            => PreparePromise.NotKept(promises, report, made).Select(n => $"{n.promise.subject}: {n.because}").ToList();
+
+        static PrepareLine Line(PrepareLevel level, string subject, string message = "", string check = "Material") => new PrepareLine(level, subject, check, message);
+
+        [Test]
+        public void APlanThatSaysAnythingElseIsAnotherPlan()
+        {
+            var then = new[] { Promise("'A'"), Promise("'B'", "to 'Assets/B.mat'") };
+
+            Assert.IsNull(PreparePromise.Differs(then, then.Reverse()), "the order is none of it");
+            StringAssert.Contains("no longer Materials: 'B': to 'Assets/B.mat'", PreparePromise.Differs(then, new[] { then[0], Promise("'B'", "to 'Assets/Other/B.mat'") }));
+            StringAssert.Contains("now also Materials: 'C'", PreparePromise.Differs(then, then.Append(Promise("'C'"))));
+            Assert.IsNotNull(PreparePromise.Differs(then, then.Append(then[0])), "the same said twice is one change more");
+            Assert.IsNotNull(PreparePromise.Differs(new[] { Promise("'A'", details: "scale: 1 to 2") }, new[] { Promise("'A'", details: "scale: 1 to 3") }));
+            Assert.IsNull(PreparePromise.Differs(then, then.Select(p => PreparePromise.From(JsonText.ParseObject(JsonText.Write(p.Kept())))).ToList()), "as its record gives it back");
+        }
+
+        [Test]
+        public void EveryPromiseIsLookedForInWhatWasDone()
+        {
+            var promises = new[] { Promise("'A'"), Promise("'B'") };
+
+            CollectionAssert.IsEmpty(NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B'")));
+            CollectionAssert.AreEqual(new[] { "'B': it is read-only" },
+                NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "it is read-only")), "one of two is not all");
+            CollectionAssert.AreEqual(new[] { "'A': ", "'B': " }, NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B'")), "a change that was not saved");
+            CollectionAssert.IsEmpty(NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B_LOD0'")), "renamed by a step before it");
+            CollectionAssert.AreEqual(new[] { "'A': the file is locked", "'B': the file is locked" },
+                NotKept(promises, true, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, whatever it is about");
         }
 
         // ── Prepare ──
@@ -428,6 +515,25 @@ namespace SashaRX.UnityMeshLab.Tests
             string copies = (string)((Dictionary<string, object>)ResultOf(applied)["copies"])["folder"];
             Assert.AreEqual(before, File.ReadAllText(Path.Combine(copies, "files", path)), "the copy is the file as it was");
             StringAssert.Contains(path, File.ReadAllText(Path.Combine(copies, "README.txt")));
+            Assert.AreEqual("written", Rows(ResultOf(applied)["files"]).Single(f => (string)f["file"] == path)["what"]);
+        }
+
+        [Test]
+        public void AnotherPlanThanThePreviewsIsNotCarriedOut()
+        {
+            string path = CratePrefab();
+            var preview = Asked("prepare.preview", "{\"models\": [\"" + path + "\"], " + OnlyColliders + "}");
+            string record = CommandRuns.FileOf((string)preview["run"]);
+            // As if a material, a setting or an open scene had changed what a step does since: nothing the files tell.
+            var kept = JsonText.ParseObject(File.ReadAllText(record));
+            Rows(Rows(((Dictionary<string, object>)kept["kept"])["targets"]).Single()["plan"]).First()["message"] = "something else";
+            File.WriteAllText(record, JsonText.Write(kept));
+
+            var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
+
+            Assert.AreEqual("refused", applied["state"], Said(applied));
+            StringAssert.Contains("no longer Colliders", (string)applied["error"]);
+            Assert.AreEqual(0, AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<Collider>(true).Length);
         }
 
         [Test]
@@ -452,6 +558,31 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual("no_recipe", Rows(ResultOf(preview)["models"]).Single()["outcome"], Said(preview));
             Assert.IsFalse(preview.ContainsKey("next") && ((string)preview["next"]).Contains("prepare.apply"), "there is nothing to apply");
+            StringAssert.Contains("1 model is taken by no recipe", (string)preview["summary"]);
+        }
+
+        [Test]
+        public void AnApplyNamesTheModelsItsPreviewLeavesOut()
+        {
+            Crate("SM_CommandCrate");
+            Crate("CommandCrateOfNoRecipe");
+            var preview = Asked("prepare.preview", "{\"models\": [\"scene:SM_CommandCrate\", \"scene:CommandCrateOfNoRecipe\"], \"only\": [\"Colliders\"]}");
+            if ((string)Rows(ResultOf(preview)["models"]).First()["outcome"] == "no_recipe") Assert.Ignore("No recipe of this project takes SM_ models.");
+
+            var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
+
+            Assert.AreEqual("scene:CommandCrateOfNoRecipe", Rows(ResultOf(applied)["left_out_of_the_preview"]).Single()["model"], Said(applied));
+            StringAssert.Contains("1 model of the preview left out", (string)applied["summary"]);
+        }
+
+        [Test]
+        public void AnObjectWithASlashInItsNameIsFound()
+        {
+            Crate("SM_Crate/Half");
+            Cube("Lid/Top").transform.SetParent(owned[0] is GameObject crate ? crate.transform : null, false);
+
+            Assert.IsNotNull(CommandTargets.InScenes("SM_Crate/Half", out _));
+            Assert.AreEqual("Lid/Top", CommandTargets.InScenes("SM_Crate/Half/Lid/Top", out string problem)?.name, problem);
         }
 
         [Test]
@@ -466,7 +597,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("(root)", mesh["node"]);
             Assert.AreEqual(24L, mesh["vertices"]);
             Assert.AreEqual("SM_CommandCrate_COL", Rows(facts["collision_meshes"]).Single()["node"], "a collision mesh is no part of what is drawn");
-            CollectionAssert.AreEqual(new object[] { 1L, 2L, 3L }, ((List<object>)facts["size"]).Select(n => Convert.ToInt64(n)));
+            var size = (Dictionary<string, object>)facts["size"];
+            CollectionAssert.AreEqual(new[] { 1L, 2L, 3L }, new[] { "x", "y", "z" }.Select(axis => Convert.ToInt64(size[axis])));
+            Assert.IsFalse(facts.ContainsKey("first_level"));
+        }
+
+        [Test]
+        public void AFileOfOneLaterLevelIsMeasuredByIt()
+        {
+            var crate = new GameObject("SM_CommandCrate");
+            owned.Add(crate);
+            Cube("SM_CommandCrate_LOD2").transform.SetParent(crate.transform, false);
+            // A collider's mesh that nothing draws, as a prepared prefab has it.
+            crate.AddComponent<MeshCollider>().sharedMesh = crate.GetComponentInChildren<MeshFilter>().sharedMesh;
+
+            var facts = ResultOf(Asked("model.inspect", "{\"model\": \"scene:SM_CommandCrate\"}"));
+
+            Assert.AreEqual(12L, facts["triangles_of_the_first_level"]);
+            Assert.AreEqual(2L, facts["first_level"]);
+            Assert.AreEqual(false, Rows(facts["collision_meshes"]).Single()["convex"]);
+        }
+
+        [Test]
+        public void AQuadIsTwoTriangles()
+        {
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.one, Vector3.up } };
+            owned.Add(mesh);
+            mesh.SetIndices(new[] { 0, 3, 2, 1 }, MeshTopology.Quads, 0);
+
+            Assert.AreEqual(2, MeshValidation.TriangleCount(mesh));
         }
 
         // ── The instructions ──
@@ -488,6 +647,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(AgentSkill.State.Current, AgentSkill.StateIn(project, source), "other line ends are no edit");
                 File.WriteAllText(copy, "one\ntwo\nthree\n");
                 Assert.AreEqual(AgentSkill.State.Differs, AgentSkill.StateIn(project, source));
+                string other = Path.Combine(project, AgentSkill.Folders[0], "SKILL.md");
+                File.Delete(other);
+                Assert.AreEqual(AgentSkill.State.Differs, AgentSkill.StateIn(project, source), "the edited copy is what would be written over");
                 Assert.IsNull(AgentSkill.Install(project, source));
                 Assert.AreEqual("one\ntwo\n", File.ReadAllText(copy));
             }

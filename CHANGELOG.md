@@ -249,6 +249,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Guide: the tab Diagnostics has a page, in English and Russian. Before, the pane said that the guide had no page about it.
 - Create LODGroup by names, and a rebuild of a LODGroup's levels in LOD Setup and Cleanup: a level that was off is switched on, and a collision mesh filed under that level came into view with it. It stays hidden, as it already did when the group was made from sibling objects.
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
+- Prepare: the line that says which files Apply writes, and the question before an FBX is replaced, also name the import settings that a new lightmap UV changes.
+- Prepare: a model the step LOD can make no LODs of (its mesh is on the file's root, a node is named as another level) says so in the preview instead of after an Apply. An LOD step that was stopped, or that wrote no LODs, after it had named the source nodes in the FBX now says that the file was changed.
+- Prepare: Cancel in the first seconds of the step UV2 stops the making of the lightmap UV too. Before, it went on out of sight and kept the next operation from starting.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.

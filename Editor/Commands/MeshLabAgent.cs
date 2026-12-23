@@ -62,6 +62,12 @@ namespace SashaRX.UnityMeshLab
         {
             string[] line = Environment.GetCommandLineArgs();
             string file = Valued(line, AnswerArgument);
+            if (Application.isBatchMode && Quits(line))
+            {
+                // Unity would close at the end of this call, with 0 and with the command hardly begun.
+                Over(file, Wrong("Leave -quit out: the command goes on after this call, and the editor closes by itself when it is over."), 2);
+                return;
+            }
             CommandRun run;
             try { run = CommandRuns.Start(Valued(line, CommandArgument), Valued(line, ArgumentsArgument)); }
             catch (Exception error)
@@ -88,6 +94,9 @@ namespace SashaRX.UnityMeshLab
                 }
             if (Application.isBatchMode) EditorApplication.Exit(code);
         }
+
+        /// <summary>Whether the editor started with this command line closes once -executeMethod has returned.</summary>
+        internal static bool Quits(string[] line) => Array.Exists(line, argument => string.Equals(argument, "-quit", StringComparison.OrdinalIgnoreCase));
 
         static string Valued(string[] line, string name)
         {

@@ -76,15 +76,14 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, $"the import settings already match '{preset.name}'");
                 return;
             }
-            report.Add(PrepareLevel.Changed, $"'{path}'", Check, $"{MeshValidation.Plural(differences.Count, "setting", "settings")} from '{preset.name}'",
-                differences.Select(d => $"{d.path}: {d.was} → {d.becomes}").ToList());
-            if (!apply) return;
-            if (!preset.ApplyTo(importer, differences.Select(d => d.path).ToArray()))
+            if (apply && !preset.ApplyTo(importer, differences.Select(d => d.path).ToArray()))
             {
                 report.Add(PrepareLevel.Warning, $"'{path}'", Check, $"'{preset.name}' could not be applied; the import settings are as they were");
                 return;
             }
-            context.Reimport(importer);
+            report.Add(PrepareLevel.Changed, $"'{path}'", Check, $"{MeshValidation.Plural(differences.Count, "setting", "settings")} from '{preset.name}'",
+                differences.Select(d => $"{d.path}: {d.was} → {d.becomes}").ToList());
+            if (apply) context.Reimport(importer);
         }
 
         /// <summary>

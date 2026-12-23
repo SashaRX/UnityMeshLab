@@ -109,6 +109,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWholeRunsBackupHoldsWhatEveryWriteInItKeeps()
+        {
+            Write("Assets/Models/Box.fbx", "before the run");
+            Write("Assets/Level.unity", "scene before the run");
+            var run = FileBackup.Detached("run", null, project, "Library/Run");
+            run.Add("Assets/Models/Box.fbx");
+            Assert.IsTrue(run.WriteReadme());
+            string readme = Path.Combine(run.Folder, "README.txt");
+            StringAssert.Contains("Assets/Models/Box.fbx", File.ReadAllText(readme), "written while the run goes on");
+            Write("Assets/Models/Box.fbx", "changed by the run's first step");
+            try
+            {
+                FileBackup.Collect(run);
+                using (FileBackup.Begin("rename", "Assets/Models/Box.fbx", project))
+                {
+                    FileBackup.Keep("Assets/Models/Box.fbx");
+                    FileBackup.Keep("Assets/Level.unity");
+                }
+                StringAssert.Contains("Assets/Level.unity", File.ReadAllText(readme), "told as soon as it is kept");
+            }
+            finally { run.Dispose(); }
+            Assert.AreEqual("before the run", File.ReadAllText(Copy(run, "Assets/Models/Box.fbx")), "the first copy stays");
+            Assert.AreEqual("scene before the run", File.ReadAllText(Copy(run, "Assets/Level.unity")));
+
+            Write("Assets/Later.unity", "x");
+            using (FileBackup.Begin("later", "Assets/Models/Box.fbx", project)) FileBackup.Keep("Assets/Later.unity");
+            Assert.IsFalse(File.Exists(Copy(run, "Assets/Later.unity")), "a closed one takes no more");
+        }
+
+        [Test]
         public void ADetachedBackupIsFilledFromAWorkerAndIsNeverCurrent()
         {
             Write("Assets/Level.unity", "unsaved scene's file");
