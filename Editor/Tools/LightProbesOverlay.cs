@@ -1,5 +1,5 @@
 // LightProbesOverlay.cs — the Light Probes tab's panel in the Scene view's corner: the key to the probes' colours, what is
-// drawn, and a walk through the problem places.
+// drawn, and a walk through the problem places. The tab's Scene Panel switch hides it.
 
 using System;
 using System.Collections.Generic;
@@ -29,6 +29,7 @@ namespace SashaRX.UnityMeshLab
         // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
         void DrawOverlay(SceneView sv)
         {
+            AskShownAgain();
             if (!state.showOverlay)
                 return;
             Handles.BeginGUI();
@@ -41,7 +42,6 @@ namespace SashaRX.UnityMeshLab
             DrawInspectToggle();
             GUILayout.EndArea();
             Handles.EndGUI();
-            AskShownAgain();
         }
 
         // A probe's colour by what it is for, two to a row.

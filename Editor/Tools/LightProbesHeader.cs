@@ -12,6 +12,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed partial class LightProbesTool
     {
         const string ShowInSceneHelp = "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is.";
+        const string ScenePanelHelp = "The panel in the lower left corner of the Scene view: what each colour means, which probes are drawn and from how far, the next "
+            + "problem place, Inspect a point. Off: the probes stay, the panel is gone. It is there only while Show in Scene is on.";
         const string SceneRulesHelp = "Optional, in Project Settings: how this project names its rooms and containers, what is glass, the player's layer.";
 
         // What the header shows, read once a frame on Layout: a run ends between two events of a frame, and what is drawn
@@ -63,7 +65,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawHeaderSwitches()
         {
-            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp))
+            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp) | UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp))
                 SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
                 OpenSceneRules();
