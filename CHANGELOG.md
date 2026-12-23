@@ -245,6 +245,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare and Collision: an empty Mesh Collider on the model's root (its mesh is gone from the file) counted as the model's collider; it is removed and the new one takes its place.
 - Start: the cards under **Whole jobs** were never shown, because no page of the guide was marked as one. The page Whole jobs has its card now.
 - Guide: the tab Diagnostics has a page, in English and Russian. Before, the pane said that the guide had no page about it.
+- Create LODGroup by names, and a rebuild of a LODGroup's levels in LOD Setup and Cleanup: a level that was off is switched on, and a collision mesh filed under that level came into view with it. It stays hidden, as it already did when the group was made from sibling objects.
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
