@@ -1,65 +1,39 @@
-# Checklist: UPM package release
+# Checklist: a release of Mesh Lab
 
-Run through every item before tagging a release. Each bullet includes a verification command.
+Most merges are no release: `version-bump.yml` raises the patch after a push to main that touches `Editor/`, `Plugins/` or `Native~/`, and `upm-branch.yml` publishes main to `upm`. A release is a tag with its notes.
 
-## SemVer decision
+## The version
 
-Choose exactly one bump based on the highest-impact change in the release:
-
-| Bump | Trigger |
+| Bump | When |
 |---|---|
-| PATCH | Bug fixes, documentation, internal refactors. No public API change. |
-| MINOR | New public API, new asmdef, new sample, additive versionDefines. No breaking change. |
-| MAJOR | Any removed or renamed public type/member, Unity minimum bump, namespace change, asmdef name change. |
+| patch | the automatic one; no release branch needed |
+| minor | new tabs, new abilities, a group of changes worth announcing |
+| major | a project that updates has to do something by hand: a raised Unity minimum, a sidecar or a setting that is no longer read, a removed entry point that build scripts call (`PrepareBatch.Run`) |
 
-- [ ] The SemVer bump matches the highest-impact change. Verify: `git log --oneline <previous-tag>..HEAD` and read every entry.
-- [ ] `package.json` `version` has been updated and committed. Verify: `jq -r .version package.json`.
+The class of a tab is not public API: renaming or removing one is not a major change (`AGENTS.md`).
 
-## CHANGELOG
+- [ ] The version follows the table. Read `git log --oneline <previous-tag>..HEAD` and the `[Unreleased]` section.
+- [ ] It is three numbers without a suffix. `meta-check.yml` and `version-bump.yml` refuse anything else.
 
-- [ ] `CHANGELOG.md` follows Keep-a-Changelog format with sections `Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`. Verify: `head -30 CHANGELOG.md`.
-- [ ] Every commit since the previous tag has a CHANGELOG entry, or is explicitly excluded as internal. Verify: diff `git log <previous-tag>..HEAD --oneline` against `CHANGELOG.md`.
-- [ ] The new version header matches `package.json` `version` exactly. Verify: `grep -n "^## \[" CHANGELOG.md | head -1`.
+## The release branch
 
-## package.json
+- [ ] `package.json`: `version` set by hand. The bump workflow sees that the push changed it and does not raise it again.
+- [ ] `CHANGELOG.md`: `## [Unreleased]` becomes `## [X.Y.Z] - YYYY-MM-DD`, with a new empty `## [Unreleased]` above. `release.yml` looks for a line that starts with `## [X.Y.Z]` and takes the text up to the next `## [`; without it the release gets generated notes and a warning.
+- [ ] Each entry says what the user sees, in the words of the interface. What was added and taken back between two releases is not listed.
+- [ ] `README.md` and the guide, in both languages, describe what ships.
+- [ ] Nothing in the package names a path, a scene or an object of a private project.
+- [ ] `bash "Tools~/upm_package.sh"` ends without an error; its file count and size are no surprise.
+- [ ] Every check of the pull request is green, the four EditMode shards and `result` among them.
+- [ ] What CI does not see and the release touches was run by hand (the list is in `unity-ci-validation/SKILL.md`).
 
-- [ ] `name` is `com.sasharx.<package>` and matches the repository folder name. Verify: `jq -r .name package.json`.
-- [ ] `unity` field matches the declared minimum; `unityRelease` is set if a specific patch is required. Verify: `jq -r '.unity, .unityRelease' package.json`.
-- [ ] `repository.url` points to the canonical `https://github.com/SashaRX/<Repo>.git` URL. Verify: `jq -r .repository.url package.json` and compare to `git remote get-url origin`.
-- [ ] `dependencies` entries resolve in the latest Unity Package Manager. Verify: open in Unity and watch `Window > Package Manager` for resolve errors.
-- [ ] `samples` array entries correspond one-to-one to folders under `Samples~/`. Verify: `jq -r '.samples[].path' package.json | sed 's|^Samples~/||'` matches `ls Samples~`.
-- [ ] No non-standard fields (`type`, `main`, `module`) are present. Verify: `jq 'keys' package.json`.
+## The tag
 
-## Asmdef audit
-
-- [ ] Runtime asmdef has empty `includePlatforms` and empty `excludePlatforms`. Verify: `jq '.includePlatforms, .excludePlatforms' Runtime/*.asmdef`.
-- [ ] Editor asmdef has `includePlatforms: ["Editor"]`. Verify: `jq '.includePlatforms' Editor/*.asmdef`.
-- [ ] Test asmdef has `defineConstraints: ["UNITY_INCLUDE_TESTS"]`. Verify: `jq '.defineConstraints' Tests/**/*.asmdef`.
-- [ ] No Runtime asmdef references an Editor asmdef. Verify: `jq '.references' Runtime/*.asmdef` and confirm none end in `.Editor`.
-- [ ] `rootNamespace` of every asmdef matches the namespace used in the files under it. Verify by reading.
-
-## Documentation and license
-
-- [ ] `README.md` install-via-git-URL section points at the current default branch or tag. Verify: `grep -n "git\+https" README.md`.
-- [ ] `LICENSE` exists at the package root and its SPDX identifier matches `license` in `package.json`. Verify: `jq -r .license package.json` and `head -3 LICENSE`.
-- [ ] `Documentation~/` renders (index.md or TableOfContents present). Verify: `ls Documentation~` if present.
-
-## Build and tests
-
-- [ ] Compile passes on the declared minimum Unity version. Verify: CI result on the matrix minimum job.
-- [ ] Compile passes on the current LTS. Verify: CI result.
-- [ ] Every `#if UNITY_*` gate has an `#else` branch that compiles. Verify: `grep -rn "^#if UNITY_" Editor Runtime` and read each site.
-- [ ] EditMode tests pass. Verify: CI result, or `Window > General > Test Runner > Run All` in the editor.
-
-## Tag and publish
-
-- [ ] The git tag name matches `v<version>` exactly (e.g., `v1.2.3`). Verify: `git tag -l | tail`.
-- [ ] The tag points at HEAD of the default branch after CHANGELOG + version bump commits. Verify: `git log --oneline <tag> | head -1`.
-- [ ] Installation via `https://github.com/SashaRX/<Repo>.git` resolves the tagged version in a consumer project's `Packages/manifest.json`. Verify in a scratch Unity project.
+- [ ] After the merge, wait until Auto Version Bump and Build Native Libraries are done on main, and check that `version` is still the release's.
+- [ ] Tag `vX.Y.Z` on that commit of main. `release.yml` stops when the tag and `package.json` differ.
+- [ ] The GitHub release has the notes of the changelog.
+- [ ] The tag `upm/vX.Y.Z` exists (`git ls-remote --tags origin 'upm/*'`), so that a project can pin `https://github.com/SashaRX/UnityMeshLab.git#upm/vX.Y.Z`.
 
 ## Further reading
 
+- `repo-conventions/SKILL.md`, versions and changelog
 - `unity-package-reviewer/SKILL.md`
-- `unity-package-architect/SKILL.md`
-- `_shared/naming-conventions.md`
-- `_shared/anti-patterns.md` (items 16–20)

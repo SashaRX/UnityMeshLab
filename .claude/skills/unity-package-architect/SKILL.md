@@ -1,226 +1,64 @@
 ---
 name: unity-package-architect
-description: ALWAYS invoke this skill when creating a new Unity UPM package, restructuring a package, editing package.json, adding or splitting asmdefs, or touching Runtime/Editor/Tests/Samples~/Documentation~ layout. Do not place Runtime code in an Editor asmdef or vice versa; do not use single-segment namespaces; do not ship Samples/ without the trailing tilde. Mandatory — namespaces follow SashaRX.<PackageName>, asmdef name equals file basename, includePlatforms and excludePlatforms are mutually exclusive.
+description: Change the shape of the UnityMeshLab package (package.json, an asmdef with a new assembly, reference or versionDefine, a new top-level file or folder, Native~ and Plugins, what the upm branch ships) or lay out a new SashaRX package. Use when editing package.json or an .asmdef, adding or splitting an assembly, adding a folder at the repository root, or when a type cannot be reached across assemblies.
 paths: ["**/package.json", "**/*.asmdef", "**/*.asmref"]
 ---
 
 # unity-package-architect
 
-Authoritative skill for Unity UPM package layout. Every new or restructured package must conform to this shape. The companion `unity-package-reviewer` audits against these rules; `unity-package-bootstrap` scaffolds a fresh package from the template.
+The names, the assemblies and what each may reference are in `repo-conventions/SKILL.md`. This file says how to change them. A release is `_checklists/package-release.md`; a move across many files is `migration-and-refactor-planner`.
 
-## Scope and delegations
+## The tree
 
-Covered here:
+| Folder | What | Imported by Unity |
+|---|---|---|
+| `Editor/` | all code, in five assemblies | yes |
+| `Shaders/`, `Plugins/` | shaders and compute; the native binaries | yes |
+| `Tests/` | EditMode tests and fixtures, kept on main and out of `upm` | yes |
+| `Documentation~/`, `Tools~/`, `Native~/` | documents, scripts, C++ and Rust sources | no: a name ending in `~` is skipped and takes no `.meta` |
 
-- Folder tree: `Editor/`, `Runtime/`, `Tests/`, `Samples~/`, `Documentation~/`, `Native~/`.
-- `package.json` field rules.
-- Asmdef pair pattern (Runtime + Editor + Tests).
-- `versionDefines` and `defineConstraints`.
-- `Samples~` and `samples` array correspondence.
-- `.gitignore` / `.npmignore` rules for UPM.
+There is no `Runtime/`: the package does nothing in a player, and every assembly has `includePlatforms: ["Editor"]`. Do not add one for form's sake.
 
-Delegated elsewhere:
+Everything else that is committed has its `.meta`, files at the root and folders included. A new one gets a new GUID, never a copy of another file's.
 
-- **Pre-release checks** → `unity-package-reviewer` and `_checklists/package-release.md`.
-- **Migration (namespace rename, Unity bump)** → `migration-and-refactor-planner`.
-- **New package from template** → `unity-package-bootstrap`.
+A new entry at the root is named in `Tools~/upm_package.sh`: `SHIP` if a project that installed the package needs it, `KEEP` if it stays on main. The check "Package contents" fails until it is.
 
-## Canonical folder tree
+## package.json
 
-```
-<Package>/
-├── package.json
-├── README.md
-├── CHANGELOG.md
-├── LICENSE
-├── Editor/
-│   ├── SashaRX.<Package>.Editor.asmdef
-│   └── <PascalCase>/*.cs
-├── Runtime/
-│   ├── SashaRX.<Package>.asmdef
-│   └── <PascalCase>/*.cs
-├── Tests/
-│   ├── Editor/
-│   │   └── SashaRX.<Package>.Tests.Editor.asmdef
-│   └── Runtime/               (optional)
-│       └── SashaRX.<Package>.Tests.Runtime.asmdef
-├── Samples~/
-│   └── <SampleName>/
-├── Documentation~/
-│   ├── index.md
-│   └── images/
-└── Native~/                   (optional, C++ sources excluded from AssetDatabase)
-```
+- `version`: three numbers, no suffix. `version-bump.yml` raises the patch after a merge, so a normal pull request leaves it alone.
+- `unity`: `6000.0`, the minimum. Raising it is a migration.
+- `dependencies`: `com.unity.formats.fbx` alone, at an exact version (Unity takes the highest that any package asks for; a range is not valid). A package that is only useful when present is no dependency: it goes into `versionDefines`.
+- There is no `samples` array and no `Samples~/`. If one comes, each entry's `path` is a folder under `Samples~/`, and `Samples~` goes into `SHIP`.
 
-Rules:
+## An asmdef
 
-- `Editor/` and `Runtime/` sit at the package root; never nest them inside each other.
-- Tilde-hidden folders (`Samples~`, `Documentation~`, `Tests~`, `Native~`) have no `.meta` files and are ignored by AssetDatabase.
-- `Tests/` without a tilde compiles into the consumer project if they import the package; `Tests~/` ships tests that stay hidden unless imported explicitly.
+- The file name equals `name`. `rootNamespace` is `SashaRX.UnityMeshLab` (tests: `.Tests`), the same for each assembly: the assemblies split what is compiled together, not the namespace.
+- `includePlatforms` and `excludePlatforms` are never both filled.
+- `versionDefines` defines a symbol when a package is there; `defineConstraints` drops the whole assembly when a symbol is missing. A symbol is known only inside the assembly that declares it: `MESHLAB_AI_MODULE` is declared in the Probes, the Editor and the tests' asmdef, `LIGHTMAP_UV_TOOL_FBX_EXPORTER` in the last two. See `_shared/version-gates.md`.
+- A reference to an assembly of a package that may be absent belongs in an assembly of its own behind `defineConstraints`, as `Editor/Burst` does. Unity ignores a missing reference, and the code that needs it then does not compile.
+- `allowUnsafeCode` only where there is unsafe code (Editor, Burst).
 
-## `package.json` field-by-field
+## A new assembly under `Editor/`
 
-```json
-{
-  "name": "com.sasharx.<package>",
-  "version": "1.2.3",
-  "displayName": "<Display Name>",
-  "description": "Single-paragraph description; shown in Package Manager.",
-  "unity": "2021.3",
-  "unityRelease": "0f1",
-  "documentationUrl": "https://github.com/SashaRX/<Repo>",
-  "changelogUrl": "https://github.com/SashaRX/<Repo>/blob/main/CHANGELOG.md",
-  "licensesUrl": "https://github.com/SashaRX/<Repo>/blob/main/LICENSE",
-  "repository": { "type": "git", "url": "https://github.com/SashaRX/<Repo>.git" },
-  "author": { "name": "SashaRX" },
-  "license": "MIT",
-  "dependencies": {
-    "com.unity.editorcoroutines": "1.0.0"
-  },
-  "samples": [
-    { "displayName": "Basic", "description": "Minimum example", "path": "Samples~/Basic" }
-  ]
-}
-```
+Worth it when its code needs nothing of the main assembly: it then compiles by itself and an edit elsewhere leaves it alone.
 
-Field rules:
+1. The asmdef with its references, lower assemblies only. A cycle is an error in Unity.
+2. An `<Name>AssemblyInfo.cs` with `InternalsVisibleTo` for each assembly that uses it and for `SashaRX.UnityMeshLab.Tests.Editor`.
+3. The new assembly in the references of the main, the Burst and the tests' asmdef, where they use it.
+4. What the code needs from the main assembly comes through a hook that the main assembly sets on load. `ProbeSceneRules.ProjectSource`, set by `MeshLabProjectSettings`, is the example.
+5. `python3 Tools~/compile_check.py`: it builds each asmdef under `Editor/` as its own project, so a reach across a boundary fails there as in Unity.
+6. The assemblies table in `repo-conventions/SKILL.md`, and `CLAUDE.md`.
 
-- `name` — reverse-DNS, all lowercase; `com.sasharx.<package>`. Must match the package folder name (lowercased).
-- `version` — SemVer; matches the git tag `v<version>`.
-- `unity` — the minimum supported LTS (`"2021.3"` / `"2022.3"` / `"6000.0"`). No patch.
-- `unityRelease` — optional release modifier, e.g., `"0f1"`. Omit unless you require a specific patch.
-- `displayName`, `description` — shown in Package Manager; keep under 200 chars.
-- `repository`, `documentationUrl`, `changelogUrl`, `licensesUrl` — populate when the repo is public.
-- `dependencies` — other UPM packages with SemVer ranges. Do not list Unity modules.
-- `samples` — one entry per folder under `Samples~/`; entries appear in Package Manager as Import buttons.
+## Native code
 
-Non-standard fields (`type`, `main`, `module`) must not appear.
+Sources in `Native~/`, binaries in `Plugins/`, each with a `.meta` that limits it to the editor on its platform. After a push that touches `Native~/`, on any branch, `build-native.yml` builds the binaries and commits them to that branch: do not commit one built by hand, and pull before the next push. A changed export needs the change on both sides, and the managed side has to live with a missing or an older library: a platform may have none.
 
-## Asmdef pair pattern
+## A new package
 
-Every package ships at least two asmdefs — Runtime and Editor — and at least one test asmdef.
-
-**Runtime asmdef** (`Runtime/SashaRX.<Package>.asmdef`):
-
-```json
-{
-  "name": "SashaRX.<Package>",
-  "rootNamespace": "SashaRX.<Package>",
-  "references": [],
-  "includePlatforms": [],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "autoReferenced": true,
-  "defineConstraints": [],
-  "versionDefines": [],
-  "noEngineReferences": false
-}
-```
-
-**Editor asmdef** (`Editor/SashaRX.<Package>.Editor.asmdef`):
-
-```json
-{
-  "name": "SashaRX.<Package>.Editor",
-  "rootNamespace": "SashaRX.<Package>.Editor",
-  "references": [ "SashaRX.<Package>" ],
-  "includePlatforms": [ "Editor" ],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "autoReferenced": false,
-  "defineConstraints": [],
-  "versionDefines": []
-}
-```
-
-**Tests (Editor) asmdef** (`Tests/Editor/SashaRX.<Package>.Tests.Editor.asmdef`):
-
-```json
-{
-  "name": "SashaRX.<Package>.Tests.Editor",
-  "rootNamespace": "SashaRX.<Package>.Tests",
-  "references": [
-    "SashaRX.<Package>",
-    "SashaRX.<Package>.Editor",
-    "UnityEngine.TestRunner",
-    "UnityEditor.TestRunner"
-  ],
-  "includePlatforms": [ "Editor" ],
-  "defineConstraints": [ "UNITY_INCLUDE_TESTS" ],
-  "optionalUnityReferences": [ "TestAssemblies" ]
-}
-```
-
-Each asmdef file basename equals the `name` field. `rootNamespace` matches the namespace block of every `.cs` file beneath.
-
-## `versionDefines` vs `defineConstraints`
-
-| Field | Role |
-|---|---|
-| `versionDefines` | Conditionally defines a symbol when a dependency or Unity version matches the expression. |
-| `defineConstraints` | Rejects compilation unless every listed symbol is defined. |
-
-Example: gate code on the presence of the FBX exporter package.
-
-```json
-"versionDefines": [
-  { "name": "com.unity.formats.fbx", "expression": "[5.0.0,6.0.0)", "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER" }
-]
-```
-
-Expression syntax follows NuGet interval notation. See `_shared/version-gates.md` for the full recipes.
-
-## `Samples~` and the `samples` array
-
-Every `Samples~/<SampleName>/` folder corresponds to one entry in the `samples` array with `path: "Samples~/<SampleName>"`. Unity imports the folder into `Assets/Samples/<displayName>/<version>/<SampleName>` on demand.
-
-Rules:
-
-- Sample folder names are PascalCase without spaces.
-- Each sample contains a small `README.md`.
-- Samples that need a scene reference it with a forward-slash relative path only.
-
-## `Documentation~` and `Tests~` conventions
-
-- `Documentation~` is the canonical docs folder; consumers never see it compiled.
-- `Tests~` is used for tests that ship but should NOT compile in consumer projects by default. `Tests/` without the tilde is used when tests should run as part of the consumer's Test Runner.
-
-## `Native~`
-
-Native source (C/C++) that produces platform binaries. Binaries are committed to `Plugins/` with the appropriate platform filter in their `.meta`. Keep sources in `Native~` so they do not participate in AssetDatabase.
-
-## `.gitignore` and `.npmignore`
-
-- Always commit `.meta` files. Never add a broad `*.meta` rule to `.gitignore`.
-- Ignore `Library/`, `Logs/`, `Temp/`, `UserSettings/` at the repository root.
-- For UPM publishing, `.npmignore` excludes `Documentation~/` and `Tests~/` from the tarball if you want smaller packages; however, canonical SashaRX packages ship everything so `.npmignore` stays empty.
-
-## Good vs bad pattern pairs
-
-**Bad: flat `Assets/`-style layout**
-
-```
-MyPackage/
-├── package.json
-└── Assets/
-    ├── Scripts/
-    └── Editor/
-```
-
-**Good: canonical tree above.**
-
-**Bad: single asmdef containing both Editor and Runtime code.**
-
-**Good: Runtime + Editor pair with the Editor asmdef referencing the Runtime asmdef.**
-
-**Bad: `"unity": "2022"` (no minor).**
-
-**Good: `"unity": "2022.3"`.**
+`unity-package-bootstrap` copies `_template/package-template/`: `Runtime/` with `SashaRX.<Package>.asmdef`, `Editor/` with `SashaRX.<Package>.Editor.asmdef` that references it, `Tests/Editor/` with `UNITY_INCLUDE_TESTS`, `Samples~/Basic/`, `Documentation~/index.md`, and `package.json`, `README.md`, `CHANGELOG.md`, `LICENSE` at the root. Runtime code never references the Editor assembly. A package that is a tool of the editor only, as this one, drops `Runtime/`.
 
 ## Further reading
 
-- `_shared/naming-conventions.md`
+- `repo-conventions/SKILL.md`
 - `_shared/version-gates.md`
 - `_checklists/package-release.md`
-- `unity-package-reviewer/SKILL.md`
-- `unity-package-bootstrap/SKILL.md`

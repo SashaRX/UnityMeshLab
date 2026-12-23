@@ -4,7 +4,7 @@
 // room's purposes), ProbeWeights.OfPurpose (a purpose's weight in a merge), ProbeOutdoorPlacement.Priority / Pinned (an
 // open-space probe, by the words of its reason) and the final pass's rank. This is the one reader of a purpose and of a
 // reason's words, and the one table of what follows from a role. A stage asks the role; none reads a reason itself.
-// Documentation~/LIGHT_PROBES_PLACEMENT_AUDIT.md, §3.1 and §4.1.
+// Documentation~/Dev/Probes/PLACEMENT_AUDIT.md, §3.1 and §4.1.
 
 using System;
 

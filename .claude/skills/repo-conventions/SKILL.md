@@ -1,80 +1,71 @@
 ---
 name: repo-conventions
-description: Canonical conventions for THIS repository (UnityMeshLab) — the package ID, namespace, Unity version target, CI workflow names, and any deviations from _shared/naming-conventions.md. Use at the start of any non-trivial task in this repo, when creating new C# files (to pick the correct namespace), when adding asmdefs, or when editing package.json. Overrides _shared/* where they conflict.
+description: Conventions of THIS repository (UnityMeshLab), with the package ID, namespace, Unity version, the assemblies and which may reference which, what each CI workflow does, how versions and releases are made, where documents go. Use at the start of any non-trivial task in this repo, when creating C# files (to pick the namespace and the assembly), when adding asmdefs, or when editing package.json or CHANGELOG.md. Overrides _shared/* where they conflict.
 ---
 
 # repo-conventions (UnityMeshLab)
 
-Canonical conventions for the `UnityMeshLab` repository. This file overrides `_shared/naming-conventions.md` where an explicit deviation is documented. Read this first when creating new files, adding asmdefs, or editing `package.json`.
+The identity and the fixed facts of this repository. The rules for writing code are in `CLAUDE.md` and `AGENTS.md`; this file does not repeat them. Where it differs from `_shared/`, this file wins.
 
-## Identity (canonical target)
+## Identity
 
-| Field | Canonical value |
+| Field | Value |
 |---|---|
 | Repository | `SashaRX/UnityMeshLab` |
 | Display name | `Mesh Lab` |
 | Package ID | `com.sasharx.unitymeshlab` |
-| Root namespace | `SashaRX.UnityMeshLab` |
-| Unity minimum version | `6000.0` (Unity 6) |
+| Namespace | `SashaRX.UnityMeshLab` (tests: `SashaRX.UnityMeshLab.Tests`) |
+| Unity minimum version | `6000.0` (Unity 6); CI runs `6000.2.6f2` |
 | Default branch | `main` |
+
+The package ID, the namespace and the asmdef names have been final since 1.0.0: projects and sidecar assets refer to them.
 
 ## Assemblies
 
-| Role | Asmdef name | `rootNamespace` | Platforms |
+| Folder | Asmdef | References | Platforms |
 |---|---|---|---|
-| Core (`Editor/Core/`), references nothing of ours | `SashaRX.UnityMeshLab.Core` | `SashaRX.UnityMeshLab` | `Editor` only |
-| Light probes (`Editor/Probes/`), references Core | `SashaRX.UnityMeshLab.Probes` | `SashaRX.UnityMeshLab` | `Editor` only |
-| Visibility (`Editor/Visibility/`), references Core and Probes | `SashaRX.UnityMeshLab.Visibility` | `SashaRX.UnityMeshLab` | `Editor` only |
-| Editor (the rest of `Editor/`), references the three | `SashaRX.UnityMeshLab.Editor` | `SashaRX.UnityMeshLab` | `Editor` only |
-| Burst kernels (`Editor/Burst/`), compiled with com.unity.burst | `SashaRX.UnityMeshLab.Burst.Editor` | `SashaRX.UnityMeshLab` | `Editor` only |
-| Tests | `SashaRX.UnityMeshLab.Tests.Editor` | `SashaRX.UnityMeshLab.Tests` | `Editor` only |
-| Test fixtures (`Tests/Fixtures/`) | `SashaRX.UnityMeshLab.Tests.Fixtures` | `SashaRX.UnityMeshLab.Tests` | see the asmdef |
+| `Editor/Core/` | `SashaRX.UnityMeshLab.Core` | nothing of ours | `Editor` |
+| `Editor/Probes/` | `SashaRX.UnityMeshLab.Probes` | Core | `Editor` |
+| `Editor/Visibility/` | `SashaRX.UnityMeshLab.Visibility` | Core, Probes | `Editor` |
+| the rest of `Editor/` | `SashaRX.UnityMeshLab.Editor` | Core, Probes, Visibility, the FBX Exporter | `Editor` |
+| `Editor/Burst/` | `SashaRX.UnityMeshLab.Burst.Editor` | the four above, Burst, Collections; compiled only with com.unity.burst 1.8 and com.unity.collections 2.1 or newer | `Editor` |
+| `Tests/Editor/` | `SashaRX.UnityMeshLab.Tests.Editor` | the four above, Tests.Fixtures | `Editor` |
+| `Tests/Fixtures/` | `SashaRX.UnityMeshLab.Tests.Fixtures` | nothing of ours; components that tests put on scene objects | all, with `UNITY_INCLUDE_TESTS` |
 
 There is no runtime assembly: the package is an editor tool, and nothing of it is built into a game.
 
+The root namespace of every assembly under `Editor/` is `SashaRX.UnityMeshLab`, without `.Editor`. A file in Core, Probes or Visibility never names a type of the main editor assembly; what it needs from there comes through a hook set on load.
+
 ## CI workflows
 
-Located under `.github/workflows/`:
+In `.github/workflows/`:
 
-- `build-native.yml` — builds native plugin binaries (platform-specific).
-- `meta-check.yml` — *Unity Package Checks*: `.meta` file coverage, `package.json`, the CS0103 identifier heuristic, and the licence-free C# compile of `Editor/` + `Tests/` (`Tools~/compile_check.py`, .NET SDK against the NuGet Unity reference assemblies, both FBX define variants).
-- `sonar-static-analysis.yml` — *SonarQube*: the compile-check build analysed with `dotnet-sonarscanner` on the self-hosted server (Community edition): `main` into the project itself with the quality gate enforced, a PR into a per-run throwaway project whose issues `Tools~/sonar-pr-check.mjs` filters to the PR's changed lines (any new finding reds the check, except the advisory rules S3776/S3267/S3358/S1075, reported only; S125/S1104/S107/S1168 are off in the begin step with their reasons). `sonar-backlog-report.yml` is the manual read-only triage report; `Tools~/sonar-mcp.sh` the read-only MCP server. Needs the `SONAR_TOKEN` secret; skips with a notice without it. Runbook: `docs/sonar-autofix.md` of SashaRX/Space (the tools are in `Tools~/`, their config in `~/.config/meshlab/`). `sonar-autofix.yml` fixes findings of a pull request with a model and pushes them to its branch.
-- `version-bump.yml` — automates `package.json` version bumps.
-- `test.yml` — *Unity Tests*: every EditMode test on self-hosted runners with an activated Unity, split into shards (`Tools~/editmode_shards.py`); about 20 minutes. How it is set up: `Documentation~/editmode-ci.md`. Fixtures behind `MESHLAB_AI_MODULE` are not in it: `Tools~/run-visibility-navmesh-tests.ps1` runs them.
-- `upm-branch.yml` — *UPM Branch*: publishes the `upm` branch, the package alone as a project installs it (`Tools~/upm_package.sh`: `Editor/`, `Plugins/`, `Shaders/`, `package.json`, README, CHANGELOG, LICENSE; no `Documentation~/`, `Tools~/`, `Native~/`, `Tests/`), from main after the version bump, and `upm/v*` for each `v*` tag. Commits are appended, never rewritten (lock files hold them). On a PR it fails when a new top-level entry is in neither of the script's lists.
-- `release.yml` — tag-triggered GitHub Release; verifies `v<version>` tag matches `package.json` and extracts the matching section from `CHANGELOG.md`.
+- `meta-check.yml`, *Unity Package Checks*: `.meta` files, `package.json`, undeclared identifiers (`Tools~/check_undeclared_identifiers.py`), tool and library boundaries (`Tools~/check_tool_dependencies.py`), nothing new on the main thread (`Tools~/check_main_thread.py`), the C# compile without a licence (`Tools~/compile_check.py`), the tests of the Python and Node tools.
+- `test.yml`, *Unity Tests*: every EditMode test on self-hosted runners with an activated Unity, in four shards (`Tools~/editmode_shards.py`). How it is set up: `Documentation~/Dev/Tests/EDITMODE_CI.md`.
+- `sonar-static-analysis.yml`, *SonarQube*: `main` into the project on the self-hosted server with its quality gate, a pull request into a throwaway project. Any new finding on a line the pull request changes reds the check, except for the advisory rules (`ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`). Rules that are off are listed with their reasons in the workflow's Analyse step. Without the `SONAR_TOKEN` secret the scan is skipped with a notice.
+- `sonar-autofix.yml`: fixes the findings of a pull request with a model and pushes them to its branch; called by the scan, or by hand with a pull request number.
+- `sonar-backlog-report.yml`: a read-only report of the open findings, started by hand. `Tools~/sonar-mcp.sh` is the read-only MCP server for the same data.
+- `build-native.yml`: builds and tests `Native~/` on Windows, Linux and macOS; on a push it commits the binaries to `Plugins/`.
+- `version-bump.yml`: bumps the patch version on a push to `main` that touches `Editor/`, `Plugins/` or `Native~/` and did not change the version itself.
+- `upm-branch.yml`, *UPM Branch*: publishes the package alone as the branch `upm`, and `upm/v*` for each `v*` tag (`Tools~/upm_package.sh`). On a pull request it fails when a new top-level entry of the repository is in neither of the script's lists.
+- `release.yml`: on a `v*` tag, checks the tag against `package.json` and makes the GitHub release from the matching section of `CHANGELOG.md`.
 
-## Deviations from `_shared/naming-conventions.md`
+The Sonar runbook is `docs/sonar-autofix.md` of SashaRX/Space; here the tools are in `Tools~/` and their config is in `~/.config/meshlab/`.
 
-Every assembly under `Editor/` has the root namespace `SashaRX.UnityMeshLab`, without `.Editor`. Historical namespace and package-ID deviations were resolved in the 1.0.0 release.
+## Versions and changelog
 
-## Primary domain vocabulary
+- A pull request does not touch `version`: the workflow bumps the patch after the merge.
+- A change a user notices gets a line under `## [Unreleased]` in `CHANGELOG.md`.
+- A release sets its version by hand: `_checklists/package-release.md`.
 
-Terms that identify tasks as in-scope for this repo (used as description triggers elsewhere):
+## Where documents go
 
-- Mesh editor, mesh hygiene, mesh repacking.
-- Lightmap UV, UV2, baked lightmap, UV transfer.
-- LOD group, LOD UV workflow, LOD sibling detection.
-- FBX export (gated by `LIGHTMAP_UV_TOOL_FBX_EXPORTER`).
-- Sidecar asset (`Uv2DataAsset` — persists UV2/collision data next to FBX).
-
-## Repo-specific rules (from CLAUDE.md)
-
-Shared with agents via `CLAUDE.md`:
-
-- Log via `UvtLog.Info` / `UvtLog.Warn` / `UvtLog.Error` — prefixed `[MeshLab]`.
-- Use `Undo.RecordObject` / `Undo.AddComponent` / `Undo.DestroyObjectImmediate` for scene modifications.
-- Call `RestoreWorkingMeshes()` before clearing/switching LODGroup context.
-- Destroy temporary meshes (repacked, transferred, welded) when no longer needed.
-
-## Migration history
-
-- **1.0.0 (2026-04-20)** — package ID, namespace, and repository URL were standardized to the current UnityMeshLab identity. Downstream migration steps are recorded in `CHANGELOG.md`.
+- `Documentation~/Guide/`: the user's guide.
+- `Documentation~/Dev/`: notes for people who change the code, indexed in its `README.md`.
+- `Documentation~/EXPERIMENTS.md`: the log of experiments. Read it before changing the transfer pipeline, add to it after one.
 
 ## Further reading
 
+- `CLAUDE.md` (code rules, the map of `Editor/`), `AGENTS.md` (zones, hard rules, what a review looks for)
 - `_shared/naming-conventions.md`
-- `_shared/version-gates.md`
-- `migration-and-refactor-planner/SKILL.md`
-- `unity-package-architect/SKILL.md`
-- `unity-ci-validation/SKILL.md`
+- `unity-package-architect/SKILL.md`, `unity-ci-validation/SKILL.md`

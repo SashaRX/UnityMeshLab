@@ -540,7 +540,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The colour set Unity imports: layer 0's, or null. Unity reads vertex colours from
-        /// layer 0 only (TS_UnityExport_SDK FBX_PIPELINE_CHECKLIST I4); a set on another
+        /// layer 0 only (Documentation~/Dev/Fbx/FBX.md §3); a set on another
         /// layer is invisible to it and is left alone.
         /// </summary>
         internal static FbxLayerElementVertexColor ColorElement(FbxMesh mesh)

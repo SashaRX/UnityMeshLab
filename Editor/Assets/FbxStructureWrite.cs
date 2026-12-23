@@ -1707,7 +1707,7 @@ namespace SashaRX.UnityMeshLab
             var piece = new FbxPolygonCopy.Piece
             {
                 mesh = target.mesh, place = move, uvNames = options.uvSetNamesOf?.Invoke(target.mesh.GetName()), ngon = options.ngonCut?.Invoke(target.mesh),
-                // A collision mesh carries no UV sets and no vertex colours (FBX_PIPELINE_CHECKLIST).
+                // A collision mesh carries no UV sets and no vertex colours (Documentation~/Dev/Fbx/FBX.md §3).
                 shapeOnly = true,
             };
             FbxMesh made;

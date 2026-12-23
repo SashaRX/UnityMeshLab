@@ -741,8 +741,7 @@ the check.
 ## Shared LOD0 lightmap: collapsed shells take the LOD0 surface's UV2 — 2026-10-29
 
 Model K, Full Pipeline 1.2.86 with per-mesh repack, in a Bakery scene whose
-LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup, as in
-`LOD_SHARED_LIGHTMAP.md`). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
+LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
 in 9 rejected merged shells, and 4 force3D shells accepted as Poor collapse
 to a point (12 faces). The donor-seam trial was not accepted for this mesh,
 and before PR #363 the log did not say why. A kept-face rescue is undone
@@ -2571,7 +2570,7 @@ donor UVs. It is a private query experiment, not an enabled transfer/bake path.
 The IPP byte-mask adapter is exact but loses to existing word dilation after
 conversion; the separate 1u adapter fails exact comparison. oneMKL was assessed
 against the packing and managed ARAP code, not numerically benchmarked.
-See [INTEL_LIBRARY_BENCHMARKS.md](INTEL_LIBRARY_BENCHMARKS.md) for full timing
+See [INTEL_LIBRARY_BENCHMARKS.md](Dev/Native/INTEL_LIBRARY_BENCHMARKS.md) for full timing
 scope, compatibility failures, pinned dependencies and reproduction.
 
 Compatible Embree continuation: discovery/proposals now feed the original
@@ -2580,7 +2579,7 @@ result-bit comparisons on nine fixtures; actual 64²/128² bake bands retain all
 map bytes and counters on Cafe/Kitchen/Kamaz. Large Kamaz nearest batches gain
 1.54x/1.62x, but small batches and Kitchen rays regress. This is a private
 prototype, not a production/default backend or complete reverse speed claim.
-See [EMBREE_COMPATIBILITY.md](EMBREE_COMPATIBILITY.md).
+See [EMBREE_COMPATIBILITY.md](Dev/Native/EMBREE_COMPATIBILITY.md).
 
 Production-path continuation: Reverse centre queries now use an optional typed
 backend and bounded buffers local to one projection call. Per-chart native
@@ -2594,7 +2593,7 @@ The optional `meshlab-queries` target built from `Native~/src/embree_queries.cpp
 with pinned Embree 4.3.3 and was never published; it was removed on 2026-12-23 with
 the C# backend and the ISPC / IPP sources (commit `97e92e3` has them).
 Paired full-workflow measurements and limits:
-[REVERSE_QUERY_BACKEND.md](REVERSE_QUERY_BACKEND.md).
+[REVERSE_QUERY_BACKEND.md](Dev/Transfer/REVERSE_QUERY_BACKEND.md).
 
 ## Remesh chart merge continuation: fitted thin parts — 2026-10-10
 
@@ -4079,7 +4078,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Отдельный изолированный URP 17.2.0 / DX11 проект: 114/114 preview/line tests,
   без skipped, включая тот же integration fixture и GPU pixel assertions.
   Это проверка отображения, не новая оценка correspondence/overlap quality реальной модели.
-  [Матрица событий и ограничения](PREVIEW_UPDATE_EVENTS.md).
+  [Матрица событий и ограничения](Dev/View/PREVIEW_EVENTS.md).
 
 ## Эксперимент 2026-10-08 — Пропорции исходной текстуры и квадратного lightmap
 
@@ -4695,23 +4694,6 @@ closure regressions. Reference compilation passes both FBX define variants.
 - **Non-merged приоритет в dedup** — merged shells используют 3D voting, им не нужен specific source
 - **Dual overlap detection** (centroid proximity + bbox ratio) — ловит оба типа overlap
 
-## Текущее состояние (v0.15.39)
-
-**Включено:**
-- Clamped barycentric interpolation (основной transfer mode)
-- Multiplicative normal penalty в FindBestSourceShell
-- SymSplit metadata (symSplitAxis, symSplitSide) + reconstruction в transfer
-- Dual UV2 overlap detection (centroid + bbox, iterative)
-- UV0 perturbation перед xatlas (EPSILON_SCALE)
-
-**Отключено:**
-- Coverage upgrade to merged — только диагностика (GroupedShellTransfer.cs:1118)
-
-**Удалено (v0.15.39):**
-- BorderRepairAdapter, BorderRepairSolver, SourceMeshAnalyzer
-- ShellAssignmentSolver, InitialUvTransferSolver, TransferQualityEvaluator
-- Dead Pipeline Settings UI (sourceUv, maxDist, normalAngle, submeshFilter, borderRepair)
-
 ## Известные ограничения
 
 1. **Phase 2b dedup** — хрупкая N² логика, iterative rematch может зацикливаться
@@ -4719,24 +4701,6 @@ closure regressions. Reference compilation passes both FBX define variants.
 3. **Пороги не масштабируются** — UV_NEAR, POS_FAR фиксированы, ломаются на нестандартных mesh
 4. **Coverage check отключён** — нужен, но при включении меняет transfer mode → UV2 jumps
 5. **FindBestSourceShell** — O(N³) worst case без кэширования
-
-## Roadmap
-
-### Фаза 1: Стабилизация (малый риск) ← ТЕКУЩАЯ
-- ~~Adaptive thresholds в SymSplit (масштабировать по mesh/UV bounds)~~ — DONE (v0.15.47)
-- PCA stability в StripParameterization (clamp lambda2)
-- Epsilon harmonization (нормали → 1e-8f)
-- EPSILON_SCALE 0.2% → 2%
-
-### Фаза 2: Визуализация (нулевой риск для pipeline)
-- Auto-overlay проблем после трансфера
-- Summary badge с расшифровкой
-
-### Фаза 3: Dedup (средний риск)
-- Anti-deadlock guard, кэширование FindBestSourceShell
-
-### Фаза 4: Coverage (высокий риск, исследование)
-- Реактивация coverage без смены transfer mode
 
 ## Эксперимент 2026-04-14 — SymSplit shell-to-shell matching в SplitWithParams
 
@@ -4926,51 +4890,6 @@ closure regressions. Reference compilation passes both FBX define variants.
 - `SaveAndReimport()` в cleanup — добавлять `bypassPaths` чтобы постпроцессор не вмешался.
 
 ---
-
-## External MeshLab (desktop) — Settings to Avoid Artifacts
-
-> Обновлено: 2026-05-02
->
-> Применимо к FBX, прошедшим через десктопный **MeshLab** (https://www.meshlab.net/) перед импортом в Unity. Не путать с пакетом **UnityMeshLab** — это про внешний инструмент.
->
-> Программная проверка симптомов: `MeshLabArtifactValidator` (`Editor/MeshLabArtifactValidator.cs`),
-> menu **Tools → Mesh Lab → Validators → Check Imported MeshLab Artifacts** (по выделенному GameObject/asset).
-
-### Filters — что ломает геометрию
-
-1. **Merge Close Vertices** — `Distance` ставить очень маленьким (`1e-6`) или отключать filter.
-   - На дефолтном threshold склеивает per-wedge UV-вершины в одну → **UV seams разъезжаются**, текстура «плывёт» по швам.
-   - Симптом в Unity: `mesh.vertexCount == уникальных позиций`, при том что в сцене заметны видимые швы.
-
-2. **Parameterization (UV1)** — выбирать filter с поддержкой существующих UV seams: `Trivial Per-Triangle Parameterization` или `Iso Parametrization`.
-   - Дефолтный `Parameterization: Flat Plane` ломает развёртку UV1 (весь mesh проецируется в одну плоскость).
-   - Симптом: UV1 — degenerate triangles или всё в `(0,0)`.
-
-3. **Remove Duplicate Faces / Remove Duplicate Vertices** — отключать, если есть split UVs.
-   - В 3ds Max split UVs выглядят как «дубликаты» по позиции (но имеют разные UV/normal).
-   - MeshLab их склеивает → теряются UV seams и smoothing groups.
-
-### Export FBX dialog — обязательные настройки
-
-| Опция | Значение | Зачем |
-|-------|----------|-------|
-| `WedgeAllChannels` | **ON** | Сохраняет per-wedge UV / normal (т.е. split UVs / smoothing seams). |
-| `UseExistingNormals` | **ON** | Не пересчитывает нормали (иначе теряются smoothing groups → flat shading). |
-
-### Симптомы плохих настроек в Unity (что ловит валидатор)
-
-- **No UV seams**: `vertexCount` ≈ числу уникальных позиций при наличии нескольких UV-островов → `Merge Close Vertices` или `Remove Duplicate Vertices` склеили wedge.
-- **Flat-shaded normals**: > 90% треугольников имеют 3 одинаковых vertex-нормали, совпадающих с face-normal → нормали пересчитаны без сохранения smoothing.
-- **Degenerate UV1**: > 5% треугольников UV1 с нулевой площадью — broken parameterization.
-- **UV1 all zero**: все UV1 в `(0,0)` — MeshLab стёр UV1 канал.
-- **UV1 out of unit**: > 5% UV1-вершин вне `[0..1]` — Flat Plane / Iso без нормализации.
-
-### Проверка
-
-Перед импортом FBX из MeshLab в Unity:
-1. Прогнать `Tools → Mesh Lab → Validators → Check Imported MeshLab Artifacts` на корне.
-2. Если warning — пересохранить из MeshLab с правильными настройками.
-3. Если повторяется — отключить проблемный filter и переэкспортировать.
 
 ## Эксперимент 2026-05-13 — Pre-pack snap к integer atlas pixels (отклонено)
 

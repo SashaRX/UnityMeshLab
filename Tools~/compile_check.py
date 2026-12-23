@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Compile the package's C# without a Unity licence.
 
-The Unity test workflow only compiles this package when a Unity licence secret is
-configured, and Unity disabled manual Personal-tier activation in 2024 — so on a
-free seat nothing type-checks the C# at all. This script builds Editor/ and Tests/
-with the .NET SDK against the UnityEngine/UnityEditor reference assemblies that
-the Unity3D.SDK NuGet package ships (2021.1.14.1, the newest published), once
-without and once with LIGHTMAP_UV_TOOL_FBX_EXPORTER (a stub stands in for the FBX
-Exporter package), so both halves of every #if build. Anything the compiler
-rejects fails the check with the repo-relative file and line.
+Unity itself compiles the package only on the self-hosted runners of the test
+workflow, which are slower and never run a fork's code, and a hosted runner cannot
+activate a Personal licence since Unity ended manual activation in 2024. This script
+builds Editor/ and Tests/ with the .NET SDK against the UnityEngine/UnityEditor
+reference assemblies that the Unity3D.SDK NuGet package ships (2021.1.14.1, the newest
+published), once without and once with LIGHTMAP_UV_TOOL_FBX_EXPORTER (a stub stands in
+for the FBX Exporter package), so both halves of every #if on that symbol build.
+Anything the compiler rejects fails the check with the repo-relative file and line.
+
+Not built here: the code behind MESHLAB_AI_MODULE, MESHLAB_BURST, MESHLAB_COLLECTIONS
+and UNITY_x_y_OR_NEWER. None of them is defined, so of such an #if only the #else is
+checked.
 
 Each project lives in its own folder under Projects/ so the restores never
 share an obj/ (one project.assets.json for both made the Tests build lose NUnit

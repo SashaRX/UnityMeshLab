@@ -53,8 +53,8 @@ removed on 2026-12-23; commit `97e92e3` has them):
 
 The later compatible Embree work supersedes the first incompatible prototype
 as correctness evidence; it does not establish a whole-workflow performance
-gain. See `../../EMBREE_COMPATIBILITY.md`, `../../REVERSE_QUERY_BACKEND.md` and
-`../../INTEL_LIBRARY_BENCHMARKS.md`. The old private native builds, model fixtures and
+gain. See `../Native/EMBREE_COMPATIBILITY.md`, `REVERSE_QUERY_BACKEND.md` and
+`../Native/INTEL_LIBRARY_BENCHMARKS.md`. The old private native builds, model fixtures and
 benchmark artifacts remain separate from the current default-plugin runs.
 
 ### Controlled comparison
@@ -92,7 +92,7 @@ These measurements use the package's existing native binaries. Intel oneTBB,
 ISPC, Embree and IPP experimental backends are OFF. Burst is installed, but
 neither of these exclusive-mode runs records executed Burst raster spans; this
 gain is shared preparation and spatial indexing, not measured Burst execution.
-The earlier optional Intel results below and in `../../INTEL_LIBRARY_BENCHMARKS.md`
+The earlier optional Intel results below and in `../Native/INTEL_LIBRARY_BENCHMARKS.md`
 remain separate experiments.
 
 The same integration audit found PR255 (`10032dc4`, worker Burst direct calls)
@@ -962,6 +962,6 @@ explicitly blocked until runtime/metadata/license integration is implemented.
 Package native binaries and the original project are unchanged.
 
 Further local ISPC, Embree and IPP trials and the oneMKL applicability assessment:
-[INTEL_LIBRARY_BENCHMARKS.md](../../INTEL_LIBRARY_BENCHMARKS.md). ISPC and IPP do not
+[INTEL_LIBRARY_BENCHMARKS.md](../Native/INTEL_LIBRARY_BENCHMARKS.md). ISPC and IPP do not
 qualify as packing upgrades; Embree query speed is promising but seam/vertex
 compatibility fails, so no query backend was replaced.

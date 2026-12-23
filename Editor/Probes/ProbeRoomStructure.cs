@@ -1,5 +1,5 @@
 // ProbeRoomStructure.cs — a room's probes read from the structure of its air, as the open ground's are (ProbeStructurePlacement,
-// Documentation~/LIGHT_PROBES_PLACEMENT_AUDIT.md 4.7 and §5 step 5): the room's reachable air from its voxel grid as columns
+// Documentation~/Dev/Probes/PLACEMENT_AUDIT.md 4.7 and §5 step 5): the room's reachable air from its voxel grid as columns
 // (ProbeOutdoorSurface.FromSpace), the air in layers with its light (ProbeAirField: under the ceiling, or in the sun that comes
 // through a window), each volume of one light outlined in the low and the high layer, the outlines' vertices as sites (the
 // room's corners, a door's jambs where the air goes on through it, a thing standing in the room, the edge of the sun's pool),

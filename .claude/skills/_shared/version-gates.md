@@ -1,118 +1,37 @@
-# Version gates (canonical)
+# Version gates
 
-Unity API availability thresholds used by every skill in this directory. Use this file as the single source of truth when gating code with `#if` directives or asmdef `versionDefines`. Target the minimum Unity version declared in `package.json` (`unity` field); anything newer requires an explicit gate.
+The package's minimum is Unity 6 (`"unity": "6000.0"` in `package.json`). An API that Unity 6.0 has needs no gate: no `#if UNITY_2021_2_OR_NEWER`, no `#else` for an older editor, no `Experimental` namespace.
 
-## `UNITY_X_Y_OR_NEWER` preprocessor directives
+## When a gate is needed
 
-| Directive | First Unity version | Enables |
+| Case | Gate |
+|---|---|
+| An API newer than 6000.0 | `#if UNITY_6000_2_OR_NEWER` (the version that has it), with an `#else` that works on 6000.0 or says in the log what is missing |
+| An API of an optional package or module | the asmdef's `versionDefines`, see below |
+| An API that Unity 6 has and the licence-free compile lacks | a shim in `SHIMS` of `Tools~/compile_check.py`, see below |
+
+There is no `_OR_NEWER` symbol for a patch release. CI runs the tests on `6000.2.6f2`, not on the minimum: an API that is newer than 6000.0 and has no gate passes there and fails for a user on 6000.0.
+
+## The licence-free compile
+
+`Tools~/compile_check.py` compiles the package against reference assemblies of Unity 2021.1, the newest there are on NuGet, and defines no `UNITY_x_y_OR_NEWER` symbol. An API those assemblies lack is bridged in one of two ways:
+
+- A line in the script's `SHIMS`: the call is replaced in the copied sources. This is the usual way. The list says for each entry why it is there.
+- `#if UNITY_2022_2_OR_NEWER` around a few lines that are not worth a shim (`Editor/Mesh/MeshStructureConsumers.cs`). The check then skips these lines, so only a real Unity compiles them. This is the one reason for an old gate; it is no support for an old Unity.
+
+## `versionDefines` of this package
+
+| Symbol | Set when | Compiled by CI |
 |---|---|---|
-| `UNITY_2020_1_OR_NEWER` | 2020.1 | `PrefabUtility.EditPrefabContentsScope` (IDisposable prefab asset edit) |
-| `UNITY_2021_2_OR_NEWER` | 2021.2 | `PrefabStage` moved to `UnityEditor.SceneManagement`; `OnPostprocessAllAssets(…, bool didDomainReload)` overload |
-| `UNITY_2021_3_OR_NEWER` | 2021.3 LTS | Baseline floor for most SashaRX packages |
-| `UNITY_2022_2_OR_NEWER` | 2022.2 | UI Toolkit-first inspectors (`CreateInspectorGUI`) reach maturity |
-| `UNITY_2023_1_OR_NEWER` | 2023.1 | Awaitable; improved job system APIs |
-| `UNITY_6000_0_OR_NEWER` | Unity 6 | `AssetDatabase.AssetEditingScope` (IDisposable); new GPU Resident Drawer APIs |
+| `LIGHTMAP_UV_TOOL_FBX_EXPORTER` | com.unity.formats.fbx is present | yes, with and without |
+| `MESHLAB_AI_MODULE` | the module com.unity.modules.ai is present | no |
+| `MESHLAB_BURST`, `MESHLAB_COLLECTIONS` | com.unity.burst 1.8 and com.unity.collections 2.1 or newer (`Editor/Burst/` only) | no |
 
-There is no patch-level `_OR_NEWER` directive. Use asmdef `versionDefines` with `"name": "Unity"` if patch-level granularity is required.
+Code behind the last three is compiled neither by the licence-free check nor by the test project of the runners, which has none of these packages. After a change there, open the package in a project that has them, or run `Tools~/run-visibility-navmesh-tests.ps1` for the NavMesh half.
 
-## Asmdef `versionDefines` (interval notation)
-
-`versionDefines` resolves one condition per entry against a named target, which can be a package name, module name, or `"Unity"`.
-
-```json
-"versionDefines": [
-  {
-    "name": "com.unity.formats.fbx",
-    "expression": "[5.0.0,6.0.0)",
-    "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
-  },
-  {
-    "name": "Unity",
-    "expression": "2022.2",
-    "define": "UVTOOL_UI_TOOLKIT"
-  }
-]
-```
-
-Interval syntax (NuGet-style):
-
-- `[1.7,2.4.1]` — inclusive on both ends.
-- `[1.7,2.4.1)` — inclusive min, exclusive max.
-- `2022.2` — bare value means `>= 2022.2`.
-
-`defineConstraints` rejects compilation unless every listed symbol is defined. `versionDefines` is for *conditional* symbols; `defineConstraints` is for *required* symbols. Use `defineConstraints` on test asmdefs that require `UNITY_INCLUDE_TESTS`.
-
-## Gate recipes by API
-
-**`PrefabUtility.EditPrefabContentsScope`** — available since 2020.1. Use the disposable form unconditionally for any package targeting 2020.1 or newer.
-
-```csharp
-using (var scope = new PrefabUtility.EditPrefabContentsScope(prefabAssetPath))
-{
-    // scope.prefabContentsRoot is a temporary GameObject hierarchy
-}
-```
-
-**`PrefabStage` namespace** — moved from `UnityEditor.Experimental.SceneManagement` to `UnityEditor.SceneManagement` in 2021.2.
-
-```csharp
-#if UNITY_2021_2_OR_NEWER
-using UnityEditor.SceneManagement;
-#else
-using UnityEditor.Experimental.SceneManagement;
-#endif
-```
-
-**`AssetDatabase.AssetEditingScope`** — Unity 6 adds an IDisposable batch scope. On earlier versions, fall back to manual `StartAssetEditing`/`StopAssetEditing` in a `try/finally`.
-
-```csharp
-#if UNITY_6000_0_OR_NEWER
-using (new AssetDatabase.AssetEditingScope())
-{
-    BulkImport();
-}
-#else
-AssetDatabase.StartAssetEditing();
-try { BulkImport(); }
-finally { AssetDatabase.StopAssetEditing(); }
-#endif
-```
-
-**`OnPostprocessAllAssets` `didDomainReload` overload** — 2021.2+. When both overloads are defined, the richer one wins silently.
-
-```csharp
-#if UNITY_2021_2_OR_NEWER
-static void OnPostprocessAllAssets(
-    string[] imported, string[] deleted, string[] moved, string[] movedFrom,
-    bool didDomainReload) { /* ... */ }
-#else
-static void OnPostprocessAllAssets(
-    string[] imported, string[] deleted, string[] moved, string[] movedFrom) { /* ... */ }
-#endif
-```
-
-**UI Toolkit `CreateInspectorGUI`** — usable on 2022.2+ for editor inspectors.
-
-```csharp
-#if UNITY_2022_2_OR_NEWER
-public override VisualElement CreateInspectorGUI() { /* ... */ }
-#else
-public override void OnInspectorGUI() { /* ... */ }
-#endif
-```
-
-## Package-minimum policy
-
-- Declare the minimum supported Unity version in `package.json` (`"unity": "2021.3"` or similar). `unityRelease` optionally narrows to a specific release (`"0f1"`).
-- Do not call any API newer than the declared minimum without an `#if` gate or a `versionDefines` entry.
-- CI matrix must include the declared minimum plus every LTS in between and the current LTS.
-- When bumping the minimum, use `migration-and-refactor-planner` and add a CHANGELOG entry under a major SemVer bump.
-
-## Fallback policy
-
-Every `#if` on a version directive must have an `#else` branch that compiles on the older version. Silent empty bodies are prohibited — log a warning or use the best available fallback API. Never leave an empty `#else { }`; this suppresses errors at runtime and masks missing functionality.
+An expression in `versionDefines` is a bare version ("this or newer"), an interval (`[1.7,2.4.1)`), or empty (any version). `versionDefines` sets a symbol when the condition holds. `defineConstraints` leaves the whole assembly out unless every symbol listed is set.
 
 ## Further reading
 
-- `_shared/naming-conventions.md`
+- `migration-and-refactor-planner/SKILL.md`: raising the minimum version.
 - `_shared/anti-patterns.md`

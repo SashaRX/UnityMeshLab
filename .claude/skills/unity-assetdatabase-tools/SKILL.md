@@ -1,187 +1,71 @@
 ---
 name: unity-assetdatabase-tools
-description: ALWAYS invoke this skill when code touches AssetDatabase, AssetImporter, AssetPostprocessor, .meta files, or performs bulk asset creation/import/move/copy/delete. Do not use File.Move or File.Delete on anything under Assets/ or Packages/; do not call AssetDatabase.Refresh inside a loop; do not write an AssetPostprocessor without a static HashSet recursion guard. Mandatory — wrap batches in try/finally with StartAssetEditing and StopAssetEditing, or AssetEditingScope on Unity 6+.
-paths: ["**/*AssetPostprocessor*.cs", "**/*Importer*.cs"]
+description: ALWAYS invoke this skill when code touches AssetDatabase, AssetImporter, AssetPostprocessor or .meta files, writes an asset or an FBX, or imports, moves, copies or deletes assets. Covers which writer of Editor/Assets to use, one import pass for many files, what may hold Unity's main thread, and import marks that also work in Unity's import workers. Do not call AssetDatabase.Refresh, do not use File.Move or File.Delete on an asset the project keeps, do not add a second model postprocessor.
+paths: ["**/*AssetPostprocessor*.cs", "**/*Importer*.cs", "**/Editor/Assets/*.cs"]
 ---
 
 # unity-assetdatabase-tools
 
-Guidance for the Unity asset pipeline: batching bulk operations, moving assets while preserving GUIDs, and writing well-behaved `AssetPostprocessor` subclasses. Asset-pipeline concerns are orthogonal to mutation concerns — scene and prefab edits belong to `unity-undo-prefab-safety`.
+Imports, writes and postprocessors. Two facts decide most of it. Unity imports on the main thread and has no asynchronous form, so every import is a moment the editor stands still. And with Parallel Import on, models are imported in other processes, where the editor's static fields are empty.
 
-## Scope and delegations
+Scene and prefab edits: `unity-undo-prefab-safety`.
 
-Covered here:
+## Use the writer that exists
 
-- `AssetDatabase.StartAssetEditing` / `StopAssetEditing` batching.
-- `AssetDatabase.MoveAsset` / `RenameAsset` / `CopyAsset` / `DeleteAsset` semantics.
-- `AssetImporter.userData` and per-importer configuration.
-- `AssetPostprocessor` authoring — recursion guards, ordering, versioning.
-- `OnPostprocessAllAssets` including the 2021.2+ `didDomainReload` overload.
+| To write | Through |
+|---|---|
+| anything in an FBX | `FbxExport` and what it delegates to; never `ModelExporter` or an FBX document from a tool |
+| the `_uv2data.asset` sidecar | `SidecarStore` |
+| a texture | `TextureAssets` |
+| any other file the user keeps | `WholeFile`: a temporary file beside the target, swapped in when complete |
 
-Delegated elsewhere:
+To import again after a sidecar or an import setting changed: `ModelReimport.Start` (a job, all models in one pass). For a save of several FBX files: `ModelImportBatch`, which writes them all first, imports them together, and can still take the files back until the import begins.
 
-- **Scene or component mutation** → `unity-undo-prefab-safety`.
-- **SerializedObject in a CustomEditor** → `unity-serialized-workflow`.
-- **Package structure, asmdef placement** → `unity-package-architect`.
+## The main thread
 
-## The batching contract
+`Tools~/check_main_thread.py` (CI) refuses a new `AssetDatabase.Refresh`, `ImportAsset`, `SaveAndReimport`, `LoadPrefabContents`, `SaveAsPrefabAsset`, `ModelExporter` call, `FindAssets`, `GetDependencies`, `GetAllAssetPaths`, `CollectDependencies`, `SaveAssets` and every modal progress bar. `Tools~/main_thread_holds.txt` lists the places that stay, each with its reason. Its rules:
 
-`AssetDatabase.StartAssetEditing` is reference-counted. Every call must be paired with exactly one `StopAssetEditing` in a `finally` block. Unreleased counters leave the editor unresponsive — the import pipeline cannot drain while the counter is above zero. Queries between `Start` and `Stop` see pre-batch state; imports are deferred until `Stop`.
+- An import is one step of a `UiJob`, never inside a loop of a step, and once per written file.
+- Import the path that was written. `Refresh` imports whatever else changed in the project.
+- `importer.SaveAndReimport()` runs every postprocessor of the project. Set all the settings first, compare them with what is there, and import only when one differs.
+- A temporary copy is not imported where a read of the file would do. Reading and editing a file is work for a worker; only the import is the main thread's.
+- A project scan names what bounds it: a type and a folder, one asset, a step per asset. It is never in `OnGUI`, and moving it to a button does not make it short.
 
-```csharp
-AssetDatabase.StartAssetEditing();
-try
-{
-    foreach (var path in paths)
-        CreateOneAsset(path);
-}
-finally
-{
-    AssetDatabase.StopAssetEditing();
-    EditorUtility.ClearProgressBar();
-}
-```
-
-On Unity 6 or newer, prefer the disposable scope:
+## Many files, one pass
 
 ```csharp
-#if UNITY_6000_0_OR_NEWER
 using (new AssetDatabase.AssetEditingScope())
 {
-    foreach (var path in paths)
-        CreateOneAsset(path);
+    foreach (string path in paths)
+        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
 }
-#else
-AssetDatabase.StartAssetEditing();
-try { foreach (var path in paths) CreateOneAsset(path); }
-finally { AssetDatabase.StopAssetEditing(); }
-#endif
 ```
 
-Do not call `AssetDatabase.LoadAssetAtPath`, `AssetDatabase.FindAssets`, or `AssetDatabase.GUIDToAssetPath` expecting up-to-date results while a batch is open — imports are deferred and queries see the pre-batch state. Gather inputs before the batch; persist outputs after it.
-
-Do not call `StartAssetEditing` from `EditorApplication.update` without a same-tick `StopAssetEditing`; the unbalanced counter blocks the editor update cycle.
+- Imports wait until the scope ends and then run together, in Unity's import workers when Parallel Import is on.
+- Inside the scope `LoadAssetAtPath` gives the state from before it. Read first, load the results after it.
+- The scope opens and closes in one step of a job. Left open over a `yield`, it stops every import of the editor meanwhile.
+- One failed import must not end the pass: catch it per file, report it, go on (`ModelReimport` shows how).
+- `StartAssetEditing` without the scope needs its `StopAssetEditing` in a `finally`; a missed one leaves the editor unable to import.
 
 ## Move, rename, copy, delete
 
-Always use AssetDatabase APIs. Filesystem operations orphan `.meta` files and break GUID links.
+`AssetDatabase.MoveAsset`, `RenameAsset`, `CopyAsset`, `DeleteAsset`. The first two return an error text (empty when it went well), the last two a `bool`: check it. `File.Move` or `File.Delete` on an asset leaves its `.meta` behind, and with it the GUID that scenes and prefabs refer to.
 
-| Operation | API |
-|---|---|
-| Move or rename | `AssetDatabase.MoveAsset(from, to)` returns `""` on success, error string otherwise |
-| Rename in place | `AssetDatabase.RenameAsset(path, newName)` — cannot change file extension |
-| Copy | `AssetDatabase.CopyAsset(from, to)` |
-| Delete | `AssetDatabase.DeleteAsset(path)` — returns `bool`; also deletes `.meta` |
+`System.IO` is right for what is no asset of the project: files under `Library/`, temporary files, and the atomic swap inside `FbxExport` and `WholeFile`, which replaces a file's content and keeps its `.meta`.
 
-Always check `MoveAsset` and `CopyAsset` results. Never use `File.Move`, `File.Copy`, `File.Delete`, or `Directory.Delete` on anything under `Assets/` or `Packages/<local-package>/`.
+Paths are relative to the project, with forward slashes and the extension.
 
-Paths are relative to the project root, use forward slashes only, and must include the file extension.
+## Postprocessors
 
-## AssetPostprocessor authoring
+`Uv2AssetPostprocessor` is the one postprocessor that takes part in the import of models. Do not add another. A new one, or a higher `GetVersion()` of this one, makes Unity import every model of every project that installs the package. Raise the version only when a replayed sidecar would come out differently, at most once per release.
 
-A postprocessor is a class extending `AssetPostprocessor`. It is discovered automatically; Unity calls the declared `OnPreprocess*` / `OnPostprocess*` methods at the appropriate pipeline stage.
-
-```csharp
-internal sealed class Uv2AssetPostprocessor : AssetPostprocessor
-{
-    private static readonly HashSet<string> s_Guard = new HashSet<string>();
-
-    public override int GetPostprocessOrder() => 1000;
-    public override uint GetVersion() => 3; // increment on behavior change
-
-    private void OnPreprocessModel()
-    {
-        if (!s_Guard.Add(assetPath)) return;
-        try
-        {
-            var importer = (ModelImporter)assetImporter;
-            ApplyRepoConventions(importer);
-        }
-        finally
-        {
-            s_Guard.Remove(assetPath);
-        }
-    }
-
-#if UNITY_2021_2_OR_NEWER
-    static void OnPostprocessAllAssets(
-        string[] imported, string[] deleted, string[] moved, string[] movedFromAssetPaths,
-        bool didDomainReload)
-    {
-        if (didDomainReload) RebuildCaches();
-    }
-#else
-    static void OnPostprocessAllAssets(
-        string[] imported, string[] deleted, string[] moved, string[] movedFromAssetPaths)
-    {
-        RebuildCaches();
-    }
-#endif
-}
-```
-
-Rules:
-
-- **`GetPostprocessOrder`** returns an explicit non-zero integer whenever order matters relative to other postprocessors; default `0` is ambiguous.
-- **`GetVersion`** returns a monotonically-increasing integer; increment whenever the postprocessor's behavior changes so the import cache is invalidated.
-- **Recursion guard** is a static `HashSet<string>` keyed on `assetPath`, populated in `try`, cleared in `finally`. Required for any postprocessor that calls `AssetDatabase.ImportAsset` or re-triggers import.
-- **`OnPostprocessAllAssets`** is static (not instance) and does NOT participate in `GetPostprocessOrder`. For ordering across postprocessors at this stage, use assembly dependencies (asmdef references).
-- **Ship postprocessors as DLLs in production**. A postprocessor with a compile error locks the asset pipeline — no asset imports, including the fix for the error. DLLs bypass the compilation cycle.
-
-## Importer configuration
-
-- `AssetImporter.userData` is a per-asset, JSON-friendly string blob. Use it for round-trip state that belongs to the importer, not to the asset. Example: the last successful import timestamp.
-- `importer.SaveAndReimport()` flushes importer changes and re-triggers import. Prefer this over `AssetDatabase.ImportAsset` when the change came from user configuration.
-
-## Good vs bad pattern pairs
-
-**Bad: importing 10 000 textures without a batch**
-
-```csharp
-foreach (var guid in guids)
-{
-    var path = AssetDatabase.GUIDToAssetPath(guid);
-    AssetDatabase.ImportAsset(path); // each call triggers a full refresh pass
-}
-AssetDatabase.Refresh();
-```
-
-Time complexity is O(N²) on the asset pipeline.
-
-**Good: batched**
-
-```csharp
-AssetDatabase.StartAssetEditing();
-try
-{
-    foreach (var guid in guids)
-    {
-        var path = AssetDatabase.GUIDToAssetPath(guid);
-        AssetDatabase.ImportAsset(path);
-    }
-}
-finally
-{
-    AssetDatabase.StopAssetEditing();
-}
-```
-
-**Bad: `File.Move` then `AssetDatabase.Refresh`**
-
-```csharp
-File.Move(oldPath, newPath);
-AssetDatabase.Refresh(); // .meta is orphaned; GUID link broken
-```
-
-**Good: `AssetDatabase.MoveAsset`**
-
-```csharp
-var err = AssetDatabase.MoveAsset(oldPath, newPath);
-if (!string.IsNullOrEmpty(err)) throw new IOException(err);
-```
+- What the editor has to tell the next import of a model goes through `ImportMarks` (a file under `Library/`), not through a static set: a static set is empty in an import worker, and the import then runs as if nothing had been said.
+- A mark is taken by the import it was made for, or by its owner in a `finally`. A mark left behind changes some later import.
+- Do not start an import from `OnPreprocessModel` or `OnPostprocessModel`. Note the path under `Library/` and act in the main editor once its imports are over (`PrepareOnImport`).
+- `OnPostprocessAllAssets` adds nothing to an asset's import, so a watcher made of it alone (`PrepareOnImportWatcher`) costs no reimport. Keep it to noting paths; the work comes later, as a job.
+- A mesh in `OnPostprocessModel` is not cleared with `mesh.Clear()` and not uploaded with `UploadMeshData()`. The comments in `Uv2AssetPostprocessor` say what goes wrong.
 
 ## Further reading
 
 - `_checklists/batch-safety.md`
-- `_shared/version-gates.md`
-- `_shared/anti-patterns.md`
+- `_shared/anti-patterns.md` (items 6 to 10)

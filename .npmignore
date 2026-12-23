@@ -1,18 +1,18 @@
-# AI config — git only
+# AI config, git only
 AGENTS.md
 AGENTS.md.meta
 CLAUDE.md
 CLAUDE.md.meta
 .claude/
 
-# Editor/workspace config — git only
+# Editor/workspace config, git only
 .vscode/
 .prettierignore
 
 # CI/CD & GitHub
 .github/
 
-# Native C++ source — users get prebuilt Plugins/ only
+# Native C++ and Rust source; users get prebuilt Plugins/ only
 Native~/
 
 # Kept on main only, as in the upm branch (Tools~/upm_package.sh): research
@@ -24,7 +24,6 @@ Tests.meta
 
 # Dev/build files
 .gitignore
-*.bat
 
 # Local Unity-generated files (mirrors .gitignore because npm stops using it
 # whenever this file exists)
