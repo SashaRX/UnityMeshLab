@@ -1,0 +1,93 @@
+// UvToolHub.Footer.cs — the foot of the sidebar: the two buttons that write the model's FBX.
+//
+// They are the same on every tab, and what they save is not: the line over them says it
+// (IUvToolSave, or the hub's own words), and a button that is off says why.
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    public partial class UvToolHub
+    {
+        const string OverwriteTooltip =
+            "Write the changes into the model's own FBX. Asks first and lists the files; Undo does not bring the old file back.";
+        const string ExportTooltip = "Write the model with the changes into a new FBX file. The old one stays as it is.";
+        const string MainVersionTooltip =
+            "Save the FBX as it is on the git branch main beside this one, under the same name with _main at its end: to compare with, or to go back to.";
+
+        void DrawSidebarFooter()
+        {
+            var exporter = ActiveTool as IUvToolFbxExport;
+            bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
+            bool hasFbx = ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
+            if ((!hasMeshEntries && exporter == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
+
+            EditorGUILayout.Space(2);
+            EditorGUI.DrawRect(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), UiTheme.StateColor(UiState.NotRun));
+            EditorGUILayout.Space(2);
+
+            if (exporter == null && !hasFbx)
+            {
+                UiStatus.Message(UiState.NotRun, "This model has no FBX file: its changes stay in the open scene. Mesh Lab saves results into FBX files.");
+                return;
+            }
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            UiStatus.Note(SaveNote(ActiveTool));
+            string blockedBy = SaveBlockedBy(ActiveTool, UvProgress.IsActive);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                bool overwrite = UiActions.Button("Overwrite FBX", OverwriteTooltip, UiRole.Overwrite, blockedBy);
+                bool export = UiActions.Button("Export New FBX", ExportTooltip, UiRole.Neutral, blockedBy);
+                if (overwrite || export)
+                {
+                    ExportSidebarFbx(overwrite);
+                    GUIUtility.ExitGUI();
+                }
+            }
+            if (blockedBy != null) UiStatus.Note(blockedBy);
+#else
+            UiStatus.Message(UiState.NotRun, "To save into FBX files, install the package FBX Exporter (com.unity.formats.fbx) in the Package Manager.");
+#endif
+
+            if (exporter == null && hasFbx && InGitRepository && UiActions.Button("Get Version from main", MainVersionTooltip))
+                BackupFbxFromGitMain(ctx.SourceFbxPath);
+        }
+
+        /// <summary>What a save from this tab writes.</summary>
+        internal static string SaveNote(IUvTool tool)
+        {
+            string said = (tool as IUvToolSave)?.SaveNote;
+            if (!string.IsNullOrEmpty(said)) return said;
+            return tool is IUvToolFbxExport
+                ? "Saves the result of " + tool.ToolName + " into the model's FBX."
+                : "Saves every change made to this model in Mesh Lab into its FBX.";
+        }
+
+        /// <summary>Why nothing can be saved now; null when it can.</summary>
+        internal static string SaveBlockedBy(IUvTool tool, bool working)
+        {
+            if (working) return "Work is in flight: wait until the strip at the bottom of the window is empty.";
+            if (!(tool is IUvToolFbxExport exporter) || exporter.CanExportFbx) return null;
+            string said = (tool as IUvToolSave)?.SaveBlockedBy;
+            return string.IsNullOrEmpty(said) ? "There is no result to save yet." : said;
+        }
+
+        static bool? inGitRepository;
+
+        // The branch main can be asked for a file only where the project is the root of a git repository (a worktree has
+        // a file named .git in place of the folder). Looked at once.
+        static bool InGitRepository
+        {
+            get
+            {
+                if (inGitRepository.HasValue) return inGitRepository.Value;
+                string git = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? "", ".git");
+                inGitRepository = Directory.Exists(git) || File.Exists(git);
+                return inGitRepository.Value;
+            }
+        }
+    }
+}

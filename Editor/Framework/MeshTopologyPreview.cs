@@ -56,13 +56,15 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label(new GUIContent("Pick", "Inspect geometry without changing the mesh. Border means a geometry boundary; UV seams are separate."), EditorStyles.miniLabel, GUILayout.Width(25));
             var next = (Element)EditorGUILayout.EnumPopup(Mode, EditorStyles.toolbarPopup, GUILayout.Width(85));
+            UiLandmarks.MarkLast("Pick", "Choose polygons, edges or vertices to point at in the view: what is under the pointer is lit and its numbers are told.");
             if (next != Mode) { Mode = next; hover = selected = default; }
-            ShowHoles = GUILayout.Toggle(ShowHoles, new GUIContent("Holes", "Find geometry boundaries after position weld; UV seams are excluded."), EditorStyles.toolbarButton, GUILayout.Width(48));
-            viewport.XRay = GUILayout.Toggle(viewport.XRay, new GUIContent("X-ray", "Show highlighted polygons, edges and vertices through the model."), EditorStyles.toolbarButton, GUILayout.Width(48));
-            GUILayout.Label("Opacity", EditorStyles.miniLabel, GUILayout.Width(44));
+            ShowHoles = UiToolbar.Toggle(ShowHoles, "Holes", "Outline the holes: open borders of the surface. UV seams are not counted.", 48f);
+            viewport.XRay = UiToolbar.Toggle(viewport.XRay, "X-ray", "Show highlighted polygons, edges and vertices through the model.", 48f);
+            GUILayout.Label(new GUIContent("Opacity", "Make the surface see-through, to look at what is inside or behind."), EditorStyles.miniLabel, GUILayout.Width(44));
+            UiLandmarks.MarkLast("Opacity", "Make the surface see-through, to look at what is inside or behind.", 74f);
             viewport.SurfaceOpacity = GUILayout.HorizontalSlider(viewport.SurfaceOpacity, .05f, 1f, GUILayout.Width(70));
-            if (GUILayout.Button("Solid", EditorStyles.toolbarButton, GUILayout.Width(40))) viewport.SurfaceOpacity = 1;
-            if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(40))) { selected = hover = default; selectedRim = -1; }
+            if (UiToolbar.Button("Solid", "Make the surface opaque again.", 40f)) viewport.SurfaceOpacity = 1;
+            if (UiToolbar.Button("Clear", "Let go of what is picked.", 40f)) { selected = hover = default; selectedRim = -1; }
             GUILayout.FlexibleSpace(); EditorGUILayout.EndHorizontal();
             Prepare(items);
             if (ShowHoles) HoleToolbar(items, viewport);
