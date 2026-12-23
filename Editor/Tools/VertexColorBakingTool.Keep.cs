@@ -105,6 +105,7 @@ namespace SashaRX.UnityMeshLab
             textureAo.KeepResultsOf(model);
             textureLight.KeepResultsOf(model);
             MeasureModel();
+            LookForSkinned();
             if (shown && !BakeInFlight) ActivatePreview();
             Repaint();
         }

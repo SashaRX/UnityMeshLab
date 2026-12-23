@@ -415,8 +415,25 @@ namespace SashaRX.UnityMeshLab
         {
             hierarchyRefreshQueued = false;
             // The previews' clones in the MeshFilters are read through as the model's own meshes (ModelMeshOf).
-            if (!shown || !hierarchyMode) return;
+            if (!shown) return;
+            LookForSkinned();
+            if (!hierarchyMode) return;
             RefreshHierarchyEntriesIfNeeded();
+            Repaint();
+        }
+
+        // The object selected, or the root listed, has meshes that move with bones and none the tab takes: its name, for the
+        // empty state to say so. Looked for after a change, never while drawing.
+        string skinnedOnly;
+
+        void LookForSkinned()
+        {
+            if (hierarchyMode) return;
+            var go = ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0 ? Selection.activeGameObject : null;
+            string found = go != null && go.GetComponentInChildren<MeshRenderer>(true) == null &&
+                           go.GetComponentInChildren<SkinnedMeshRenderer>(true) != null ? go.name : null;
+            if (found == skinnedOnly) return;
+            skinnedOnly = found;
             Repaint();
         }
 
@@ -497,6 +514,7 @@ namespace SashaRX.UnityMeshLab
             var stack = new Stack<Transform>();
             if (root != null) stack.Push(root.transform);
             int read = 0;
+            bool skinned = false;
             while (stack.Count > 0)
             {
                 var t = stack.Pop();
@@ -507,6 +525,7 @@ namespace SashaRX.UnityMeshLab
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
                 var entry = HierarchyEntryOf(t);
                 if (entry != null) entries.Add(entry);
+                else skinned |= t.TryGetComponent<SkinnedMeshRenderer>(out _);
             }
 
             // The user's include ticks as they stand now, not as they stood when the read began: the list
@@ -521,6 +540,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntries.Clear();
             hierarchyEntries.AddRange(entries);
             hierarchyRoot = root;
+            skinnedOnly = skinned && entries.Count == 0 ? root.name : null;
             lastHierarchySelection = root;
             lastHierarchyMode = hierarchyMode;
             hierarchyEntriesBuilt = true;
@@ -720,7 +740,7 @@ namespace SashaRX.UnityMeshLab
                     if (hierarchyRead != null)
                         UiStatus.Line(UiState.Running, hierarchyReadRoot != null
                             ? $"Reading the meshes under '{hierarchyReadRoot.name}'…" : "Reading the root's meshes…");
-                    else UiEmptyState.Draw("Nothing to bake under the selected object",
+                    else UiEmptyState.Draw("Nothing to bake under the selected object", SkinnedWords() +
                         "In the Hierarchy, select an object with visible meshes under it: a room, or a group of props. For one model, turn Hierarchy Mode off.");
                     return false;
                 }
@@ -731,12 +751,16 @@ namespace SashaRX.UnityMeshLab
 
             if (ctx == null || ctx.MeshEntries == null || ctx.MeshEntries.Count == 0)
             {
-                UiEmptyState.Draw("No model selected",
+                UiEmptyState.Draw(skinnedOnly == null ? "No model selected" : "This model cannot be baked", SkinnedWords() +
                     "In the Hierarchy, select a model in the scene: an object with a mesh, or one with a LODGroup. For several models at once, turn Hierarchy Mode on and select the object they are under.");
                 return false;
             }
             return true;
         }
+
+        // A character is selected and nothing happens: the reason, before what to select instead.
+        string SkinnedWords() => skinnedOnly == null ? ""
+            : $"'{skinnedOnly}' has only skinned meshes, which move with bones: this tab takes meshes without bones.\n";
 
         // The other mode works on other meshes: a result that is not saved goes only when the user says so.
         void SwitchHierarchyMode(bool mode)
