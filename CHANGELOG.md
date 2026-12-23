@@ -186,6 +186,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Diagnostics: each button names what it works on, has a tooltip and says why it is off; the log categories say what they hold and warn when one that is off hides errors.
 - Menu: every item of Tools ▸ Mesh Lab ▸ Diagnostics works only with **Show Debug UI** on, and the submenu stands last. A script that starts one by its path needs the setting on.
 - Menu: Validators ▸ Check Imported MeshLab Artifacts is **Check Meshes Edited Outside Unity**, and answers in a dialog. Assets ▸ Create ▸ Mesh Lab ▸ UV2 Data is gone.
+- For scripts that call Mesh Lab: `MeshAssetOperations.ExportFbxPublic`, `ExportIsolatedChannelsToFbx` and `ExportToolEntries` with an `FbxExportIntent` write UV sets, vertex colours, normals and tangents; an intent with `Materials` or `Collision` added, which used to export the whole file again from Unity's meshes, is refused and the Console says why. `ExportFbxPublic` without an intent writes everything, as before. Public members nothing in Mesh Lab uses are marked `[Obsolete]`: they go in a later version.
 
 ### Fixed
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.

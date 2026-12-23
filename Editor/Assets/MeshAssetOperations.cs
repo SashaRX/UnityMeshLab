@@ -690,8 +690,8 @@ namespace SashaRX.UnityMeshLab
             var bindings = sourceSave ? FbxExport.CaptureSceneMeshReferences(file.source,
                 file.collision == null ? copies : Array.Empty<MeshEntry>()) : null;
             bool ok = ExportFbxIsolatedCore(file.source, copies, file.intent, file.output, refreshContext: false, collisionData: file.collision);
-            // After a failure past the replacement an importer restore may have imported the
-            // written file: the renderers noted take its meshes, and keep theirs otherwise.
+            // After a failure past the replacement an import may have recreated the file's
+            // meshes: the renderers noted take them, and keep theirs otherwise.
             bindings?.Relink(file.source);
             return ok;
         }
@@ -1187,7 +1187,8 @@ namespace SashaRX.UnityMeshLab
         /// <param name="sourceFbxPath">Project path to the FBX to overwrite.</param>
         /// <param name="entries">Mesh entries supplying source data. Matched
         /// against the FBX clone by sub-asset name.</param>
-        /// <param name="intent">Channels the caller is allowed to write.
+        /// <param name="intent">Channels the caller is allowed to write: UV sets, vertex colours,
+        /// normals and tangents; an intent with anything else is refused (logged + returns false).
         /// <see cref="FbxExportIntent.None"/> is a no-op (logged + returns false).</param>
         public bool ExportIsolatedChannelsToFbx(
             string sourceFbxPath,
@@ -1220,9 +1221,9 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
-        // Every in-tool FBX re-save goes through FbxExport.WriteChannels — there is no
-        // parallel "destructive" pipeline. Hierarchy / Materials / Collision mutations are
-        // wider FbxExportIntent bits, gated inside the core. A new caller-side
+        // Every in-tool re-save of channels goes through FbxExport.WriteChannels — there is no
+        // parallel "destructive" pipeline. It writes UV sets, vertex colours, normals and
+        // tangents and refuses an intent with anything else. A new caller-side
         // ModelExporter.ExportObjects call is a checklist violation (§12). The tool's part:
         // previews are restored by the callers before, the scene is refreshed and the
         // working copies put back after a source re-save.
@@ -1295,7 +1296,6 @@ namespace SashaRX.UnityMeshLab
                 {
                     var outcome = FbxExport.WriteChannelsOutcome(
                         sourceFbxPath, list, intent, outputFbxPathOverride,
-                        FbxExport.FirstRealMaterial(refreshContext ? ctx?.MeshEntries : list),
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
                     // A variant file that already holds what this export would write (nothing changed since its last
                     // save) is the variant asked for: its prefab is made over it as over a file just written.
@@ -1307,9 +1307,8 @@ namespace SashaRX.UnityMeshLab
             catch (FbxExport.PostCommitException ex)
             {
                 // The file is written: the sidecars take what is in it; the scene follows the save
-                // that finishes the job. The clone path's importer restore may have imported the
-                // written file on the way out: the renderers noted take its meshes then, and keep
-                // theirs when no import ran.
+                // that finishes the job. An import on the way out may have recreated the file's
+                // meshes: the renderers noted take them then, and keep theirs when no import ran.
                 AfterPostCommitFailure(collisionTarget, ex, sidecar);
                 SaveCollisionSidecar();
                 RelinkStandalone();
@@ -1800,8 +1799,7 @@ namespace SashaRX.UnityMeshLab
             // Narrow-intent fast path: no hierarchy / LOD-chain mutation asked for, so
             // every group goes through the safe core. This is the path UV2 transfer, UV
             // pack and vertex color baking take — node names, transforms, materials and
-            // untouched per-vertex channels come through byte-for-byte (modulo what
-            // Unity's FBX Exporter itself rewrites at the document level).
+            // untouched per-vertex channels stay as they are in the FBX document.
             if ((intent & (FbxExportIntent.Hierarchy | FbxExportIntent.LodGroup)) == 0)
                 return ExportNarrowIntentGroups(fbxGroups, intent, overwriteSource, scope);
 

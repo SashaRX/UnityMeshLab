@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
                     bool importAttempted = false;
                     selection.importAsset = (path, options) => { importAttempted = true; importer(path, options); };
                     bool written;
-                    try { written = FbxExport.WriteChannels(group.source, group.entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, null, selection); }
+                    try { written = FbxExport.WriteChannels(group.source, group.entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, selection); }
                     catch (FbxExport.PostCommitException ex) { UvtLog.Error("[FBX Export] " + ex.Message); written = false; }
                     finally { if (importAttempted) RelinkSourceMeshes(group.source, relinks); }
                     if (!written) throw new InvalidOperationException($"Foliage FBX overwrite did not complete for '{group.source}'. If import failed after writing, fix the import and reimport this FBX; see the Mesh Lab log.");
@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             paths.Add(output);
             ownership.Add(selection.mediaOwnership);
             bool written;
-            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, null, selection); }
+            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, selection); }
             catch (FbxExport.PostCommitException ex)
             {
                 // The output is committed and owns its media: the failed-save cleanup leaves it

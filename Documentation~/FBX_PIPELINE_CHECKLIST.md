@@ -505,6 +505,10 @@ The hub's `All` save adds or replaces geometry in the same document
 | `All` | LOD-rebuild scenario — every aspect changed |
 | `None` | No-op (logged + early-return) |
 
+A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and
+tangent flags. An intent with `Materials` or `Collision` and no `Hierarchy` / `LodGroup`
+is refused in the log, nothing written; only outside code can ask for one.
+
 ### Per-tool intent recipe
 
 | Tool | Intent it produces |
@@ -526,7 +530,7 @@ The hub's `All` save adds or replaces geometry in the same document
 2. **Write to `*.fbx.tmp` first**, then `File.Replace` for
    atomicity. The core handles this — never call
    `ModelExporter.ExportObjects` directly on the source path.
-3. **Pre-export preflight runs inside the core**, not at
+3. **Checks before the write run inside the core**, not at
    call sites. Every caller benefits automatically.
 4. **`.meta` survives the round-trip** via temp backup and
    conditional restore — the core handles this too.
@@ -542,26 +546,12 @@ their index buffer, and the FBX exporter writes whatever topology the
 serialized mesh has — so the clone that reaches `ModelExporter` must be
 imported with `keepQuads = true`:
 
-* **Channel re-save (UV / vertex colours)** — quads and n-gons stay as
+* **Channel re-save (UV / vertex colours / normals / tangents)** — quads and n-gons stay as
   authored except polygons with new internal seams. Those are split locally;
   `keepQuads` is not touched
   (a save that writes UV1 does switch `generateSecondaryUV` off, see above).
-* **Isolated core (normals / tangents / hierarchy / materials intents)** —
-  Phase 1 enables `keepQuads` on the source importer
-  (alongside `isReadable`) before the clone is loaded. `keepQuads` only
-  reshapes the index buffer (4 indices per quad instead of two triangles);
-  vertex order and count are untouched, so the snapshot/clone
-  vertex-count contract holds. The value persists after export (like
-  `generateSecondaryUV = off`) — restoring `false` would triangulate the
-  just-written quad FBX on the next import.
-* **Variant exports** (`ExportVertexColorsToFbxAs`) — the source importer
-  must end the export unchanged, so `keepQuads` is toggled on only for the
-  clone reimport and restored by `FbxExport.ImporterRestoreScope` at method exit —
-  success, every early return and failure alike, a throwing Phase 1 reimport
-  included: the scope is created before Phase 1 and told about each change
-  before the reimport that applies it (the same scope puts `isReadable` back
-  for source re-saves). The new variant file's own importer
-  gets `keepQuads` pinned in Phase 4 so its project view matches the file.
+* **Variant exports** (`ExportVertexColorsToFbxAs`) — written the same way into
+  the new file; the source importer is not changed.
 * **Wide LOD-rebuild path** — already locks `keepQuads` via
   `PrepareImportSettings(lockForFbxOverwrite: true)` before export. Its
   export meshes take topology from the tool's computed result meshes, so
