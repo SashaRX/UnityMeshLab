@@ -153,8 +153,14 @@ jobs:
             echo "::error::Stray .meta inside tilde-hidden folder: ${m}"
             EXIT=1
           done
+          # Two files with one GUID are one asset to Unity: it drops one of them, or
+          # gives it a new GUID in a project that can be written to.
+          for g in $(git grep -h '^guid: ' -- '*.meta' | awk '{print $2}' | sort | uniq -d); do
+            echo "::error::One GUID in several .meta files (${g}): $(git grep -l "^guid: ${g}" -- '*.meta' | tr '\n' ' ')"
+            EXIT=1
+          done
           if [ $EXIT -eq 0 ]; then
-            echo "All .meta files present"
+            echo "All .meta files present, each with a GUID of its own"
           fi
           exit $EXIT
 
