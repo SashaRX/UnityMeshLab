@@ -136,28 +136,16 @@ namespace SashaRX.UnityMeshLab
             public float probeDistance;
             public bool probesThroughWalls = true, sightByHand;
 
-            public bool IsDefault()
+            // Whether everything the Fine-tuning fold of the Calculate step holds is at its default. The density stands above the
+            // fold and is not asked; the older way's settings are in the fold only while it is chosen, a change by itself.
+            public bool TuningIsDefault()
             {
                 var fresh = new State();
-                return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
+                return Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
-                    && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
-                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
-                    && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources && roomStructure == fresh.roomStructure
-                    && bakeryLights == fresh.bakeryLights && roomsFromGeometry == fresh.roomsFromGeometry && OutdoorIsDefault();
-            }
-
-            public bool OutdoorIsDefault()
-            {
-                var fresh = new State();
-                return Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
-                    && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
-                    && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
-                    && Mathf.Approximately(outdoorShadowEdge, fresh.outdoorShadowEdge) && Mathf.Approximately(outdoorCoverEdge, fresh.outdoorCoverEdge)
-                    && Mathf.Approximately(outdoorRepairFrom, fresh.outdoorRepairFrom) && outdoorStructure == fresh.outdoorStructure
-                    && outdoorPrune == fresh.outdoorPrune
-                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
+                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(fillSpacing, fresh.fillSpacing)
+                    && lightSources == fresh.lightSources && bakeryLights == fresh.bakeryLights && roomStructure == fresh.roomStructure
+                    && outdoorStructure == fresh.outdoorStructure;
             }
 
             // The open space's settings the tab sets, over the calculation's own for the rest.
@@ -190,8 +178,13 @@ namespace SashaRX.UnityMeshLab
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
             };
 
-            // The Bakery checkbox belongs to both steps, so only the global reset changes it.
-            public void ResetRoomTuning()
+            public void ResetTuning()
+            {
+                ResetRoomTuning();
+                ResetOutdoorTuning();
+            }
+
+            void ResetRoomTuning()
             {
                 var fresh = new State();
                 cellSize = fresh.cellSize;
@@ -201,58 +194,27 @@ namespace SashaRX.UnityMeshLab
                 redundancyError = fresh.redundancyError;
                 fillSpacing = fresh.fillSpacing;
                 lightSources = fresh.lightSources;
-                roomStructure = fresh.roomStructure;
-            }
-
-            public void ResetOutdoorTuning()
-            {
-                var fresh = new State();
-                outdoorSpacing = fresh.outdoorSpacing;
-                outdoorTarget = fresh.outdoorTarget;
-                outdoorBudget = fresh.outdoorBudget;
-                outdoorRefine = fresh.outdoorRefine;
-                outdoorSunTolerance = fresh.outdoorSunTolerance;
-                outdoorSkyTolerance = fresh.outdoorSkyTolerance;
-                outdoorRoundSpacing = fresh.outdoorRoundSpacing;
-                outdoorMaxRounds = fresh.outdoorMaxRounds;
-                outdoorSunGapPasses = fresh.outdoorSunGapPasses;
-                outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
-                outdoorShadowEdge = fresh.outdoorShadowEdge;
-                outdoorCoverEdge = fresh.outdoorCoverEdge;
-                outdoorRepairFrom = fresh.outdoorRepairFrom;
-                outdoorStructure = fresh.outdoorStructure;
-                outdoorPrune = fresh.outdoorPrune;
-                outdoorPruneWorsen = fresh.outdoorPruneWorsen;
-                outdoorMerge = fresh.outdoorMerge;
-            }
-
-            public void ResetSettings()
-            {
-                var fresh = new State();
-                pose = fresh.pose;
-                radius = fresh.radius;
-                height = fresh.height;
-                cellSize = fresh.cellSize;
-                margin = fresh.margin;
-                proxyMaxSize = fresh.proxyMaxSize;
-                minSpacing = fresh.minSpacing;
-                redundancyError = fresh.redundancyError;
-                glassIsolates = fresh.glassIsolates;
-                fillSpacing = fresh.fillSpacing;
-                lightSources = fresh.lightSources;
-                roomStructure = fresh.roomStructure;
                 bakeryLights = fresh.bakeryLights;
-                roomsFromGeometry = fresh.roomsFromGeometry;
+                roomStructure = fresh.roomStructure;
+            }
+
+            void ResetOutdoorTuning()
+            {
+                var fresh = new State();
+                // The density above the fold stays; numbers of its own, set by hand for the older way, are the fold's.
+                if (ProbeDensity.IndexOf(outdoorTarget, outdoorRoundSpacing, outdoorSunGapSpacing) < 0)
+                {
+                    outdoorTarget = fresh.outdoorTarget;
+                    outdoorRoundSpacing = fresh.outdoorRoundSpacing;
+                    outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
+                }
                 outdoorSpacing = fresh.outdoorSpacing;
-                outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
                 outdoorRefine = fresh.outdoorRefine;
                 outdoorSunTolerance = fresh.outdoorSunTolerance;
                 outdoorSkyTolerance = fresh.outdoorSkyTolerance;
-                outdoorRoundSpacing = fresh.outdoorRoundSpacing;
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
                 outdoorSunGapPasses = fresh.outdoorSunGapPasses;
-                outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
                 outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorCoverEdge = fresh.outdoorCoverEdge;
                 outdoorRepairFrom = fresh.outdoorRepairFrom;
