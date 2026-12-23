@@ -438,8 +438,8 @@ namespace SashaRX.UnityMeshLab
                     !lighting && options.gpuProjection && results.Any(r => !r.maps.gpuAO), beauty?.occluderSummary);
                 UvtLog.Info($"[{Name}] " + status.text);
             }
-            catch (OperationCanceledException) { if (version == generation) status = (UiState.Skipped, "Cancelled. What was there before stays."); }
-            catch (Exception ex) { if (version == generation) { status = (UiState.Error, ex.Message); UvtLog.Error($"[{Name}] " + ex.Message); } }
+            catch (OperationCanceledException) { UvProgress.NoteCutShort(); if (version == generation) status = (UiState.Skipped, "Cancelled. What was there before stays."); }
+            catch (Exception ex) { UvProgress.NoteCutShort(); if (version == generation) { status = (UiState.Error, ex.Message); UvtLog.Error($"[{Name}] " + ex.Message); } }
             finally {
                 readLightmaps?.ReleaseLightmaps();
                 foreach (var item in completed) Destroy(item);
@@ -538,8 +538,8 @@ namespace SashaRX.UnityMeshLab
                 result.savedPath = path;
                 status = (UiState.Ok, "Saved " + Path.GetFileName(path) + ".");
             }
-            catch (OperationCanceledException) { status = (UiState.Skipped, "Cancelled: nothing was saved."); }
-            catch (Exception ex) { status = (UiState.Error, "Not saved: " + ex.Message); UvtLog.Error($"[{Name}] Save failed: " + ex.Message); }
+            catch (OperationCanceledException) { UvProgress.NoteCutShort(); status = (UiState.Skipped, "Cancelled: nothing was saved."); }
+            catch (Exception ex) { UvProgress.NoteCutShort(); status = (UiState.Error, "Not saved: " + ex.Message); UvtLog.Error($"[{Name}] Save failed: " + ex.Message); }
             finally {
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose();

@@ -398,6 +398,7 @@ namespace SashaRX.UnityMeshLab
             else if (calculateWaits)
             {
                 calculateWaits = false;
+                OwnWorkCutShort();
                 SetStatus("Cancelled.", false);
                 RequestRepaint?.Invoke();
             }
@@ -1136,6 +1137,10 @@ namespace SashaRX.UnityMeshLab
                     UiJob.LeaveBehind(ToolName, stage, work, cancellation);
             }
             ended.Dispose();
+            bool failed = ended.Error != null || ended.Result == null;
+            // A read of where the player can be that failed as Calculate's first part: the calculation goes on without it.
+            if (runIsSpace) failed = spaceChangedInRead || (failed && !calculateAfterSpace);
+            if (ended.Cancelled || failed) OwnWorkCutShort();
             if (runIsSpace)
             {
                 runIsSpace = false;

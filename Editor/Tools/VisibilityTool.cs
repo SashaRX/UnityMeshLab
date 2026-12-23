@@ -242,7 +242,11 @@ namespace SashaRX.UnityMeshLab
             read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
             if (Run(read)) SetStatus("Reading the open scenes…", false);
-            else SetStatus(JobBlockedBy ?? "The read could not start.", true);
+            else
+            {
+                SetStatus(JobBlockedBy ?? "The read could not start.", true);
+                OwnWorkCutShort();
+            }
         }
 
         // The read is over, one way or another: the calculation starts over the scene it gave.
@@ -259,6 +263,7 @@ namespace SashaRX.UnityMeshLab
             {
                 SetStatus(outcome == UiJobOutcome.Failed ? error.Message : reading.Error, true);
                 needsRules = reading.NoWalking;
+                OwnWorkCutShort();
                 return;
             }
 
@@ -446,6 +451,7 @@ namespace SashaRX.UnityMeshLab
             int byRender = progress.byRender, trustedHidden = progress.trustedHidden;
             string timing = Timing(progress);
             EndRun();
+            if (finished.IsCanceled || finished.IsFaulted) OwnWorkCutShort();
             if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
             if (finished.IsFaulted)
             {
@@ -462,6 +468,7 @@ namespace SashaRX.UnityMeshLab
             if (Gone())
             {
                 Drop();
+                OwnWorkCutShort();
                 SetStatus("The scenes this was calculated in were closed before it was over: no result. Press Calculate for those open now.", true);
                 // The result kept for the scenes open now, when there is one.
                 Later(ScenesChanged);

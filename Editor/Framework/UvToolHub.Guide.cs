@@ -119,7 +119,8 @@ namespace SashaRX.UnityMeshLab
             {
                 Tab = ActiveTool?.ToolId,
                 Model = ctx.MeshEntries != null && ctx.MeshEntries.Count > 0,
-                Busy = UvProgress.IsActive || AnyToolWorking(),
+                Busy = UvProgress.IsActive || ToolBusy() || AnyToolWorking(),
+                CutShort = UvProgress.CutShort,
                 Target = found && reached,
                 Time = EditorApplication.timeSinceStartup,
             });

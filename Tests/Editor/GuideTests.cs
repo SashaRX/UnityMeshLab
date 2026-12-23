@@ -149,6 +149,55 @@ That is all.
             Assert.IsTrue(run.StepDone);
         }
 
+        // At the step of the press, with work cut short once already before it.
+        static GuideLessonRun AfterThePress(int cutBefore)
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            run.Go(1);
+            run.Look(new GuideSight { CutShort = cutBefore, Time = 0 });
+            run.Pressed(UiLandmarks.Key("Check All"), 1);
+            run.Look(new GuideSight { CutShort = cutBefore, Busy = true, Time = 2 });
+            return run;
+        }
+
+        [Test]
+        public void WorkThatWasCancelledOrFailedLeavesItsStepOpen()
+        {
+            var run = AfterThePress(0);
+            Assert.IsFalse(run.Look(new GuideSight { CutShort = 1, Time = 3 }));
+            Assert.IsFalse(run.StepDone, "There is no result to go on to");
+            Assert.IsTrue(run.WorkCutShort, "and the pane says so");
+            Assert.IsFalse(run.Look(new GuideSight { CutShort = 1, Time = 30 }), "The lesson does not move on by itself");
+            Assert.AreEqual(1, run.Index);
+
+            run.Pressed(UiLandmarks.Key("Check All"), 31);
+            Assert.IsFalse(run.WorkCutShort, "Pressed again: the work runs anew");
+            run.Look(new GuideSight { CutShort = 1, Busy = true, Time = 32 });
+            run.Look(new GuideSight { CutShort = 1, Time = 33 });
+            Assert.IsTrue(run.StepDone);
+            Assert.IsTrue(run.Look(new GuideSight { CutShort = 1, Time = 33 + GuideLessonRun.TickSeconds + .1 }));
+        }
+
+        [Test]
+        public void NextLeavesAStepWhoseWorkWasCutShort()
+        {
+            var run = AfterThePress(0);
+            run.Look(new GuideSight { CutShort = 1, Time = 3 });
+            run.Go(run.Index + 1);
+            Assert.AreEqual(2, run.Index);
+            Assert.IsFalse(run.WorkCutShort);
+        }
+
+        [Test]
+        public void WorkCutShortBeforeThePressOrAfterTheStepIsNotItsWork()
+        {
+            var run = AfterThePress(3);
+            run.Look(new GuideSight { CutShort = 3, Time = 3 });
+            Assert.IsTrue(run.StepDone);
+            run.Look(new GuideSight { CutShort = 4, Time = 3.1 });
+            Assert.IsTrue(run.StepDone, "Done stays done: what failed now is other work");
+        }
+
         [Test]
         public void ALessonStaysInItsSteps()
         {

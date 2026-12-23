@@ -302,6 +302,7 @@ namespace SashaRX.UnityMeshLab
                         if (UvProgress.IsActive) UvProgress.Fail(ex?.Message ?? "error");
                     }
                     else if (t.IsCanceled && runProblem == null) fullPipelineCancelled = true;
+                    if (LeftNoResult) UvProgress.NoteCutShort();
                     // The run may have turned import settings off, or come to nothing after it did.
                     ReadTurnedOff();
                     importChangesRead = false;
@@ -316,9 +317,14 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 RunStopped(ex);
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
+                UvProgress.NoteCutShort();
                 RequestRepaint?.Invoke();
             }
         }
+
+        // The run that just ended was refused, cancelled or stopped by an error.
+        bool LeftNoResult => runProblem != null || partialRunRefused != null || fullPipelineCancelled || AnyStageFailed;
+
         Vector2 reportScroll;
 
         // ── Sidecar ──
@@ -1153,7 +1159,7 @@ namespace SashaRX.UnityMeshLab
 
             using var best = new AutoTuneChoice();
 
-            bool aborted = false;
+            bool aborted = false, ranThrough = false;
             UvProgress.Begin("Make Lightmap UVs", cancelable: true);
             try
             {
@@ -1161,12 +1167,13 @@ namespace SashaRX.UnityMeshLab
                 if (best.Meshes.Count > 0 && !aborted)
                     using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneChoice(best);
                 ctx.DiagnosticCapture?.StageSafe(this, "selected-final");
+                ranThrough = true;
             }
             finally
             {
                 // Recorded before Cancel: ending the last open operation clears the request.
                 fullPipelineCancelled = UvProgress.CancelRequested;
-                if (fullPipelineCancelled) UvProgress.Cancel(); else UvProgress.End();
+                EndProgress(ranThrough && !AnyStageFailed);
                 foreach (var m in savedMeshes.Values) UnityEngine.Object.DestroyImmediate(m);
             }
 
@@ -1183,6 +1190,16 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
             return true;
         }
+
+        // The end of a run's operation as what it came to: the strip shows no tick over a run that was cancelled or failed.
+        static void EndProgress(bool made)
+        {
+            if (UvProgress.CancelRequested) UvProgress.Cancel();
+            else if (made) UvProgress.End();
+            else UvProgress.Fail("It left no result.");
+        }
+
+        bool AnyStageFailed => Array.IndexOf(stageOutcome, StageStatus.Failed) >= 0;
 
         async Task RunInitialPipelineStages(bool useAsync)
         {
@@ -1578,14 +1595,19 @@ namespace SashaRX.UnityMeshLab
                 UvProgress.Begin($"{StageTitles[4]} ({entries.Count} mesh{(entries.Count == 1 ? "" : "es")})",
                                  cancelable: true);
             BenchmarkRecorder.Current?.StageBegin("repack");
-            try { await ExecRepackCoreImpl(entries, useAsync); }
+            bool ran = false;
+            try
+            {
+                await ExecRepackCoreImpl(entries, useAsync);
+                ran = true;
+            }
             finally
             {
                 BenchmarkRecorder.Current?.StageEnd("repack");
                 if (ownsSession && BenchmarkRecorder.Current != null)
                     foreach (var e in entries)
                         BenchmarkRecorder.Current.RecordMesh(e);
-                if (ownsProgress) UvProgress.End();
+                if (ownsProgress) EndProgress(ran && entries.All(e => e.repackedMesh != null));
             }
         }
 
@@ -1971,11 +1993,12 @@ namespace SashaRX.UnityMeshLab
             // validation data from a prior run. RecordMesh on those entries
             // would emit benchmark rows that misrepresent this run. Set the
             // flag only after the loop reaches its natural end.
-            bool completedSuccessfully = false;
+            bool completedSuccessfully = false, noTargets = false;
             try
             {
                 if (!HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex))
                 {
+                    noTargets = true;
                     ctx.HasTransfer = false;
                     UvtLog.Warn("[Transfer] No included target LOD meshes; transfer skipped.");
                     RequestRepaint?.Invoke();
@@ -1997,11 +2020,7 @@ namespace SashaRX.UnityMeshLab
                 capture?.Finish(completedSuccessfully);
                 BenchmarkRecorder.Current?.StageEnd("transfer");
                 if (completedSuccessfully && ownsSession) RecordIncludedTransferMeshes();
-                if (ownsProgress)
-                {
-                    if (UvProgress.CancelRequested) UvProgress.Cancel();
-                    else UvProgress.End();
-                }
+                if (ownsProgress) EndProgress(noTargets || (completedSuccessfully && ctx.HasTransfer));
             }
         }
 
