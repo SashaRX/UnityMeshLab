@@ -479,14 +479,14 @@ namespace SashaRX.UnityMeshLab
 
         // The right pane: the three textures, side by side in as many columns as the pane holds.
         // Stacked under the settings the whole tab scrolls; beside them the pane scrolls on its own, up and down
-        // only, for a pane too narrow for the three side by side.
+        // only, for a pane too narrow for the three side by side. The bar takes its width from either.
         private void DrawTextures()
         {
             bool own = !UiColumns.ResultStacked;
             if (own)
                 texturesScroll = EditorGUILayout.BeginScrollView(texturesScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
             using (new EditorGUI.DisabledScope(Saving))
-                UiFlow.Fields(UiColumns.ResultWidth - (own ? GUI.skin.verticalScrollbar.fixedWidth : 0f),
+                UiFlow.Fields(UiColumns.ResultWidth - GUI.skin.verticalScrollbar.fixedWidth,
                     () => DrawOutput(albedo, false),
                     () => DrawOutput(mrca, false),
                     () => DrawOutput(normal, true));

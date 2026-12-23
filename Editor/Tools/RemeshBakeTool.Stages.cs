@@ -184,7 +184,7 @@ namespace SashaRX.UnityMeshLab
                 SetSource(UiFields.Object("Source root",
                     "The original: the object the new mesh is made from, with everything under it. It follows the selection in the Hierarchy, except while a result is not saved. A model with LODs gives its LOD0.", source));
                 if (source && previewSourceRoot == source && sourceEntries.Count > 0)
-                    UiStatus.Note(RemeshPipeline.Count(sourceEntries.Count, "mesh", "meshes") + $", {UiNumber.Count(previewData.sourceTriangles)} triangles, " + Length(sourceDiagonal) + " across.");
+                    UiStatus.Note(RemeshPipeline.Count(sourceEntries.Count, "mesh", "meshes") + $", {UiNumber.Count(previewData.sourceTriangles)} triangles, " + Length(sourceLongestSide) + " across.");
                 UiStatus.Note("Builds one light mesh with one material that looks like the original. The original is not changed.");
             }, "The model the new mesh is made from, and its size. Check here that the whole model is taken, not one part of it.");
         }
