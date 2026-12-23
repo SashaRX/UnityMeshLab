@@ -69,6 +69,69 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALodTheGroupHasNoMeshForGoesIntoItsLevelAndACopyOfAShownOneIsDeleted()
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            var lod0 = Child(root.transform, "Crate_LOD0").GetComponent<Renderer>();
+            var lod1 = Child(root.transform, "Crate_LOD1").GetComponent<Renderer>();
+            var added = Child(root.transform, "Crate_LOD2").GetComponent<Renderer>();
+            added.enabled = false;
+            var copy = Child(root.transform, "Crate_LOD1");
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.5f, new[] { lod0 }), new LOD(0.1f, new[] { lod1 }) });
+            var issues = new List<CleanupScene.Issue>();
+            CleanupScene.Scan(root.transform, group, issues);
+
+            CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
+
+            Assert.IsTrue(added != null, "with the ticks as the check set them the new level is not deleted");
+            Assert.IsTrue(copy == null, "the group shows a Crate_LOD1 already");
+            Assert.AreEqual(3, group.lodCount);
+            CollectionAssert.AreEqual(new[] { added }, group.GetLODs()[2].renderers);
+            Assert.IsTrue(added.enabled, "switched off the model would be gone at LOD2");
+        }
+
+        [Test]
+        public void APartLeftOutForItsFewerLodsIsNoMismatch()
+        {
+            var root = new GameObject("Bench");
+            created.Add(root);
+            var lods = new LOD[3];
+            for (int i = 0; i < lods.Length; i++)
+                lods[i] = new LOD(0.5f / (i + 1), new[] { Child(root.transform, "Frame_LOD" + i).GetComponent<Renderer>() });
+            Child(root.transform, "Slat_LOD0");
+            Child(root.transform, "Slat_LOD1").GetComponent<Renderer>().enabled = false;
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(lods);
+            var issues = new List<CleanupScene.Issue>();
+
+            CleanupScene.Scan(root.transform, group, issues);
+
+            Assert.AreEqual(2, issues.Count, "the two slats alone, each in no level");
+            Assert.IsTrue(issues.All(i => i.kind == CleanupScene.Issue.Kind.OrphanedLod && i.repair == null));
+            Assert.IsTrue(CleanupScene.LodsMatchNames(group));
+        }
+
+        [Test]
+        public void APartBesideAnotherModelsPartOfItsNameIsNotDeleted()
+        {
+            var root = new GameObject("Set");
+            created.Add(root);
+            var placed = new GameObject("Lamp", typeof(LODGroup));
+            placed.transform.SetParent(root.transform, false);
+            var shown = Child(placed.transform, "Body_LOD0");
+            Child(root.transform, "Body_LOD0");
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.5f, new[] { shown.GetComponent<Renderer>() }) });
+            var issues = new List<CleanupScene.Issue>();
+
+            CleanupScene.Scan(root.transform, group, issues);
+
+            Assert.IsNull(issues.Single(i => i.kind == CleanupScene.Issue.Kind.OrphanedLod).repair, "the lamp's Body is another part");
+        }
+
+        [Test]
         public void TheRootsOwnMeshAsLod0IsNoFaultAndStaysThere()
         {
             var root = GameObject.CreatePrimitive(PrimitiveType.Cube);

@@ -93,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on. A single level is hidden only below 1 % of the screen, before below half of it.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
 - 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
@@ -213,12 +213,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
 - LOD Setup, Normalize: mesh colliders move with their meshes, a collider it would move or resize turns the button off with the object named, and one Undo brings back every mesh. Names with a dash or a space before LOD, or a number after it (`Crate_LOD1.001`), are read as LOD names.
+- LOD Setup, Normalize; Cleanup, Fix Scene: a part left out of the LODGroup for its fewer LODs, or a mesh without LODs, stays out and is drawn at every distance. It was put back into its few levels and was gone at the others. A mesh of a LODGroup further down stays in that one alone, and the last LOD a part repeats is kept beside another model's part of the same name.
+- LOD Setup: Normalize is off, with the reason, when it would move a light, a reflection probe, an audio source, a particle system or another component that acts where it stands.
 - LOD Setup, Check before Saving: finds an object of a level with an empty MeshFilter, and empty material slots while a preview is on.
 - Cleanup: Mesh Attributes starts from the channels of the model shown, not of the one before it, and says which channels Apply removes from how many meshes.
 - Cleanup: the import settings found on one model are cleared when another is selected.
 - Cleanup: no longer reports what no fix could keep: Unity's " (1)" after a copy's name, normals on the collision meshes of a model file, a collision mesh the root's collider already uses.
 - Cleanup: Fix Scene keeps the LOD distances when the number of levels stays.
 - Cleanup, Fix Scene: LOD0 is no longer emptied when it is the root's own mesh or an object without _LOD0 in its name; what a level shows without a number stays there. A model laid out so is no finding any more.
+- Cleanup, Fix Scene: a new LOD of a part, in no level yet, is put into its level and switched on. Its line said that Fix deletes it, and Fix did so before it filled the levels; deleting it now waits for a tick.
 - Cleanup, Fix Colliders: a collision object is deleted as a copy only when it has the same shape in the same place; before, two objects sharing one mesh at two places, or two hulls of nearly the same size, lost one. Each place gets its own collider, and a `_COL_Hull{N}` a convex one.
 - Cleanup, Material slots: only the ticked pair of slots is joined and never empty ones. On an FBX's mesh the line has no fix, since Overwrite FBX refused the whole file after it.
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
