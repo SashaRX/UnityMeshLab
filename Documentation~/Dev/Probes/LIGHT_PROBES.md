@@ -178,7 +178,8 @@ probe is, not how many there are.
 What a room adds:
 
 - the openings first, from `ProbeCandidateGenerator.AddOpenings`: a pair across a door between rooms, a window's
-  pair on both faces;
+  pair on both faces; an opening up to 1.5 m wide has one line of them in its middle, a wider one a line at each jamb,
+  and a window whose low and high probes would stand closer than 0.5 m one height;
 - along a wall where the floor rises, a site every 0.75 m of rise and at the foot and the head; under a slab that
   starts a metre or more lower than the ceiling beside it, a support by each wall that carries it, its place read by
   rays at the real edge and not at the cells' (`.Cover.cs`). A mouth's support is never replaced by a probe in air

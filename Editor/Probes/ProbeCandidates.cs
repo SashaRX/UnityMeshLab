@@ -114,6 +114,8 @@ namespace SashaRX.UnityMeshLab
         public float PortalInset = .4f;
         // An opening at most this wide gets its probes on one line in its middle, not on both jambs.
         public float PortalOneLine = 1.5f;
+        // An opening to the outside whose low and high probes would stand closer than this gets one height, in its middle.
+        public float OpeningOneHeight = .5f;
         // As ProbeLayoutSettings.GlassIsolates: a glazed window's outer face gets probes only when the glass lets the light
         // through; behind an isolating pane they would be light from behind a wall.
         public bool GlassIsolates = true;
@@ -1205,41 +1207,67 @@ namespace SashaRX.UnityMeshLab
                 open.Add(leak);
             }
             foreach (var leak in WholeOpenings(open))
-            {
-                var heights = new[]
+                AddOpeningProbes(space, geometry, sources, settings, candidates, leak);
+        }
+
+        // One opening's probes, on the room's side and, where light passes it, on its outer face. As a doorway: a narrow
+        // opening one line in its middle, a wide one both jambs. A low one, whose two heights would stand a step apart, one
+        // height in its middle: the light hardly changes between them.
+        private static void AddOpeningProbes(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
+            List<ProbeCandidate> candidates, ProbeSpaceLeak leak)
+        {
+            bool oneLine = leak.width <= settings.PortalOneLine;
+            var heights = leak.top - leak.bottom - 2f * settings.Offset < settings.OpeningOneHeight
+                ? new[] { (ProbeCandidatePurpose.WindowLow, (leak.bottom + leak.top) * .5f, "middle") }
+                : new[]
                 {
-                    (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
-                    (ProbeCandidatePurpose.WindowHigh, leak.top - settings.Offset),
+                    (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset, leak.window ? "sill" : "bottom"),
+                    (ProbeCandidatePurpose.WindowHigh, leak.top - settings.Offset, "lintel"),
                 };
-                foreach (float jamb in new[] { -leak.width * .5f, leak.width * .5f })
+            string kind = leak.glazed ? $"Glazed {(leak.window ? "window" : "door")}"
+                : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off";
+            string what = $"{kind} ({space.Zones[leak.roomZone].name}), {leak.width:0.00}×{leak.top - leak.bottom:0.00} m: {(oneLine ? "middle" : "jamb")}, ";
+            foreach (float jamb in oneLine ? new[] { 0f } : new[] { -leak.width * .5f, leak.width * .5f })
+                foreach (var (purpose, height, level) in heights)
                 {
-                    foreach (var (purpose, height) in heights)
+                    var (room, outside) = OpeningPair(space, geometry, sources, settings, leak, jamb, height, purpose);
+                    // A bar or a mullion stands in the middle of a window of two sashes and hides the outer face from the
+                    // line there: the line of one sash then, the first with its outer face in sight.
+                    for (int side = -1; oneLine && outside == null && side <= 1; side += 2)
                     {
-                        var basePoint = leak.center + leak.along * jamb;
-                        basePoint.y = height;
-                        var candidate = PlaceOnSide(space, geometry, settings, basePoint, leak.inward, leak.roomZone, purpose);
-                        string what = (leak.glazed ? $"Glazed {(leak.window ? "window" : "door")} ({space.Zones[leak.roomZone].name}), "
-                            : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off ({space.Zones[leak.roomZone].name}), ") +
-                            $"{leak.width:0.00}×{leak.top - leak.bottom:0.00} m: jamb, {(purpose == ProbeCandidatePurpose.WindowLow ? leak.window ? "sill" : "bottom" : "lintel")}";
-                        candidate.reason = what;
-                        candidates.Add(candidate);
-                        if (candidate.status == ProbeCandidateStatus.Rejected || leak.glazed && settings.GlassIsolates)
-                            continue;
-                        // Off the jamb line by the offset, so the line from the room's probe passes the jamb and does not graze it.
-                        var outer = basePoint - leak.along * (Mathf.Sign(jamb) * Mathf.Min(settings.Offset, leak.width * .25f));
-                        var outside = PlaceOutside(space, geometry, sources, settings, candidate.position, outer, -leak.inward,
-                            purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh);
-                        if (outside == null)
-                            continue;
-                        outside.sourceRoom = candidate.zone;
-                        outside.sourceRoomPoint = candidate.position;
-                        outside.reason = what + ", the outer face";
-                        outside.pair = candidates.Count - 1;
-                        candidate.pair = candidates.Count;
-                        candidates.Add(outside);
+                        var (beside, face) = OpeningPair(space, geometry, sources, settings, leak, side * leak.width * .25f, height, purpose);
+                        if (face != null || room.status == ProbeCandidateStatus.Rejected)
+                            (room, outside) = (beside, face);
                     }
+                    room.reason = what + level;
+                    candidates.Add(room);
+                    if (outside == null)
+                        continue;
+                    outside.sourceRoom = room.zone;
+                    outside.sourceRoomPoint = room.position;
+                    outside.reason = room.reason + ", the outer face";
+                    outside.pair = candidates.Count - 1;
+                    room.pair = candidates.Count;
+                    candidates.Add(outside);
                 }
-            }
+        }
+
+        // The probe on the room's side of an opening at a line across it, and the one on its outer face (null: none, the place
+        // on the room's side was refused, the glass isolates or the face is out of sight).
+        private static (ProbeCandidate room, ProbeCandidate outside) OpeningPair(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry,
+            IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, ProbeSpaceLeak leak, float line, float height, ProbeCandidatePurpose purpose)
+        {
+            var start = leak.center + leak.along * line;
+            start.y = height;
+            var room = PlaceOnSide(space, geometry, settings, start, leak.inward, leak.roomZone, purpose);
+            if (room.status == ProbeCandidateStatus.Rejected || leak.glazed && settings.GlassIsolates)
+                return (room, null);
+            // On a jamb the outer face's line stands off it by the offset, so the line from the room's probe passes the jamb
+            // and does not graze it.
+            bool onJamb = Mathf.Abs(line) > leak.width * .45f;
+            var outer = onJamb ? start - leak.along * (Mathf.Sign(line) * Mathf.Min(settings.Offset, leak.width * .25f)) : start;
+            return (room, PlaceOutside(space, geometry, sources, settings, room.position, outer, -leak.inward,
+                purpose == ProbeCandidatePurpose.WindowLow ? ProbeCandidatePurpose.WindowOutsideLow : ProbeCandidatePurpose.WindowOutsideHigh));
         }
 
         // A window's bar, between two of its lights: how far apart two lights of one window stand.
