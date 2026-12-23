@@ -60,6 +60,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnEmptySlotWithNothingToPutThereOffersNoFix()
+        {
+            var a = NewMaterial("A");
+            var lod0 = Entry("Box_LOD0", 0, "Box", 2, new[] { a, null });
+            var lod1 = Entry("Box_LOD1", 1, "Box", 2, new Material[] { null, a });
+            var issues = new List<CleanupMaterials.Issue>();
+
+            CleanupMaterials.Scan(new[] { lod0, lod1 }, issues);
+
+            var empty = issues.Single(i => i.renderer == lod0.renderer);
+            Assert.AreEqual(CleanupMaterials.Issue.Kind.NullSlot, empty.kind);
+            Assert.IsNull(empty.repair, "LOD0 has no other material to take");
+            StringAssert.Contains("Inspector", empty.description);
+            var filled = issues.Single(i => i.renderer == lod1.renderer);
+            Assert.AreEqual(CleanupMaterials.Issue.Kind.NullSlot, filled.kind,
+                "an empty slot is one finding, and a slot LOD0 leaves empty is LOD0's alone");
+            Assert.AreEqual("puts LOD0's \"A\" there", filled.repair);
+        }
+
+        [Test]
         public void FixFillsEmptySlotsAndTrimsExtraSlots()
         {
             var a = NewMaterial("A");

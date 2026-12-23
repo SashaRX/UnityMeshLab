@@ -221,8 +221,8 @@ namespace SashaRX.UnityMeshLab
 
         static string DefectFixTooltip(MeshCheck check) => check switch
         {
-            MeshCheck.Normals => "Scale normals and tangents to unit length, give zero normals their faces' normal and set tangent signs to ±1; zero tangents stay. Then check this row again.",
-            MeshCheck.EmptySubmeshes => "Remove the empty submeshes and their material slots, then check this row again.",
+            MeshCheck.Normals => "Scales normals and tangents to unit length, gives zero normals their faces' normal and sets tangent signs to ±1, on the model's copies of the meshes; zero tangents stay. Then checks this row again. One Undo step.",
+            MeshCheck.EmptySubmeshes => "Removes the empty submeshes and their material slots from the model's copies of the meshes, then checks this row again. One Undo step.",
             _ => "",
         };
 
@@ -276,15 +276,12 @@ namespace SashaRX.UnityMeshLab
         // Below the table: what a row found that its status line cannot hold.
         void DrawDefectNotes()
         {
-            if (StateOf(MeshCheck.Placement) != CheckState.NotChecked && Defects(MeshCheck.Placement).Count > 0)
-                UiStatus.Message(UiState.Warning, "Scale, size: " + string.Join("; ", Defects(MeshCheck.Placement)
-                    .Select(d => $"{EntryName(d.entry)} ({d.detail})")) + ".");
             if (StateOf(MeshCheck.Normals) != CheckState.NotChecked)
             {
                 int zero = Defects(MeshCheck.Normals).Sum(d => d.extra);
                 if (zero > 0)
                     UiStatus.Message(UiState.Warning, $"{zero:N0} zero tangent(s) stay: a tangent comes from the UVs the normal map was baked on. "
-                        + "Recalculate Tangents, or re-export with tangents.");
+                        + "Press Tangents under Recalculate / Optimize below, or export the model again with tangents.");
             }
         }
 

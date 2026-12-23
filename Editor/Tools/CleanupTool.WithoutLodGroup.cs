@@ -40,6 +40,12 @@ namespace SashaRX.UnityMeshLab
                     "Select a model or a mesh in the Hierarchy. Cleanup works on a LODGroup and on meshes without one.");
                 return;
             }
+            if (EditorUtility.IsPersistent(selected))
+            {
+                UiEmptyState.Draw("'" + selected.name + "' is a file of the project",
+                    "Drag it from the Project window into the scene and select it there: this tab works on the object in the scene.");
+                return;
+            }
             int meshes = StandaloneRendererCount.Of(selected, RepaintAfterCount);
             if (meshes < 0)
             {
@@ -49,12 +55,12 @@ namespace SashaRX.UnityMeshLab
             if (meshes == 0)
             {
                 UiEmptyState.Draw("No meshes under '" + selected.name + "'",
-                    "Select a model or a mesh: an active renderer with a mesh, outside a LODGroup and not a collision mesh.");
+                    "Select a model: an object with visible meshes on it or below it. Collision meshes and the meshes of a LODGroup below it do not count here.");
                 return;
             }
             if (UiEmptyState.Draw("'" + selected.name + "' has no LODGroup",
-                    "Cleanup checks its " + MeshCount(meshes) + " as they are, all as LOD0. The LOD checks of the hierarchy need a LODGroup.",
-                    "Clean Up " + MeshCount(meshes), TakeWithoutLodGroupTooltip(selected)))
+                    "Cleanup can check " + (meshes == 1 ? "its mesh" : "its " + MeshCount(meshes)) + " as LOD0. The checks of the LOD levels need a LODGroup.",
+                    "Check " + (meshes == 1 ? "This Mesh" : "These " + meshes + " Meshes"), TakeWithoutLodGroupTooltip(selected)))
                 TakeWithoutLodGroup(selected);
             DrawAddLodGroup(selected);
         }
@@ -88,7 +94,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (selected.GetComponent<LODGroup>() != null) return;
             if (!UiActions.Button("Add LODGroup to '" + selected.name + "'",
-                    "Add a LODGroup to '" + selected.name + "' with every renderer below it as LOD0; the LOD checks of the hierarchy then run too."))
+                    "Adds a LODGroup to '" + selected.name + "' with every mesh below it as LOD0; the checks of the LOD levels then run too. One Undo step."))
                 return;
             // Every renderer below the root becomes LOD0.
             var lodGroup = LodHierarchy.CreateFromRenderers(selected, 0.5f, requireRenderers: false, out int rendererCount);
@@ -102,8 +108,8 @@ namespace SashaRX.UnityMeshLab
         static string MeshCount(int meshes) => meshes + " mesh" + (meshes == 1 ? "" : "es");
 
         static string TakeWithoutLodGroupTooltip(GameObject selected) =>
-            "Take every active mesh under '" + selected.name + "' outside a LODGroup, collision meshes left out, " +
-            "as one model without LODs, and clean it up as it is.";
+            "Shows every visible mesh under '" + selected.name + "' here as one model without LODs, collision meshes and those of a LODGroup " +
+            "left out. Changes nothing: the checks below it then read them.";
 
         void TakeWithoutLodGroup(GameObject selected)
         {

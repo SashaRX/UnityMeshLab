@@ -74,6 +74,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
+            "Editor/Tools/CleanupTool.FbxFile.cs",
+            "Editor/Tools/CleanupTool.Findings.cs",
             "Editor/Tools/CleanupTool.Levels.cs",
             "Editor/Tools/CleanupTool.MaterialReplace.cs",
             "Editor/Tools/CleanupTool.MeshChecks.cs",

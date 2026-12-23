@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CleanupMaterials
     {
-        internal struct Issue
+        internal struct Issue : ICleanupFinding
         {
             public enum Kind { HiddenShader, MismatchedMaterial, ExtraSlot, ImporterRemap, DuplicateSlot, NullSlot }
             public Kind kind;
@@ -22,7 +22,26 @@ namespace SashaRX.UnityMeshLab
             // For ImporterRemap kind
             public string fbxPath;
             public string remapSourceName;
+            /// <summary>What Fix does about it; null when no fix exists (<see cref="ICleanupFinding.Repair"/>).</summary>
+            public string repair;
+            public bool leftOut;
+
+            public string Description => description;
+            public string Key => $"{kind}:{CleanupFindings.KeyOf(renderer)}:{submeshIndex}:{fbxPath}:{remapSourceName}";
+            public string Repair => repair;
+            public bool LeftOut { get => leftOut; set => leftOut = value; }
         }
+
+        const string PickIt = ": pick one in the Inspector";
+
+        // A material that can stand in a slot; null for none and for a preview material of the tool.
+        static Material Usable(Material material)
+            => material != null && !material.shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix) ? material : null;
+
+        // The slots as the model has them: a preview that is on (Checker, Shells) puts its own materials there meanwhile.
+        static Material[] OwnMaterials(Renderer renderer) => PreviewMaterials.Original(renderer, forAssetWrite: true);
+
+        static string PutLod0s(Material suggested) => suggested != null ? $"puts LOD0's \"{suggested.name}\" there" : null;
 
         /// <summary>Appends the material issues of <paramref name="entries"/> and their FBX imports.</summary>
         internal static void Scan(IReadOnlyList<MeshEntry> entries, List<Issue> issues)
@@ -34,13 +53,13 @@ namespace SashaRX.UnityMeshLab
                 if (e.lodIndex != 0 || e.renderer == null) continue;
                 string key = e.meshGroupKey ?? e.renderer.name;
                 if (!lod0Mats.ContainsKey(key))
-                    lod0Mats[key] = e.renderer.sharedMaterials;
+                    lod0Mats[key] = OwnMaterials(e.renderer);
             }
 
             foreach (var e in entries)
             {
                 if (e.renderer == null || e.meshFilter == null) continue;
-                var mats = e.renderer.sharedMaterials;
+                var mats = OwnMaterials(e.renderer);
                 var mesh = e.meshFilter.sharedMesh;
                 if (mesh == null) continue;
 
@@ -52,7 +71,7 @@ namespace SashaRX.UnityMeshLab
                         string key = e.meshGroupKey ?? e.renderer.name;
                         Material suggested = null;
                         if (lod0Mats.TryGetValue(key, out var l0Null) && i < l0Null.Length)
-                            suggested = l0Null[i];
+                            suggested = Usable(l0Null[i]);
 
                         issues.Add(new Issue
                         {
@@ -61,7 +80,8 @@ namespace SashaRX.UnityMeshLab
                             submeshIndex = i,
                             current = null,
                             suggested = suggested,
-                            description = $"{e.renderer.name}: material slot [{i}] is empty (null)"
+                            description = $"{e.renderer.name}: slot {i} has no material" + (suggested == null ? PickIt : ""),
+                            repair = PutLod0s(suggested),
                         });
                     }
                 }
@@ -75,7 +95,7 @@ namespace SashaRX.UnityMeshLab
                         string key = e.meshGroupKey ?? e.renderer.name;
                         Material suggested = null;
                         if (lod0Mats.TryGetValue(key, out var l0) && i < l0.Length)
-                            suggested = l0[i];
+                            suggested = Usable(l0[i]);
 
                         issues.Add(new Issue
                         {
@@ -84,7 +104,8 @@ namespace SashaRX.UnityMeshLab
                             submeshIndex = i,
                             current = mats[i],
                             suggested = suggested,
-                            description = $"{e.renderer.name}: slot [{i}] has hidden shader \"{mats[i].shader.name}\""
+                            description = $"{e.renderer.name}: a preview material of Mesh Lab is left in slot {i}" + (suggested == null ? PickIt : ""),
+                            repair = PutLod0s(suggested),
                         });
                     }
                 }
@@ -98,10 +119,10 @@ namespace SashaRX.UnityMeshLab
                         int count = Mathf.Min(mats.Length, l0.Length);
                         for (int i = 0; i < count; i++)
                         {
-                            if (mats[i] == l0[i]) continue;
-                            // Skip if already flagged as hidden shader
-                            if (mats[i] != null && mats[i].shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix))
-                                continue;
+                            // A slot empty here or in LOD0 is a finding of its own.
+                            if (mats[i] == l0[i] || mats[i] == null || Usable(l0[i]) == null) continue;
+                            // Skip if already flagged as a preview material
+                            if (Usable(mats[i]) == null) continue;
                             issues.Add(new Issue
                             {
                                 kind = Issue.Kind.MismatchedMaterial,
@@ -109,7 +130,8 @@ namespace SashaRX.UnityMeshLab
                                 submeshIndex = i,
                                 current = mats[i],
                                 suggested = l0[i],
-                                description = $"{e.renderer.name} (LOD{e.lodIndex}): material [{i}] differs from LOD0"
+                                description = $"{e.renderer.name} (LOD{e.lodIndex}): slot {i} has \"{mats[i].name}\", LOD0 has \"{l0[i].name}\"",
+                                repair = PutLod0s(l0[i]),
                             });
                         }
                     }
@@ -125,7 +147,8 @@ namespace SashaRX.UnityMeshLab
                         submeshIndex = mesh.subMeshCount,
                         current = null,
                         suggested = null,
-                        description = $"{e.renderer.name}: {mats.Length} materials but only {mesh.subMeshCount} submesh(es)"
+                        description = $"{e.renderer.name}: {mats.Length} material slots for a mesh with {(mesh.subMeshCount == 1 ? "1 part" : mesh.subMeshCount + " parts")}; the last part is drawn again for each slot too many",
+                        repair = mats.Length - mesh.subMeshCount == 1 ? "removes the last slot" : $"removes the last {mats.Length - mesh.subMeshCount} slots",
                     });
                 }
 
@@ -146,7 +169,8 @@ namespace SashaRX.UnityMeshLab
                                 submeshIndex = i,
                                 current = mats[i],
                                 suggested = null,
-                                description = $"{e.renderer.name}: material \"{mats[i].name}\" in slots [{firstSlot}] and [{i}] — submeshes can be merged"
+                                description = $"{e.renderer.name}: \"{mats[i].name}\" is in slots {firstSlot} and {i}, which costs a draw call more",
+                                repair = "joins the two slots",
                             });
                         }
                         else
@@ -173,7 +197,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in entries)
             {
                 if (e.lodIndex != 0 || e.renderer == null) continue;
-                foreach (var mat in e.renderer.sharedMaterials)
+                foreach (var mat in OwnMaterials(e.renderer))
                 {
                     if (mat != null && !mat.shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix))
                         correctMats[mat.name] = mat;
@@ -216,9 +240,9 @@ namespace SashaRX.UnityMeshLab
                             remapSourceName = sourceName,
                             current = mat,
                             suggested = mat, // remap is already correct, FBX needs re-export
-                            description = $"{fbxName}: FBX contains bad material \"{sourceName}\"" +
-                                (mat != null ? $" (remapped to \"{mat.name}\")" : "") +
-                                " — re-export FBX to fix"
+                            description = $"{fbxName}: a material in the file is named \"{sourceName}\"" +
+                                (mat != null ? $" (the import shows \"{mat.name}\" for it)" : "") +
+                                "; Overwrite FBX writes the right name"
                         });
                     }
                 }
@@ -258,8 +282,8 @@ namespace SashaRX.UnityMeshLab
                             remapSourceName = mat.name,
                             current = mat,
                             suggested = suggested,
-                            description = $"{fbxName}: embedded material \"{mat.name}\" has bad shader" +
-                                (suggested != null ? $" → suggest \"{suggested.name}\"" : " — re-export FBX to fix")
+                            description = $"{fbxName}: a material in the file is named \"{mat.name}\", the name a preview or an export left; " +
+                                "Overwrite FBX writes the right name"
                         });
                     }
                 }

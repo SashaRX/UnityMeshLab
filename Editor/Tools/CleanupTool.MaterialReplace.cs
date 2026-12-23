@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string ReplaceUndo = "Cleanup: Replace Material";
 
-        // The model's materials as the last Scan read them; null before a Scan.
+        // The model's materials as last read; null until the box is drawn for a model or Material slots was checked.
         List<Material> modelMaterials;
         int replaceFromIndex;
         Material replaceWith;
@@ -25,8 +25,8 @@ namespace SashaRX.UnityMeshLab
         void ScanModelMaterials()
         {
             modelMaterials = ModelMaterials(ctx.MeshEntries);
-            materialsNotImported = ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.fbxMesh != null
-                && AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(e.fbxMesh)) is ModelImporter importer
+            // A file at a time: a model of a level has thousands of meshes from a few files.
+            materialsNotImported = SidecarStore.FbxPaths(ctx.MeshEntries).Any(path => AssetImporter.GetAtPath(path) is ModelImporter importer
                 && importer.materialImportMode == ModelImporterMaterialImportMode.None);
             replaceFromIndex = Mathf.Clamp(replaceFromIndex, 0, Mathf.Max(0, modelMaterials.Count - 1));
         }
@@ -38,44 +38,51 @@ namespace SashaRX.UnityMeshLab
             {
                 if (modelMaterials == null)
                 {
-                    UiStatus.Note("Scan lists the model's materials.");
+                    UiStatus.Note("Reading the model's materials…");
+                    // Read after this event: drawing only draws.
+                    Later(() =>
+                    {
+                        if (modelMaterials != null || !HasModel) return;
+                        ScanModelMaterials();
+                        requestRepaint?.Invoke();
+                    });
                     return;
                 }
                 if (modelMaterials.Count == 0)
                 {
-                    UiStatus.Note("No material on the model's renderers.");
+                    UiStatus.Note("The model's objects have no material.");
                     return;
                 }
                 var names = modelMaterials.Select(m => m != null ? m.name : "(missing)").ToArray();
-                replaceFromIndex = UiFields.Popup("Material", "The model's material to replace, on every renderer slot that shows it.",
+                replaceFromIndex = UiFields.Popup("Material", "The material to replace, on every object of the model that has it.",
                     Mathf.Clamp(replaceFromIndex, 0, names.Length - 1), names);
                 replaceWith = UiFields.Object("Replace with", "A material asset: the slots take it, and Overwrite FBX writes it into the FBX.",
                     replaceWith, false);
                 var from = modelMaterials[replaceFromIndex];
                 string fromName = from != null ? from.name : "(missing)";
-                string blockedBy = from == null ? "The material is gone: Scan again."
+                string blockedBy = from == null ? "This material is gone: press Check on Material slots to list the materials again."
                     : replaceWith == null ? "Pick the material to replace it with."
                     : replaceWith == from ? "Pick another material than the one it replaces."
                     : !EditorUtility.IsPersistent(replaceWith) ? "Pick a material asset: the FBX importer can map only to an asset."
                     : null;
-                if (UiActions.Button("Replace", $"Replaces '{fromName}' on every renderer slot of the model that shows it (Undo).", UiRole.Apply, blockedBy))
+                if (UiActions.Button("Replace", $"Puts the new material in place of '{fromName}' on every object of the model. One Undo step.", UiRole.Apply, blockedBy))
                 {
                     var target = replaceWith;
                     Later(() =>
                     {
                         int slots = ReplaceMaterial(ctx.MeshEntries, from, target, ReplaceUndo);
-                        UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). " + SaveNote);
+                        UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). " + ReplaceNote);
                         ScanMaterials();
                         requestRepaint?.Invoke();
                     });
                 }
-                UiStatus.Note(SaveNote);
-            }, "Swap one material of the model for another; the FBX save keeps the change in the file.");
+                UiStatus.Note(ReplaceNote);
+            }, "Puts one material of the model in place of another.");
         }
 
-        string SaveNote => materialsNotImported
-            ? "Material import is off on this model: the replacement stays in the scene; Overwrite FBX writes it once the importer imports materials."
-            : "Overwrite FBX writes the new material into each FBX node's slot and maps it on the importer.";
+        string ReplaceNote => materialsNotImported
+            ? "This FBX imports no materials (its import settings), so the replacement stays in the scene. Overwrite FBX writes it once materials are imported."
+            : "Overwrite FBX keeps the new material in the file.";
 
         /// <summary>The distinct materials on the included entries' renderers, in order of first use; a preview shows its original slots.</summary>
         internal static List<Material> ModelMaterials(IEnumerable<MeshEntry> entries)

@@ -226,6 +226,16 @@ namespace SashaRX.UnityMeshLab.Tests
                 using (var unchanged = FbxSourceDocument.Load(Path.GetFullPath(path)))
                     Assert.AreEqual(4, Saved(unchanged).GetPolygonCount(), "a check writes nothing");
 
+                // The button asks before it writes the file, with what it changes there; Cancel leaves the file alone.
+                string asked = null;
+                var answer = FbxOverwritePrompt.Answer;
+                FbxOverwritePrompt.Answer = choice => { asked = string.Join("; ", choice.rows.Select(r => r.path + ": " + r.changes)); return null; };
+                try { Call("AskThenFixFbxFiles"); }
+                finally { FbxOverwritePrompt.Answer = answer; }
+                StringAssert.StartsWith(path, asked);
+                StringAssert.Contains("1 polygon without area", asked);
+                Assert.IsFalse(tool.Busy, "nothing runs after Cancel");
+
                 Call("RunMeshRow", row, true);
 
                 Assert.IsFalse((bool)Call("HasIssues", row), "the row is read again after its fix");

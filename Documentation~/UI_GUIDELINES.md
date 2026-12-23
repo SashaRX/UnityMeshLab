@@ -90,7 +90,11 @@ another tab.
   in folds by subject, each closed fold counting what its checks found ("1 error, 2
   observations"). A row's button is Check (reads, changes nothing) until its run found
   something a fix can mend, then Fix; what the row found in detail stands under it as
-  lines in their state's colour. A fold's Check All / Fix All stand side by side over
+  lines in their state's colour. A line says what Fix does about it ("… Fix deletes
+  it.") and has a tick to leave it out, or says what to do by hand where no fix exists;
+  a line about a mesh has Show, which turns the previews to its LOD. After a fix the row
+  is checked again by itself, and what stayed is said with the reason. A fix that writes
+  a file asks first and is not called Fix. A fold's Check All / Fix All stand side by side over
   its rows; candidates a fix takes one by one (Split, Merge) are listed under their row
   with a switch each and one button for the chosen ones.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a

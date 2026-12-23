@@ -12,12 +12,20 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CleanupScene
     {
-        internal struct Issue
+        internal struct Issue : ICleanupFinding
         {
             public enum Kind { OrphanedLod, LodGroupMismatch, MissingLod0Suffix, RootHasMesh, MissingCollider, InvalidRootName, InvalidChars }
             public Kind kind;
             public GameObject gameObject;
             public string description;
+            /// <summary>What Fix does about it; null when no fix exists (<see cref="ICleanupFinding.Repair"/>).</summary>
+            public string repair;
+            public bool leftOut;
+
+            public string Description => description;
+            public string Key => kind + ":" + CleanupFindings.KeyOf(gameObject);
+            public string Repair => repair;
+            public bool LeftOut { get => leftOut; set => leftOut = value; }
         }
 
         /// <summary>
@@ -80,8 +88,9 @@ namespace SashaRX.UnityMeshLab
                     {
                         kind = Issue.Kind.OrphanedLod,
                         gameObject = child.gameObject,
-                        description = $"{child.name}: not referenced by LODGroup" +
-                            (orphanedFromPrefab ? " (not in FBX prefab)" : "")
+                        description = $"{child.name}: in no level of the LODGroup, so it is drawn at every distance" +
+                            (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
+                        repair = "deletes it",
                     });
                 }
             }
@@ -126,11 +135,16 @@ namespace SashaRX.UnityMeshLab
 
                 if (mismatch)
                 {
+                    // As the fix makes them: a level per index up to the highest, an index without an object empty.
+                    int byNames = lodChildren.Keys.Max() + 1;
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.LodGroupMismatch,
                         gameObject = lodGroup.gameObject,
-                        description = $"LODGroup can be rebuilt from hierarchy ({lodChildren.Count} LOD level(s) detected)"
+                        description = $"{lodGroup.name}: the LODGroup's levels are not what the _LOD names say ({LevelCount(byNames)} by the names)",
+                        repair = byNames == lods.Length
+                            ? "fills the levels by the names, the distances stay"
+                            : "fills the levels by the names and sets new distances",
                     });
                 }
             }
@@ -152,7 +166,8 @@ namespace SashaRX.UnityMeshLab
                             {
                                 kind = Issue.Kind.MissingLod0Suffix,
                                 gameObject = r.gameObject,
-                                description = $"{r.name}: LOD0 renderer missing _LOD0 suffix"
+                                description = $"{r.name}: in LOD0 without _LOD0 in its name",
+                                repair = $"renames it to {r.name}_LOD0",
                             });
                         }
                     }
@@ -171,7 +186,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     kind = Issue.Kind.RootHasMesh,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: root has mesh — should be empty pivot with LODGroup only"
+                    description = $"{root.name}: the object with the LODGroup draws a mesh itself, which no level hides",
+                    // Only a MeshFilter's mesh can move: a skinned one belongs to its bones.
+                    repair = rootMf != null && rootMf.sharedMesh != null ? "moves the mesh to a child as LOD0 and fills the levels again" : null,
                 });
             }
 
@@ -183,44 +200,56 @@ namespace SashaRX.UnityMeshLab
                 {
                     kind = Issue.Kind.MissingCollider,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: has collision mesh but no collider"
+                    description = $"{root.name}: has a collision mesh and no collider",
+                    repair = "adds a MeshCollider",
                 });
             }
 
             // Check if root name has _LOD/_COL/_Collider suffix (should be clean base name)
             if (hasLodGroup && MeshHygieneUtility.HasLodOrColSuffix(root.name))
             {
+                string baseName = MeshNaming.GroupKey(root.name);
                 issues.Add(new Issue
                 {
                     kind = Issue.Kind.InvalidRootName,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: root name has LOD/COL suffix — should be base name"
+                    description = $"{root.name}: the whole model has the name of one level or of a collision mesh",
+                    repair = string.IsNullOrEmpty(baseName) || baseName == root.name ? null : $"renames it to {baseName}",
                 });
             }
 
-            // Check root + direct children for invalid characters (dots, cyrillic, etc.)
-            if (MeshHygieneUtility.HasInvalidChars(root.name))
+            // Check root + direct children for characters an FBX node or an asset file may not keep
+            CheckName(root.gameObject, issues);
+            for (int i = 0; i < root.childCount; i++) CheckName(root.GetChild(i).gameObject, issues);
+        }
+
+        static void CheckName(GameObject go, List<Issue> issues)
+        {
+            if (!MeshHygieneUtility.HasInvalidChars(WithoutCopyNumber(go.name))) return;
+            issues.Add(new Issue
             {
-                issues.Add(new Issue
-                {
-                    kind = Issue.Kind.InvalidChars,
-                    gameObject = root.gameObject,
-                    description = $"{root.name}: name contains invalid characters (dots, cyrillic, etc.)"
-                });
-            }
-            for (int i = 0; i < root.childCount; i++)
-            {
-                var child = root.GetChild(i);
-                if (MeshHygieneUtility.HasInvalidChars(child.name))
-                {
-                    issues.Add(new Issue
-                    {
-                        kind = Issue.Kind.InvalidChars,
-                        gameObject = child.gameObject,
-                        description = $"{child.name}: name contains invalid characters"
-                    });
-                }
-            }        }
+                kind = Issue.Kind.InvalidChars,
+                gameObject = go,
+                description = $"{go.name}: the name has characters other than A–Z, a–z, 0–9 and _",
+                repair = $"renames it to {MeshHygieneUtility.SanitizeName(go.name)}",
+            });
+        }
+
+        /// <summary>
+        /// The name without the number Unity gives a copy ("Crate (1)" → "Crate"): every second object placed in a scene
+        /// has one, and it is no fault of the model.
+        /// </summary>
+        internal static string WithoutCopyNumber(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name[name.Length - 1] != ')') return name;
+            int open = name.LastIndexOf(" (", StringComparison.Ordinal);
+            if (open <= 0 || open + 2 >= name.Length - 1) return name;
+            for (int i = open + 2; i < name.Length - 1; i++)
+                if (name[i] < '0' || name[i] > '9') return name;
+            return name.Substring(0, open);
+        }
+
+        static string LevelCount(int levels) => levels == 1 ? "1 level" : levels + " levels";
 
         /// <summary>Whether <paramref name="lodGroup"/> holds, level by level, the renderers its children's _LOD{n} names give it.</summary>
         internal static bool LodsMatchNames(LODGroup lodGroup)
