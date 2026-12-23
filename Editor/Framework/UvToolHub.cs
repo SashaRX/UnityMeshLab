@@ -1729,12 +1729,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[Backup] '{relativePath}' is not a repo-relative Assets path.");
                 return;
             }
-            string fullPath = System.IO.Path.GetFullPath(assetPath);
-            string name = System.IO.Path.GetFileNameWithoutExtension(fullPath);
-            string ext = System.IO.Path.GetExtension(fullPath);
-            string backupPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fullPath), name + "_main" + ext);
-            int slash = relativePath.LastIndexOf('/');
-            string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
+            string backupAssetPath = MainVersionPath(relativePath);
+            string backupPath = System.IO.Path.GetFullPath(backupAssetPath);
             string stagedPath = backupPath + ".tmp";
             string error = null;
             var job = new UiJob("Get version from main")

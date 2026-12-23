@@ -48,6 +48,11 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.DoesNotContain("Escape", UvToolHub.CancelTooltip(false), "It is read from the keyboard on Windows only, and never for a tab's own run");
         }
 
+        [TestCase("Assets/Models/Barrel.fbx", "Assets/Models/Barrel_main.fbx")]
+        [TestCase("Assets\\Models\\Barrel.FBX", "Assets/Models/Barrel_main.FBX")]
+        [TestCase("Assets/v1.2/Barrel", "Assets/v1.2/Barrel_main")]
+        public void TheVersionFromMainStandsBesideTheFile(string file, string copy) => Assert.AreEqual(copy, UvToolHub.MainVersionPath(file));
+
         [Test]
         public void ClosingWithUnsavedWorkSaysWhatWouldBeLostAndWhereToSaveIt()
         {
