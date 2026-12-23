@@ -1,0 +1,128 @@
+// ModelCommands.cs — the commands that look at models and change nothing: which there are and which recipe takes each,
+// what one is made of, and what is wrong with them by the project's own requirements.
+
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal static class ModelCommands
+    {
+        const long FindLimit = 200;
+
+        internal static IEnumerable<MeshLabCommand> All()
+        {
+            yield return new MeshLabCommand("models.find",
+                "Lists the models of a folder and everything under it, each with the Prepare recipe that takes it.",
+                CommandEffect.ReadOnly, Find,
+                CommandParameter.Text("folder", "The folder to look in.").Otherwise("Assets"),
+                CommandParameter.Text("name", "Only models of this name: * stands for any run of characters, ? for one, ; parts several. SM_* is every SM_ model."),
+                CommandParameter.Whole("limit", "The most to list; all are counted.", 1, 5000).Otherwise(FindLimit))
+            {
+                Gives = "The number of models and, for each, its path, its file's size and its recipe (null: no recipe takes it, Prepare leaves it as it is unless one is named).",
+                Guide = "prepare",
+                Example = "{\"folder\": \"Assets/Props\", \"name\": \"SM_*\"}",
+                TakesTime = true,
+            };
+            yield return new MeshLabCommand("model.inspect",
+                "What a model is made of: its meshes with their triangles, vertices, UV channels and vertex colours, LOD levels, colliders and collision meshes, materials, size, import settings, what Mesh Lab keeps for it, and its recipe.",
+                CommandEffect.ReadOnly, ModelFacts.Inspect,
+                CommandParameter.Text("model", $"A model or a prefab (Assets/…), or an object of an open scene as {CommandTargets.ScenePrefix}Root/Child.").Needed())
+            {
+                Gives = "The facts by subject. Lengths are in metres.",
+                Example = "{\"model\": \"Assets/Props/SM_Chair.fbx\"}",
+                TakesTime = true,
+            };
+            yield return new MeshLabCommand("model.validate",
+                "Checks models against the requirements of their recipe (the default ones where no recipe takes them): broken and tiny faces, flipped normals, UVs, vertex limit, scale and units, LOD chain, names. Changes nothing.",
+                CommandEffect.ReadOnly, Validate, CommandTargets.Parameters)
+            {
+                Gives = "For each model an outcome (passed, warnings, errors) and its findings with the object each is about; under checks, why each finding matters and what to do about it.",
+                Guide = "prepare",
+                Example = "{\"models\": [\"Assets/Props\"]}",
+                TakesTime = true,
+                NeedsIdleEditor = true,
+            };
+        }
+
+        // ── models.find ──
+
+        static void Find(CommandRun run)
+        {
+            string asked = run.Arguments.Text("folder");
+            string folder = CommandTargets.ProjectPath(asked);
+            if (folder == null || !AssetDatabase.IsValidFolder(folder)) throw new CommandRefusedException($"There is no folder '{asked}'.");
+            string pattern = run.Arguments.Text("name");
+            int limit = run.Arguments.Whole("limit") ?? (int)FindLimit;
+            // The recipes are edited while the worker reads: it takes copies of what decides the match.
+            var recipes = MeshLabProjectSettings.Instance.recipes.Where(r => r != null)
+                .Select(r => new PrepareRecipe { name = r.name, namePattern = r.namePattern, folderPattern = r.folderPattern }).ToList();
+            string onDisk = CommandTargets.OnDisk(folder);
+            int count = 0;
+            var models = new List<object>();
+            run.StartJob(new UiJob("Agent: Find Models").OnWorker("Reading the folders", worker =>
+            {
+                foreach (string path in PrepareRecipeCount.ModelsUnder(onDisk, folder, worker).OrderBy(p => p, StringComparer.Ordinal))
+                {
+                    if (count % 64 == 0) worker.Alive();
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    if (!string.IsNullOrWhiteSpace(pattern) && !PrepareRecipes.NameMatches(pattern, name)) continue;
+                    count++;
+                    if (models.Count >= limit) continue;
+                    string under = path.Substring(0, path.LastIndexOf('/'));
+                    models.Add(new Dictionary<string, object>
+                    {
+                        ["model"] = path,
+                        ["kilobytes"] = new FileInfo(onDisk + path.Substring(folder.Length)).Length / 1024,
+                        ["recipe"] = recipes.FirstOrDefault(r => r.Matches(name, under))?.name,
+                    });
+                }
+            }), outcome => run.Answer($"{MeshValidation.Plural(count, "model", "models")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.",
+                new Dictionary<string, object> { ["count"] = count, ["models"] = models }));
+        }
+
+        // ── model.validate ──
+
+        static void Validate(CommandRun run)
+        {
+            var targets = CommandTargets.Of(run.Arguments, toWrite: false);
+            var chains = new List<(PrepareTarget target, PrepareChain chain)>();
+            var results = new List<PrepareResult>();
+            var failed = new List<object>();
+            run.StartJob(targets.Stages(new UiJob("Agent: Check Models"))
+                .InSlices("Finding each model's recipe", () => targets.Chains(target => PrepareRunner.Chain(target).ChecksOnly(), chains))
+                .InSlices("Checking the models", () => PrepareJob.Targets(chains, false, results.Add, (target, error) => failed.Add(Failed(target, error)))),
+                outcome =>
+                {
+                    int errors = results.Count(r => r.BlocksApply), warnings = results.Count(r => !r.BlocksApply && r.Level == PrepareLevel.Warning);
+                    var told = new Dictionary<string, object> { ["outcomes"] = PrepareAnswers.Counts(results) };
+                    AddTo(told, failed, targets.All.Count - results.Count - failed.Count);
+                    run.Answer($"{MeshValidation.Plural(results.Count, "model", "models")} checked: {errors} with errors, {warnings} with warnings, {results.Count - errors - warnings} passed.",
+                        With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), ["models"] = results.Select(PrepareAnswers.Of).ToList() }),
+                        failed.Count == 0 && results.Count + failed.Count == targets.All.Count,
+                        brief: () => With(told, PrepareAnswers.InShort(results)));
+                });
+        }
+
+        internal static object Failed(PrepareTarget target, Exception error)
+            => new Dictionary<string, object> { ["model"] = PrepareAnswers.NameOf(target), ["error"] = $"{error.GetType().Name}: {error.Message}" };
+
+        /// <summary>What a run did not come through: the models an error stopped at, and how many were not reached.</summary>
+        internal static void AddTo(Dictionary<string, object> told, List<object> failed, int notReached)
+        {
+            if (failed.Count > 0) told["failed"] = failed;
+            if (notReached > 0) told["not_reached"] = notReached;
+        }
+
+        internal static Dictionary<string, object> With(Dictionary<string, object> told, Dictionary<string, object> more)
+        {
+            var both = new Dictionary<string, object>(told);
+            foreach (var pair in more) both[pair.Key] = pair.Value;
+            return both;
+        }
+    }
+}
