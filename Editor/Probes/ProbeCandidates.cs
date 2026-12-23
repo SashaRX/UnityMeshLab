@@ -1314,19 +1314,19 @@ namespace SashaRX.UnityMeshLab
             return Rectangle(a, b) && Rectangle(b, a);
         }
 
-        // In a's frame: b beside a, over or under it, or one within the other, their edges in line by a bar.
-        private static bool Rectangle(ProbeSpaceLeak a, ProbeSpaceLeak b)
+        // In the frame of `one`: `other` beside it, over or under it, or one within the other, their edges in line by a bar.
+        private static bool Rectangle(ProbeSpaceLeak one, ProbeSpaceLeak other)
         {
-            var between = b.center - a.center;
-            if (Mathf.Abs(Vector3.Dot(between, a.inward)) > WindowBar)
+            var between = other.center - one.center;
+            if (Mathf.Abs(Vector3.Dot(between, one.inward)) > WindowBar)
                 return false;
-            float at = Vector3.Dot(between, a.along);
-            float left = at - b.width * .5f + a.width * .5f, right = at + b.width * .5f - a.width * .5f;
-            float under = b.bottom - a.bottom, above = b.top - a.top;
+            float at = Vector3.Dot(between, one.along);
+            float left = at - other.width * .5f + one.width * .5f, right = at + other.width * .5f - one.width * .5f;
+            float under = other.bottom - one.bottom, above = other.top - one.top;
             bool jambs = Mathf.Abs(left) <= WindowBar && Mathf.Abs(right) <= WindowBar;
             bool heights = Mathf.Abs(under) <= WindowBar && Mathf.Abs(above) <= WindowBar;
-            float apart = Mathf.Abs(at) - (a.width + b.width) * .5f;
-            float over = Mathf.Max(a.bottom, b.bottom) - Mathf.Min(a.top, b.top);
+            float apart = Mathf.Abs(at) - (one.width + other.width) * .5f;
+            float over = Mathf.Max(one.bottom, other.bottom) - Mathf.Min(one.top, other.top);
             if (heights && apart <= WindowBar || jambs && over <= WindowBar)
                 return true;
             // One within the other: the frame read as a whole round its lights.
