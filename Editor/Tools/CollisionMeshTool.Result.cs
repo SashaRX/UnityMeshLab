@@ -234,7 +234,7 @@ namespace SashaRX.UnityMeshLab
             // The result the save was of is gone: nothing here speaks of it.
             if (version != resultVersion) return;
             var end = ctx.Assets.LastToolSave;
-            var done = end.written.Concat(end.unfinished).Concat(end.upToDate).ToList();
+            var done = Done(end);
             if (end.cancelled && done.Count == 0)
             {
                 saveState = UiState.NotRun;
@@ -252,8 +252,7 @@ namespace SashaRX.UnityMeshLab
                 saveWords = end.written.Count + end.unfinished.Count == 0
                     ? $"{Files(done)} already held this collision, {time}"
                     : $"Saved into {Files(done)}, {time}";
-                if (end.unfinished.Count > 0) saveWords += $". An import setting of {Files(end.unfinished)} could not be set: the Console says which";
-                else if (done.Count < files) saveWords += $". {CountOf(files - done.Count, "file was", "files were")} not written: the Console says why";
+                saveWords += LeftToSay(end, files);
                 unsaved = done.Count < files && unsaved;
                 var own = SidecarStore.FbxPaths(ctx.MeshEntries);
                 bool intoModel = done.Exists(path => own.Contains(path, StringComparer.OrdinalIgnoreCase));
@@ -284,6 +283,27 @@ namespace SashaRX.UnityMeshLab
             }
             seenModel = resultOf.meshes + "/" + Stamps();
             LookAtResult();
+        }
+
+        // The files that hold now what the save was to put into them: also one written without an import setting it needed.
+        static List<string> Done(MeshAssetOperations.ToolSaveEnd end) => end.written.Concat(end.unfinished).Concat(end.upToDate).ToList();
+
+        // What did not go as asked, after the words of what did.
+        static string LeftToSay(MeshAssetOperations.ToolSaveEnd end, int files)
+        {
+            string words = end.unfinished.Count > 0 ? $". An import setting of {Files(end.unfinished)} could not be set: the Console says which" : "";
+            int missing = files - Done(end).Count;
+            return missing > 0 ? words + $". {CountOf(missing, "file was", "files were")} not written: the Console says why" : words;
+        }
+
+        /// <summary>How a save that took the collision out of <paramref name="files"/> files ended, as the tab words it.</summary>
+        internal static (UiState state, string words) RemovedWords(MeshAssetOperations.ToolSaveEnd end, int files, string time)
+        {
+            var done = Done(end);
+            if (done.Count > 0)
+                return (done.Count < files || end.unfinished.Count > 0 ? UiState.Warning : UiState.Ok, $"Taken out of {Files(done)}, {time}" + LeftToSay(end, files));
+            return end.cancelled ? (UiState.NotRun, "Not removed: the save was cancelled, no file was changed")
+                : (UiState.Error, "Not removed: the FBX was not written. The Console says why");
         }
 
         static string Files(IEnumerable<string> paths)
@@ -581,20 +601,16 @@ namespace SashaRX.UnityMeshLab
             saving = true;
             removeOf = ctx.LodGroup;
             int version = resultVersion;
-            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, true, () => DestroyAll(staged.Values), written =>
+            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, true, () => DestroyAll(staged.Values), _ =>
             {
                 saving = false;
                 existingStale = true;
                 var end = ctx.Assets.LastToolSave;
-                string time = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-                removeState = written.Count == staged.Count ? UiState.Ok : end.cancelled ? UiState.NotRun : UiState.Error;
-                removeWords = written.Count == staged.Count ? $"Taken out of {Files(written)}, {time}"
-                    : end.cancelled ? "Not removed: the save was cancelled, no file was changed"
-                    : "Not every collision mesh was taken out of the FBX: the Console says why";
+                (removeState, removeWords) = RemovedWords(end, staged.Count, DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
                 if (version == resultVersion)
                 {
                     // What was made here is not in the file any more, if it was.
-                    if (savedToFile && written.Count > 0)
+                    if (savedToFile && Done(end).Count > 0)
                     {
                         savedToFile = false;
                         saveWords = null;

@@ -226,6 +226,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Unsaved);
         }
 
+        // ── Remove from FBX ──
+
+        [Test]
+        public void AFileWrittenWithoutAnImportSetting_HasNoCollisionAnyMore()
+        {
+            var end = new MeshAssetOperations.ToolSaveEnd();
+            end.unfinished.Add("Assets/Bench.fbx");
+            var (state, words) = CollisionMeshTool.RemovedWords(end, 1, "10:00");
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.StartsWith("Taken out of Bench.fbx, 10:00", words);
+            StringAssert.Contains("import setting", words);
+
+            end = new MeshAssetOperations.ToolSaveEnd();
+            end.written.Add("Assets/Bench.fbx");
+            Assert.AreEqual((UiState.Ok, "Taken out of Bench.fbx, 10:00"), CollisionMeshTool.RemovedWords(end, 1, "10:00"));
+            (state, words) = CollisionMeshTool.RemovedWords(end, 2, "10:00");
+            Assert.AreEqual(UiState.Warning, state, "the other file still has it");
+            StringAssert.Contains("1 file was not written", words);
+
+            Assert.AreEqual(UiState.Error, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd(), 1, "10:00").state);
+            Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
+        }
+
         // ── The collision meshes in the model ──
 
         [Test]
