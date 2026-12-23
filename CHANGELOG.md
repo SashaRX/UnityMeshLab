@@ -328,6 +328,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Baking: Resolution, which had no effect, is gone.
 - Baking: a file that already held the result counts as saved, and a save that was cancelled or failed says so under the button.
 - Baking: switched-off save buttons and the 'Not saved yet' line name the true reason: a bake in flight, Selected Object Only, meshes left out, or meshes that come from no FBX file.
+- Baking: a bake of AO on the graphics card no longer stops the window at its start and its end: the meshes are read a few at a time, and the preparing of the rays and the correction of large faces go on in the background, with Cancel at hand. Only the first bake after Unity starts still waits a moment for the graphics card's shaders.
+- Baking: AO baked on the graphics card gets the correction of large faces on meshes imported with Read/Write off too, and a mesh without normals no longer gets some from the bake.
+- Baking: AO baked on the graphics card is as dark at edges and corners as the one the processor bakes. A ray that began on the face beside its vertex stopped there and missed what stands behind, so such a vertex came out up to an eighth too light.
 - Remesh & Bake: the question before replacing the source FBX says what is removed from the file, counted: LODs, collision meshes, other objects, animations, saved UV2.
 - Remesh & Bake: meshes left out of the result are named with the reason, not counted as material warnings.
 - Remesh & Bake: a result that is not saved is no longer dropped by a new run without a question, and the tab stays with its model when another object is selected.

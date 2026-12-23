@@ -19,7 +19,7 @@ their CPU paths.
 
 | Area | Fixtures |
 |---|---|
-| Kernels, GPU against CPU projection, AO, padding | `ComputeShaderImportTests`, `RemeshProjectionSurfaceTests`, `RemeshBakeTests`, `RemeshSurfacePaddingTests`, `VertexAOBakerBlurTests`, `GpuWatchdogReportsErrorsButKeepsCancellationTerminal` in `PrReviewRegressionTests` |
+| Kernels, GPU against CPU projection, AO, padding | `ComputeShaderImportTests`, `RemeshProjectionSurfaceTests`, `RemeshBakeTests`, `RemeshSurfacePaddingTests`, `VertexAOBakerBlurTests`, `VertexAOGpuBakeTests`, `GpuWatchdogReportsErrorsButKeepsCancellationTerminal` in `PrReviewRegressionTests` |
 | Lighting and normal maps | `RemeshPreviewNormalPackingTests`, `RemeshNormalFrameTests`, `RemeshSourceNormalScaleTests`, `RemeshPreviewLightingTests` |
 | The window's views | `PreviewLinesTests`, `ViewportOverlayTests`, `ViewportElementsTests`, `ViewportPerformanceTests`, `MaterialChannelPreviewTests` |
 | Visibility's rendered views | `Tools~/run-visibility-gpu-tests.ps1 -Mode Gpu`, which makes the project itself and fails when the GPU cannot be used. It starts a Unity of its own, on the API a new project takes there, or on Direct3D 11 with `-ForceD3D11`; it has no switch for the other three |
