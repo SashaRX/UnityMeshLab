@@ -276,7 +276,7 @@ namespace SashaRX.UnityMeshLab
             }
             else
             {
-                string time = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                string time = TimeNow;
                 saveState = done.Count < files || end.unfinished.Count > 0 ? UiState.Warning : UiState.Ok;
                 saveWords = end.written.Count + end.unfinished.Count == 0
                     ? $"{Files(done)} already held this collision, {time}"
@@ -340,6 +340,9 @@ namespace SashaRX.UnityMeshLab
             var names = paths.Select(System.IO.Path.GetFileName).ToList();
             return names.Count == 1 ? names[0] : names.Count + " files";
         }
+
+        // The time a line in the tab is of.
+        static string TimeNow => DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
         static string CountOf(int count, string one, string many) => count == 1 ? "1 " + one : count + " " + many;
 
@@ -463,7 +466,7 @@ namespace SashaRX.UnityMeshLab
                     collidersOf = model;
                     collidersLeft = bareMeshes;
                     (collidersState, collidersWords) = CollidersMade(outcome, bare, bareMeshes, results.Any(result => result.Level >= PrepareLevel.Warning),
-                        DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                        TimeNow);
                     if (stood && version == resultVersion) StandsAsSaved();
                 }
                 Repaint();
@@ -659,6 +662,12 @@ namespace SashaRX.UnityMeshLab
             unnamedWords = UnnamedWords(existingObjects.FindAll(one => one.unnamed > 0));
             // Made, and then taken back by an Undo or by hand: the words are not true any more.
             if (bareMeshes > collidersLeft || collidersLeft == 0 && colliderOn == null) collidersWords = null;
+            CountInFiles(files);
+        }
+
+        // The collision meshes in the model's files, and what is kept beside a file that has none.
+        void CountInFiles(List<string> files)
+        {
             foreach (string fbx in files)
             {
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
@@ -766,19 +775,10 @@ namespace SashaRX.UnityMeshLab
         void RemoveFromFile()
         {
             if (ctx?.LodGroup == null || RemoveFromFileBlockedBy != null) return;
-            var staged = new Dictionary<string, Uv2DataAsset>(StringComparer.OrdinalIgnoreCase);
-            var beside = new List<string>();
-            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
-            {
-                var data = WithNoCollision(fbx);
-                if (data != null) staged[fbx] = data;
-                else if (SidecarStore.CollisionCount(fbx) > 0) beside.Add(fbx);
-            }
+            var staged = StagedRemovals(out var beside);
             if (staged.Count == 0)
             {
-                if (beside.Count > 0)
-                    DropBeside(beside, UiDialogs.Ask("Remove Collision", $"Drop the collision kept beside {Files(beside)}?\n\n" +
-                        "No FBX is changed: there is no collision mesh in it. The settings the collision was made by stay. Undo does not bring it back.", "Remove", "Cancel"));
+                DropBeside(beside);
                 return;
             }
             saving = true;
@@ -789,9 +789,9 @@ namespace SashaRX.UnityMeshLab
                 saving = false;
                 existingStale = true;
                 var end = ctx.Assets.LastToolSave;
-                (removeState, removeWords) = RemovedWords(end, staged.Count, DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
-                // One question for all the model's files: refused, nothing of any of them goes.
-                if (!end.cancelled && SidecarStore.ClearCollisionEntries(beside) > 0)
+                (removeState, removeWords) = RemovedWords(end, staged.Count, TimeNow);
+                // One press for all the model's files: with none of them written, nothing kept beside another goes either.
+                if (Done(end).Count > 0 && SidecarStore.ClearCollisionEntries(beside) > 0)
                     removeWords += $". The collision kept beside {Files(beside)} is dropped too";
                 if (version == resultVersion)
                 {
@@ -809,15 +809,32 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        // The files have no collision mesh, only the sidecars keep some: it goes from there, and no FBX is written.
-        void DropBeside(IReadOnlyList<string> files, bool approved)
+        // The files whose collision a save takes out, each with its staged sidecar (the caller owns them), and those with
+        // none in the file whose sidecar still keeps some.
+        Dictionary<string, Uv2DataAsset> StagedRemovals(out List<string> beside)
         {
+            var staged = new Dictionary<string, Uv2DataAsset>(StringComparer.OrdinalIgnoreCase);
+            beside = new List<string>();
+            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
+            {
+                var data = WithNoCollision(fbx);
+                if (data != null) staged[fbx] = data;
+                else if (SidecarStore.CollisionCount(fbx) > 0) beside.Add(fbx);
+            }
+            return staged;
+        }
+
+        // The files have no collision mesh, only the sidecars keep some: once the user says so it goes from there, and no
+        // FBX is written.
+        void DropBeside(List<string> files)
+        {
+            if (files.Count == 0) return;
             removeOf = ctx.LodGroup;
-            if (approved)
+            if (UiDialogs.Ask("Remove Collision", $"Drop the collision kept beside {Files(files)}?\n\n" +
+                    "No FBX is changed: there is no collision mesh in it. The settings the collision was made by stay. Undo does not bring it back.", "Remove", "Cancel"))
             {
                 SidecarStore.ClearCollisionEntries(files);
-                (removeState, removeWords) = (UiState.Ok, $"The collision kept beside {Files(files)} is dropped, " +
-                    DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                (removeState, removeWords) = (UiState.Ok, $"The collision kept beside {Files(files)} is dropped, {TimeNow}");
                 existingStale = partRowsStale = true;
             }
             else (removeState, removeWords) = (UiState.NotRun, "Not removed: the collision beside the FBX is kept");
