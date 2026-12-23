@@ -2,8 +2,10 @@
 // through a change of settings, what is said of a save, and a failure in the names of the fields.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -114,6 +116,33 @@ namespace SashaRX.UnityMeshLab.Tests
             task = tool.Run(Stage.Transfer);
             yield return FoliageNormalsToolTests.Await(task);
             Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+        }
+
+        // ── Its place in the window and in the scene ──
+
+        [UnityTest]
+        public IEnumerator TheUnsavedWorkIsOnThePlantThatWasReadWhateverTheWindowShows()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            // A parent with no LODGroup and no mesh of its own: no model of the window's.
+            var oak = new GameObject("Oak");
+            try
+            {
+                leaf.root.transform.SetParent(oak.transform);
+                tool.SetRoot(oak);
+                var task = tool.Run(Stage.Transfer);
+                Assert.AreSame(oak, ((IUvToolWorkRoot)tool).WorkRoot, "from the start of the run, before the leaves are read");
+                yield return FoliageNormalsToolTests.Await(task);
+                Assert.AreEqual("the new leaf normals", tool.Unsaved, tool.pipeline.Status);
+                Assert.AreSame(oak, ((IUvToolWorkRoot)tool).WorkRoot);
+            }
+            finally
+            {
+                leaf.root.transform.SetParent(null);
+                Object.DestroyImmediate(oak);
+            }
         }
 
         [UnityTest]

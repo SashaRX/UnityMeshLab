@@ -13,7 +13,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    internal sealed partial class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod, IUvToolSave, IUvToolUnsaved
+    internal sealed partial class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod, IUvToolSave, IUvToolUnsaved, IUvToolWorkRoot
     {
         internal enum Preview
         {
@@ -421,6 +421,12 @@ namespace SashaRX.UnityMeshLab
                 return shape ? "the shape for the leaf normals" : null;
             }
         }
+
+        /// <summary>
+        /// The plant the unsaved work is on. The window may show a part of it, or nothing where the plant is a parent
+        /// with no LODGroup and no mesh of its own.
+        /// </summary>
+        public GameObject WorkRoot => pipeline.CapturedRoot ? pipeline.CapturedRoot : root;
 
         // In a new FBX, or on the scene object where no FBX can take it.
         bool ResultKept => ReferenceEquals(keptResult, pipeline.TransferDiagnostics) ||
