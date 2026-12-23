@@ -305,7 +305,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             skin.sharedMesh = null;
             ctx.Refresh(lodGroup);
-            Assert.AreEqual("nothing read: no meshes", tool.NothingRead);
+            Assert.AreEqual("nothing read: empty levels", tool.NothingRead);
         }
     }
 }

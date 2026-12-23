@@ -55,7 +55,8 @@ namespace SashaRX.UnityMeshLab
             if (meshes == 0 && StandaloneRendererCount.SkinnedOf(selected) > 0)
             {
                 UiEmptyState.Draw("'" + selected.name + "' has only skinned meshes",
-                    "They move with bones: without a LODGroup this tab takes meshes without bones. " + ValidateWords);
+                    "They move with bones: without a LODGroup this tab takes meshes without bones. Collision meshes and the meshes of a LODGroup below it do not count here. " +
+                    ValidateWords);
                 return;
             }
             if (meshes == 0)
