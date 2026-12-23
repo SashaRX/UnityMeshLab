@@ -31,7 +31,12 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 GUILayout.Label(title, EditorStyles.boldLabel);
-                if (!string.IsNullOrEmpty(hint)) GUILayout.Label(hint, HintStyle);
+                UiLandmarks.TextLast(title, EditorStyles.boldLabel);
+                if (!string.IsNullOrEmpty(hint))
+                {
+                    GUILayout.Label(hint, HintStyle);
+                    UiLandmarks.TextLast(hint, HintStyle);
+                }
                 if (!string.IsNullOrEmpty(actionLabel))
                 {
                     EditorGUILayout.Space(UiTheme.RowGap);

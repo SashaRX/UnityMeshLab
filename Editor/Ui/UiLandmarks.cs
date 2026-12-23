@@ -81,11 +81,28 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
+    /// <summary>Where words to read stood at the last repaint: nothing to point at, only to be kept clear of.</summary>
+    internal readonly struct UiTextPlace
+    {
+        /// <summary>Its place in the window: the part inside its column.</summary>
+        internal Rect Rect { get; }
+        /// <summary>The column of the window it stands in, as a control's (<see cref="UiLandmark.Column"/>).</summary>
+        internal Rect Column { get; }
+
+        internal UiTextPlace(Rect rect, Rect column)
+        {
+            Rect = rect;
+            Column = column;
+        }
+    }
+
     internal static class UiLandmarks
     {
         // The marks of the repaint in progress and of the last one finished.
         static List<UiLandmark> drawing = new List<UiLandmark>();
         static List<UiLandmark> shown = new List<UiLandmark>();
+        static List<UiTextPlace> drawingTexts = new List<UiTextPlace>();
+        static List<UiTextPlace> shownTexts = new List<UiTextPlace>();
         static Vector2 origin;
         static Rect column;
         static bool ofWindow;
@@ -101,6 +118,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The controls of the last repaint, in the order they were drawn.</summary>
         internal static IReadOnlyList<UiLandmark> Shown => shown;
+
+        /// <summary>The words to read of the last repaint (<see cref="TextLast"/>).</summary>
+        internal static IReadOnlyList<UiTextPlace> Texts => shownTexts;
 
         /// <summary>
         /// A button was pressed: its label's <see cref="Key"/> and where the pointer was, in the window; null for a press by
@@ -120,13 +140,16 @@ namespace SashaRX.UnityMeshLab
             if (!recording)
             {
                 if (shown.Count > 0) shown.Clear();
+                shownTexts.Clear();
                 drawing.Clear();
+                drawingTexts.Clear();
                 reveal = null;
                 return;
             }
             origin = GUIUtility.GUIToScreenPoint(Vector2.zero);
             if (Event.current.type != EventType.Repaint) return;
             drawing.Clear();
+            drawingTexts.Clear();
             revealSeen = 0;
             revealing = -1;
             column = first;
@@ -192,8 +215,26 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void End()
         {
-            if (Recording && Event.current.type == EventType.Repaint) (shown, drawing) = (drawing, shown);
+            if (Recording && Event.current.type == EventType.Repaint)
+            {
+                (shown, drawing) = (drawing, shown);
+                (shownTexts, drawingTexts) = (drawingTexts, shownTexts);
+            }
             Recording = false;
+        }
+
+        /// <summary>
+        /// What the layout placed last is words to read, <paramref name="words"/> in this style: a step may ask to read them,
+        /// so what the guide draws over the tab keeps off them. No control: never pointed at, never explained.
+        /// </summary>
+        internal static void TextLast(string words, GUIStyle style)
+        {
+            if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(words)) return;
+            Rect rect = GUILayoutUtility.GetLastRect();
+            // A label is as wide as its row: the empty rest of it is no words.
+            rect.width = Mathf.Min(rect.width, style.CalcSize(UiContent.Temp(words, null)).x);
+            Rect inside = InWindow(rect, out _);
+            if (inside.width >= 1f && inside.height >= 1f) drawingTexts.Add(new UiTextPlace(inside, column));
         }
 
         /// <summary>
