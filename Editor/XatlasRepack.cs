@@ -1285,8 +1285,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     Abandon(pack);
                     UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] Pack {reason}; it did not stop within {StopGraceSeconds:F0} s" +
-                        (stopUnavailable ? " (the loaded native library cannot stop a pack: restart the editor after updating Mesh Lab)" : "") +
-                        ", so it is left to finish on its own and its result discarded. Repacks wait for it until then.");
+                        ", so it is left to finish on its own and its result discarded. Repacks wait for it until then." +
+                        (stopUnavailable ? " The library that is loaded cannot stop a pack. " + NativeLibraryWords.Update : ""));
                     return false;
                 }
                 if (pack.IsFaulted)

@@ -74,14 +74,14 @@ namespace SashaRX.UnityMeshLab
                         : JobBlockedBy ?? "Starting…");
                     return;
                 }
-                if (canvasInUv) DrawShow3D("The view shows the UV layout: the pieces to click are on the model.");
+                if (canvasInUv) DrawShow3D("The canvas shows the UV layout: the pieces to click are on the model.");
                 UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {l.elements} piece(s)")),
                     "How many pieces each LOD has. A piece of a lower LOD takes the colour of the nearest one of the first.");
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    string picked = pickedElements.Count == 0 ? "Nothing picked: click a piece in the 3D view"
+                    string pickedWords = pickedElements.Count == 0 ? "Nothing picked: click a piece in the 3D view"
                         : "Picked: " + string.Join(", ", elements.lods.Select((l, i) => $"{(l.lodIndex >= 0 ? "LOD" + l.lodIndex : l.name)} {elements.Count(i, pickedElements)}"));
-                    UiStatus.Line(pickedElements.Count == 0 ? UiState.NotRun : UiState.Ok, picked,
+                    UiStatus.Line(pickedElements.Count == 0 ? UiState.NotRun : UiState.Ok, pickedWords,
                         "Pieces picked on each LOD. A click picks or drops the piece under the cursor on every LOD at once.");
                     GUILayout.FlexibleSpace();
                     if (UiActions.Row("Clear", "Drops every picked piece.", UiTheme.DefaultsWidth, blockedBy: pickedElements.Count == 0 ? "Nothing is picked" : null))

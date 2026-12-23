@@ -89,9 +89,11 @@ A model that has LODs keeps them, and the same holds for a lightmap UV made in U
 
 The recipe a project starts with is for things that stand still: it marks the prefab Static, and a plain `_COL` mesh becomes a Mesh Collider that is not convex. A crate that is thrown or a door that opens needs something else, or it does not move, or falls through the floor.
 
-1. Keep moving models in a folder of their own. Press **Edit Recipes…**, then **Add Recipe**, and write that folder into **Folder**. Put this recipe above the general one with **↑**, or the general one takes the models first.
+1. Keep moving models in a folder of their own, and select them. Press **A Recipe of Their Own for This Folder…**. It copies the recipe that takes them now, for this folder and those below it, puts the copy above the old recipe and opens it in Project Settings. The old recipe and the models do not change.
 2. Under **9 Prefab** turn off **Static**. A prefab that is Static already stays so: clear the mark in its Inspector.
 3. For models without collision turn on **7 Collision** and set **Kind of Object** to Dynamic Prop (several lumps: a chair, a cart) or Dynamic Simple (one lump: a crate, a can). Both make convex shapes.
+
+The button is there when every selected model has a recipe and at least one of these recipes goes by the name alone. It is off when the models lie in several folders or take different recipes, and its tooltip says which: select the models of one folder that take one recipe. A folder that holds one of the models counts together with the folders inside it. Models that lie straight in `Assets` need a folder first. If their recipe names a folder itself, do it by hand: **Edit Recipes…**, **Add Recipe**, write the folder of the moving models into **Folder**, and put the recipe above the general one with **↑**, or the general one takes the models first.
 
 A model that brings its own `_COL` mesh keeps it. Make a convex one in [Collision](collision.md).
 
@@ -109,11 +111,11 @@ Preview names an object and a number ("12 faces without area"), and you want to 
 2. Press **Preview** and open the finding.
 3. Press **Show in Scene**. The faces, edges or vertices are drawn on the object, and the Scene view goes to them. **Hide** takes the drawing away.
 
-It works for faults of the mesh: Flipped normals, Degenerate faces, Tiny faces, Short edges, Unused vertices, Non-manifold edges, Lightmap UV.
+It works for faults of the mesh: Flipped normals, Degenerate faces, Tiny faces, Short edges, Unused vertices, Non-manifold edges, Lightmap UV outside [0,1].
 
 ## Prepare an object in a scene
 
-Select it in the **Hierarchy** and use the same buttons. No prefab is made. The object gets its colliders, is marked Static and loses the prefix `SM_` in its name.
+Select it in the **Hierarchy** and use the same buttons. No prefab is made. The object gets its colliders, is marked Static if the recipe says so, and loses the prefix `SM_` in its name.
 
 The steps that work on the file still work on it: the FBX of the object and its import settings change, and with them every other place the model is used. Ctrl+Z takes back what changed on the object, not in the file. Save the scene afterwards.
 
@@ -159,6 +161,7 @@ The box stands here only after a new export took LODs or collision away.
 |---|---|
 | **Selected** | The models, prefabs and scene objects the buttons work on, each with its recipe on the right. Six are listed, the rest counted. Click a name to find it. The pointer on the recipe tells why it was chosen. |
 | **Add a Recipe for This Folder…** | Adds a recipe for every model in the folder and below it, and opens it in Project Settings. Changes no model. Shown when a model takes no recipe. |
+| **A Recipe of Their Own for This Folder…** | For models that need other steps than the rest, such as things that move. Copies their recipe for the folder and below it, puts the copy above the old one and opens it in Project Settings. Changes no model. Shown when every selected model has a recipe and at least one of these recipes names no folder. Off when the models take different recipes, or lie in several folders none of which holds all the others. |
 
 ### Steps
 
@@ -173,8 +176,8 @@ They run from top to bottom. A tick means the step runs. Unticked and grey: the 
 | **5 LOD** | Off at first. Makes lighter copies for a model that has none and writes them into its FBX. Two at first, with about a third and a ninth of the triangles. |
 | **6 UV2** | Off at first. Makes a lightmap UV, as **Make Lightmap UVs** in UV2 Transfer does, for a model that has none from there. It is kept in a file beside the FBX (the sidecar). |
 | **7 Collision** | Off at first. Makes collision meshes for a model that has none and writes them into its FBX: as you set the model up in the tab Collision, else for the kind of object named in the recipe. |
-| **8 Colliders** | Puts a collider on the prefab for each collision mesh, the largest on the root, and stops these meshes from being drawn. A mesh named `_COL` becomes a Mesh Collider. A hull (`_COL_Hull0`, `_COL_Hull1`…) becomes a convex one, or a box, a sphere or a capsule when it has that shape. For an FBX the step needs step 9, because an FBX cannot hold colliders. |
-| **9 Prefab** | Makes the prefab beside the FBX, or brings it up to date if it is there, and marks it Static. A prefab you selected is changed in place. A scene object gets no prefab. |
+| **8 Colliders** | Puts a collider on the prefab for each collision mesh, the largest on the root, and stops these meshes from being drawn. A mesh named `_COL` becomes a Mesh Collider that is not convex. A hull (`_COL_Hull0`, `_COL_Hull1`…) becomes a convex one, or a box, a sphere or a capsule when it has that shape. A Mesh Collider on the root that has lost its mesh is removed. For an FBX the step needs step 9, because an FBX cannot hold colliders. |
+| **9 Prefab** | Makes the prefab beside the FBX, or brings it up to date if it is there. Marks it Static while **Static** is on in the recipe: the line beside the step then says "makes a Static prefab beside the FBX". A prefab you selected is changed in place. A scene object gets no prefab. |
 | **Turn On** | Turns the step on in the recipe, for every model the recipe takes from now on. Saved at once. |
 | **What the Steps Do** | The same list in the tab, unfolded. |
 | **Edit Recipes…** | Opens Project Settings at the recipe of the selected model: which models it takes, its steps with their settings, the requirements. |
@@ -185,9 +188,9 @@ The line over the buttons says what Apply would write: "Writes 3 FBX files, the 
 
 | Control | What it does |
 |---|---|
-| **Tick Again** | Puts the steps you unticked back into the runs. |
+| **Tick Again** | Puts the steps you unticked back into the runs. Off while a run goes on. |
 | **Preview** | Shows what Apply would do, model by model. Changes nothing. |
-| **Apply** | Makes the changes. It goes by the Preview on screen, or makes one first when that is out of date. It asks before it replaces an FBX; import settings, prefabs and scene objects are changed without a question. |
+| **Apply** | Makes the changes. It goes by the Preview on screen. If there is none, or it is out of date, it looks at the models first; when a recipe or a file changes meanwhile, it writes nothing and says so. It asks before it replaces an FBX; import settings, prefabs and scene objects are changed without a question. |
 
 ### The result
 
@@ -206,9 +209,9 @@ The line over the buttons says what Apply would write: "Writes 3 FBX files, the 
 | Control | What it does |
 |---|---|
 | **Save All** | Replaces every file of the list and prepares all models. |
-| **Save Selected** | Replaces only the ticked files. The models of the others are left out of this run altogether. |
+| **Save Selected** | There when several files are listed. Replaces only the ticked files. The models of the others are left out of this run altogether. |
 | **Cancel** | Nothing is written, no prefab is made. |
-| **All ticked** | Ticks or clears every file at once. |
+| **All ticked** | There when several files are listed. Ticks or clears every file at once. |
 | **Ping** | Shows the file in the Project window. |
 
 ## What is saved and where
@@ -228,13 +231,15 @@ There is no **Overwrite FBX** button in this tab: **Apply** writes the files its
 - **"Nothing selected", though a folder is selected.** Select the files in it.
 - **"Not applied, nothing was changed: Validate found errors (Node scale); fix them and apply again."** No file was touched. Mend the model in the 3D program, or decide that this is no rule of your project: **Open Recipe** and set the check to Warning.
 - **"Partly applied: the model's FBX and import settings were changed, the prefab was not made."** An error was left after the repairs. The names of the checks stand in the same line. Mend them and press **Apply** again.
-- **"no preset chosen in the recipe".** Step 3 has nothing to do. That is not a fault. To use it, see **Importer Preset** in [Project Settings and menus](settings.md).
+- **"no preset chosen in the recipe"** in the list of steps and in the result. Step 3 has nothing to do. That is not a fault. To use it, see **Importer Preset** in [Project Settings and menus](settings.md).
 - **"the project has no material of that name: the model keeps its own".** Make a material with the name of the model's material, or rename one, and apply again.
 - **"Needs 9 Prefab: an FBX keeps its colliders in its prefab."** Tick step 9, or turn it on.
 - **"something else is in the variant's place: it is not a prefab variant of this model; move or rename it".** A prefab of that name was made another way. Move it, or select it and prepare it instead of the FBX.
 - **"left in the file:" and a reason.** Fix wanted to take an object out, but a scene, a prefab or a bone needs it. If an open scene is not saved, save it and apply again.
 - **An object in the scene lost its lights after Apply.** They were in the FBX and Fix took them out. Bring the FBX back from version control and see "Leave a step out once".
-- **"Out of date: SM_Chair changed since. Press Preview to look again."** A file, an object or the recipe changed after the run.
+- **"Out of date: SM_Chair changed since. Press Preview to look again."** A file, an object or a recipe changed after the run began. For a recipe it says "the recipe 'Static meshes' changed", also when the import preset it uses was edited.
+- **"Nothing was applied: SM_Chair changed while Prepare looked at the models. Press Apply again."** You exported the model, or edited a recipe, after you pressed **Apply** and before the question. No file was written. Press **Apply** again.
+- **"Result of an earlier selection"** and names. You selected something else since. Press **Preview** for what is selected now.
 - **The prefab does not move, or falls through the floor.** See "Prepare things that move".
 - **A cancelled Apply.** Models that were done stay done. Press **Apply** again for the rest.
 
@@ -243,8 +248,9 @@ What the usual checks ask of the model:
 - **Node scale**: apply (freeze) the scale of the objects in the 3D program.
 - **Units**: export in metres. The model has the right size in Unity all the same, so this is a warning.
 - **Missing lightmap UV**: make it in UV2 Transfer, turn on step 6, or tick Generate Lightmap UVs in the model's import settings. Not needed when nothing is baked.
-- **Lightmap UV** outside [0,1]: up to 0.02 the step Fix moves it in. Farther out, make a new layout with **Make Lightmap UVs** in UV2 Transfer.
-- **LOD triangles**: a level has as many triangles as the one before it. Make it lighter in LOD Gen, or remove it.
+- **Lightmap UV outside [0,1]**: up to 0.02 the step Fix moves it in. Farther out, make a new layout with **Make Lightmap UVs** in UV2 Transfer.
+- **LOD not reduced**: a level has as many triangles as the one before it, or more. Make it lighter in LOD Gen, or remove it.
+- **LOD reduced too little**: a level keeps more than 80% of the triangles of the one before it. It costs memory and saves little. A warning.
 - **Smoothing groups**: turn them on in the FBX export of the 3D program.
 - **Names**: two objects under one parent have the same name. Rename one.
 
@@ -254,5 +260,5 @@ What the usual checks ask of the model:
 - Selecting a prefab or a scene object does not protect its FBX: steps 2 to 7 change the file the object is made from, or its import settings.
 - A binary FBX is needed to take out cameras and the rest. One saved as ASCII text is left as it is, with a note.
 - Other model files (`.obj`, `.blend`) go through Validate, Preset, Materials, Colliders and Prefab, but nothing is written into them.
-- The menu **Tools > Mesh Lab > Prepare > Apply** does the same for the selection, but does not ask before it replaces FBX files.
+- The menu **Tools > Mesh Lab > Prepare > Apply** does the same for the selection. It looks at the models first, then asks with the same window before it replaces FBX files. It runs every step of the recipe: a tick you took off in the tab does not count there, and the result is in the Console.
 - **Tools > Mesh Lab > Validate Models** runs step 1 alone and shows the result here, also for models no recipe takes.

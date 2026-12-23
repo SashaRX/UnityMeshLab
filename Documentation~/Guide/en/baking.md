@@ -33,8 +33,9 @@ The first choice on the tab is where the result goes.
 - The model in an open scene, selected in the **Hierarchy**: an object with a mesh, or one with a LODGroup (the Unity component that holds LOD levels).
 - For a room, a group of props or a model of several meshes without a LODGroup: **Hierarchy Mode** on, and their parent selected.
 - For **Textures**: UVs in the set your material reads.
+- To save into the FBX: the package FBX Exporter (`com.unity.formats.fbx`).
 
-Until then the tab says "No model selected". It says so for a character with bones too: skinned meshes are not taken.
+Until a model is there the tab says "No model selected". Skinned meshes, the ones that move with bones, are not taken. Select a character, and the tab says "This model cannot be baked" and why, or goes on showing the model you had before.
 
 ## The short way
 
@@ -51,14 +52,14 @@ Soft shadows in the vertex colours of one model:
 
 ## Get the shading right
 
-Judge it in Unity's Scene view: the preview stands there, not in the view inside the window. It goes away when you open another tab, save the scene or press Play. The result stays: **Show on Model** brings the preview back.
+Judge it in Unity's Scene view: the preview stands there, not in the view inside the window. It steps aside while another tab is open or the scene is saved, and comes back by itself. After **Hide** or **Apply (Not Saved)** it is off until you bake again or turn **Show on Model** on.
 
 - Everything is grey: **Radius** is too large. Every wall reaches every other.
 - Only the tightest corners are dark: **Radius** is too small. It follows the size of the model until you set it; **Auto** gives that back.
 - The shading is spotty: take more **Rays**, or raise **Smooth Along Surface**.
 - The bottom is dark, but the object hangs or stands on a wall: turn **Ground Plane** off.
 - Whole faces are black beside open ones: raise **Fix Black Faces**.
-- To see the other levels, press **LOD1** and so on over the view: the Scene view follows.
+- To see the other levels, press **LOD1** and so on over the canvas: the Scene view follows.
 
 When you change a setting of the box Bake, the result says "The settings changed since this bake: bake again to use them." The settings under Adjust work at once.
 
@@ -68,7 +69,7 @@ When you change a setting of the box Bake, the result says "The settings changed
 2. Untick what should stay as it is.
 3. Press **Bake Vertex AO**. The objects shade each other. Unticked meshes close by shade them too.
 4. One mesh came out wrong? Change a setting and press **Rebake** in its row. The others keep their result.
-5. In **FBX files**, at the bottom, untick the files a save must not touch. Then press **Overwrite FBX**.
+5. In **FBX Files**, in the box Show and Apply, untick the files a save must not touch. Then press **Overwrite FBX**.
 
 LOD levels are not told apart in this mode. For a model with a LODGroup, turn it off.
 
@@ -99,10 +100,12 @@ For a mask in one channel, leave only its letter pressed in **Writes**: the othe
 Example, moss on what faces up:
 
 1. **Add Layer** and make its **Colour** green.
-2. **Add Mask**, and set its **Field** to Facing. The direction is up already.
-3. Open **Shape** under the mask. Set **Edge** to 0.8 and **Softness** to 0.2. A lower edge lets the moss climb onto slopes.
+2. **Add Mask**, and set its **Field** to Facing. The direction is up already, and the walls of the model stay free.
+3. Open **Shape** under the mask and set **Softness** to 0.2: the border of the moss blends. **Edge** stands at 0.8. A lower one lets the moss climb onto slopes.
 
 > A model that has vertex colours starts with them: **Start from Existing** is on and the first layer multiplies. So a baked occlusion is not lost by itself. If the tab says "These meshes already have vertex colours", look at what it is about to replace.
+
+You can apply, save and go on with the layers as often as you like. A stack that starts from the existing colours is always worked out from the ones the meshes had before it, also after a restart of Unity. The tab then says "These meshes already hold this stack's result."
 
 ## Save a model in other colours
 
@@ -110,11 +113,13 @@ Each variant becomes an FBX of its own beside the model's.
 
 1. Select the model in the scene. If it is an instance of a prefab, each variant gets a prefab too.
 2. Press **Vertices**, then **Colours**. In **Variants** press **Add Colour Variant** for each colour. Give it a name and a colour. **Add Stack as Variant** keeps the whole stack instead.
-3. **Edit** opens a variant in the stack above. **Close** brings the model's own stack back.
+3. **Edit** opens a variant in the stack above. **Close** brings the model's own stack back. Press it before **Overwrite FBX**: while a variant is open, a save puts its colours into the model's own FBX.
 4. Press **Export Variants**. A model Crate.fbx with a variant Red gives Crate_Red.fbx, and for a prefab a Prefab Variant that shows it.
-5. For a prefab the tab then offers to put a variant in place of the instances you had selected. **Keep the Scene as It Is** closes the offer.
+5. For a prefab the box Prefab Variants then offers to put a variant in place of the instances you had selected. **Keep the Scene as It Is** closes the offer.
 
-The model's own FBX does not change.
+The export does not change the model's own FBX.
+
+> If a variant's FBX or prefab is there already, a window asks which to replace. A prefab is replaced whole: what you added to it by hand, a component or a changed value, is gone.
 
 ## Bake an occlusion texture
 
@@ -122,7 +127,7 @@ The model's own FBX does not change.
 2. **Bake Into**: the LOD that gets the texture, or All LODs for a texture each. The choice is there only for a model with several levels.
 3. **Target UV**: the set your material reads the texture with. For most materials that is UV0.
 4. **Bake From**: leave it empty to shade the model by itself. Or drag in a more detailed model that stands in the same place in the scene.
-5. Press `Bake Texture AO`. The view in the window shows the texture on the model.
+5. Press **Bake Texture AO**. The canvas shows the texture on the model.
 6. Press **Save AO TGA** and choose a place in the project.
 7. Put the file into the Occlusion slot of the material. **Show in Project** finds it. The tab changes no material.
 
@@ -130,7 +135,7 @@ To put it into one texture with other masks, go on to [Texture Packer](texture-p
 
 ## Bake the scene's light into a texture
 
-For far copies and unlit materials: the texture holds the model's colours together with light and shadow. Press **Textures**, then **Lighting**, `Bake Texture Lighting` and **Save Lit TGA**. Put the file into the colour slot of an unlit material.
+For far copies and unlit materials: the texture holds the model's colours together with light and shadow. Press **Textures**, then **Lighting**, **Bake Texture Lighting** and **Save Lit TGA**. Put the file into the colour slot of an unlit material.
 
 The light is then fixed. If the lamps move, bake again.
 
@@ -146,9 +151,11 @@ The light is then fixed. If the lamps move, bake again.
 | **Colours** | Vertex colours made of layers, and the model's colour variants. |
 | **Lighting** | The model as the scene lights it, as a texture. |
 | **Hide** | Takes the preview off: the Scene view shows the model's materials again. The result stays. |
-| **Hierarchy Mode** | Off: works on the selected model. On: works on every visible mesh under the selected object. |
+| **Hierarchy Mode** | Off: works on the selected model. On: works on every visible mesh under the selected object. With a result that is not saved it asks before it switches, for that result would be lost. |
+| **Bake** | The settings of a bake. |
 | **Result** | What the last bake or the stack came to, and whether it is saved. |
 | **Adjust** | Changes a baked result at once, without a new bake. |
+| **Show and Apply** | Shows a baked result on the model and tries it in the meshes, before you save it. |
 
 ### Meshes (Hierarchy Mode)
 
@@ -160,8 +167,8 @@ A tick means the mesh is baked, painted and saved. A click on a name selects the
 | **All**, **None** | Ticks every mesh, or unticks every one. |
 | **Invert** | In this list: ticks what is left out and unticks the rest. In the Shape of a layer: turns 1 into 0 and 0 into 1. |
 | **Rows** | How many rows the lists show before they scroll. |
-| **Bake**, **Rebake** | The box Bake holds the settings. The button in the row of a mesh bakes this mesh alone by them; the others keep their result. |
-| **FBX files** | A tick for each file: only the ticked ones are written by **Overwrite FBX**. |
+| **Bake Alone**, **Rebake** | Bakes this one mesh by the settings of the box Bake. The others keep their result. Rebake stands where the mesh has a result already. |
+| **FBX Files** | A tick for each file the meshes come from: only the ticked ones are written by **Overwrite FBX**. It stands in the box Show and Apply, in Colours in the box Result. |
 
 ### Bake
 
@@ -171,7 +178,7 @@ These settings stand under AO, in Vertices and in Textures. Where the default di
 |---|---|
 | **Bake Type** | Vertices only. Ambient Occlusion: white in the open, black in a crevice. Thickness: white where the model is thin. |
 | **Target** | Vertices only. The channel that takes the result; the others stay. RGB writes one value into all three. UV0 and UV1 hold the layout of the textures and of the lightmap: do not write there while the model needs them. |
-| **Radius** | How far away a surface can still darken another. Larger: softer and wider shadows, up to all grey. Vertices: in metres, a fifth of the model's size at first. Textures: a part of the model's size, 0.2. |
+| **Radius** | How far away a surface can still darken another. Larger: softer and wider shadows, up to all grey. Vertices: in metres, a fifth of the model's size at first, for Thickness its shortest side. Textures: a part of the model's size, 0.2. |
 | **Auto** | Lets the radius follow the size of the model again. |
 | **Rays** | How many directions are looked in from each point. More: smoother and slower. Vertices 256, Textures 64. |
 | **Ground Plane** | The model stands on a ground that darkens it from below. Off for what hangs. On in Vertices, off in Textures. |
@@ -182,6 +189,8 @@ These settings stand under AO, in Vertices and in Textures. Where the default di
 
 ### Bake: Fine-tuning
 
+With **Bake Type** at Thickness only the first four stand here, and **Ground Plane** is not in the box above.
+
 | Control | What it does |
 |---|---|
 | **Device** | GPU: fast. CPU: slower, works on every machine. Both give the same result. |
@@ -190,13 +199,13 @@ These settings stand under AO, in Vertices and in Textures. Where the default di
 | **Ignore Distance** | On: everything within the radius darkens fully. Off: farther things darken less. |
 | **Ignore Back Faces** | A face seen from behind does not darken. Turn it off for one-sided planes that should cast shadow both ways. |
 | **Ground Offset** | How far under the model's lowest point the ground is. Vertices: in metres. Textures: a part of the model's size. |
-| **Shadow From** | Vertices only. Meshes Nearby Too: other meshes of the same root close to the model darken it. The Baked Meshes: only the model itself does. |
+| **Shadow From** | Vertices only. This Object's Meshes Too: other meshes close by darken what you bake, if they stand under the same LODGroup or prefab. For a mesh in neither of them, and in Hierarchy Mode, under the same top object of the scene. The Baked Meshes: only what you bake does. |
 | **Nearby Within** | Vertices only. Which meshes count as near: within this many times the size of the baked mesh, never farther than the radius. |
 | **Colliders Cast Too** | Vertices only. Collision meshes darken too, each in place of the mesh it belongs to. |
 
 ### Adjust
 
-The six smoothing settings also stand under the Blur folds of the layers.
+The smoothing settings also stand under the Blur folds of the layers. The finer ones, from **Surface Strength** to **Cross UV Seams** and from **Space Strength** to **Space Radius**, show only while the number of times above them is over 0.
 
 | Control | What it does |
 |---|---|
@@ -210,17 +219,17 @@ The six smoothing settings also stand under the Blur folds of the layers.
 | **Space Strength** | How much each of these times changes. |
 | **Space Radius** | How far around a point that smoothing reaches, in metres. |
 | **Fix Black Faces** | Lightens faces that turned black because one of their corners is buried in another mesh. |
-| **Match LODs** | Every lower LOD takes the values LOD0 has at the same place, so nothing jumps when the levels switch. The stack of layers has the same setting. |
+| **Match LODs** | Every lower LOD takes the values LOD0 has at the same place, so nothing jumps when the levels switch. The stack of layers has the same setting. Not there in Hierarchy Mode. |
 | **Reset** | Puts every adjustment back. |
 
-### Apply
+### Show and Apply
 
 | Control | What it does |
 |---|---|
 | **Show on Model** | Shows the result in the Scene view instead of the materials. Nothing is written. |
 | **Only a Part of the Model** | Limits Apply and Overwrite FBX to a part. Closed, it says to what. |
 | **Selected Object Only** | Only the object selected in the Hierarchy is written. |
-| **One Submesh Only** | Only the part of it under one material is written. |
+| **One Submesh Only** | Only the part of it under one material is written. The mesh goes on counting as not saved. |
 | **Submesh** | Which part, in the order of the object's materials. |
 | **Apply (Not Saved)** | Writes the result into the meshes in memory, to see it under your materials. Undo takes it back. It is lost when the model is imported again. |
 | **Clear** | Drops the result. What was applied or saved stays. |
@@ -236,7 +245,7 @@ The tick before a layer turns it on or off. A click on its name opens it in the 
 | **Start from Existing** | On: the layers lie over the colours the meshes have. Off: over the base colour. |
 | **Base Colour** | The colour under the first layer. |
 | **▲**, **▼** | Moves the layer up or down in the stack. |
-| **−** | Removes what stands in its row: a layer, a colour of the palette, a variant. The files of a variant stay. |
+| **−** | Removes what stands in its row: a layer, a colour of the palette, a variant. The files of a variant stay. Ctrl+Z does not bring back what was removed. |
 | **Add Layer** | A new layer on top, white at first. |
 | **Duplicate** | A copy of the chosen layer over it. |
 | **Blur the Result** | Smooths the colours after the last layer. |
@@ -254,7 +263,7 @@ The tick before a layer turns it on or off. A click on its name opens it in the 
 | **Fill** | What the layer lays on: Solid, Ramp, Palette, Existing or Lighting. |
 | **Colour** | The colour of a solid layer, or one of the palette. |
 | **Ramp** | The gradient: its left end is for 0, its right end for 1. |
-| **By** | What gets a palette colour of its own: each piece (Element), each submesh or each mesh. |
+| **By** | What gets a palette colour of its own: each piece of a mesh (Piece), each submesh or each mesh. |
 | **Seed** | Another number deals the random values anew. |
 | **Add Colour** | One more colour in the palette. |
 | **Light** | What the Lighting fill adds up. |
@@ -292,7 +301,7 @@ A mask, and a Ramp fill, read a field: a value from 0 to 1 in every point.
 | **Pattern** | Once, or stripes over the model. In Mirrored Stripes every other one runs backwards. |
 | **Times** | How many stripes. |
 | **Cut** | Smooth keeps the gradient. Step: all or nothing at an edge. Window: only a band. |
-| **Edge** | Where the step is. |
+| **Edge** | Where the step is: 0.5 at first, 0.8 for the field Facing. |
 | **From**, **To** | Where the band starts and ends. |
 | **Softness** | How wide the cut blends. 0 is a hard edge. |
 
@@ -301,33 +310,33 @@ The fields:
 - Linear: across the model along a direction, 0 on one side, 1 on the other.
 - Radial, Spherical: the distance from an axis or from a point.
 - Noise: random spots.
-- Element: one random value for each piece that touches nothing else.
+- Piece: one random value for each piece of a mesh that touches nothing else, the same on every LOD.
 - Submesh: by the number of the material slot.
 - Channel: a colour or a UV the mesh already has.
-- Facing: 1 where the surface faces the direction, 0 where it faces away.
+- Facing: 1 where the surface faces the direction, 0.5 where it stands along it (a wall, for the direction up), 0 where it faces away.
 
 ### Colours: Variants
 
 | Control | What it does |
 |---|---|
 | **Variants** | The same model in other colours. In a row: the name, the colour, the buttons. A name takes letters, digits and underscore. |
-| **Edit**, **Close** | Opens the variant in the stack above, and closes it. |
+| **Edit**, **Close** | Opens the variant in the stack above, and closes it. While it is open, the preview, **Apply (Not Saved)** and **Overwrite FBX** use its colours, and a warning in the box Stack says so. |
 | **Add Stack as Variant** | Keeps a copy of the stack as a variant. |
 | **Add Colour Variant** | A variant of one plain colour. |
-| **Export Variants** | Writes each variant as an FBX beside the model's. Asks before it replaces a file. |
+| **Export Variants** | Writes each variant as an FBX beside the model's. Asks before it replaces an FBX or a prefab. |
 | **Prefab Variants** | The prefabs just saved. The box appears after an export of a prefab's variants. |
-| `Use Crate_Red on 1 Instance` | Puts that prefab in place of the instances you had selected. Their place, name and changes stay. Undo puts the old ones back. |
+| **Use Variant** | One button for each prefab, with its name on it: "Use Crate_Red on 1 Instance". Puts that prefab in place of the instances you had selected. Their place, name and changes stay. Undo puts the old ones back. |
 | **Keep the Scene as It Is** | Closes the offer. The variants stay in the project. |
 
 ### Textures
 
 | Control | What it does |
 |---|---|
-| **Bake Into** | The LOD that gets a texture, or All LODs. The LOD buttons over the view are the same choice. |
+| **Bake Into** | The LOD that gets a texture, or All LODs. The LOD buttons over the canvas are the same choice. |
 | **Target UV** | The UVs the texture is laid out in: the ones the material reads it with. |
 | **Texture Size** | Width and height in pixels. 512 at first. |
-| **Bake From** | The model whose shading or lit look is taken. It must be visible in the scene and stand in the same place. Empty: the model itself. |
-| `Bake Texture AO`, `Bake Texture Lighting` | Bakes the texture. Nothing is saved yet. |
+| **Bake From** | The model whose shading or lit look is taken. It must be visible in the scene and stand in the same place. Empty: the selected model, all of its LODGroup or prefab. For a mesh in neither of them, and in Hierarchy Mode: everything under its top object. |
+| **Bake Texture AO**, **Bake Texture Lighting** | Bakes the texture. Nothing is saved yet. A texture baked before for the same object is replaced: save it first if you want to keep it. The textures of other objects and LODs stay in the list. |
 | **Texture** | Which of the baked textures is shown. (not saved) stands after its name until you save it. |
 | **Save AO TGA** | Saves the texture shown, set up as a mask. |
 | **Save Lit TGA** | Saves the texture shown, set up as a colour texture. |
@@ -350,25 +359,31 @@ The fields:
 
 ## What is saved and where
 
-- A baked result is only in the window. You may open another tab meanwhile. It is lost when you close the window or Unity, or when a script is compiled.
+- A baked result is only in the window. You may open another tab meanwhile. It is lost when you close the window or Unity, press Play, or when a script is compiled.
+- "Not saved yet" in the box Result stands until every mesh of the result is in a file. If you save only some files or only the selected object, the line counts the rest: "Not saved yet (1 of 3 meshes)".
 - **Apply (Not Saved)** changes the meshes in memory: every object with these meshes shows it. Ctrl+Z takes it back. For a mesh that comes from no FBX, save the scene to keep it.
 - **Overwrite FBX** writes the chosen channel into the model's FBX, as the preview shows it. Ctrl+Z does not bring the old file back.
 - **Export New FBX** writes a new file. The model's own stays.
 - **Save AO TGA** and **Save Lit TGA** write a TGA file where you choose.
 - **Export Variants** writes an FBX for each variant beside the model's, and a Prefab Variant beside the prefab.
-- The layers and the variants are kept for each model in the project's Library folder. They come back after a restart, but only on this computer: version control does not take them.
+- The layers and the variants are kept for each model in the project's Library folder. They come back after a restart, but only on this computer: version control does not take them. Ctrl+Z does not take back a change of the layers: **Duplicate** a layer before you try something on it. For an object that comes from no file, save the scene first: until then they are only in the window.
 
 ## If something is off
 
 - The model looks the same after the save. The material does not read this channel. In the 3D view choose **Shading**, Vertex colors: it shows what the meshes hold.
 - "The Scene view shows the preview, not the materials." Your materials are safe. Press **Hide**.
 - "Nothing to bake under the selected object". Hierarchy Mode is on. Select a parent of visible meshes, or turn it off.
-- "Every mesh of this model is left out." The meshes were unticked in UV2 Transfer. Tick them there.
+- "Every mesh of this model is left out: tick one in UV2 Transfer." The ticks of a model's meshes stand on that tab.
+- "Not applied yet: Apply writes it into the meshes of the scene." The meshes come from no FBX file, so **Overwrite FBX** is off. Press **Apply (Not Saved)**, then save the scene.
+- "Selected Object Only is on, and the selected object has no result." Turn it off under **Only a Part of the Model**, or select an object you baked.
+- "Crate.fbx already held this result: nothing had to be written." All is well: the file has these values from an earlier save.
 - A large flat face has a wide smear or no shadow at all. It has too few points. Add edges to it, or bake a texture.
-- A wall beside a model with LODs does not darken it. By itself the tab looks only at the model. Turn **Hierarchy Mode** on and select a parent of both.
+- A wall beside a model with LODs does not darken it. By itself the tab looks only at the model, whatever **Shadow From** says. Turn **Hierarchy Mode** on and select a parent of both.
 - "The meshes changed since the bake, so its result was dropped. Bake again." The model was imported or edited after the bake. The result does not fit its new points.
 - "Nothing is stored in Vertex Color R of these meshes." **Load from Mesh** read an empty channel. Choose the **Target** the values are in.
-- "Change the stack first: a save writes what the preview shows." The layers are not in use yet. Change one, or press **Show on Model**.
+- "Change the stack first: a save writes what the preview shows." The layers are not in use yet. Change one, or turn **Show on Model** on.
+- "The vertex colours were changed after this stack was last written into them. It starts from the colours there now." Another tool or a new file changed them. Look at the preview before you save: what the stack left in the meshes would be laid on twice.
+- "This is the variant's own stack. While it is open, Apply and Overwrite FBX put its colours into the model itself." A variant is open. To save the model in its own colours, press **Back to the Model's Stack** first.
 - "130 texels found no source: raise Projection under Fine-tuning." The detailed model stands too far from the surface at these places.
 - "'Crate' has no UV1. Choose another Target UV, or make lightmap UVs for it." Make them in [UV2 Transfer](uv2-transfer.md).
 - Dark patches in a texture where nothing is near. Two UV islands may lie on the same spot and share it. Choose a UV set without overlaps.

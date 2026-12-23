@@ -693,8 +693,8 @@ namespace SashaRX.UnityMeshLab
             if (holders.Count == 0) return null;
             int count = holders.Sum(holder => holder.unnamed);
             string which = $"{CountOf(count, "mesh", "meshes")} under {PrepareRunStamp.Named(holders.ConvertAll(holder => holder.name))}";
-            return count == 1 ? $"{which} is not named as collision, so it gets no collider. Give it a name that ends in _COL in the 3D program."
-                : $"{which} are not named as collision, so they get no collider. Give them names that end in _COL in the 3D program.";
+            return count == 1 ? $"{which} is not named as collision, so it gets no collider. Give its object, not only the mesh, a name that ends in _COL in the 3D program."
+                : $"{which} are not named as collision, so they get no collider. Give their objects, not only the meshes, names that end in _COL in the 3D program.";
         }
 
         // A collision object in words: its triangles, and the collider that is made of it.

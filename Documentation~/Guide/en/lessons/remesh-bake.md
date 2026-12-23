@@ -22,7 +22,7 @@ The field **Source root** now shows the model, and the line under it counts what
 
 The new surface is built from small cubes called voxels. The line under the slider says how large one is on your model: "1 voxel = 6.4 cm: smaller details and gaps are lost."
 
-Leave it at 128. If the slider is not there, set **Shape** to **Model surface**. If somebody has changed the settings before you, press **Defaults** at the end of the box.
+Leave it at 128. If the slider is not there, set **Shape** to **Model surface**. If somebody has changed the settings before you, press **Reset All Settings** at the end of the box **Main settings**.
 
 ## Run it
 <!-- step tab=remesh_bake target="Run All Stages" done=finish -->
@@ -32,13 +32,13 @@ Press **Run All Stages**. One after another the tab reads the model, builds the 
 A small prop takes seconds to a few minutes. The strip at the bottom of the window shows how far it is, with **Cancel** beside it. The original is only read.
 
 ## Compare it with the original
-<!-- step tab=remesh_bake target="Stages" done=next -->
+<!-- step tab=remesh_bake target="Stages > Source" done=next -->
 
-In the right column click the tile **Source**, then **Result**. The view in the middle shows one, then the other. Turn the model with the left mouse button.
+In the right column click the tile **Source**, then **Result**. The canvas in the middle shows one, then the other. Turn the model with the left mouse button.
 
-If you see a flat map and no model, press **3D** at the bottom of the view.
+If you see a flat map and no model, press **Show 3D** under the tiles.
 
-Under the tiles stand the numbers: how many triangles each has. Look at the edges and the small details. This is what you check before you save.
+Under the tiles stand the numbers of the one you are looking at: how many triangles it has. Look at the edges and the small details. This is what you check before you save.
 
 ## Look at the textures
 <!-- step tab=remesh_bake target="Textures" done=next -->
@@ -57,7 +57,7 @@ What the big button did in one go lies in four closed folds on the left. Click t
 
 Very small parts and thin rods do not go into the new surface. Tick **Show left-out parts** and look at the model: green was kept, orange was too small, red was too thin.
 
-Something you need is orange? Lower **Skip parts under** a little and press **Bake** at the end of the stage **4 Bake**. It runs again whatever the change touched. The tab asks about the old result, which is in no file: **Discard** lets it go.
+Something you need is orange? Lower **Skip parts under** a little; for red it is **Skip rods under (voxels)**. Then press **Bake** at the end of the stage **4 Bake**. It runs again whatever the change touched. The tab asks about the old result, which is in no file: **Discard** lets it go.
 
 ## Know where it is saved
 <!-- step tab=remesh_bake target="Save as New Model" done=next -->
@@ -69,7 +69,7 @@ Until then the result is only in memory. Play mode or a script change drops it w
 ## Where to go next
 <!-- step tab=remesh_bake done=next -->
 
-After a save the box **Result** gets the buttons for what is still missing: **LOD Gen** makes lighter levels, **UV2 Transfer** the UVs for baked light, **Collision** the collider.
+After a save the box with the result, titled "Result of" and the name of your model, gets the buttons for what is still missing: **LOD Gen** makes lighter levels, **UV2 Transfer** the UVs for baked light, **Collision** the collider.
 
 To leave without saving, click another model and press **Work on** in the line under the tabs.
 

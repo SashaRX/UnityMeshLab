@@ -24,7 +24,7 @@ The box **Selected** appears with the name of the model.
 
 A **recipe** is a set of rules in Project Settings that says what is done to a model. It is chosen by the model's name and folder. Look at the right end of the row:
 
-- ✓ and a name: this recipe takes the model. Go on.
+- ✓ and a name: this recipe takes the model. Go on. The button **A Recipe of Their Own for This Folder…** under it is for models that need other steps than the rest: leave it now.
 - "no recipe": none takes it. A project starts with one recipe, for names that begin with `SM_`.
 
 With no recipe, click another FBX, or press **Add a Recipe for This Folder…**. The button adds a recipe to the settings of the project and opens it. The model stays as it is. If you made it only for this lesson, remove it there later with **−**.
@@ -58,12 +58,12 @@ On the right each step has a row with a sign:
 - ✗ an error: it stops Apply
 - ⏭ skipped, with the reason beside it
 
-Open the row **Prefab**: it says that a prefab would be made beside the FBX. "no preset chosen in the recipe" at **Preset** is no fault. There is nothing for that step to do.
+Open the row **Prefab**: it says that a prefab would be made beside the FBX. At **Preset** it often says "skipped: no preset chosen in the recipe". That is no fault, there is nothing for that step to do.
 
 ## Look into a warning
 <!-- step tab=prepare done=next -->
 
-Open the row **Validate**. A model fresh from a 3D program often has a warning or two here. The first words name the object and the check, the text under them says why it matters and how to mend it.
+Look at the row **Validate**. If it says "passed", nothing was found, and you can go on. A model fresh from a 3D program often has a warning or two, and then the row is open already. The first words name the object and the check, the text under them says why it matters and how to mend it.
 
 Two you may meet:
 

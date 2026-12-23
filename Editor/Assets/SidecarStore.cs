@@ -58,8 +58,8 @@ namespace SashaRX.UnityMeshLab
             string collision = KeptNames(data.collisionEntries?.Where(e => e != null).Select(e => e.sourceMeshName), meshes);
             // The save first: the UV2 taken out before it is in the file is lost.
             string uv2Out = replayed ?? PostprocessorDefineManager.IsEnabled()
-                ? "press Overwrite FBX, so that the file holds that UV2, then Remove Saved UV2 in the bar over the view"
-                : "the model does not use it while Sidecar UV2 Mode is off. To drop it, press Remove Saved UV2 in the bar over the view; to keep it, "
+                ? "press Overwrite FBX, so that the file holds that UV2, then Remove Saved UV2 in the bar over the canvas"
+                : "the model does not use it while Sidecar UV2 Mode is off. To drop it, press Remove Saved UV2 in the bar over the canvas; to keep it, "
                     + "turn the mode on in Project Settings ▸ Mesh Lab, reimport the model and press Overwrite FBX first";
             const string collisionOut = "take it out with Remove from FBX… in the Collision tab, and make it again after this change";
             if (uv2 != null && collision != null)

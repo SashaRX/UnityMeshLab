@@ -10,7 +10,7 @@ The new UVs stay in memory until you save them, and the lesson does not ask you 
 
 Press **Model** in the first row of tabs, then **UV2 Transfer** in the second.
 
-The picture in the middle now shows UVs, not the model: a flat map of its surface.
+The canvas, the picture in the middle, now shows UVs and not the model: a flat map of its surface.
 
 ## Show it a model
 <!-- step tab=uv2_transfer target="LODGroup" done=model -->
@@ -38,7 +38,7 @@ Does a line under the button say that the model will be reimported? Then three i
 ## Look at the new layout
 <!-- step tab=uv2_transfer target="UV1" done=press -->
 
-Press **UV1** over the picture. The tab calls this set UV2, the buttons call it UV1. It is the same one.
+Press **UV1 (lightmap)** over the canvas. The tab calls this set UV2, the button calls it UV1. It is the same one.
 
 Every coloured piece is an island: a part of the surface laid flat. No two of them may lie on each other, so every place of the model gets light of its own.
 
@@ -69,9 +69,9 @@ For a model with one level the page says "No other LODs to check". That is fine.
 Now you choose. Nothing has to be pressed for the lesson.
 
 - **Save UV2 into FBX** writes the UVs into the model's file. It asks first. Undo does not bring the old file back. In some projects **Save UV2 (Sidecar)** stands here: it keeps them in a file beside the FBX.
-- **Discard New UV2** drops them. If import settings were turned off, it asks about them: **Put Them Back** restores them.
+- **Discard New UV2** drops them. If import settings were turned off, it asks about them: **Put Them Back** restores them. After **Leave Them Off** the button **Put Import Settings Back** stands in this box.
 
-After a save, mark the object as static in Unity and bake the light again. The old lightmap does not fit the new UVs.
+After a save, mark the object as static in Unity and bake the light again: the old lightmap does not fit the new UVs. Leave the import settings off then. The tab says both.
 
 ## Where to go next
 <!-- step target="Guide" done=next -->

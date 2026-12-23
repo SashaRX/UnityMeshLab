@@ -59,9 +59,9 @@ namespace SashaRX.UnityMeshLab
                 readable = MeshAccess.Readable(sourceMesh, out isCopy);
                 return BuildSimplifiedReadable(readable, settings);
             }
-            catch (Exception e) when (IsNativeLoadFailure(e))
+            catch (InvalidOperationException e) when (IsNativeLoadFailure(e.InnerException))
             {
-                return new SimplifiedResult { error = "Collision native plugin unavailable: " + e.Message };
+                return new SimplifiedResult { error = LibraryMissing(e.InnerException) };
             }
             finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
         }
@@ -316,7 +316,7 @@ namespace SashaRX.UnityMeshLab
             }
             catch (Exception e) when (IsNativeLoadFailure(e))
             {
-                return new ConvexDecompResult { pieces = new List<Piece>(), error = "Collision native plugin unavailable: " + e.Message };
+                return new ConvexDecompResult { pieces = new List<Piece>(), error = LibraryMissing(e) };
             }
         }
 
@@ -359,8 +359,15 @@ namespace SashaRX.UnityMeshLab
         // about a ten-thousandth of the hull's size.
         const float HullPlaneTolerance = 1e-4f;
 
-        static bool IsNativeLoadFailure(Exception e) => e is DllNotFoundException ||
+        internal static bool IsNativeLoadFailure(Exception e) => e is DllNotFoundException ||
             e is EntryPointNotFoundException || e is BadImageFormatException;
+
+        // A result says what to do about a missing library; which one and which call of it goes to the Console.
+        static string LibraryMissing(Exception e)
+        {
+            UvtLog.Warn("[Collision] " + e.Message);
+            return NativeLibraryWords.Missing;
+        }
 
         internal static bool ValidateSource(Mesh mesh, out string error)
         {

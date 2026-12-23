@@ -48,9 +48,9 @@ You need no names for rooms and no areas. The tab finds the rooms by itself.
 
 1. Press **Level**, then **Light Probes**. The step **2 Calculate** is open. Leave step 1 alone.
 2. In **Lowest player pose** choose the lowest pose your game has. Take Standing if the player never crouches or crawls.
-3. Press the large button **Calculate Rooms Found + Open Ground**. A level takes minutes. You can go on using Unity, but keep this tab open and do not edit the scene. **Cancel** in the strip at the bottom stops it.
-4. Coloured dots stand in the Scene view: the probes. Press **Take Result into the Draft ›**.
-5. The step **3 Draft** opens. Press **Create a LightProbeGroup and Write**. Now the scene has an object with the probes.
+3. Press the large button **Calculate Rooms Found + Open Ground**. A level takes minutes. You can go on using Unity or open another tab, but do not edit the scene, press Play or close the window. **Cancel** in the strip at the bottom stops it.
+4. Coloured dots stand in the Scene view: the probes. Press **Take Result** on the line "Next:" at the top of the tab.
+5. The step **3 Draft** opens. Press **Create a Light Probe Group and Write**. Now the scene has an object with the probes.
 6. Save the scene (Ctrl+S).
 7. Open **Window > Rendering > Lighting** and press Generate Lighting. The probes hold no light until this bake.
 8. Come back to **4 After a Bake** and press **Refine the Draft from the Bake**. If it changed something, write the draft, save and bake once more.
@@ -61,7 +61,7 @@ You need no names for rooms and no areas. The tab finds the rooms by itself.
 
 The probes go through three places. Most lost work is lost between them.
 
-- The **result** is what Calculate found. It is only in memory: it is gone when you close the window, when scripts compile, and when you open another scene.
+- The **result** is what Calculate found. It is only in memory: it is gone when you close the window or press Play, when scripts compile, and when you open another scene.
 - The **draft** is your working copy. It is saved by itself on this computer, and you edit it. The scene knows nothing of it.
 - The **group** stands in the scene. Only the group is baked, goes into the game and reaches your team, once you have saved the scene.
 
@@ -71,7 +71,7 @@ The Scene view shows the probes in the colours of what they are for: corners, pr
 
 Under **Result** stands a long line about the whole set. It counts the places where the player can be and the objects lit by probes. The numbers after "outside the probes" and "with light from behind a wall" should be small, best zero.
 
-1. Open **Places to look at**. Each line is a room.
+1. Find **Places to look at** under the result. Each line is a room. If "No problems: …" stands there instead, there is nothing to check.
 2. Press **Show ›**: the Scene view goes to the first place, then to the next. Orange dots are outside the probes: Unity can only guess the light there. Red dots take light from behind a wall.
 3. Decide if the player will ever stand there. A place behind a fence does no harm.
 4. For a place that matters, take the result and add a probe by hand, see below. If there are many, choose a denser setting and calculate again.
@@ -110,14 +110,14 @@ If the draft holds probes opened from a group, a new result replaces them where 
 
 Select the objects in the **Hierarchy**, open **1 Areas** and press the kind you need:
 
-- **Exclude**: leaves these objects out. For a place without an object press it with nothing selected, then **Add Box** and **Edit** the box in the Scene view.
+- **Exclude**: leaves these objects out. For a place without an object press it with nothing selected, then press **Add Box** and pull the new box to its place and size by the handles in the Scene view.
 - **Volume**: only what is inside is calculated.
 - **Street**: this is open ground. **Calculate This Street** then takes it alone.
 - **Rooms**: these objects are rooms, whatever their names are.
 
-To put probes on a few selected pieces of ground, no area is needed: in step 2, under Open ground, choose **Selection**.
+To put probes on a few selected pieces of ground, no area is needed: in step 2, under Open ground, choose **Selection**. It takes what is selected when you press Calculate. The rooms are calculated with it: for the ground alone untick them in the list and turn off both switches under **Rooms**.
 
-An area named "Rooms from the hierarchy" may appear by itself after the first calculation. It holds the rooms the tab read from your Hierarchy. Switch it off if you do not want them as rooms.
+An area named "Rooms from the hierarchy" may appear by itself after the first calculation. It holds the rooms the tab read from your Hierarchy. Switch it off or delete it if you do not want them as rooms: a calculation does not add it again.
 
 ## Use or clean the groups of the scene
 
@@ -126,13 +126,13 @@ Unity mixes the probes of all groups that are on. If an old group stays beside t
 1. Open **Groups**. Each group has its own colour in the Scene view.
 2. Take the tick off a group you no longer need. It stays in the scene, but the bake leaves it out.
 3. If "Duplicates" are listed, press **Remove Duplicates**. The first probe of each place stays.
-4. To change a group by hand press **Edit** in its row. Its probes go into the draft, in place of what was there. Write puts them back into the same group.
+4. To change a group by hand press **Edit** in its row. Its probes go into the draft, in place of what was there: if the draft holds anything, the tab asks first. The write puts them back into the same group.
 
 ## Mend the probes after a bake
 
-The draft must hold the probes that were baked. If you wrote it before the bake, it does. For another group, select it in the **Hierarchy** and press **Load Group** in step 3 first.
+The draft must hold the probes that were baked. If you wrote it before the bake, it does. If it holds something else, the button is grey and says so. Then open the baked group first: press **Edit** in its row in **Groups**, or select it in the **Hierarchy** and press **Load Group** in step 3.
 
-1. Open **4 After a Bake** and press **Refine the Draft from the Bake**. Dark probes move toward the light or go, unneeded ones go, missing ones are added. Pinned probes stay.
+1. Open **4 After a Bake** and press **Refine the Draft from the Bake**. Dark probes move toward the light or go, unneeded ones go, missing ones are added. Pinned probes stay. It goes on while you are on another tab, but do not close the scene until it is done, or the draft is not changed.
 2. Read what it did, then write the draft in step 3, save and bake.
 3. If it changed much, refine once more after that bake. "The bake asks for no change of the draft." means you are done.
 
@@ -151,9 +151,9 @@ To look before anything changes, press **Find Dark Probes** or **Find Missing an
 
 | Control | What it does |
 |---|---|
-| **Show in Scene** | On at first. Draws the result or the draft in the Scene view, and the panel in its corner. |
+| **Show in Scene** | On at first. Draws the result or the draft in the Scene view. Off: the tab draws nothing there. |
+| **Scene Panel** | On at first. The panel in the lower left corner of the Scene view: what the colours mean, what is drawn. Off: the probes stay. It is there only while Show in Scene is on. |
 | **Scene Rules** | Opens the part of the project settings that says how your scenes name rooms, what is glass and which layer the player is on. |
-| **Take** | On the line "Next:". The same as Take Result into the Draft ›. |
 | **Open** | On the line "Next:". Opens the step that line is about. |
 | **1 Areas** | Step 1, optional: which part of the scene is a street, is rooms, is left out. The tick in its list switches an area on and off. |
 | **2 Calculate** | Step 2: finds the probes. Its button **Calculate** starts from any step. In a narrow window the steps are a row of tabs without this button. |
@@ -165,21 +165,22 @@ To look before anything changes, press **Find Dark Probes** or **Find Missing an
 
 | Control | What it does |
 |---|---|
+| **Take Result** | On the line "Next:", under the result and in step 3. The calculated probes go into the draft, and step 3 opens. What you added, moved, pinned or deleted stays as you left it. |
 | **Show** | Beside a list title: draws these areas or rooms in the Scene view. In a row: moves the Scene view to this probe, place or group. |
 | **Select** | Selects the objects of this area, problem or group in the Hierarchy. |
 | **Clear** | In step 3: empties the draft and forgets its group. Ctrl+Z brings it back. In step 4: forgets what the check found. |
-| **Delete** | Of an area: deletes it at once; the objects stay. Of probes: removes the selected ones from the draft, and their places stay empty. Ctrl+Z works for both. |
-| **Edit** | Of a box: shows handles in the Scene view to move and size it. Of a group: opens it in the draft. |
+| **Delete** | Of an area: deletes it at once; the objects stay. Of probes: removes the selected ones from the draft, and their places stay empty. Ctrl+Z brings back both. |
+| **Edit** | Of a box: shows or hides its handles in the Scene view, which move and size it. A new box has them at once. Of a group: opens it in the draft, in place of what is there. If the draft holds anything, the tab asks first. |
 | **−** | Takes the object or the box out of the area. |
 | **Search** | Keeps the rows whose name holds these letters. |
 | **Fine-tuning** | Settings you rarely need. "(changed)" in the title: one is not at its default. |
-| **Defaults** | Puts the settings of this Fine-tuning back. In step 2 the player, the glass, the two Rooms switches and Bakery lights stay as they are. |
+| **Defaults** | Puts the settings of this Fine-tuning back. What stands above it stays as it is: in step 2 the player, the glass, the two Rooms switches and the density of the open ground. |
 
 ### 1 Areas
 
 | Control | What it does |
 |---|---|
-| **Street** | Yellow. The selected objects are open ground. With a street in the scene, step 2 offers to calculate the streets alone. |
+| **Street** | Yellow. The selected objects are open ground. Once there is a street, step 2 calculates only the streets outside, unless you chose another ground there. |
 | **Rooms** | Blue. The selected objects are rooms; one that holds named rooms is their group. In step 2 the box of this name says which rooms are calculated. |
 | **Exclude** | Red. Left out: the objects are not read, and no probe outside stands in its boxes. It wins over Street. |
 | **Volume** | Violet. Only what is inside is calculated. |
@@ -191,7 +192,7 @@ To look before anything changes, press **Find Dark Probes** or **Find Missing an
 | **Look for Rooms**, **Look Again** | Shows which rooms Calculate would find. Changes nothing and is never needed. |
 | **Take These Rooms** | Turns on Rooms from the hierarchy, so that these rooms are calculated. |
 | **Calculate These Rooms** | Calculates only the found rooms that are not in the room list, without the open ground. |
-| **Save as Rooms Area** | Keeps the found rooms as an area "Found rooms", a box for each. |
+| **Save as Rooms Area** | Keeps the found rooms the list does not have as an area "Found rooms": a box for each, several for an L-shaped one. It replaces an earlier area of that name. If you changed that one by hand, the tab asks first: **Keep Both** leaves it in the list as "Found rooms (edited)". |
 | **Frame** | Moves the Scene view to this room. |
 
 ### 2 Calculate
@@ -205,7 +206,7 @@ To look before anything changes, press **Find Dark Probes** or **Find Missing an
 | **Rooms from the geometry** | On at first. Also finds rooms that no object stands for, by their walls and ceilings. Off: a little faster, and such places count as open ground. |
 | **Streets (N)** | Of the ground outside only the streets of step 1. |
 | **Outside rooms** | Every place outside the rooms where the player can stand. |
-| **Selection (N)** | Only the objects selected in the Hierarchy. If nothing is selected when you calculate, the streets are taken, or all the ground. |
+| **Selection (N)** | Only the objects selected in the Hierarchy when you press Calculate. It is grey until you select something. If the selection is gone when you press Calculate, the streets are taken, or all the ground, and a warning says so. |
 | **Sparse**, **Balanced**, **Dense**, **Maximum** | How close the probes stand outside: no place farther than 18, 12, 8.4 or 6 m from one. Balanced at first. Denser follows small shadows better, but the bake takes longer. |
 | **Calculate Rooms Found + Open Ground** | Starts. With rooms ticked in the list it reads "Calculate 12 Rooms + Open Ground", with no rooms to find "Calculate Open Ground". Nothing in the scene changes. |
 
@@ -215,14 +216,14 @@ The pictures beside the settings show what each one measures. You can drag their
 
 | Control | What it does |
 |---|---|
-| **Voxel size, m** | How finely the air of a room is measured, 0.05 at first. Smaller finds narrower gaps, but half the size takes about eight times as long. |
+| **Cell size, m** | How finely the air of a room is measured, 0.05 at first. Smaller finds narrower gaps, but half the size takes about eight times as long. |
 | **Look around rooms, m** | How far past the walls the scene is read, 1.5 at first, to notice light that leaks through. |
 | **Small objects as boxes, m** | Objects up to this size count as a full box, 0.5 at first. 0: every object by its real shape. |
 | **Fill every, m** | The largest gap without a probe in the middle of a room, 3 at first. Smaller: more probes in large rooms. 0: none. |
 | **Unity lamps** | On at first. A probe in the light of each baked lamp. |
 | **Bakery lights** | On at first. The same for the lamps and the sun of Bakery, a lightmapper from the Asset Store. Without Bakery it does nothing. |
 | **Min probe distance, m** | Of two probes closer than this that see each other, one goes. 0.35 at first. |
-| **Redundancy tolerance** | How many probes the others can stand in for are taken out, 0.2 at first. Higher: fewer probes. 0: all stay. |
+| **Openness off by less** | A probe goes when the others tell how open its place is, to within this. 0.2 at first. Higher: more go. 0: none goes. |
 
 ### 2 Calculate: the room list
 
@@ -236,7 +237,7 @@ A ticked room is calculated. The number on the right is its probes; ⚠ counts t
 | **Not calculated** | Shows only the rooms the last calculation left out. |
 | **By hand** | Shows only the rooms where you set probes by hand to compare with (**Reference Root** in Scene Rules). Beside the result: the probes that were set by hand; a click hides them. |
 | **Ticks the room**, **Selects its probes** | What a click on a room's name does. |
-| **Calculate Only This Room** | Right-click menu. Calculates this room alone. |
+| **Calculate Only This Room** | Right-click menu. Calculates this room alone. When it is grey, the reason stands in brackets behind it. |
 | **Select in Hierarchy**, **Select Its Probes** | Right-click menu. Selects the room's object, or its probes. |
 | **Hide Its Probes**, **Show Its Probes** | Right-click menu. The same as the eye. |
 | **Remove Its N Probes from the Draft** | Right-click menu. The next result of this room brings probes back. |
@@ -249,7 +250,6 @@ A ticked room is calculated. The number on the right is its probes; ⚠ counts t
 | **corners**, **props**, **fill**, **light**, **moving** | Hides or shows one kind in the Scene view: where walls turn; around furniture; the space between; where light changes; in the middle of doors and other things that move. Nothing is removed. |
 | **All** | Shows every kind again. |
 | **Show All** | Stands under a line that says some probes are not drawn. Shows them all. |
-| **Take Result into the Draft ›** | Puts the probes into the draft and opens step 3. |
 | **Save Report** | Writes the whole calculation into a text file, to send with a question. |
 | **Links** | Yellow lines between the probes that Unity mixes. |
 | **Hand-placed** | Compares the result with probes you set by hand. Off when the scene has none. |
@@ -263,12 +263,11 @@ A ticked room is calculated. The number on the right is its probes; ⚠ counts t
 
 | Control | What it does |
 |---|---|
-| **Take Result** | The calculated probes go into the draft. What you added, moved, pinned or deleted stays as you left it. |
-| **Load Group** | Opens the group selected in the Hierarchy; the button then has its name. It replaces the draft and asks first. |
+| **Load Group** | Opens the group selected in the Hierarchy; the button then has its name. It replaces the draft, and asks first if the draft holds anything. |
 | **Pin All** | Pins every probe: the next result keeps them all and adds only where none stands. |
 | **Group** | The group the draft is written to; its probes are replaced. Empty: a new one. |
 | **New group's name** | The name of the new object at the root of the scene. |
-| **Create a LightProbeGroup and Write**, **Write to** | Puts the draft into the scene, as one Undo step. Then save the scene and bake. |
+| **Create a Light Probe Group and Write**, **Write to** | Puts the draft into the scene, as one Undo step. Then save the scene and bake. |
 | **Draft in Scene** | The Scene view shows the draft in place of the result. |
 | **Edit in Scene**, **Editing in Scene** | On: probes are selected, moved, added and deleted in the Scene view. |
 | **Pin / Unpin** | A pinned probe stays at the next result and at a refinement. |
@@ -280,23 +279,23 @@ A ticked room is calculated. The number on the right is its probes; ⚠ counts t
 
 | Control | What it does |
 |---|---|
-| **Refine the Draft from the Bake** | Checks the bake and mends the draft in one step. The scene changes when you write the draft. |
+| **Refine the Draft from the Bake** | Checks the bake and mends the draft in one step, the whole of it or only the room chosen under **Room**. The scene changes when you write the draft. |
 | **Find Dark Probes** | Lists probes that are black or far darker than their neighbours. |
 | **Find Missing and Unneeded Probes** | Lists the places where the light changes faster than the probes follow, and the probes whose light the others already give. |
 | **Dark: times darker** | From how many times darker a probe is called dark, 5 at first. Lower: more are found. |
-| **Missing: light off by**, **Missing: farther than, m** | When a probe is reported missing: the light is wrong by this much (1 is 100 %) and the two probes stand farther apart than this (3 m). Lower: more are reported. |
-| **Unneeded: off by less** | When a probe is called unneeded: the light without it changes by less than this. 0.05 is 5 %. Higher: more can go. |
-| **Room** | Narrows the list and the marks to one room. |
+| **Missing: light off by**, **Missing: farther than, m** | When a probe is reported missing: the light is wrong by this much, 1 at first, which is 100 %, and the two probes stand farther apart than this, 3 m at first. Lower: more are reported. |
+| **Unneeded: off by less** | A probe is called unneeded when the light without it is off by less than this. 0.05 at first, which is 5 %. Higher: more are called unneeded. |
+| **Room** | Narrows the list and the marks to one room. The one under Missing and unneeded probes also keeps the two buttons below it and the refinement to that room; a line under **Refine the Draft from the Bake** says so. |
 | **Mark** | Draws the findings in the Scene view. Dark ones have a ring: magenta no light data, red black, orange darker. |
 | **To Draft** | Selects this probe in the draft, to move or delete it. If the draft does not hold it, the tab asks before it loads the group. |
 | **Take N Unneeded Out of the Draft** | Removes those that can go at once. Bake before you take out more. |
-| **Add N Missing to the Draft** | Adds a pinned probe at each place listed. |
+| **Add N Missing to the Draft** | Adds a pinned probe at each place listed. Grey while the draft is empty or is not the group that was baked. |
 | **By value** | Colours each probe by how much light it holds that the others do not. |
 | **Most first** | The list Probes by value begins with the most useful probes instead of the least useful. |
 
 ### Groups
 
-The tick switches a group on or off. The columns Group, Rooms, Probes and State order the list when you click them.
+The tick switches a group on or off. A click on a column title, Group, Probes or State, orders the list by it. In a wide window there is also the column Rooms.
 
 | Control | What it does |
 |---|---|
@@ -306,7 +305,7 @@ The tick switches a group on or off. The columns Group, Rooms, Probes and State 
 
 ### The panel in the Scene view
 
-It stands at the lower left while **Show in Scene** is on. Links and Problems switch the yellow lines and the orange and red dots.
+It stands at the lower left while **Show in Scene** and **Scene Panel** are on and nothing is being calculated. Links and Problems switch the yellow lines and the orange and red dots.
 
 | Control | What it does |
 |---|---|
@@ -321,7 +320,8 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 ## What is saved and where
 
 - **Into the scene** go only the written group, the ticks in Groups and Remove Duplicates. Ctrl+Z takes each back. Save the scene, or they are lost.
-- **The draft and the areas** are saved by themselves in the `Library` folder of the project, for each scene. Your team does not get them, and deleting `Library` deletes them. In a scene that was never saved they last until you close it.
+- **The draft and the areas** are saved by themselves in the `Library` folder of the project, for each scene. Your team does not get them, and deleting `Library` deletes them. In a scene that was never saved they are only in memory: both are gone when you open another scene or press Play, and when scripts compile. The areas also go when you close the window. Save the scene first.
+- **Ctrl+Z** takes back what you did to the draft and the areas, also after you were on another tab. It does not bring back a cleared draft or a deleted area once you closed the scene or the window, pressed Play or scripts compiled.
 - **The result** is nowhere until you take it.
 - **Save Report** writes into `Library/MeshLab/ProbeReports` and opens the folder.
 - **Scene Rules** belong to the project: commit them.
@@ -332,15 +332,20 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 - **"The scene has no collider that stops the player: there is no ground to stand on."** Add colliders to the floors, or set the right **Player Layer** in Scene Rules.
 - **A room has "no probes".** Its floor has no collider, or the player does not fit into it in the pose you chose. The notes under the result say which.
 - **"The ground here is a Unity Terrain, or another kind of collider that is not read yet."** Lay a simple mesh or a box with a collider over the ground, or place these probes by hand.
-- **You come back to the tab and nothing was calculated.** It was left while the strip said "Finding rooms": the second half does not start behind another tab. Calculate again and keep the tab open.
+- **"The rooms are too large to read at once: …"** Tick fewer rooms, or raise **Cell size, m** in Fine-tuning.
+- **"Finding rooms: waits for the other job to end"** Another tab is still at work. The calculation, or the look for rooms, goes on by itself after it. **Cancel** in the strip ends the wait.
 - **Take Result is grey.** Point at it. Most often: "The scene changed after this calculation: calculate again first."
 - **"Cancelled: the result from before stands."** What you see is the result of the run before.
-- **The Scene view shows no probes.** Look for the line with **Show All** under the result. Then check that **Show in Scene** and Unity's own Gizmos button are on.
+- **The Scene view shows no probes.** Look for the line with **Show All** under the result. Then check that **Show in Scene** and Unity's own Gizmos button are on. If only the panel is missing, turn on **Scene Panel**.
+- **"There is another probe group here. It stays and is blended with the new one."** Untick it in **Groups** if you no longer need it.
 - **The probes are written, but objects look as before.** Bake: a new probe holds no light. If you did, look in Groups whether an old group is still on, and in the object's Mesh Renderer whether Light Probes is Blend Probes.
-- **The buttons of step 4 are grey.** "The open scenes have no baked light probes: bake the lighting first." or "Probes were written to a group after the last bake: bake again first."
+- **The buttons of step 4 are grey.** "The open scenes have no baked light probes: bake the lighting first." or "Probes were written to a group after the last bake: bake again first." Both mean: bake.
+- **"The draft is empty: open the baked group in it first …"** or **"The draft is not the group that was baked: …"** Step 4 mends only the probes that were baked. Press **Edit** in the row of that group in **Groups**.
+- **"The draft was put away before it was refined, so nothing was changed: …"** You closed the scene, or saved it over another one, while the work was going on. Refine again.
+- **"Only this room is refined: …"** A room is chosen under **Room**, over the list of missing probes. Choose Every room there to refine the whole draft.
 - **"The groups that are on hold … probes, the bake …"** You switched or changed a group since the bake. Bake again before you judge.
 - **"Writing replaces the … probes of …"** The group has probes the draft does not. Load the group first, or empty **Group** to write a new one.
-- **There are too many probes.** Choose Sparse, raise **Fill every, m** and **Redundancy tolerance**, and calculate again.
+- **There are too many probes.** Choose Sparse, raise **Fill every, m** and **Openness off by less** in Fine-tuning, and calculate again.
 - **"Draft not saved: … is in use"** Another program holds the file. Leave the window open: the tab tries again by itself.
 
 ## Good to know
@@ -348,5 +353,5 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 - If several scenes are open, the tab takes the active one. The bake and step 4 are of all open ones.
 - With a NavMesh, the map of where characters can walk, the ground outside is read more exactly. Without one the tab makes its own from the colliders and drops it again.
 - A mesh collider set to Convex counts as its box. Triggers stop nobody.
-- Moving a wall, a collider or a light makes the result out of date, and then it cannot be taken any more. Take it into the draft before you go on with the level.
+- Moving a wall, a collider or a light makes the result out of date, and so does adding or deleting an object. Then it cannot be taken any more. Take it into the draft before you go on with the level.
 - **Probe at Centre** in Scene Rules gives doors and breakable panes a probe of their own.

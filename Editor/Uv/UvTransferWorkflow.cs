@@ -327,7 +327,7 @@ namespace SashaRX.UnityMeshLab
 
         // The run that just ended was refused, cancelled or stopped by an error. A run whose stage failed without one has
         // ended its progress as failed (EndProgress), which counts by itself; a stage marked as failed is no sign here: the
-        // mark may be of a run before (Reverse UV or Transfer to LODs after a Repack that failed).
+        // mark may be of a run before (the debug button Analyze UV0 after a Repack that failed).
         bool LeftNoResult(Task run) => run.IsFaulted || run.IsCanceled || partialRunRefused != null || fullPipelineCancelled;
 
         Vector2 reportScroll;
@@ -2572,7 +2572,7 @@ namespace SashaRX.UnityMeshLab
             cachedSetupDetectedLods.Clear();
             foreach (var (go, lodIndex) in siblings)
             {
-                var renderers = go.GetComponentsInChildren<Renderer>();
+                var renderers = LodHierarchy.SiblingRenderers(go);
                 int tris = 0;
                 foreach (var r in renderers)
                 {

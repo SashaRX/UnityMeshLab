@@ -43,7 +43,7 @@ Too large, and the whole model turns grey. Too small, and only the tightest corn
 Press **Bake Vertex AO**. The strip at the bottom of the window shows the progress and **Cancel**. A small prop takes a moment.
 
 ## See the result
-<!-- step tab=vertex_color_baking target="Apply > Show on Model" done=next -->
+<!-- step tab=vertex_color_baking target="Show and Apply > Show on Model" done=next -->
 
 Look at Unity's Scene view, not at the view inside this window. The model stands there in grey: white is open, black is closed in. Your materials are not gone, this is a preview. **Show on Model** turns it off and on.
 
@@ -59,13 +59,13 @@ Move **Contrast** and **Brightness** and watch the model. This works at once, wi
 ## Learn how to save
 <!-- step tab=vertex_color_baking target="Overwrite FBX" done=next -->
 
-So far the result is only in this window, and closing it loses it.
+So far the result is only in this window. It is lost when you close the window, press Play or compile a script.
 
 - **Overwrite FBX** writes it into the model's own file, as the preview shows it. A window asks first. Ctrl+Z does not bring the old file back.
 - **Export New FBX** writes a new file and leaves the old one.
 - **Apply (Not Saved)** only puts it into the meshes in memory, to see it under your own materials.
 
-This was a try: press **Clear** in the box Apply to drop the result.
+This was a try: press **Clear** in the box Show and Apply to drop the result.
 
 ## Where next
 <!-- step tab=vertex_color_baking done=next -->

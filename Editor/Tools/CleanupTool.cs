@@ -120,16 +120,28 @@ namespace SashaRX.UnityMeshLab
 
         // ── Lifecycle ──
 
+        // The meshes as they were when the tab was left, null while it is shown: the window tells only the shown tab of a
+        // change, and what the checks found is of the model and the meshes they read.
+        int? leftAtVersion;
+
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
+            bool changed = leftAtVersion.HasValue && (this.ctx != ctx || leftAtVersion != ctx?.PreviewCacheVersion);
+            leftAtVersion = null;
             this.ctx = ctx;
             this.canvas = canvas;
+            if (changed) OnRefresh();
         }
 
-        public void OnDeactivate() { ClearShownCheck(); }
+        public void OnDeactivate()
+        {
+            ClearShownCheck();
+            leftAtVersion = ctx?.PreviewCacheVersion;
+        }
 
         public void OnRefresh()
         {
+            if (leftAtVersion.HasValue) leftAtVersion = ctx?.PreviewCacheVersion;
             ClearShownCheck();
             materialIssues = null;
             modelMaterials = null;
@@ -154,6 +166,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx.LodGroup == null) DrawWithoutLodGroup();
             DrawUnsavedMeshes();
             DrawSkinnedNote();
+            DrawCheckModel();
 
             DrawHierarchyGroup();
             DrawMaterialsGroup();
@@ -180,7 +193,8 @@ namespace SashaRX.UnityMeshLab
             DrawGroupActions("Check the scene and the colliders: reads and changes nothing.", () => { ScanScene(); ScanColliders(); },
                 $"Fixes the ticked lines of both checks below. Scene: {SceneUndoWords()} Colliders: one Undo step.", FixHierarchy,
                 scene.Fixable || colliders.Fixable ? FixKeptBy(scene)
-                    : scene.Found + colliders.Found > 0 ? "No ticked line below has a fix." : "Nothing found to fix: press Check All first.");
+                    : scene.Found + colliders.Found > 0 ? "No ticked line below has a fix."
+                    : sceneIssues == null && colliderIssues == null ? "Not checked yet: press Check Model or Check All." : "Nothing found to fix.");
             DrawSceneSection(scene);
             DrawCollidersSection(colliders);
         }
@@ -430,7 +444,11 @@ namespace SashaRX.UnityMeshLab
                 failed = $"Nothing was fixed: {UiEditTarget.Describe(target)} could not be written. {ex.Message}";
             }
 
-            if (needsRefresh) ctx.RefreshShown();
+            if (needsRefresh)
+            {
+                ctx.RefreshShown();
+                AfterMeshesReplaced();
+            }
             // Checked again by itself, the colliders too: their lines name objects this fix renamed or deleted.
             ScanScene();
             if (colliderIssues != null) ScanColliders();
@@ -972,6 +990,16 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
+        // The model was read again after a fix that may have changed which meshes it has: the rows of the mesh checks are out
+        // of date, and the checks that read no mesh data run again by themselves.
+        void AfterMeshesReplaced()
+        {
+            AfterMeshEdit(AllMeshChecks);
+            if (splitCandidates != null) ScanSplitMerge();
+            if (materialIssues != null) ScanMaterials();
+            if (importIssues != null) ScanImportSettings();
+        }
+
         void ScanSplitMerge()
         {
             var report = MeshSplitMerge.Scan(ctx);
@@ -1137,10 +1165,10 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             bool read = meshReport != null && meshReport.attributes.Count > 0;
-            if (!UiSection.Fold(FoldKey + "Attributes", "Mesh Attributes", false, read ? null : "after Check All")) return;
+            if (!UiSection.Fold(FoldKey + "Attributes", "Mesh Attributes", false, read ? null : "after Check Model")) return;
             if (!read)
             {
-                UiStatus.Note(NothingToChange ?? "Check All above reads each mesh's channels.");
+                UiStatus.Note(NothingToChange ?? "Check Model, or Check All above, reads each mesh's channels.");
                 return;
             }
 
@@ -1291,7 +1319,8 @@ namespace SashaRX.UnityMeshLab
 
             UvtLog.Info($"Import Settings: fixed {paths.Count} FBX file(s).");
             ctx.RefreshShown();
-            ScanImportSettings();
+            // The file is imported again: every mesh of it may have changed.
+            AfterMeshesReplaced();
             requestRepaint?.Invoke();
         }
 

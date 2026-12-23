@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
         internal static void Draw(EditTargetChain chain, EditTargetLink changed = null, string operation = null)
         {
             if (chain == null || chain.IsEmpty) return;
-            if (!UiSection.Fold(FoldKey, Title, false, chain.Summary)) return;
+            if (!UiSection.Fold(FoldKey, Title, false, chain.Names)) return;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 foreach (var link in chain.Links) Row(link, link == changed, operation);

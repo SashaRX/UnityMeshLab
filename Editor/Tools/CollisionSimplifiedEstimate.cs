@@ -166,9 +166,11 @@ namespace SashaRX.UnityMeshLab
                     }
                     else line.failure = result.error;
                 }
-                catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException)
+                catch (InvalidOperationException e) when (CollisionMeshBuilder.IsNativeLoadFailure(e.InnerException))
                 {
-                    line.failure = "Collision native plugin unavailable: " + e.Message;
+                    line.failure = e.Message;
+                    // An estimate for every change of a setting: Generate says it once, in full.
+                    UvtLog.Verbose("[Collision] " + e.InnerException.Message);
                 }
                 lines.Add(line);
             }

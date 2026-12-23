@@ -68,6 +68,10 @@ namespace SashaRX.UnityMeshLab
             // The parts the LODGroup shows: only a further LOD of one of those is a leftover.
             var shownParts = LodHierarchy.PartsShown(lodGroup);
 
+            // The levels as the _LOD names would fill them. What the LODGroup shows without a number in its name, the
+            // root's own mesh as LOD0 among it, belongs to the level it is in (LodHierarchy.LevelsByName).
+            var byNames = LodHierarchy.LevelsByName(lodGroup, false);
+
             // Check for orphaned LOD objects
             for (int i = 0; hasLodGroup && i < root.childCount; i++)
             {
@@ -91,6 +95,11 @@ namespace SashaRX.UnityMeshLab
                     // A part the LODGroup shows nothing of was left out of it on purpose (a LODGroup made by the names leaves
                     // out a part with fewer LODs) or forgotten: this may be all there is of it, so Fix never deletes it.
                     bool leftover = orphanedFromPrefab || shownParts.Contains(LodHierarchy.PartOf(child, root));
+                    bool missing = leftover && IsMissingLod(child, root, referenced);
+                    string deletes = "deletes it";
+                    if (missing)
+                        deletes = (byNames.Values.Any(level => level.Contains(childRenderer))
+                            ? "puts it into its level with the LODGroup's own line, and " : "") + "deletes it only with a tick here";
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.OrphanedLod,
@@ -98,15 +107,13 @@ namespace SashaRX.UnityMeshLab
                         description = $"{child.name}: in no level of the LODGroup, " +
                             (drawn ? "so it is drawn at every distance" : "and turned off") +
                             (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
-                        repair = leftover ? "deletes it" : null,
-                        LeftOut = leftover && IsMissingLod(child, root, referenced),
+                        repair = leftover ? deletes : null,
+                        LeftOut = missing,
                     });
                 }
             }
 
-            // Whether the _LOD names would fill the levels otherwise. What the LODGroup shows without a number in its
-            // name, the root's own mesh as LOD0 among it, belongs to the level it is in (LodHierarchy.LevelsByName).
-            var byNames = LodHierarchy.LevelsByName(lodGroup, false);
+            // Whether the _LOD names would fill the levels otherwise.
             if (byNames.Count > 0 && !Matches(lods, byNames))
             {
                 issues.Add(new Issue
