@@ -382,7 +382,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Why Normalize cannot put every placement under <paramref name="root"/> into the meshes, with the object named; null
         /// when it can. It bakes the meshes right under the root, with the mesh colliders on them, and sets their placement,
-        /// and the root's scale, back to nothing: whatever else hangs on one of those would move or change its size.
+        /// and the root's scale, back to nothing: another collider, an object or a component that acts where it stands
+        /// (<see cref="ActsWhereItStands"/>) on one of those would move or change its size.
         /// </summary>
         internal static string NormalizeBlockedBy(Transform root)
         {
@@ -398,12 +399,30 @@ namespace SashaRX.UnityMeshLab
                         return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
                                "Put it directly under the root first.";
                     if (KeepsPlacement(child.gameObject) is string atChild) return atChild;
+                    if (HasPlacement(child) && ActsWhereItStands(child) is string component)
+                        return $"'{child.name}' has a {component}, which would move: a placement goes only into meshes. " +
+                               "Put it on an empty object of its own under the root first.";
                 }
                 if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null
                     || child.GetComponent<Collider>() != null))
                     return $"The root's scale cannot go into '{child.name}': it is no mesh right under the root, and it would change its size or place. " +
                            "Set the root's scale to 1 first.";
             }
+            return null;
+        }
+
+        // By name: the package needs none of the modules they come from.
+        static readonly HashSet<string> PlacedComponents = new HashSet<string>
+        {
+            "Light", "ReflectionProbe", "LightProbeGroup", "AudioSource", "ParticleSystem", "NavMeshObstacle", "LODGroup",
+        };
+
+        // The first component on an object that acts at the object's place, by its name in the Inspector; null for none.
+        static string ActsWhereItStands(Transform t)
+        {
+            foreach (var component in t.GetComponents<Component>())
+                if (component != null && PlacedComponents.Contains(component.GetType().Name))
+                    return ObjectNames.NicifyVariableName(component.GetType().Name);
             return null;
         }
 

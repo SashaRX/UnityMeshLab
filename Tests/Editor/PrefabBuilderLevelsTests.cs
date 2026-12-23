@@ -144,6 +144,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NormalizeIsRefusedWhereItWouldMoveALight()
+        {
+            var root = instance.transform;
+            var lod1 = root.Find("Crate_LOD1");
+            var lamp = lod1.gameObject.AddComponent<Light>();
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Without a placement nothing moves.");
+            lod1.localPosition = Vector3.up * 2f;
+            string blocked = PrefabBuilderTool.NormalizeBlockedBy(root);
+            StringAssert.Contains("Crate_LOD1", blocked);
+            StringAssert.Contains("Light", blocked);
+
+            Object.DestroyImmediate(lamp);
+            instance.AddComponent<Light>();
+            root.localScale = Vector3.one * 2f;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "The root itself does not move.");
+        }
+
+        [Test]
         public void APlacementGoesIntoCopiesAndUndoTakesThemAway()
         {
             var mesh = new Mesh { name = "Post", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
