@@ -573,6 +573,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, group.probePositions.Length);
         }
 
+        // A group opened and not changed asks for no write: the bake made of it stands.
+        [Test]
+        public void AGroupThatHoldsTheDraftsProbesIsKnownFromOneThatDoesNot()
+        {
+            var group = Group("Probes_Old", new Vector3(100f, 0f, 0f), new[] { Vector3.zero, Vector3.up });
+            var draft = Draft();
+            Assert.IsFalse(draft.IsHeldBy(null));
+            Assert.IsFalse(draft.IsHeldBy(group));
+            draft.Import(group);
+            Assert.IsTrue(draft.IsHeldBy(group));
+            draft.Move(new[] { 1 }, Vector3.right * .01f);
+            Assert.IsFalse(draft.IsHeldBy(group), "a probe a centimetre away is an edit to write");
+            draft.Write(null, out _);
+            Assert.IsTrue(draft.IsHeldBy(group));
+            draft.Add(new Vector3(100f, 2f, 0f), null);
+            Assert.IsFalse(draft.IsHeldBy(group));
+        }
+
+        [Test]
+        public void AWriteSaysThatTheSceneIsToBeSavedAndBaked()
+        {
+            string words = ProbeDraft.WrittenWords(12, "Hall", 0f);
+            Assert.AreEqual("12 probes written to Hall. Save the scene (Ctrl+S), then bake the lighting: the probes hold no light until then.", words);
+            StringAssert.StartsWith("1 probe written to Hall.", ProbeDraft.WrittenWords(1, "Hall", .0005f));
+            StringAssert.Contains("20 mm from its place", ProbeDraft.WrittenWords(12, "Hall", .02f), "probes that moved in the group are told");
+        }
+
         [Test]
         public void AnEmptyDraftOrAnotherScenesDraftIsNotWritten()
         {

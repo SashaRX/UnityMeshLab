@@ -554,9 +554,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void EditGroup(ProbeGroupInfo info, Func<string, string, string, string, bool> confirm)
         {
-            if (draft.probes.Count > 0 && !confirm("Open the group in the draft",
-                    $"The draft's {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by the {info.Count} of {info.group.name}. Undo brings them back.",
-                    "Open", "Cancel"))
+            if (DraftHoldsWork && !confirm("Open the group in the draft", ReplacedByGroup(info.group), "Open", "Cancel"))
                 return;
             Undo.RecordObject(draft, "Open a probe group in the draft");
             draft.Import(info.group);
@@ -565,8 +563,10 @@ namespace SashaRX.UnityMeshLab
             editDraft = true;
             focusedGroup = info.group;
             state.step = (int)Step.Draft;
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} opened from {info.group.name}; Write puts them back into it.", false);
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} opened from {info.group.name}; Write puts them back into it. "
+                + "A later Take Result replaces them, except the ones you pin.", false);
             DraftChanged();
+            DraftIsWritten();
             if (info.Count > 0)
                 FrameAll(info.positions);
         }

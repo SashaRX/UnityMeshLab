@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
                 if (result != null && sceneChanged)
                     return status + " The scene changed. Calculate again before taking the result into the draft.";
                 return CanTakeResult && draft.takenResultId != result.Id
-                    ? status + " Take Result applies this calculation to the draft."
+                    ? status + " Not kept yet: Take Result puts it into the draft."
                     : status;
             }
         }

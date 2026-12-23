@@ -163,6 +163,24 @@ namespace SashaRX.UnityMeshLab
                 UnwrittenDrafts.Add(UnwrittenKey());
         }
 
+        // Whether the draft holds what its group does not. An edit, and every Undo of the editor, marks it unwritten: the group
+        // itself says whether it is, asked once for a version of the draft.
+        bool DraftUnwritten()
+        {
+            if (draft == null || !UnwrittenDrafts.Contains(UnwrittenKey()))
+                return false;
+            var asked = (draft, draft.version, draft.writeTarget);
+            if (!heldAskedFor.Equals(asked))
+            {
+                heldAskedFor = asked;
+                if (draft.probes.Count > 0 && draft.IsHeldBy(draft.writeTarget))
+                    DraftIsWritten();
+            }
+            return UnwrittenDrafts.Contains(UnwrittenKey());
+        }
+
+        (ProbeDraft draft, int version, LightProbeGroup target) heldAskedFor;
+
         void ReadNext()
         {
             var facts = new LightProbesNext.Facts
@@ -173,7 +191,7 @@ namespace SashaRX.UnityMeshLab
                 canTake = CanTakeResult,
                 taken = result != null && draft != null && draft.takenResultId == result.Id,
                 draftProbes = draft != null ? draft.probes.Count : 0,
-                unwritten = draft != null && UnwrittenDrafts.Contains(UnwrittenKey()),
+                unwritten = DraftUnwritten(),
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
                 darkLooked = dark != null,

@@ -297,6 +297,16 @@ namespace SashaRX.UnityMeshLab
         ProbeRunSettings runSettings;
         // The run's scene was changed since the run read it: the result is of the geometry as it was.
         bool sceneChanged;
+        // The result on screen when the run in flight started: it stands again when the run is cancelled or fails (GiveBackResult).
+        ResultBefore before;
+
+        sealed class ResultBefore
+        {
+            public ProbeRunResult result;
+            public ProbeRunSettings settings;
+            public Scene scene;
+            public bool sceneChanged;
+        }
         List<ProbeRoomProblems> problems;
         List<(string room, string note)> roomNotes;
         int[] classCounts;
@@ -444,7 +454,8 @@ namespace SashaRX.UnityMeshLab
 
         // Whether a change of the scene still matters to something the tab holds: a run or a result not yet out of date, a
         // player space read in flight or kept.
-        bool WatchesScene => ((run != null || result != null) && !sceneChanged) || (run != null && runIsSpace) || spaceRead != null;
+        bool WatchesScene => ((run != null || result != null) && !sceneChanged) || (before != null && !before.sceneChanged) || (run != null && runIsSpace)
+            || spaceRead != null;
 
         // A change to the run's scene while it is calculated or after: the result no longer describes the scene.
         void OnSceneChanged(ref ObjectChangeEventStream stream)
@@ -472,8 +483,36 @@ namespace SashaRX.UnityMeshLab
                 sceneChanged = true;
                 RequestRepaint?.Invoke();
             }
+            if (before != null && !before.sceneChanged && ProbeSceneChanges.Affects(ref stream, before.scene))
+                before.sceneChanged = true;
             if (!IsActive && !WatchesScene)
                 SceneChanges(OnSceneChanged, false);
+        }
+
+        // A calculation starts: the result on screen is put aside, not thrown away, and the run's own takes its place.
+        void PutResultAside(Scene scene, ProbeRunSettings settings)
+        {
+            if (result != null)
+                before = new ResultBefore { result = result, settings = runSettings, scene = runScene, sceneChanged = sceneChanged };
+            SetResult(null);
+            SetStatus("", false);
+            runScene = scene;
+            sceneChanged = false;
+            runSettings = settings;
+        }
+
+        // The result from before a run that gave none of its own, in the scene it is of; false: there is none.
+        bool GiveBackResult()
+        {
+            var kept = before;
+            before = null;
+            if (kept == null || kept.scene != SceneManager.GetActiveScene())
+                return false;
+            runScene = kept.scene;
+            runSettings = kept.settings;
+            sceneChanged = kept.sceneChanged;
+            SetResult(kept.result);
+            return true;
         }
 
         // ── The run ──
@@ -718,12 +757,8 @@ namespace SashaRX.UnityMeshLab
                 if (draft != null)
                     (kept, refused, replaced, neighbours) = draft.BesideRooms(roomBoxes, ResolveWithBoxRooms(roomBoxes), EveryRoomBox(roomBoxes, left.ToHashSet()), volume);
             }
-            SetResult(null);
-            SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
             // An open space alone: the interiors' settings do not apply, the report names the open space's own.
-            runSettings = names.Count > 0 ? state.RunSettings() : null;
+            PutResultAside(scene, names.Count > 0 ? state.RunSettings() : null);
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             // With the player space just read for this calculation, a room is walked only where the player gets to; one the
             // structure alone reads, entered nowhere, is not walked at all.
@@ -784,11 +819,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus("None of the ticked rooms is in the open scene.", true);
                 return;
             }
-            SetResult(null);
-            SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
-            runSettings = state.RunSettings();
+            PutResultAside(scene, state.RunSettings());
             var boxes = Zones();
             runRoomBoxes = names.Select(name => (room: name, box: (ProbeTurnedBox)boxes[name])).ToList();
             run = new ProbeRun(scene, Rules, runSettings, names, Lightmapping.Tetrahedralize).Refusing(RefusedBeside(runRoomBoxes));
@@ -846,11 +877,7 @@ namespace SashaRX.UnityMeshLab
                 SetStatus("None of the rooms lies mostly in the calculation's volume.", true);
                 return;
             }
-            SetResult(null);
-            SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
-            runSettings = state.RunSettings();
+            PutResultAside(scene, state.RunSettings());
             // Each room in its shape: Take Result replaces the probes in it, not in the box around it.
             runRoomBoxes = boxes.ToList();
             run = new ProbeRun(scene, rules ?? Rules, runSettings, names, Lightmapping.Tetrahedralize, boxes).Refusing(RefusedBeside(runRoomBoxes));
@@ -907,19 +934,15 @@ namespace SashaRX.UnityMeshLab
                 SetStatus("The scene changed while the street was read: nothing was started. Start it again.", false);
                 return;
             }
-            SetResult(null);
-            SetStatus("", false);
-            runScene = scene;
-            sceneChanged = false;
-            // The interiors' settings do not apply: the report names the open space's own.
-            runSettings = null;
-            var outdoor = state.OutdoorSettings();
-            runRoomBoxes = null;
             if (!streetScope.HasStreets)
             {
                 SetStatus($"The street area \"{street.name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
+            // The interiors' settings do not apply: the report names the open space's own.
+            PutResultAside(scene, null);
+            var outdoor = state.OutdoorSettings();
+            runRoomBoxes = null;
             // The structure's rooms not ticked and with no probe of their own are the street's ground, as in Calculate.
             var left = LeftToOpenSpace(state.zones, draft?.probes ?? new List<ProbeDraftEntry>(), resolveRoom).ToHashSet();
             if (left.Count > 0)
@@ -1078,9 +1101,16 @@ namespace SashaRX.UnityMeshLab
                     value.RoomsHalf.RoomBoxes = runRoomBoxes;
             }
             runRoomBoxes = null;
-            SetResult(value);
+            // Cancel means as before: the result the run was started over stands again, also over the rooms done until then.
+            // Without one those rooms are shown, as a part of a calculation.
+            bool gaveBack = (value == null || cancelled) && GiveBackResult();
+            before = null;
+            if (!gaveBack)
+                SetResult(value);
             if (error != null)
-                SetStatus("Error: " + error, true);
+                SetStatus("Error: " + (gaveBack ? error.TrimEnd('.', ' ') + ". The result from before stands." : error), true);
+            else if (gaveBack)
+                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false);
             else if (result == null)
                 SetStatus(cancelled ? "Cancelled." : "The run gave no result.", false);
             else
@@ -1663,6 +1693,8 @@ namespace SashaRX.UnityMeshLab
 
         internal ProbeDraft ReplaceDraft(Scene scene)
         {
+            if (before != null && before.scene != scene)
+                before = null;
             if (result != null && runScene != scene)
             {
                 SetResult(null);
@@ -2040,6 +2072,14 @@ namespace SashaRX.UnityMeshLab
         {
             try
             {
+                // The group holds these probes already: it is not touched, and its bake stays the bake of these probes.
+                var target = draft.writeTarget;
+                if (target != null && TargetError(target) == null && draft.IsHeldBy(target))
+                {
+                    SetDraftMessage($"{target.name} holds these {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} already: nothing was written.", false);
+                    DraftIsWritten();
+                    return;
+                }
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
                 DraftChanged();
                 DraftIsWritten();
@@ -2168,8 +2208,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (DraftHoldsWork && !(confirm ?? UiDialogs.Ask)("Open the group in the draft",
-                    $"The draft does not hold this probe. Its {DraftHolds()} are replaced by those of "
-                    + $"{finding.group.name}, which then stand as placed by hand. Undo brings the draft back.", "Open", "Cancel"))
+                    "The draft does not hold this probe. " + ReplacedByGroup(finding.group), "Open", "Cancel"))
                 return;
             LoadGroup(finding.group, index);
             Frame(finding.position);
@@ -2205,13 +2244,20 @@ namespace SashaRX.UnityMeshLab
             return draft.deleted.Count > 0 ? $"{held} and {deleted}" : held;
         }
 
+        // What opening a group in the draft does to the draft now, and to the group's probes later: a probe from a group is no
+        // probe placed by hand, a calculation taken after it replaces it.
+        string ReplacedByGroup(LightProbeGroup group) =>
+            ReplacedByGroupWords(DraftHolds(), group.probePositions.Length, group.name);
+
+        internal static string ReplacedByGroupWords(string held, int probes, string group) =>
+            $"The draft's {held} are replaced by the {MeshValidation.Plural(probes, Probe, Probes)} of {group}. A later Take Result replaces these too, except the ones "
+            + "you pin (Pin All, or P in the Scene view). Undo brings the draft back.";
+
         internal void LoadGroupAsked(LightProbeGroup group, Func<string, string, string, string, bool> confirm)
         {
             if (group == null)
                 return;
-            if (DraftHoldsWork && !confirm("Load the group into the draft",
-                    $"The draft's {DraftHolds()} are replaced by those of {group.name}, which then stand as "
-                    + "placed by hand. Undo brings the draft back.", "Load", "Cancel"))
+            if (DraftHoldsWork && !confirm("Load the group into the draft", ReplacedByGroup(group), "Load", "Cancel"))
                 return;
             LoadGroup(group);
         }
@@ -2229,7 +2275,8 @@ namespace SashaRX.UnityMeshLab
                 state.step = (int)Step.Draft;
             }
             string selection = findingIndex >= 0 ? ", the dark one selected" : "";
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {group.name}{selection}; Write puts them back into it.", false);
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} loaded from {group.name}{selection}; Write puts them back into it. "
+                + "A later Take Result replaces them, except the ones you pin.", false);
             DraftChanged();
             DraftIsWritten();
         }
@@ -2286,6 +2333,17 @@ namespace SashaRX.UnityMeshLab
                 return;
             Undo.RecordObject(draft, "Pin probes");
             draft.TogglePin(draftSelection);
+            DraftChanged();
+        }
+
+        // Every probe of the draft kept over the next Take Result: a hand-made group opened here stays as it is.
+        void PinAll()
+        {
+            var loose = Enumerable.Range(0, draft.probes.Count).Where(index => !draft.probes[index].pinned).ToList();
+            if (loose.Count == 0)
+                return;
+            Undo.RecordObject(draft, "Pin every probe");
+            draft.TogglePin(loose);
             DraftChanged();
         }
 

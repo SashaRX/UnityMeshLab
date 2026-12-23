@@ -40,7 +40,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             var target = draft.writeTarget;
             if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a LightProbeGroup and Write",
-                    "The draft's coordinates become the group's probes; what was written is read back and compared. Saving the scene is yours.",
+                    "The draft's probes replace the group's (one Undo step); they are read back and compared. Save the scene after it (Ctrl+S), then bake: "
+                    + "the probes hold no light until a bake.",
                     running ? RunningReason : TargetError(target)))
                 Later(WriteDraft);
         }
@@ -58,6 +59,13 @@ namespace SashaRX.UnityMeshLab
                         "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.",
                         UiRole.Neutral, selectedGroup == null ? "Select a LightProbeGroup in the Hierarchy first." : TargetError(selectedGroup)))
                     Later(() => LoadGroupAsked(selectedGroup, UiDialogs.Ask));
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Pin All", "Pin every probe of the draft: a later Take Result keeps them all, also those loaded from a group, and adds its own only "
+                        + "where none of them stands. P in the Scene view unpins the selected ones.", UiRole.Neutral,
+                        draft.probes.Count == 0 ? EmptyDraftReason : AllPinned() ? "Every probe of the draft is pinned." : null))
+                    PinAll();
                 if (UiActions.Button("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back).", UiRole.Neutral,
                         draft.probes.Count == 0 && draft.deleted.Count == 0 ? EmptyDraftReason : null, GUILayout.ExpandWidth(false)))
                 {
@@ -67,6 +75,21 @@ namespace SashaRX.UnityMeshLab
                     DraftChanged();
                 }
             }
+        }
+
+        // Whether nothing is left to pin, counted once a change of the draft.
+        bool allPinned;
+        (ProbeDraft draft, int version) allPinnedFor;
+
+        bool AllPinned()
+        {
+            var asked = (draft, draft.version);
+            if (!allPinnedFor.Equals(asked))
+            {
+                allPinnedFor = asked;
+                allPinned = draft.probes.All(probe => probe.pinned);
+            }
+            return allPinned;
         }
 
         // The group the draft is written to, or the name of a new one; the other groups standing in the same place.
@@ -198,7 +221,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.probes.Count > 0)
                 UiStatus.Note(DraftCounts() + $"places kept empty {draft.deleted.Count}. "
                     + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
-                        : "Kept in Library/, it survives a restart."));
+                        : "Saved on this computer only (Library folder). Write puts the probes into the scene."));
             if (ResultNotTaken)
                 UiStatus.Message(UiState.Warning, "The draft does not include the latest calculation. Take Result applies it (probes you added, moved or pinned stay).");
             DrawDraftEditing();

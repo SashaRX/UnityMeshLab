@@ -164,6 +164,40 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(second.Id, draft.takenResultId);
         }
 
+        // A calculation started over a result not taken yet and then cancelled, or that gave nothing, leaves that result.
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void ACalculationThatGivesNothingLeavesTheResultFromBefore(bool cancelled, bool failed)
+        {
+            Select(b);
+            var first = Calculation(Vector3.zero, Vector3.right);
+            tool.SetRunOutcome(b, first, 1, false, null);
+            CheckWarning(true);
+
+            CallTool("PutResultAside", b, null);
+            Assert.IsNull(ReadToolField<ProbeRunResult>("result"), "the run's own result takes its place");
+            tool.SetRunOutcome(b, cancelled ? Calculation(Vector3.up) : null, 1, cancelled, failed ? "No ground" : null);
+
+            Assert.AreSame(first, ReadToolField<ProbeRunResult>("result"));
+            StringAssert.Contains("from before stands", tool.StatusText);
+            if (failed) StringAssert.Contains("No ground", tool.StatusText);
+            else CheckWarning(true);
+            Assert.IsNull(ReadToolField<object>("before"));
+        }
+
+        [Test]
+        public void ANewResultTakesThePlaceOfTheOneFromBefore()
+        {
+            Select(b);
+            tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
+            CallTool("PutResultAside", b, null);
+            var second = Calculation(Vector3.up);
+            tool.SetRunOutcome(b, second, 1, false, null);
+            Assert.AreSame(second, ReadToolField<ProbeRunResult>("result"));
+            Assert.IsNull(ReadToolField<object>("before"));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void GroupReplacementAndUndoRestoreTheRightWarning(bool fromFinding)
@@ -969,7 +1003,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Undo.PerformRedo();
             CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), group.probePositions);
             CallTool("ReadNext");
-            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "Redo remains conservative too");
+            Assert.AreEqual(LightProbesNext.Kind.Bake, ReadToolField<LightProbesNext.Kind>("next"), "Redo wrote it again: the group holds the draft");
         }
 
         ProbeBakedPrediction.Measurement PrepareNextRefinement(out ProbeDraft draft)
