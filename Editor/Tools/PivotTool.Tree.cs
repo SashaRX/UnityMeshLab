@@ -875,6 +875,7 @@ namespace SashaRX.UnityMeshLab
             // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
             if (written || FbxNodeRename.WrittenBefore(error))
             {
+                placedAtWrite = Placed && string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal) ? modelPath : null;
                 PivotDraftStore.Forget(modelPath);
                 if (ReferenceEquals(draft, submittedDraft)) draft = null;
             }

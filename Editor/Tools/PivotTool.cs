@@ -445,20 +445,43 @@ namespace SashaRX.UnityMeshLab
             readFor = ReadSignature(instance, model, fbxPath);
             ReadHierarchy();
             ReadDraft();
-            int node = NodeOf(selected, editedPath);
-            // The point placed goes with its node: another one, or the same place in a tree that changed, starts at its own pivot.
-            if (!same || node != edited || target.nodes[node].shownAt != editedAt) { pivot = Vector3.zero; closedScenes = null; }
+            int node = NodeOf(selected, editedPath, editedAt);
+            // The point placed goes with its node, the same object wherever it stands in the list now (a node added or moved before
+            // it shifts that place): another one starts at its own pivot.
+            bool stays = same && IsStill(target, node, edited, editedAt);
+            if (!stays) { pivot = Vector3.zero; closedScenes = null; }
+            if (placedAtWrite != null)
+            {
+                // The write of the tree opened the model's scene again: the point went with the old object, which its result says.
+                if (!stays && resultAt == Place.Tree && resultLine != null && string.Equals(placedAtWrite, fbxPath, StringComparison.Ordinal))
+                    resultLine += PivotDropped;
+                placedAtWrite = null;
+            }
             // A new empty row stays picked: it has no node of the model that a read could pick instead.
             bool rowStays = same && node == edited && PickedRow != null && PivotHierarchyDraft.IsNew(PickedRow);
             Edit(node, rowStays);
         }
 
-        // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays.
-        int NodeOf(GameObject selected, string editedPath)
+        /// <summary>
+        /// Whether <paramref name="node"/> of the read is the one that stood at the index <paramref name="was"/> with the
+        /// object <paramref name="at"/> before it: by the object; by the index for a node the instance has no object of.
+        /// </summary>
+        internal static bool IsStill(PivotTarget target, int node, int was, Transform at)
+            => at != null ? target.nodes[node].shownAt == at : node == was && target.nodes[node].shownAt == null;
+
+        // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays: the same object, where
+        // it still is one, whatever its name and place in the tree are now.
+        int NodeOf(GameObject selected, string editedPath, Transform editedAt = null)
         {
             int node = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
+            if (node < 0 && editedAt != null) node = target.nodes.FindIndex(n => n.shownAt == editedAt);
             return node >= 0 ? node : Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
         }
+
+        // The model whose tree was written while a new pivot was placed on it, until the read after the write; and what is said
+        // where the point could not be kept.
+        string placedAtWrite;
+        const string PivotDropped = "; the new pivot placed before it was not written: place it again";
 
         // The read stands: only the picked node may follow the selection.
         void PickSelected(GameObject selected, string editedPath)

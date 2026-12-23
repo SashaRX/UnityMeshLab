@@ -117,7 +117,7 @@ namespace SashaRX.UnityMeshLab
                     if (written && target != null && target.fbxPath == modelPath)
                     {
                         // The node a pivot was placed on is another now: the point would stand elsewhere on it.
-                        if (Placed) resultLine += "; the new pivot placed before it was not written: place it again";
+                        if (Placed) resultLine += PivotDropped;
                         pivot = Vector3.zero;
                         leastBox = null;
                         draft = null;
