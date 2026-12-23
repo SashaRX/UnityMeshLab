@@ -86,7 +86,33 @@ namespace SashaRX.UnityMeshLab
 
         static void Leave() => depth = Math.Max(0, depth - 1);
 
-        static long Answering => System.Threading.Interlocked.Read(ref answeringTicks);
+        // What no span counts as its own: the user's time in dialogs and Unity's own calls (UnityCall).
+        static long Answering => System.Threading.Interlocked.Read(ref answeringTicks) + unityTicks;
+
+        // Stopwatch ticks spent in Unity's own calls (UnityCall), main thread only.
+        static long unityTicks;
+
+        /// <summary>
+        /// Runs one call of Unity's that takes long and can be neither split nor moved to a worker (opening the Project
+        /// Settings window), as <see cref="UiJob.UnityCall"/> is said in a job: its time is left out of every span open
+        /// meanwhile, and over <see cref="ReportSeconds"/> it is logged as Unity's, with <paramref name="what"/>. What
+        /// the span does besides the call is held against the limit as ever.
+        /// </summary>
+        internal static void UnityCall(string what, Action call)
+        {
+            long before = Answering;
+            long from = Stopwatch.GetTimestamp();
+            try { call(); }
+            finally
+            {
+                // Without a dialog, or another such call, inside it: counted by itself already.
+                long took = Stopwatch.GetTimestamp() - from - (Answering - before);
+                unityTicks += took;
+                double seconds = took / (double)Stopwatch.Frequency;
+                if (seconds > ReportSeconds)
+                    UvtLog.Info($"Unity held the editor {seconds * 1000:F0} ms in a call of its own: {what}. It can be neither split nor moved off the main thread.");
+            }
+        }
 
         /// <summary>
         /// Measures what runs until the span is disposed, as <paramref name="where"/>. Spans inside a span are not

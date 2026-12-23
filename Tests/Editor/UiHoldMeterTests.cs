@@ -53,6 +53,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(before, UiHoldMeter.LastReport);
         }
 
+        // A call of Unity's that nobody can split is no hold of the span it falls in; what the span does besides it is.
+        [Test]
+        public void UnitysOwnCallIsNotAHoldOfTheSpan()
+        {
+            LogAssert.ignoreFailingMessages = true;
+            using (UiHoldMeter.Measure("before")) Hold(UiHoldMeter.ReportSeconds + 0.05);
+            string before = UiHoldMeter.LastReport;
+            using (UiHoldMeter.Measure("opening"))
+                UiHoldMeter.UnityCall("a window of Unity's", () => Hold(UiHoldMeter.ReportSeconds + 0.05));
+            Assert.AreEqual(before, UiHoldMeter.LastReport);
+            using (UiHoldMeter.Measure("own work"))
+            {
+                UiHoldMeter.UnityCall("a window of Unity's", () => Hold(0.05));
+                Hold(UiHoldMeter.ReportSeconds + 0.05);
+            }
+            StringAssert.StartsWith("[Hold] own work", UiHoldMeter.LastReport);
+        }
+
         // A dialog still open counts as the user's time already (a job's watch thread reads it while the dialog waits).
         [Test]
         public void AnsweringNowCountsTheDialogStillOpen()
