@@ -90,6 +90,20 @@ namespace SashaRX.UnityMeshLab
             if (LodGroup != null) LodGroup.ForceLOD(level);
         }
 
+        /// <summary>
+        /// What the tabs hold of the model that no file has yet, in words ("the new lightmap UVs (UV2 Transfer)"), for a
+        /// question asked before the model is read again or <paramref name="next"/> takes its place: the work of a tab that
+        /// goes on where the model goes is no part of it. Null when nothing would be lost.
+        /// </summary>
+        internal string UnsavedWork(GameObject next = null) => NamesUnsaved?.Invoke(next);
+
+        /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: every tab lets go of its own.</summary>
+        internal void DropUnsavedWork(GameObject next) => DropsUnsaved?.Invoke(next);
+
+        // Set by the window, which knows the tabs; null where a context has none (batch, tests).
+        internal Func<GameObject, string> NamesUnsaved;
+        internal Action<GameObject> DropsUnsaved;
+
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
         public int AtlasResolution;

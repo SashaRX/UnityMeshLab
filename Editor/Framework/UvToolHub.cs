@@ -132,6 +132,8 @@ namespace SashaRX.UnityMeshLab
             ctx.OnEditTargetCounted += Repaint;
             ctx.ShowModelIn3D = () => SetCanvas3D(true);
             ctx.KeepsModel = WhyModelIsKept;
+            ctx.NamesUnsaved = next => HeldWords(tools, next);
+            ctx.DropsUnsaved = DropUnsaved;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -2293,6 +2295,13 @@ namespace SashaRX.UnityMeshLab
                     }
                 });
             if (!started) previewWrite?.Dispose();
+        }
+
+        // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
+        void DropUnsaved(GameObject next)
+        {
+            foreach (var tool in tools)
+                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, next)) holder.DropUnsaved();
         }
     }
 }

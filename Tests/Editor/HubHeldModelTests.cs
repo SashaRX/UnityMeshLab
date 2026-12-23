@@ -195,6 +195,23 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("in flight", ctx.ModelKeptBy);
         }
 
+        [Test]
+        public void ATabCanNameAndDropEveryTabsWorkBeforeAnotherModelTakesItsPlace()
+        {
+            Assert.IsNull(ctx.UnsavedWork());
+            var worker = new RootHolder { Unsaved = "the layers", WorkRoot = crate };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+            holder.Unsaved = "a bake";
+            Assert.AreEqual("a bake (Holder), the layers (Root Holder)", ctx.UnsavedWork());
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork(crate), "the work on the model taken goes on there");
+
+            ctx.DropUnsavedWork(crate);
+            Assert.IsNull(holder.Unsaved);
+            Assert.AreEqual("the layers", worker.Unsaved);
+            ctx.DropUnsavedWork(barrel);
+            Assert.IsNull(ctx.UnsavedWork());
+        }
+
         // A tab whose settings go back with Undo.
         sealed class Undoer : MeshLabTab, IUvToolUndo
         {
