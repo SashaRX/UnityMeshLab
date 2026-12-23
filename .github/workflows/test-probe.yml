@@ -28,7 +28,7 @@ jobs:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
-      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:VertexAO[A-Za-z]*|ComputeShaderImportTests|RemeshProjectionSurfaceTests|RemeshBakeTests|SourceAo[A-Za-z]*|VertexAo[A-Za-z]*)(?:[.+(]|$)'
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:Guide[A-Za-z]*|Ui[A-Za-z]*|Cleanup[A-Za-z]*|Viewport[A-Za-z]*|MeshViewport[A-Za-z0-9]*|Hub[A-Za-z]*|LodChain[A-Za-z]*|LodGen[A-Za-z]*|ProbeRun[A-Za-z]*|ProbeResult[A-Za-z]*|ProbeDraftScene[A-Za-z]*|ProbeStructure[A-Za-z]*|LightProbes[A-Za-z]*|Prepare[A-Za-z]*Tool[A-Za-z]*|PrepareResult[A-Za-z]*|Visibility[A-Za-z]*Tool[A-Za-z]*|VisibilityTurned[A-Za-z]*|Remesh[A-Za-z]*Tab[A-Za-z]*|RemeshBake[A-Za-z]*|RemeshPreview[A-Za-z]*|TextureChannel[A-Za-z]*|TexturePack[A-Za-z]*|UvCanvas[A-Za-z]*|CollisionMeshTool[A-Za-z]*)(?:[.+(]|$)'
       MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
