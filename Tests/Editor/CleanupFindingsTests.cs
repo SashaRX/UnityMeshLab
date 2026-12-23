@@ -143,6 +143,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CheckModelRunsEveryCheckAndSaysWhatItCameTo()
+        {
+            var context = new UvToolContext { StandaloneMesh = true };
+            context.MeshEntries.Add(Entry("Plain", lightmapUv: false));
+            var tool = new CleanupTool();
+            tool.OnActivate(context, null);
+            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"));
+
+            var steps = (System.Collections.IEnumerator)typeof(CleanupTool).GetMethod("CheckObjectSteps", Private).Invoke(tool, null);
+            while (steps.MoveNext()) { }
+            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"), "the meshes are not read yet");
+            Call(tool, "ScanMesh");
+            Assert.IsTrue((bool)Property(tool, "EveryCheckRan"));
+
+            tool.OnRefresh();
+            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"), "another model has no verdict of the last one");
+            tool.OnDeactivate();
+
+            Assert.AreEqual("Nothing wrong found.", CleanupTool.ModelWords(0, 0));
+            StringAssert.Contains("2 errors, 1 observation", CleanupTool.ModelWords(2, 1));
+            StringAssert.StartsWith("No errors, 3 observations", CleanupTool.ModelWords(0, 3));
+        }
+
+        static object Property(object target, string name) => target.GetType().GetProperty(name, Private).GetValue(target);
+
+        [Test]
         public void AnotherModelDropsTheImportSettingsFound()
         {
             var tool = new CleanupTool();

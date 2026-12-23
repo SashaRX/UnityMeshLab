@@ -36,13 +36,12 @@ What the tab says until then:
 ## The short way
 
 1. Select the model in the **Hierarchy** and open **Model > Cleanup**. Without LOD levels, press **Check These N Meshes**.
-2. Open **Hierarchy** and press **Check All**. Read the lines: each says what is wrong and what the fix does.
-3. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it.": the fix removes an object.
+2. Press **Check Model**. It runs every check of the tab and changes nothing. The folds with something found open by themselves.
+3. Read the lines in **Hierarchy**: each says what is wrong and what the fix does. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it.": the fix removes an object.
 4. Look at **Fix Scene to**, then press **Fix All**.
-5. In **Materials** press **Check** in the row **Material slots**, then **Fix** if the button offers it.
-6. Open **Mesh Data** and press **Check All**. Press **Fix** in each row that offers it.
-7. Press **Overwrite FBX** and confirm in the window that opens. Repaired meshes are kept only this way.
-8. Save the scene (Ctrl+S): what was changed on the objects stays there.
+5. In **Materials** and **Mesh Data** press **Fix** in each row that offers it.
+6. Press **Overwrite FBX** and confirm in the window that opens. Repaired meshes are kept only this way.
+7. Save the scene (Ctrl+S): what was changed on the objects stays there.
 
 It worked when the rows say OK and the yellow line at the top ("not saved yet") is gone.
 
@@ -108,7 +107,7 @@ To replace a material on the whole model:
 
 ## Repair the meshes
 
-1. Open **Mesh Data** and press **Check All**. The strip at the bottom shows the progress.
+1. Press **Check Model**, or open **Mesh Data** and press **Check All** there for the meshes alone. The strip at the bottom shows the progress.
 2. Under a row with a finding stand its meshes. Press **Show** beside one: the 3D and the UV view turn to its level and draw the faults, lines in red and points in yellow. The Scene view does not show them. If the two views had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
 3. Press **Fix** where it is offered. The row checks itself again. Rows that the fix may have changed say "(out of date)".
 4. Look at the model. Ctrl+Z takes the last fix back; the rows then have to be checked again.
@@ -137,7 +136,7 @@ Do not merge parts that must move apart, such as a door and its frame.
 
 ## Add or remove what a mesh carries
 
-After **Check All** the fold **Mesh Attributes** says what each mesh has: normals, tangents, colours, UV sets. The buttons below are the wish list for all meshes. Turn off what no shader reads, and the mesh gets smaller. **Apply** makes it so.
+After **Check Model** or **Check All** the fold **Mesh Attributes** says what each mesh has: normals, tangents, colours, UV sets. The buttons below are the wish list for all meshes. Turn off what no shader reads, and the mesh gets smaller. **Apply** makes it so.
 
 Read the yellow line "Apply removes …" first: what a channel holds is gone. UV1 is most often the lightmap UV, and baked shading lies in the colours.
 
@@ -149,6 +148,12 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 - On any other model the row says OK. Point at the OK to read which of these settings are on. Unity turns two of them on by itself: leave them.
 
 ## Controls
+
+### The whole model
+
+| Control | What it does |
+|---|---|
+| **Check Model** | Runs every check of the four folds, in the background. Changes nothing. The folds with something found open, and a line under the button counts the errors and observations of all of them. |
 
 ### Every row
 
@@ -235,7 +240,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 
 | Control | What it does |
 |---|---|
-| **Mesh Attributes** | What each mesh carries. It fills after **Check All**. |
+| **Mesh Attributes** | What each mesh carries. It fills after **Check Model** or **Check All**. |
 | **Normals** | Every mesh is to have normals: they decide how light falls on it. Added ones are made from the faces. |
 | **Tangents** | Every mesh is to have tangents: normal maps need them. Added ones are made from the normals and UV0. |
 | **Colors** | Every mesh is to have vertex colours. Added ones are white. |

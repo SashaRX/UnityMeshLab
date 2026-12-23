@@ -17,17 +17,17 @@ Press **Model** in the first row of tabs, then **Cleanup**, the first tab of the
 
 The model stands in the middle of the window. On the left there are four folds: **Hierarchy**, **Materials**, **Mesh Data**, **Import Settings**.
 
-## Check levels, names and colliders
-<!-- step tab=cleanup target="Hierarchy > Check All" done=press -->
+## Check the whole model
+<!-- step tab=cleanup target="Check Model" done=finish -->
 
-Open **Hierarchy** and press **Check All**.
+Press **Check Model**. It runs the checks of all four folds. A large model takes a while: the strip at the bottom of the window shows how far it is, and Unity can be used meanwhile.
 
-The two rows under it get a mark: ✓ nothing is wrong, **!** worth a look, ✗ an error. Under a row stands a line for each finding.
+The folds with something found open by themselves. Each row in them gets a mark: ✓ nothing is wrong, **!** worth a look, ✗ an error. The line under the button counts them.
 
 ## Read a line before you fix it
 <!-- step tab=cleanup target="Hierarchy > Scene" done=next -->
 
-Each line says two things: what is wrong, and what **Fix** will do. For example: "Crate_LOD2: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
+Open **Hierarchy** if it is closed. Under the row **Scene** stands a line for each finding, and it says two things: what is wrong, and what **Fix** will do. For example: "Crate_LOD2: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
 
 The tick before a line means that **Fix** will take it. If you want to keep that object, take the tick off. A line that starts without its tick is about a LOD the LODGroup has no mesh for yet: leave it so. A line with no place for a tick has no repair here.
 
@@ -43,24 +43,19 @@ Look at the line that begins with **Fix Scene**, over the buttons. It says what 
 
 **Fix All** repairs all ticked lines. You do not have to press it now.
 
-## Check the materials
+## Look at the materials
 <!-- step tab=cleanup target="Materials > Material slots" done=next -->
 
-In **Materials** press **Check** in the row **Material slots**.
+In **Materials** look at the row **Material slots**.
 
 Two findings are common. An empty slot is an error: the part is drawn pink. A level with another material than LOD0 is only an observation: it may be meant, a cheaper material for the distance.
 
-The button now says **Fix** if there is something to repair. If it still says **Check**, there is nothing it can do.
-
-## Check the meshes
-<!-- step tab=cleanup target="Mesh Data > Check All" done=finish -->
-
-Open **Mesh Data** and press **Check All**. A large model takes a while: the strip at the bottom of the window shows how far it is, and Unity can be used meanwhile.
+The button of the row says **Fix** if there is something to repair. If it says **Check**, there is nothing it can do.
 
 ## See a fault on the model
 <!-- step tab=cleanup target="Mesh Data" done=next -->
 
-Under a row with a finding stand the names of its meshes. Press **Show** beside one. The 3D view turns to its level and draws the faults, lines in red and points in yellow. If it had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
+Open **Mesh Data** if it is closed. Under a row with a finding stand the names of its meshes. Press **Show** beside one. The 3D view turns to its level and draws the faults, lines in red and points in yellow. If it had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
 
 Not every finding is a fault. **Open, non-manifold** counts open edges on every plane and leaf, and that is as it should be. Look first at the rows with ✗.
 

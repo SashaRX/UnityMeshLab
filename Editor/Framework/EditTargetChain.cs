@@ -143,6 +143,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The chain on one line: "Barrier (Prefab instance, 2 overrides) → Barrier_Red.prefab → Barrier.prefab → Barrier.fbx".</summary>
         internal string Summary => string.Join(" → ", Links.Select(Describe));
 
+        /// <summary>The chain by its names alone, for a line that has to fit a column: "Barrier → Barrier_Red.prefab → Barrier.fbx".</summary>
+        internal string Names => string.Join(" → ", Links.Select(l => l.Name));
+
         /// <summary>A level as the summary words it: the name, and for the instance its kind and overrides.</summary>
         internal static string Describe(EditTargetLink link)
         {

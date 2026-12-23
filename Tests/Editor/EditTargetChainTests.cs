@@ -263,6 +263,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var instance = Instantiate(variant);
 
             Assert.AreEqual("Barrier_Red (Prefab instance) → Barrier_Red.prefab → Barrier.prefab", EditTargetChain.Resolve(instance).Summary);
+            Assert.AreEqual("Barrier_Red → Barrier_Red.prefab → Barrier.prefab", EditTargetChain.Resolve(instance).Names);
         }
     }
 }

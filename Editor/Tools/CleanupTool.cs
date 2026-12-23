@@ -154,6 +154,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx.LodGroup == null) DrawWithoutLodGroup();
             DrawUnsavedMeshes();
             DrawSkinnedNote();
+            DrawCheckModel();
 
             DrawHierarchyGroup();
             DrawMaterialsGroup();
