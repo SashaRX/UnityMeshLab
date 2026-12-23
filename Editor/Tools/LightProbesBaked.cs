@@ -131,7 +131,12 @@ namespace SashaRX.UnityMeshLab
             int[] indices = Array.Empty<int>();
             Vector3[] output = Array.Empty<Vector3>();
             if (positions.Length >= 4)
+            {
+                // One call of Unity's over every baked probe: nothing in it is ours to split.
+                UiJob.UnityCall("Lightmapping.Tetrahedralize");
                 Lightmapping.Tetrahedralize(positions, out indices, out output);
+                UiJob.Doing("the tetrahedra taken");
+            }
             take((indices, output));
             yield return 1f;
         }
