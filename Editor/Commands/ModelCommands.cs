@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
             }), outcome =>
             {
                 var found = new Dictionary<string, object> { ["count"] = count, [PrepareAnswers.Models] = models };
-                run.Answer($"{MeshValidation.Plural(count, "model", "models")}{(named ? $" named {pattern}" : "")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.", found, brief: () => PrepareAnswers.Cut(found));
+                run.Answer($"{PrepareAnswers.Counted(count)}{(named ? $" named {pattern}" : "")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.", found, brief: () => PrepareAnswers.Cut(found));
             });
         }
 
@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                     var reached = new HashSet<PrepareTarget>(results.Select(r => r.Target).Concat(stopped));
                     var notReached = targets.All.Where(t => !reached.Contains(t)).Select(t => (object)PrepareAnswers.NameOf(t)).ToList();
                     AddTo(told, failed, notReached);
-                    run.Answer($"{MeshValidation.Plural(results.Count, "model", "models")} checked: {errors} with errors, {warnings} with warnings, {results.Count - errors - warnings} passed.",
+                    run.Answer($"{PrepareAnswers.Counted(results.Count)} checked: {errors} with errors, {warnings} with warnings, {results.Count - errors - warnings} passed.",
                         With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results) }),
                         failed.Count == 0 && notReached.Count == 0,
                         brief: () => PrepareAnswers.InShort(told, results));

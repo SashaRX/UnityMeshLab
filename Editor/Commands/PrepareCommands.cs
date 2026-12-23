@@ -181,7 +181,7 @@ namespace SashaRX.UnityMeshLab
         static string Words(PrepareWrites writes, Outcome outcome, int notReached)
         {
             var rest = new List<string>();
-            void Rest(int count, string one, string more) { if (count > 0) rest.Add($"{MeshValidation.Plural(count, "model", "models")} {(count == 1 ? one : more)}"); }
+            void Rest(int count, string one, string more) { if (count > 0) rest.Add($"{PrepareAnswers.Counted(count)} {(count == 1 ? one : more)}"); }
             if (writes.Any) Rest(writes.stopped, "is stopped by its errors", "are stopped by their errors");
             Rest(outcome.results.Count(r => r.NoRecipe) + outcome.unmatched.Count, "is taken by no recipe", "are taken by no recipe");
             // LODs that cannot be made change nothing: that is not a model as its recipe wants it.
@@ -485,8 +485,8 @@ namespace SashaRX.UnityMeshLab
             if (backup != null && backup.Any) told["copies"] = new Dictionary<string, object> { ["folder"] = CommandRuns.CopiesOf(run.Id), ["how_to_put_them_back"] = "README.txt in it" };
             var scenes = results.Where(r => r.Target.Kind == PrepareTargetKind.SceneObject && r.ChangesMade && r.Target.SceneObject != null).Select(r => PlaceOf(r.Target.SceneObject)).Distinct().ToList();
             bool ok = outcome.failed.Count == 0 && notReached.Count == 0 && notDone.Count == 0 && results.All(r => r.Refused == null);
-            string models = MeshValidation.Plural(results.Count(r => r.ChangesMade), "model", "models");
-            string leftOut = consent.leftOut.Count == 0 ? "" : $" {MeshValidation.Plural(consent.leftOut.Count, "model", "models")} of the preview left out, see {LeftOut}.";
+            string models = PrepareAnswers.Counted(results.Count(r => r.ChangesMade));
+            string leftOut = consent.leftOut.Count == 0 ? "" : $" {PrepareAnswers.Counted(consent.leftOut.Count)} of the preview left out, see {LeftOut}.";
             run.Answer($"{models} prepared, {MeshValidation.Plural(files.Count(f => ((Dictionary<string, object>)f)["what"] as string != Deleted), "file", "files")} written{(ok ? "" : "; not everything was done, see not_done, failed, not_reached and the models' outcomes")}.{leftOut}",
                 ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results, notAll) }), ok,
                 scenes.Count == 0 ? null : $"Objects were changed in {string.Join(", ", scenes)}, which is not saved: tell the person to look and save it (Undo takes it back).",

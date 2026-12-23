@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
                 if (c == '{') return ReadObject(depth);
                 if (c == '[') return ReadArray(depth);
                 if (c == '"') return ReadString();
-                if (c == '-' || c >= '0' && c <= '9') return Number();
+                if (c == '-' || c >= '0' && c <= '9') return ReadNumber();
                 if (Word("true")) return true;
                 if (Word("false")) return false;
                 if (Word("null")) return null;
@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 throw Wrong($"'\\{c}' is no escape of a string (a backslash is written \\\\)");
             }
 
-            object Number()
+            object ReadNumber()
             {
                 int from = at;
                 if (text[at] == '-') at++;

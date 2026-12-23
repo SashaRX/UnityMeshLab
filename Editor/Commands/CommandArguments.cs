@@ -55,6 +55,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether the argument was given, also with nothing in it.</summary>
         internal bool Has(string name) => Given.TryGetValue(name, out object value) && value != null;
 
+        // 3.0 is a whole number, and so is one that lost its last digits on the way.
+        const double WholeWithin = 1e-9;
+
         static string Read(CommandParameter parameter, object value, out object read)
         {
             read = null;
@@ -65,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                     read = value;
                     return null;
                 case CommandValue.Whole:
-                    if (value is double d && Math.Abs(d) < int.MaxValue && d.Equals(Math.Floor(d))) value = (long)d;
+                    if (value is double d && Math.Abs(d) < int.MaxValue && Math.Abs(d - Math.Round(d)) < WholeWithin) value = (long)Math.Round(d);
                     if (!(value is long whole)) return $"is {Kind(value)}: it takes a whole number";
                     long least = Math.Max(parameter.Least, int.MinValue), most = Math.Min(parameter.Most, int.MaxValue);
                     if (whole < least || whole > most) return FormattableString.Invariant($"is {whole}: it takes {least} to {most}");

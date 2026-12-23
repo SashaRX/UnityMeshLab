@@ -18,6 +18,10 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The names of an answer's fields that more than one command gives: public API, never renamed.</summary>
         internal const string Model = "model", Models = "models", Files = "files";
+        const string Found = "findings";
+
+        /// <summary>"1 model", "5 models".</summary>
+        internal static string Counted(int count) => MeshValidation.Plural(count, Model, Models);
 
         /// <summary>
         /// What came of a model, as one word. <see cref="PrepareResult.State"/> says it with the reason.
@@ -56,7 +60,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var step in result.Steps)
             {
                 if (step.Skipped != null && step.Report.Lines.Count == 0) leftOut[step.Step.Name] = step.Skipped;
-                else steps.Add(Of(step));
+                else steps.Add(OfStep(step));
             }
             if (steps.Count > 0) told["steps"] = steps;
             // One reason for every step says it once already, in the state.
@@ -78,15 +82,15 @@ namespace SashaRX.UnityMeshLab
             => target.Kind != PrepareTargetKind.SceneObject ? target.AssetPath
                 : target.SceneObject == null ? "(a removed scene object)" : CommandTargets.ScenePrefix + target.Display;
 
-        static Dictionary<string, object> Of(PrepareStepResult step)
+        static Dictionary<string, object> OfStep(PrepareStepResult step)
         {
             var told = new Dictionary<string, object> { ["step"] = step.Step.Name, ["came_to"] = step.Summary };
-            var findings = step.Report.Lines.OrderByDescending(l => l.level).Select(line => Of(line, step.Made)).ToList();
-            if (findings.Count > 0) told["findings"] = findings;
+            var findings = step.Report.Lines.OrderByDescending(l => l.level).Select(line => OfLine(line, step.Made)).ToList();
+            if (findings.Count > 0) told[Found] = findings;
             return told;
         }
 
-        static object Of(PrepareLine line, bool made)
+        static object OfLine(PrepareLine line, bool made)
         {
             var told = new Dictionary<string, object>
             {
@@ -137,13 +141,13 @@ namespace SashaRX.UnityMeshLab
             });
             var findings = results.SelectMany(r => Findings(r).Select(l => (l.check, l.level, r))).GroupBy(f => (f.check, f.level))
                 .OrderByDescending(g => g.Key.level).ThenByDescending(g => g.Count()).ToList();
-            if (findings.Count > ChecksInShort) told["findings" + LeftOut] = findings.Count - ChecksInShort;
-            told["findings"] = findings.Take(ChecksInShort)
+            if (findings.Count > ChecksInShort) told[Found + LeftOut] = findings.Count - ChecksInShort;
+            told[Found] = findings.Take(ChecksInShort)
                 .Select(g => (object)new Dictionary<string, object>
                 {
                     ["check"] = g.Key.check,
                     ["level"] = Level(g.Key.level, false),
-                    ["findings"] = g.Count(),
+                    [Found] = g.Count(),
                     [Models] = g.Select(f => f.r).Distinct().Count(),
                 }).ToList();
             return told;
