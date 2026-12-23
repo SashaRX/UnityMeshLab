@@ -3,6 +3,7 @@
 // pipeline's Light Probe System.
 
 using System;
+using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -86,6 +87,16 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Calculates the 2 ticked rooms and the rooms found that the list does not have", ticked);
             StringAssert.DoesNotContain("turn off", ticked);
             StringAssert.StartsWith("Calculates the 2 ticked rooms, then the open ground", LightProbesTool.CalculateWords(2, false, false, ground));
+        }
+
+        // The guide knows the button by one name whatever its words are: the tab's page tells about it under that name.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheGuidesPageTellsAboutTheCalculateButton(bool russian)
+        {
+            string package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(LightProbesTool).Assembly).resolvedPath;
+            var book = GuideLibrary.Read(Path.Combine(package, GuideLibrary.Folder), russian ? GuideLanguage.Russian : GuideLanguage.English);
+            CollectionAssert.Contains(book.OfTab("light_probes").Controls.Keys, UiLandmarks.Key(LightProbesTool.CalculateFound));
         }
 
         [Test]

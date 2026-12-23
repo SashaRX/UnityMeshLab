@@ -524,6 +524,7 @@ namespace SashaRX.UnityMeshLab
         // The box points and edges a pivot snaps to: the least box when found, else the node's bounds.
         void UseBox()
         {
+            ForgetStandsThere();
             if (leastBox is MeshGeometry.OrientedBounds box)
             {
                 boundsPoints = PivotMove.BoxPoints(box);
@@ -691,6 +692,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (part == next) return;
             part = next;
+            ForgetStandsThere();
             hoverVertex = hoverBounds = previewHover = -1;
             Repaint();
             SceneView.RepaintAll();
@@ -1009,7 +1011,15 @@ namespace SashaRX.UnityMeshLab
         void PressPlace(Vector3 at)
         {
             SetPivot(at);
-            if (!Placed) Say(Place.Pivot, UiState.NotRun, "The pivot stands there already.");
+            if (!Placed) Say(Place.Pivot, UiState.NotRun, StandsThere);
+        }
+
+        const string StandsThere = "The pivot stands there already.";
+
+        // It answers one press: of another node, another box or another part it would be untrue.
+        void ForgetStandsThere()
+        {
+            if (resultLine == StandsThere) resultLine = null;
         }
 
         // The scenes the write waits for the user's word about: each shown in the Project window on a press, to be opened

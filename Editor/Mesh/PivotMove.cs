@@ -872,10 +872,14 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Abs(q.x) + Mathf.Abs(q.y) + Mathf.Abs(q.z) <= 1e-6f && (node.localScale - Vector3.one).sqrMagnitude <= 1e-10f;
         }
 
-        internal static string Format(Vector3 v) => $"({UiNumber.Of(v.x, "0.####")}, {UiNumber.Of(v.y, "0.####")}, {UiNumber.Of(v.z, "0.####")})";
+        /// <summary>The three numbers of <paramref name="v"/>, each written by <paramref name="format"/>.</summary>
+        internal static string Axes(Vector3 v, string format, string between)
+            => string.Join(between, UiNumber.Of(v.x, format), UiNumber.Of(v.y, format), UiNumber.Of(v.z, format));
+
+        internal static string Format(Vector3 v) => $"({Axes(v, "0.####", ", ")})";
 
         /// <summary>A size or a move in metres, to the millimetre.</summary>
-        internal static string Metres(Vector3 v) => $"{UiNumber.Of(v.x, "0.###")} × {UiNumber.Of(v.y, "0.###")} × {UiNumber.Of(v.z, "0.###")} m";
+        internal static string Metres(Vector3 v) => $"{Axes(v, "0.###", " × ")} m";
     }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -1002,8 +1006,9 @@ namespace SashaRX.UnityMeshLab
             leftBehind = found;
             if (goOn) return;
             Waits = found;
-            End($"Not written yet: {(found.Count == 1 ? "a scene that is not open places" : found.Count + " scenes that are not open place")} this model or {(found.Count == 1 ? "adds" : "add")} something to it, which would be shifted by the move: " +
-                $"{PivotClosedScenes.Names(found)}. Open them beside this scene, so that they are set right too, or move the pivot anyway.", UiState.Warning);
+            bool one = found.Count == 1;
+            End($"Not written yet: {(one ? "a scene that is not open places this model or adds" : found.Count + " scenes that are not open place this model or add")} something to it, which would be shifted by the move: " +
+                $"{PivotClosedScenes.Names(found)}. Open {(one ? "it beside this scene, so that it is" : "them beside this scene, so that they are")} set right too, or move the pivot anyway.", UiState.Warning);
         }
 
         /// <summary>The scenes that are not open could not be looked for (<see cref="PivotClosedScenes.CanLook"/>): said with the result.</summary>

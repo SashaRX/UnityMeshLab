@@ -170,7 +170,8 @@ namespace SashaRX.UnityMeshLab
 
     /// <summary>
     /// Optional for a tool whose 3D content has a choice of level of its own (a result, the source LOD, a LOD
-    /// field): the hub's LOD row picked a level, and the tool's 3D view goes to the model's meshes of it.
+    /// field): the hub's LOD row picked a level, and the tool's 3D view, or what it draws in the Scene view, goes
+    /// to the model's meshes of it.
     /// </summary>
     internal interface IUvToolPreviewLod
     {

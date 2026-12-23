@@ -837,6 +837,7 @@ namespace SashaRX.UnityMeshLab.Tests
             farLeg.enabled = false;
             var hull = Node("Desk_COL", far.transform, Tris(1));
             hull.SetActive(false);
+            var drawnHull = Node("Desk_COL_Hull0", far.transform, Tris(1)).GetComponent<Renderer>();
             far.SetActive(false);
 
             var lods = LodHierarchy.CreateFromSiblings(LodGroupUtility.FindLodSiblings(parent)).GetLODs();
@@ -845,6 +846,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { farTop, farLeg }, lods[1].renderers, "no empty level, and no collision mesh in it");
             Assert.IsTrue(far.activeSelf && farLeg.enabled, "what goes in is drawn");
             Assert.IsFalse(hull.activeSelf, "a collision mesh stays as it is");
+            Assert.IsFalse(drawnHull.enabled && drawnHull.gameObject.activeInHierarchy, "nor is one drawn that only its level kept hidden");
         }
 
         [Test]

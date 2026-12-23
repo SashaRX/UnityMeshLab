@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
             // The guide points at the setting with its field, not at the words alone.
-            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth, label);
         }
 
         internal static float Float(string label, string tooltip, float value)
@@ -116,7 +116,10 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
                 UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
                 // The words turn the box as the box itself does: a press on them is what a reader of "tick it" does first.
-                bool words = GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none);
+                // With the left button alone, as on the box: a button of Unity's answers any.
+                bool words;
+                using (new EditorGUI.DisabledScope(Event.current.button != 0))
+                    words = GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none);
                 bool now = Box(value);
                 if (words) now = !value;
                 GUILayout.FlexibleSpace();
@@ -235,7 +238,7 @@ namespace SashaRX.UnityMeshLab
                 else
                 {
                     float typed = EditorGUILayout.FloatField(value, GUILayout.Width(left));
-                    if (typed != value) value = Mathf.Clamp(typed, min, max);
+                    if (!Mathf.Approximately(typed, value)) value = Mathf.Clamp(typed, min, max);
                 }
                 pressed = UiActions.Row(action, actionTooltip, button);
                 GUILayout.FlexibleSpace();

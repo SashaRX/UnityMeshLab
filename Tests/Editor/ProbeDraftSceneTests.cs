@@ -218,6 +218,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("LightProbes", CallTool("DefaultGroupName"));
         }
 
+        // The hierarchy was read by a calculation and gave no room, and the geometry is not asked: Calculate takes the open
+        // ground alone. That is said where the rooms are listed, so the result leaves the list its place under it.
+        [Test]
+        public void TheResultTakesThePaneAloneOnlyWhileCalculateFindsRooms()
+        {
+            Select(b);
+            Assert.IsEmpty(tool.ReadZones(inGui: false));
+            var state = ReadToolField<object>("state");
+            var geometry = state.GetType().GetField("roomsFromGeometry");
+            bool NoRoomNeeded() => (bool)typeof(LightProbesTool).GetProperty("NoRoomNeeded", Private).GetValue(tool);
+
+            geometry.SetValue(state, true);
+            Assert.IsTrue(NoRoomNeeded());
+            geometry.SetValue(state, false);
+            var set = tool.Areas();
+            set.TakeStructureByDefault();
+            Assert.IsTrue(NoRoomNeeded(), "The hierarchy's rooms are still to be read");
+            set.structureTickPending = false;
+            Assert.IsTrue(LightProbesTool.StructureRoomsTaken(set), "Its switch stays on");
+            Assert.IsFalse(NoRoomNeeded());
+        }
+
         // The editor's own events of a write are waited for: the result the draft was taken from stands, as do the rooms
         // found with it, whether the write makes the group or fills it again. A wall moved after it still counts.
         [UnityTest]

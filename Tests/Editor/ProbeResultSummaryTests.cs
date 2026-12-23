@@ -36,6 +36,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual("The draft as Unity will blend it, 8 probes: nothing to mend at 698 places of the player and 40 objects lit by the probes.",
                 ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, Players = 698, Objects = 40 }, ProbeResultSummary.DraftSet));
+
+            // Pairs put so on purpose are no fault: nearly every level with a door has them.
+            StringAssert.Contains(": nothing to mend at 698 places of the player and 40 objects lit by the probes; 0 pairs",
+                ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, Players = 698, Objects = 40, OpeningPairs = 3 }));
+            StringAssert.DoesNotContain("nothing to mend", ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, ClosePairs = 1, OpeningPairs = 3 }));
         }
 
         // The mark beside a change of a set: the same number of receivers with a problem is not the same problems.
