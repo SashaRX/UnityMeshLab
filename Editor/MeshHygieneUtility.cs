@@ -674,26 +674,37 @@ namespace SashaRX.UnityMeshLab
                 WeldVertices,
                 MeshCompression,
                 MeshOptimization,
+                /// <summary>No longer reported: the meshes are read whatever Read/Write says.</summary>
                 NotReadable,
             }
             public string assetPath;
             public Kind kind;
             public string description;
-            public bool isHardIssue; // false = informational
+            /// <summary>The setting damages lightmap UVs the model has; false: it would, once it has some.</summary>
+            public bool isHardIssue;
         }
 
         /// <summary>
         /// Scans a ModelImporter for flags that conflict with the tool's UV2/mesh
         /// workflow. See <see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>
-        /// for the canonical enforcement logic — this scan only reports state.
+        /// for the canonical enforcement logic — this scan only reports state. A model
+        /// with lightmap UVs of the tool in its sidecar has hard issues; on any other
+        /// these are Unity's own defaults, and nothing is broken yet.
         /// </summary>
         public static void ScanImportSettings(string assetPath, List<ImportSettingsIssue> sink)
+            => ScanImportSettings(assetPath, sink, SidecarStore.TryFindFirst(new[] { assetPath }, out _, out _, withUv2: true));
+
+        internal static void ScanImportSettings(string assetPath, List<ImportSettingsIssue> sink, bool hasLightmapUvs)
         {
             if (string.IsNullOrEmpty(assetPath) || sink == null) return;
             var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
             if (importer == null) return;
 
             string fbxName = System.IO.Path.GetFileName(assetPath);
+            // What the setting does to the lightmap UVs the model has, or would do to those it gets.
+            string Words(string setting, string does) => hasLightmapUvs
+                ? $"{fbxName}: {setting}: Unity {does} the lightmap UVs Mesh Lab made."
+                : $"{fbxName}: {setting}. No fault now: it matters once Mesh Lab makes lightmap UVs for this model.";
 
             if (importer.generateSecondaryUV)
             {
@@ -701,8 +712,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.GenerateSecondaryUV,
-                    isHardIssue = true,
-                    description = $"{fbxName}: generateSecondaryUV is ON — Unity will overwrite authored UV2 on reimport.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Generate Lightmap UVs is on", "writes its own over"),
                 });
             }
             if (importer.weldVertices)
@@ -711,8 +722,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.WeldVertices,
-                    isHardIssue = true,
-                    description = $"{fbxName}: weldVertices is ON — Unity will merge vertices by position and break UV shells.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Weld Vertices is on", "may change"),
                 });
             }
             if (importer.meshCompression != ModelImporterMeshCompression.Off)
@@ -721,8 +732,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.MeshCompression,
-                    isHardIssue = true,
-                    description = $"{fbxName}: meshCompression is {importer.meshCompression} — quantization breaks UV2 precision.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Mesh Compression is " + importer.meshCompression, "rounds"),
                 });
             }
             // Unity 2022.1+ unified the two booleans into this bitmask.
@@ -733,18 +744,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.MeshOptimization,
-                    isHardIssue = true,
-                    description = $"{fbxName}: meshOptimizationFlags is {optFlags} — Unity reorders mesh data and invalidates sidecar fingerprints.",
-                });
-            }
-            if (!importer.isReadable)
-            {
-                sink.Add(new ImportSettingsIssue
-                {
-                    assetPath = assetPath,
-                    kind = ImportSettingsIssue.Kind.NotReadable,
-                    isHardIssue = false,
-                    description = $"{fbxName}: Read/Write is OFF — mesh fixers must clone before mutating.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Optimize Mesh is on", "reorders the vertices and may no longer find"),
                 });
             }
         }

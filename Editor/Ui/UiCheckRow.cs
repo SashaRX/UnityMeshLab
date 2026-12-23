@@ -67,7 +67,7 @@ namespace SashaRX.UnityMeshLab
         const string CheckWords = "Check";
         const string CheckTooltip = "Check this row only: reads and changes nothing.";
         const string StaleTooltip = "A change made after this check may have changed what it found. The row's button checks it again first.";
-        const string ShowTooltip = "Highlight these problems in the 3D and UV previews.";
+        const string ShowTooltip = "Highlight these problems in the 3D and UV previews of this window; the Scene view does not show them.";
 
         static GUIStyle statusStyle;
 
