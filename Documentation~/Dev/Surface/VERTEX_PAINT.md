@@ -95,7 +95,7 @@ occurs once.
 
 For each vertex:
 
-- the ray starts at `position + normal * 0.001 * extent`, and a hit nearer than `0.003 * extent` is not counted, where
+- the ray starts at `position + normal * 0.001 * extent`, and goes on past a hit nearer than `0.003 * extent`, a face beside the vertex, where
   `extent` is half the diagonal of the bounds of the meshes baked together;
 - the directions are one set turned about Y by an angle from the vertex's index, so neighbours do not share a pattern;
 - a hit at distance `t` takes `1 - t / radius` of its direction's weight, or all of it with **Ignore Distance**
@@ -129,11 +129,8 @@ and contrast, Match LODs. They work on the raw result, so changing them does not
 A result is kept while its meshes stand (`BakedMeshPrint`: vertex and index counts and bounds), through other tabs, Undo
 and clicks inside the model. Its preview on the model is taken off before a scene is saved or Play starts.
 
-### Known difference between the two ways
-
-The CPU passes the nearest allowed distance into the ray, so the ray goes on past the face beside the vertex. The compute
-shader takes the closest hit and drops it when it is too near, so what stands behind that face does not darken the vertex.
-Results differ at sharp edges.
+The two ways turn the directions of a vertex by another angle each, so their results differ a little from vertex to vertex, less
+with more rays (`VertexAOGpuBakeTests` holds one against the other).
 
 ## AO and lighting for textures
 
@@ -144,6 +141,6 @@ along the geometric normal and not along the normal map's: a tilted normal would
 ## Tests
 
 `VertexPaintTests`, `VertexLodMatchTests`, `VertexLightingFillTests`, `VertexChannelsTests`,
-`VertexAOBakerBlurTests`, `VertexAOCpuBakeTests`, `VertexAOEmbreeOwnershipTests`, `VertexAOOccludersTests`,
-`VertexAOPartsTests`, `VertexBakeBackgroundTests`, `VertexColorBakingStepsTests`, `VariantExportPipelineTests`,
+`VertexAOBakerBlurTests`, `VertexAOCpuBakeTests`, `VertexAOGpuBakeTests`, `VertexAOEmbreeOwnershipTests`,
+`VertexAOOccludersTests`, `VertexAOPartsTests`, `VertexBakeBackgroundTests`, `VertexColorBakingStepsTests`, `VariantExportPipelineTests`,
 `BakingTabTests` (the kept stacks and the colours before them too).

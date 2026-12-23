@@ -127,7 +127,8 @@ namespace SashaRX.UnityMeshLab.Tests
             using var scene = new Scene();
             int before = SettledLiveScenes();
             var bake = VertexAOBaker.CpuBake.Read(scene.targets, scene.occluders, Settings(AOBakeType.AmbientOcclusion));
-            try { Assert.IsFalse(bake.Bake(() => true)); }
+            // Stopped once the scene stands: a stop before it, while the triangles are put together, has nothing to free.
+            try { Assert.IsFalse(bake.Bake(() => NativeRays.LiveScenes > before)); }
             finally { bake.Release(); }
             Assert.AreEqual(before, NativeRays.LiveScenes);
         }
@@ -139,7 +140,7 @@ namespace SashaRX.UnityMeshLab.Tests
             using var scene = new Scene();
             int before = SettledLiveScenes();
             var bake = VertexAOBaker.CpuBake.Read(scene.targets, scene.occluders, Settings(AOBakeType.Thickness));
-            try { Assert.Catch<Exception>(() => bake.Bake(() => throw new InvalidOperationException("stop failed"))); }
+            try { Assert.Catch<Exception>(() => bake.Bake(() => NativeRays.LiveScenes > before ? throw new InvalidOperationException("stop failed") : false)); }
             finally { bake.Release(); }
             Assert.AreEqual(before, NativeRays.LiveScenes);
         }

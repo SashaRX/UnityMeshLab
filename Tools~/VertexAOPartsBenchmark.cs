@@ -608,7 +608,8 @@ public static class VertexAOPartsBenchmark
         bool done = (bool)mBake.Invoke(cpu, new object[] { (Func<bool>)(() => ++calls > 512), null });
         double ms = clock.Elapsed.TotalMilliseconds;
         mRelease.Invoke(cpu, null);
-        var allVerts = CpuT.GetField("allVerts", All)?.GetValue(cpu);
+        var geometry = CpuT.GetField("geometry", All).GetValue(cpu);
+        var allVerts = geometry.GetType().GetProperty("AllVerts", All).GetValue(geometry);
         var bvh = CpuT.GetField("bvh", All)?.GetValue(cpu);
         return new Dictionary<string, object>
         {
@@ -618,7 +619,7 @@ public static class VertexAOPartsBenchmark
         };
     }
 
-    // ── GPU runs: the jobs one after another, as the tab runs them ──
+    // ── GPU runs: the jobs one after another, as the tab runs them; their time holds the face-area correction too ──
     static IEnumerator GpuRun(List<Batch> batches, VertexAOSettings settings, Dictionary<string, object> into, string name)
     {
         var raw = new Dictionary<Mesh, float[]>();
@@ -653,7 +654,7 @@ public static class VertexAOPartsBenchmark
         }
     }
 
-    // Cancel a GPU job once it has dispatched: it ends, its buffers, readable copies and reload lock go.
+    // Cancel a GPU job once it has dispatched: it ends, its buffers and its reload lock go.
     static IEnumerator GpuCancel(List<Batch> parts, VertexAOSettings settings, Dictionary<string, object> into)
     {
         var b = parts.OrderByDescending(p => p.Targets.Count).First();
@@ -666,9 +667,11 @@ public static class VertexAOPartsBenchmark
         if (job == null) { into["cancel"] = "StartGPUBake returned null"; yield break; }
         var running = JobT.GetProperty("IsRunning", All);
         var progress = JobT.GetProperty("Progress", All);
-        int frames = 0;
-        while ((float)progress.GetValue(job) <= 0f && (bool)running.GetValue(job) && frames++ < 600) yield return null;
+        // The meshes are read and the tree is built on a worker before the first dispatch.
+        var waited = Stopwatch.StartNew();
+        while ((float)progress.GetValue(job) <= 0f && (bool)running.GetValue(job) && waited.Elapsed.TotalSeconds < 120) yield return null;
         float at = (float)progress.GetValue(job);
+        if (at <= 0f) error = error ?? "cancelled before the first dispatch: the release of buffers in use was not tried";
         var clock = Stopwatch.StartNew();
         JobT.GetMethod("Cancel", All).Invoke(job, null);
         while ((bool)running.GetValue(job)) yield return null;
@@ -680,7 +683,6 @@ public static class VertexAOPartsBenchmark
             ["completedAnyway"] = completed, ["error"] = error,
             ["buffersReleased"] = JobT.GetField("slots", All).GetValue(job) == null && JobT.GetField("gpuBvh", All).GetValue(job) == null,
             ["reloadLockReleased"] = !(bool)JobT.GetField("reloadLocked", All).GetValue(job),
-            ["readableCopiesLeft"] = ((IList)JobT.GetField("readableCopies", All).GetValue(job)).Count,
             ["graphicsDriverDeltaMB"] = (Profiler.GetAllocatedMemoryForGraphicsDriver() - gfxBefore) / 1048576.0,
             ["leakedMeshObjects"] = Resources.FindObjectsOfTypeAll<Mesh>().Length - meshesBefore,
         };

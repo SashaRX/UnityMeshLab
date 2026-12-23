@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEditor;
@@ -51,17 +54,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Non-blocking GPU AO bake driven by EditorApplication.update.
-        /// Splits direction sampling into batches to avoid TDR, uses AsyncGPUReadback.
+        /// Non-blocking GPU AO bake driven by EditorApplication.update: the kernels compiled one a tick, the meshes read
+        /// a few ms a tick, the tree over them built on a worker, the buffers filled a mesh a tick, the directions traced in
+        /// batches to avoid TDR, the answers read back through AsyncGPUReadback, and the face-area correction
+        /// (<see cref="Corrected"/>) on a worker.
         /// </summary>
         internal class GpuAOBakeJob
         {
-            enum Phase { Dispatching, ReadingBack, Cancelling, Done, Cancelled }
+            enum Phase { Compiling, Reading, Building, Uploading, Dispatching, ReadingBack, Correcting, Cancelling, Done, Cancelled }
 
             Phase phase = Phase.Done;
             // Held from Start to Cleanup: the job lives on EditorApplication.update, which a script
-            // reload wipes, and Cleanup with it. The GPU buffers and the hidden readable copies of
-            // the meshes would then stay until the editor quits.
+            // reload wipes, and Cleanup with it. The GPU buffers would then stay until the editor quits.
             bool reloadLocked;
             readonly ComputeShader cs;
             readonly VertexAOSettings settings;
@@ -69,7 +73,21 @@ namespace SashaRX.UnityMeshLab
             readonly Action<string> onError;
 
             // Kernels
-            int bakeKernel, finalKernel;
+            readonly int bakeKernel, finalKernel;
+
+            // The meshes as arrays, read a step at a time
+            readonly BakeGeometry geometry = new BakeGeometry();
+            IEnumerator<float> reading;
+
+            // The worker of Building and Correcting, and the cancel that stops it. It touches the geometry and
+            // its own answers alone: the main thread takes them once it is over.
+            Task worker;
+            readonly CancellationTokenSource stop = new CancellationTokenSource();
+            TriangleBvh tree;
+            Vector3[] faceNormals;
+            Vector3[] directions;
+            Dictionary<Mesh, float[]> traced;
+            readonly Dictionary<BakeGeometry.Target, float[]> corrected = new Dictionary<BakeGeometry.Target, float[]>();
 
             // Shared GPU buffers: the tree through GpuBvh, the directions here
             GpuBvh gpuBvh;
@@ -78,7 +96,7 @@ namespace SashaRX.UnityMeshLab
             // Per-mesh data
             struct MeshSlot
             {
-                public Mesh mesh;
+                public BakeGeometry.Target target;
                 public ComputeBuffer posBuf, normBuf, counterBuf, resultBuf;
                 public int vertCount;
             }
@@ -106,17 +124,18 @@ namespace SashaRX.UnityMeshLab
             int totalDispatches;
             int completedDispatches;
 
-            // Cleanup
-            List<Mesh> readableCopies = new List<Mesh>();
+            /// <summary>
+            /// The answers with the face-area correction, by mesh: what ApplyFaceAreaCorrection makes of the traced ones.
+            /// There when onComplete is called.
+            /// </summary>
+            internal Dictionary<Mesh, float[]> Corrected { get; private set; }
 
             /// <summary>Bake progress 0..1 for UI display.</summary>
             public float Progress =>
                 totalDispatches > 0 ? (float)completedDispatches / totalDispatches : 0f;
 
             /// <summary>True while the job is actively running.</summary>
-            public bool IsRunning => phase == Phase.Dispatching ||
-                                     phase == Phase.ReadingBack ||
-                                     phase == Phase.Cancelling;
+            public bool IsRunning => phase != Phase.Done && phase != Phase.Cancelled;
 
             public string StatusText
             {
@@ -124,11 +143,21 @@ namespace SashaRX.UnityMeshLab
                 {
                     switch (phase)
                     {
+                        case Phase.Compiling:
+                            return "Compiling the shaders...";
+                        case Phase.Reading:
+                            return "Reading meshes...";
+                        case Phase.Building:
+                            return "Preparing the rays...";
+                        case Phase.Uploading:
+                            return "Handing the meshes to the GPU...";
                         case Phase.Dispatching:
                             return $"Baking mesh {curMesh + 1}/{slots.Length}, " +
                                    $"batch {curBatch + 1}/{totalBatches}";
                         case Phase.ReadingBack:
                             return "Reading back results...";
+                        case Phase.Correcting:
+                            return "Correcting large faces...";
                         case Phase.Cancelling:
                             return "Cancelling...";
                         default:
@@ -150,132 +179,163 @@ namespace SashaRX.UnityMeshLab
                 this.onComplete = onComplete;
                 this.onError = onError;
 
-                // Prepare can throw after buffers and readable copies were
-                // already allocated (missing kernels, a rejected ComputeBuffer).
-                // The job never reaches Start()/Tick() then, so nothing else
-                // would release them — clean up here instead of leaking.
-                try { Prepare(targets, occluders); }
-                catch { Cleanup(); throw; }
-            }
-
-            void Prepare(
-                List<(Mesh mesh, Matrix4x4 transform)> targets,
-                List<(Mesh mesh, Matrix4x4 transform)> occluders)
-            {
                 // Filter out zero-vertex meshes — ComputeBuffer construction
                 // rejects count==0, so one empty target would poison the batch.
-                if (targets != null)
-                    targets = targets.FindAll(t => t.mesh != null && t.mesh.vertexCount > 0);
-                if (occluders != null)
-                    occluders = occluders.FindAll(t => t.mesh != null && t.mesh.vertexCount > 0);
-
+                targets = targets?.FindAll(t => t.mesh != null && t.mesh.vertexCount > 0);
+                occluders = occluders?.FindAll(t => t.mesh != null && t.mesh.vertexCount > 0);
                 if (targets == null || targets.Count == 0)
-                    throw new Exception("GPU bake requires at least one target mesh.");
+                    throw new InvalidOperationException("GPU bake requires at least one target mesh.");
 
-                // Kernel indices alone do not prove support on the active API.
-                // Reject this backend before uploading geometry; the tool can
-                // then fall back to CPU on devices with tighter GPU limits.
                 if (!cs.HasKernel("BakeAO") || !cs.HasKernel("FinalizeAO"))
                     throw new InvalidOperationException("Vertex AO kernels are missing or unsupported.");
                 bakeKernel = cs.FindKernel("BakeAO");
                 finalKernel = cs.FindKernel("FinalizeAO");
-                if (!cs.IsSupported(bakeKernel) || !cs.IsSupported(finalKernel))
+
+                reading = geometry.Reading(targets, occluders);
+            }
+
+            // ── The kernels, one a tick ──
+
+            bool bakeKernelReady;
+
+            // Kernel indices alone do not prove support on the active API. Reject this backend before reading geometry; the
+            // tool can then fall back to CPU on devices with tighter GPU limits. The first time in a session Unity compiles
+            // the kernel to answer, in one call that cannot be split.
+            void TickCompiling()
+            {
+                if (!cs.IsSupported(bakeKernelReady ? finalKernel : bakeKernel))
                     throw new InvalidOperationException("Vertex AO kernels are unsupported or failed to compile.");
+                if (bakeKernelReady) phase = Phase.Reading;
+                bakeKernelReady = true;
+            }
 
-                bool isThickness = settings.bakeType == AOBakeType.Thickness;
+            // ── Reading, on the main thread, a few ms a tick ──
 
-                // Build combined BVH from all meshes
-                var allVerts = new List<Vector3>();
-                var allTris = new List<int>();
-                AppendGeometryBuffers(targets, allVerts, allTris, readableCopies);
-                AppendGeometryBuffers(occluders, allVerts, allTris, readableCopies);
-                if (allVerts.Count == 0 || allTris.Count == 0)
-                    throw new Exception("GPU bake did not receive any readable geometry.");
+            void TickReading()
+            {
+                double until = EditorApplication.timeSinceStartup + UiJob.SliceSeconds;
+                while (reading.MoveNext())
+                    if (EditorApplication.timeSinceStartup >= until) return;
+                reading = null;
+                if (geometry.Targets.Count == 0)
+                    throw new InvalidOperationException("The meshes to bake are gone.");
+                phase = Phase.Building;
+                worker = Task.Run(BuildTree, stop.Token);
+            }
 
-                var bvh = new TriangleBvh(allVerts.ToArray(), allTris.ToArray());
+            // ── The tree, on a worker ──
 
-                var directions = MeshGeometry.SphereDirections(settings.sampleCount);
-                dirCount = directions.Length;
+            void BuildTree()
+            {
+                if (!geometry.Assemble(() => stop.IsCancellationRequested)) stop.Token.ThrowIfCancellationRequested();
+                if (geometry.Empty)
+                    throw new InvalidOperationException("GPU bake did not receive any readable geometry.");
+                tree = new TriangleBvh(geometry.AllVerts, geometry.AllTris, stop.Token);
+                // Asked here, so that the upload does not walk the tree for it.
+                _ = tree.Depth;
+                stop.Token.ThrowIfCancellationRequested();
+                faceNormals = MeshGeometry.FaceNormals(geometry.AllVerts, geometry.AllTris);
+                directions = MeshGeometry.SphereDirections(settings.sampleCount);
+            }
 
-                // Auto batch size: larger BVH → smaller batches to avoid TDR
-                int totalTris = allTris.Count / 3;
-                dirBatchSize = Mathf.Clamp(500000 / Mathf.Max(totalTris, 1), 8, 64);
-                totalBatches = Mathf.CeilToInt((float)dirCount / dirBatchSize);
+            void TickBuilding()
+            {
+                if (!WorkerDone()) return;
+                slots = new MeshSlot[geometry.Targets.Count];
+                uploaded = -1;
+                phase = Phase.Uploading;
+            }
 
-                // Precompute face normals
-                int faceCount = totalTris;
-                var allVertsArr = allVerts.ToArray();
-                var allTrisArr = allTris.ToArray();
-                var faceNormals = MeshGeometry.FaceNormals(allVertsArr, allTrisArr);
+            // Whether the worker is over; what it threw is thrown here.
+            bool WorkerDone()
+            {
+                if (!worker.IsCompleted) return false;
+                var over = worker;
+                worker = null;
+                if (over.IsFaulted) ExceptionDispatchInfo.Capture(over.Exception.InnerException).Throw();
+                return true;
+            }
 
-                Bounds combinedBounds = ComputeCombinedBounds(targets);
-                float extent = Mathf.Max(combinedBounds.extents.magnitude, 0.0001f);
-                float normalOffset = 0.001f * extent;
-                float minHitDist = 0.003f * extent;
-                float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-                float groundY = settings.GroundY(combinedBounds);
+            // ── The buffers, on the main thread, the tree in one tick and then a mesh or a few each ──
 
+            // The meshes handed to the GPU so far; -1: not even the tree.
+            int uploaded;
+
+            void TickUploading()
+            {
+                if (uploaded < 0)
+                {
+                    UploadTree();
+                    uploaded = 0;
+                    return;
+                }
+                double until = EditorApplication.timeSinceStartup + UiJob.SliceSeconds;
+                while (uploaded < slots.Length)
+                {
+                    UploadTarget(ref slots[uploaded], geometry.Targets[uploaded]);
+                    uploaded++;
+                    if (EditorApplication.timeSinceStartup >= until) break;
+                }
+                if (uploaded < slots.Length) return;
+                phase = Phase.Dispatching;
+            }
+
+            void UploadTree()
+            {
                 // Upload the tree once (GpuBvh owns the buffers) and the directions
-                gpuBvh = GpuBvh.TryCreate(bvh, faceNormals);
-                if (gpuBvh == null) throw new InvalidOperationException("GPU BVH unavailable (compute shaders unsupported or BvhQueries.compute missing).");
+                gpuBvh = GpuBvh.TryCreateForBinding(tree, faceNormals);
+                if (gpuBvh == null) throw new InvalidOperationException("GPU BVH unavailable (compute shaders unsupported, or no room for the tree).");
                 dirBuf = new ComputeBuffer(directions.Length, 12);
                 dirBuf.SetData(directions);
+                // Only the GPU asks them from here on.
+                tree = null;
+                faceNormals = null;
 
-                // Per-mesh vertex buffers
-                slots = new MeshSlot[targets.Count];
-                for (int i = 0; i < targets.Count; i++)
-                {
-                    var (mesh, xform) = targets[i];
-                    var readable = EnsureReadable(mesh);
-                    if (readable != mesh && !readableCopies.Contains(readable))
-                        readableCopies.Add(readable);
-                    var verts = readable.vertices;
-                    var norms = readable.normals;
-                    if (norms == null || norms.Length != verts.Length)
-                    {
-                        readable.RecalculateNormals();
-                        norms = readable.normals;
-                    }
+                // Auto batch size: larger BVH → smaller batches to avoid TDR
+                dirCount = directions.Length;
+                int totalTris = geometry.AllTris.Length / 3;
+                dirBatchSize = Mathf.Clamp(500000 / Mathf.Max(totalTris, 1), 8, 64);
+                totalBatches = Mathf.CeilToInt((float)dirCount / dirBatchSize);
+                totalDispatches = slots.Length * totalBatches;
+            }
 
-                    var worldVerts = new Vector3[verts.Length];
-                    var worldNorms = new Vector3[verts.Length];
-                    for (int v = 0; v < verts.Length; v++)
-                    {
-                        worldVerts[v] = xform.MultiplyPoint3x4(verts[v]);
-                        worldNorms[v] = xform.MultiplyVector(norms[v]).normalized;
-                    }
+            static void UploadTarget(ref MeshSlot slot, BakeGeometry.Target target)
+            {
+                int count = target.worldPos.Length;
+                slot.target = target;
+                slot.vertCount = count;
+                slot.posBuf = new ComputeBuffer(count, 12);
+                slot.posBuf.SetData(target.worldPos);
+                slot.normBuf = new ComputeBuffer(count, 12);
+                slot.normBuf.SetData(target.worldNorm);
+                slot.counterBuf = new ComputeBuffer(count, 8);
+                slot.counterBuf.SetData(new uint[count * 2]);
+                // The GPU has them; the correction works from the mesh's own arrays.
+                target.worldPos = target.worldNorm = target.norms = null;
+            }
 
-                    slots[i].mesh = mesh;
-                    slots[i].vertCount = verts.Length;
-                    slots[i].posBuf = new ComputeBuffer(verts.Length, 12);
-                    slots[i].posBuf.SetData(worldVerts);
-                    slots[i].normBuf = new ComputeBuffer(verts.Length, 12);
-                    slots[i].normBuf.SetData(worldNorms);
-                    slots[i].counterBuf = new ComputeBuffer(verts.Length, 8);
-                    slots[i].counterBuf.SetData(new uint[verts.Length * 2]);
-                }
-
-                // Bind shared state to the validated kernels.
+            // The state all dispatches share, set before each: another user of the shader may have set its own since.
+            void BindShared()
+            {
+                bool isThickness = settings.bakeType == AOBakeType.Thickness;
+                float extent = Mathf.Max(geometry.Bounds.extents.magnitude, 0.0001f);
                 gpuBvh.Bind(cs, bakeKernel);
                 cs.SetBuffer(bakeKernel, "_Directions", dirBuf);
-
                 cs.SetInt("_DirectionCount", dirCount);
-                cs.SetFloat("_MaxDist", maxDist);
-                cs.SetFloat("_NormalOffset", normalOffset);
-                cs.SetFloat("_MinHitDist", minHitDist);
+                cs.SetFloat("_MaxDist", settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue);
+                cs.SetFloat("_NormalOffset", 0.001f * extent);
+                cs.SetFloat("_MinHitDist", 0.003f * extent);
                 cs.SetFloat("_CosineWeighted", settings.cosineWeighted ? 1f : 0f);
                 cs.SetFloat("_BinaryHit", settings.binaryHit ? 1f : 0f);
                 cs.SetFloat("_FlipNormals", isThickness ? 1f : 0f);
                 cs.SetFloat("_BackfaceCulling", settings.backfaceCulling ? 1f : 0f);
                 cs.SetFloat("_GroundPlane", (settings.groundPlane && !isThickness) ? 1f : 0f);
-                cs.SetFloat("_GroundY", groundY);
-
-                totalDispatches = slots.Length * totalBatches;
+                cs.SetFloat("_GroundY", settings.GroundY(geometry.Bounds));
             }
 
             public void Start()
             {
-                phase = Phase.Dispatching;
+                phase = Phase.Compiling;
                 curMesh = 0;
                 curBatch = 0;
                 completedDispatches = 0;
@@ -289,6 +349,15 @@ namespace SashaRX.UnityMeshLab
 
                 if (phase == Phase.Cancelling)
                     return;
+
+                // Nothing is in flight yet, and the caller may destroy the meshes it gave right after this call.
+                if (phase == Phase.Compiling || phase == Phase.Reading || phase == Phase.Uploading)
+                {
+                    phase = Phase.Cancelled;
+                    Cleanup();
+                    return;
+                }
+                stop.Cancel();
 
                 // Do not release buffers while previously queued dispatches or readbacks
                 // may still reference them. A readback queued after the dispatches acts as
@@ -306,10 +375,30 @@ namespace SashaRX.UnityMeshLab
 
             void Tick()
             {
+                using (UiHoldMeter.Measure("Vertex AO on the GPU, " + phase)) TickPhase();
+            }
+
+            void TickPhase()
+            {
                 try
                 {
                     switch (phase)
                     {
+                        case Phase.Compiling:
+                            TickCompiling();
+                            break;
+                        case Phase.Reading:
+                            TickReading();
+                            break;
+                        case Phase.Building:
+                            TickBuilding();
+                            break;
+                        case Phase.Uploading:
+                            TickUploading();
+                            break;
+                        case Phase.Correcting:
+                            TickCorrecting();
+                            break;
                         case Phase.Dispatching:
                             TickDispatching();
                             break;
@@ -340,6 +429,7 @@ namespace SashaRX.UnityMeshLab
                 int dirStart = curBatch * dirBatchSize;
                 int dirEnd = Mathf.Min(dirStart + dirBatchSize, dirCount);
 
+                BindShared();
                 cs.SetInt("_VertexCount", slot.vertCount);
                 cs.SetInt("_DirStart", dirStart);
                 cs.SetInt("_DirEnd", dirEnd);
@@ -404,7 +494,7 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // All readbacks complete — extract results
-                var result = new Dictionary<Mesh, float[]>();
+                var answers = new Dictionary<BakeGeometry.Target, float[]>();
                 bool hasError = false;
                 for (int i = 0; i < slots.Length; i++)
                 {
@@ -416,20 +506,46 @@ namespace SashaRX.UnityMeshLab
                     var data = readbackRequests[i].GetData<float>();
                     var aoData = new float[slots[i].vertCount];
                     data.CopyTo(aoData);
-                    result[slots[i].mesh] = aoData;
+                    answers[slots[i].target] = aoData;
                 }
-
-                phase = Phase.Done;
-                Cleanup();
+                readbackRequests = null;
+                ReleaseBuffers();
 
                 if (hasError)
+                {
+                    phase = Phase.Done;
+                    Cleanup();
                     onError?.Invoke("AsyncGPUReadback failed.");
-                else
-                    onComplete?.Invoke(result);
+                    return;
+                }
+                traced = geometry.ByMesh(answers);
+                phase = Phase.Correcting;
+                worker = Task.Run(() => CorrectFaces(answers), stop.Token);
+            }
+
+            // On a worker, which frees the tree it builds: Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+            void CorrectFaces(Dictionary<BakeGeometry.Target, float[]> answers)
+            {
+                using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris, stop.Token);
+                geometry.Correct(answers, corrected, rays, directions, settings, () => stop.IsCancellationRequested);
+            }
+
+            void TickCorrecting()
+            {
+                if (!WorkerDone()) return;
+                Corrected = geometry.ByMesh(corrected);
+                phase = Phase.Done;
+                Cleanup();
+                onComplete?.Invoke(traced);
             }
 
             void TickCancelling()
             {
+                // The worker reads the arrays and may hold a native tree: it ends first, at the next node of the tree it
+                // builds or the next face it corrects. What it threw meanwhile says nothing to anybody.
+                if (worker != null && !worker.IsCompleted) return;
+                _ = worker?.Exception;
+
                 if (hasCancellationBarrier && !cancellationBarrier.done)
                 {
                     if (EditorApplication.timeSinceStartup - stallStart > kReadbackTimeoutSec)
@@ -469,24 +585,29 @@ namespace SashaRX.UnityMeshLab
                 EditorApplication.update -= Tick;
                 if (reloadLocked) { reloadLocked = false; EditorApplication.UnlockReloadAssemblies(); }
 
+                ReleaseBuffers();
+                reading = null;
+                tree = null;
+                faceNormals = directions = null;
+                // No worker is left running here: only Building and Correcting have one, and a cancel waits for it.
+                geometry.Release();
+                stop.Dispose();
+            }
+
+            void ReleaseBuffers()
+            {
                 gpuBvh?.Dispose(); gpuBvh = null;
                 dirBuf?.Dispose(); dirBuf = null;
 
-                if (slots != null)
+                if (slots == null) return;
+                for (int i = 0; i < slots.Length; i++)
                 {
-                    for (int i = 0; i < slots.Length; i++)
-                    {
-                        slots[i].posBuf?.Dispose();
-                        slots[i].normBuf?.Dispose();
-                        slots[i].counterBuf?.Dispose();
-                        slots[i].resultBuf?.Dispose();
-                    }
-                    slots = null;
+                    slots[i].posBuf?.Dispose();
+                    slots[i].normBuf?.Dispose();
+                    slots[i].counterBuf?.Dispose();
+                    slots[i].resultBuf?.Dispose();
                 }
-
-                foreach (var copy in readableCopies)
-                    if (copy != null) UnityEngine.Object.DestroyImmediate(copy);
-                readableCopies.Clear();
+                slots = null;
             }
         }
 

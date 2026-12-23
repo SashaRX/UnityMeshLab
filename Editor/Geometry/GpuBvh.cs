@@ -67,16 +67,30 @@ namespace SashaRX.UnityMeshLab
             catch (Exception e) { UvtLog.Warn("[GPU] BVH upload failed (" + e.Message + "); using the CPU BVH."); return null; }
         }
 
+        /// <summary>The tree for another shader's kernel alone (<see cref="Bind"/>), with no queries of its own: asking
+        /// whether their kernels are supported compiles them, a second of the main thread the first time in a session.
+        /// Null as in <see cref="TryCreate"/>.</summary>
+        internal static GpuBvh TryCreateForBinding(TriangleBvh bvh, Vector3[] faceNormals = null, bool[] eitherSide = null)
+        {
+            if (!Supported) return null;
+            try { return new GpuBvh(bvh, null, faceNormals, eitherSide); }
+            catch (Exception e) { UvtLog.Warn("[GPU] BVH upload failed (" + e.Message + "); using the CPU BVH."); return null; }
+        }
+
+        // shader null: for binding alone.
         GpuBvh(TriangleBvh bvh, ComputeShader shader, Vector3[] normals, bool[] either)
         {
             this.shader = shader;
-            rayKernel = shader.FindKernel("Raycast");
-            nearestKernel = shader.FindKernel("Nearest");
-            projectionKernel = shader.FindKernel("ProjectSurface");
-            // FindKernel can return an index even when that kernel failed to compile.
-            // Reject the backend before allocating buffers or reading invalid results.
-            if (!shader.IsSupported(rayKernel) || !shader.IsSupported(nearestKernel) || !shader.IsSupported(projectionKernel))
-                throw new InvalidOperationException("BvhQueries kernels are not supported or failed to compile");
+            if (shader != null)
+            {
+                rayKernel = shader.FindKernel("Raycast");
+                nearestKernel = shader.FindKernel("Nearest");
+                projectionKernel = shader.FindKernel("ProjectSurface");
+                // FindKernel can return an index even when that kernel failed to compile.
+                // Reject the backend before allocating buffers or reading invalid results.
+                if (!shader.IsSupported(rayKernel) || !shader.IsSupported(nearestKernel) || !shader.IsSupported(projectionKernel))
+                    throw new InvalidOperationException("BvhQueries kernels are not supported or failed to compile");
+            }
             // The traversal silently skips the children it cannot push; a deeper tree
             // would miss hits on the GPU that the CPU finds, so it stays on the CPU.
             int depth = bvh.Depth;
@@ -281,6 +295,7 @@ namespace SashaRX.UnityMeshLab
 
         void Ensure(int n)
         {
+            if (shader == null) throw new InvalidOperationException("This GPU BVH was made to be bound to another kernel; it answers no queries.");
             if (n <= capacity) return;
             ReleaseQueryBuffers();
             int size = Math.Max(n, 4096);
