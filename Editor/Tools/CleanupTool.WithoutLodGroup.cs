@@ -2,7 +2,7 @@
 // alone, or every mesh under a selected object (UvToolContext.RefreshStandaloneHierarchy),
 // all as LOD0. The mesh checks, the materials, Split / Merge, the colliders and the import
 // settings work as on a LODGroup; the LOD checks of the hierarchy need one and are skipped.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using System.Collections.Generic;
 using UnityEditor;

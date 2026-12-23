@@ -1,17 +1,17 @@
 name: UPM Branch
 
 # The `upm` branch is the package as a Unity project installs it: main's files
-# that a project compiles, imports or reads (Tools~/upm_package.sh), about a
-# fifth of the repository. Unity installs a git URL by a shallow clone of one
-# commit and copies its whole tree into Library/PackageCache, so installing main
-# downloads the documentation images, research data, tools, native sources and
-# tests too; `#upm` downloads only the package.
+# that a project compiles, imports or reads (Tools~/upm_package.sh). Unity
+# installs a git URL by a shallow clone of one commit and copies its whole tree
+# into Library/PackageCache, so installing main downloads the developer notes,
+# research data, tools, native sources and tests too; `#upm` downloads only the
+# package.
 #
 # Commits are appended to `upm`, never rewritten: a project's packages-lock.json
 # holds the commit it installed, and that commit has to stay reachable.
 #
 # Main is published once nothing that writes to it is still on its way: Auto
-# Version Bump (a push touching Editor/, Plugins/ or Native~/ gets a new version
+# Version Bump (a push touching Editor/, Plugins/, Native~/ or Shaders/ gets a new version
 # commit) and Build Native Libraries (a push touching Native~/ gets the rebuilt
 # binaries in Plugins/). Their commits are pushed with the workflow token, which
 # starts no workflow, so their ends start this one (workflow_run), and a run that
@@ -112,7 +112,7 @@ jobs:
           if [ "$EVENT" = push ] && [ "$skip" = false ]; then
             case "$MESSAGE" in
               *"Bump version"*) watched='^Native~/|^\.github/workflows/build-native\.yml$' ;;
-              *) watched='^(Editor|Plugins|Native~)/|^\.github/workflows/build-native\.yml$' ;;
+              *) watched='^(Editor|Plugins|Native~|Shaders)/|^\.github/workflows/build-native\.yml$' ;;
             esac
             if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
               && grep -q -E "$watched" <<< "$FILES"; then

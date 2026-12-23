@@ -1,158 +1,66 @@
 ---
 name: migration-and-refactor-planner
-description: Plan a safe migration inside a Unity UPM package — namespace rename, asmdef restructure, Unity minimum-version bump, or API deprecation. Use when renaming a namespace across many files, splitting or merging asmdefs, bumping the "unity" field in package.json, or deprecating public API that downstream samples or tests depend on. Always sequence snapshot then migrate then regenerate GUIDs only if unavoidable then run tests then bump SemVer.
+description: Plan a change in UnityMeshLab that reaches across many files or into data already saved in projects (moving files, splitting or merging an assembly, raising the Unity minimum, renaming a serialized field or changing the sidecar's schema, removing a tab or a public member, changing a native export). Use before starting such a change. Gives the order of the steps, what each one breaks, and how to check it without Unity.
 ---
 
 # migration-and-refactor-planner
 
-Planner skill for intra-package migrations. Scope is bounded to a single UPM package; cross-repo refactors are out of scope. Every migration follows the same phase template: snapshot, discover, plan, execute, validate, commit, bump.
+The order of the work, for changes that cannot be judged from one file.
 
-## Scope and delegations
+## The steps
 
-Covered here:
+1. **Find everything first.** `git grep` for the name in `Editor`, `Tests`, `Shaders`, `Tools~`, `Documentation~`, `.github`, `.claude`, `CLAUDE.md` and `AGENTS.md`. A name can also stand in a string: a type name in `-executeMethod`, a path in `Tools~/main_thread_holds.txt`, a fixture in `Tools~/editmode-shard-weights.txt`, a tab in `Tests/Editor/UiMigratedTabsTests.cs`, an asset GUID.
+2. **Split it.** One concern per commit, each of which compiles: a move without edits, then the edits. Several small pull requests rather than one large (`CLAUDE.md`).
+3. **Check between the steps.** `python3 Tools~/compile_check.py`, and the guards of `unity-ci-validation/SKILL.md`.
+4. **Undo by `git revert`** of the one commit. That works only if step 2 was kept.
+5. **Say in the pull request** what a project that updates will notice, and put it into `CHANGELOG.md`.
 
-- Namespace rename across `.cs` files and asmdef `rootNamespace` / `name`.
-- Asmdef split and merge with GUID preservation.
-- Unity minimum-version bump with API audit.
-- Public API deprecation via `[Obsolete]` progression.
-- Adding or moving `Tests/`, `Samples~/`, `Documentation~/`.
+## Moving files
 
-Delegated elsewhere:
+- `git mv` the file and its `.meta` together. The GUID lives in the `.meta`: a script, shader or asset that gets a new one loses its references in every project. For a folder, its own `.meta` moves too.
+- A move into another assembly is more than a move: see below.
+- The guards list files by path: `Tools~/main_thread_holds.txt` and the `paths` lists of the workflows.
 
-- **New package from scratch** → `unity-package-bootstrap`.
-- **Pre-release audit** → `unity-package-reviewer`.
-- **Per-repo conventions that drive the migration target** → `repo-conventions`.
-- **Repository-wide audit** → `repo-auditor`.
+## Splitting or merging an assembly
 
-## Phase template (use for every migration)
+- Keep the asmdef file that survives, with its `.meta`. Never delete one and make another of the same name.
+- Lower assemblies do not name types of higher ones. What they need comes through a hook set on load; what several need moves down to Core. Find the reaches first: they are the real work of a split.
+- `internal` types stay reachable only through `InternalsVisibleTo`: one line for each assembly that uses them, and for the tests.
+- `versionDefines` do not carry over: a file with `#if MESHLAB_AI_MODULE` that moves into an assembly that does not declare the symbol compiles without its code and without an error.
+- `compile_check.py` builds each asmdef under `Editor/` by itself, but not `Editor/Burst`: check its references by hand.
+- Steps for a new one: `unity-package-architect/SKILL.md`.
 
-1. **Snapshot**: `git tag -a pre-<migration>-<date>` on clean HEAD. Creates the rollback target.
-2. **Discover**: run a read-only scan to catalogue every affected file; write the list to `/tmp/<migration>-files.txt`.
-3. **Plan**: write the migration steps to `/tmp/<migration>-plan.md` with one step per commit.
-4. **Execute**: one commit per step; verify compile between steps.
-5. **Validate**: run tests in the editor and CI; confirm no downstream consumers broke.
-6. **Commit**: squash-or-merge only after validation.
-7. **Bump**: update `CHANGELOG.md` and `package.json` `version` per SemVer, tag the release.
+## Raising the Unity minimum
 
-Rollback at any step: `git reset --hard pre-<migration>-<date>` and `git tag -d pre-<migration>-<date>`.
+A project on the old version can no longer install the package, so this needs the owner's word and a major version.
 
-## Playbook: namespace rename
+1. `unity` in `package.json`, and the version named in `README.md`, the guide, `repo-conventions/SKILL.md` and `_shared/version-gates.md`.
+2. `git grep -n "UNITY_[0-9_]*_OR_NEWER"`: a gate at or below the new minimum goes, with its `#else`. The licence-free compile defines none of these symbols, so it built only the `#else`; what stays may need an entry in `SHIMS` of `Tools~/compile_check.py`.
+3. The Unity version of the runners and of their template project (`Tools~/run-editmode-tests.ps1`, `.github/workflows/test.yml`, `Documentation~/Dev/Tests/EDITMODE_CI.md`).
 
-Target: move every namespace from `<Old>` to `SashaRX.<Package>`.
+## Data that is already saved
 
-Discovery:
+The sidecar `_uv2data.asset` and the project settings outlive every version. Rules and examples are in `unity-serialized-workflow/SKILL.md`. In a plan:
 
-```bash
-grep -rn "^namespace $OLD" --include='*.cs' | tee /tmp/ns-rename-files.txt
-git ls-files '*.asmdef' | tee /tmp/ns-rename-asmdefs.txt
-```
+- A renamed field takes `[FormerlySerializedAs]` in the same commit.
+- A field of a nested class in a list that is missing from an old file is read as zero, not as its initializer. If zero means something, raise the schema version and set the value on load, as `Uv2DataAsset.OnAfterDeserialize` does.
+- A calculation that is replayed from saved settings on import keeps its old way for old entries (`EdgeRelativeWeldSchemaVersion`). Otherwise each model changes on its next import, without anyone asking for it.
+- A test reads a file of the old form.
 
-Execute:
+## Removing something
 
-- Replace namespace blocks in every listed `.cs` file; word-boundary-safe replacement only.
-- Update every `using $OLD…;` to `using $NEW…;`.
-- Update each asmdef's `rootNamespace` to the new root; update `name` if it encoded the old namespace.
-- Keep the asmdef file name unchanged on disk until the last step to preserve GUIDs. Rename the asmdef file as a final, isolated commit.
+- A tab class is no public API and goes without a period of `[Obsolete]` (`AGENTS.md`). The hub ignores the id that settings keep of it.
+- `PrepareBatch.Run` and its options are called by build scripts: keep them, or say in the changelog what replaces them.
+- Remove its tests, its lines in the lists above, its pages in the guide and its document in the same pull request.
+- The package id, the namespace and the assembly names are not changed any more: asset files, manifests and scripts of projects hold them.
 
-Validate:
+## A native export
 
-- Compile in the minimum supported Unity version.
-- Run EditMode tests.
-- Verify `git grep "^namespace $OLD"` returns nothing.
-- Verify no unresolved `using` directives in the CS compiler output.
-
-Commit plan (one commit each):
-
-1. Replace namespace blocks in `Runtime/`.
-2. Replace namespace blocks in `Editor/`.
-3. Replace namespace blocks in `Tests/`.
-4. Update `using` directives across all three.
-5. Update asmdef `rootNamespace`.
-6. Rename asmdef file (if applicable) via `AssetDatabase.RenameAsset` in editor, or direct rename + `.meta` preservation; commit the rename as a single-file change so GUID preservation is obvious in review.
-
-## Playbook: asmdef split or merge
-
-Rule: **never delete an asmdef and recreate with the same name**. The GUID is lost; references in other asmdefs silently drop.
-
-Split:
-
-1. Create the new asmdef file; copy `references` minus the lines that move out.
-2. Move `.cs` files to the new asmdef's folder via `AssetDatabase.MoveAsset` (preserves GUIDs).
-3. Update references in downstream asmdefs to point at the new name.
-4. Commit each step.
-
-Merge:
-
-1. Pick one asmdef as the survivor; keep its file (GUID stable).
-2. Move `.cs` from the other asmdef(s) into the survivor's folder.
-3. Update references in downstream asmdefs: remove the merged asmdef, keep the survivor.
-4. Delete the merged asmdef file last; its `.meta` goes with it.
-
-## Playbook: Unity minimum-version bump
-
-Target: raise `package.json` `unity` from `<old>` to `<new>`.
-
-Discovery:
-
-```bash
-grep -rn "#if UNITY_" --include='*.cs' Editor Runtime | tee /tmp/unity-bump-gates.txt
-git grep -n "UNITY_[0-9_]*_OR_NEWER" -- Editor Runtime
-```
-
-Audit:
-
-- Identify APIs used in the codebase that were added after `<old>` but before `<new>` — those gates are now unconditional and the `#else` branches can be removed.
-- Identify APIs deprecated between `<old>` and `<new>` — replace with current equivalents.
-- Update CI matrix to include `<new>` and drop rows below `<new>`.
-
-Execute:
-
-1. Update `package.json`: `"unity": "<new>"`.
-2. Remove unnecessary `#if UNITY_…_OR_NEWER` gates whose threshold is `<= <new>`.
-3. Replace deprecated APIs.
-4. Update CI matrix in `.github/workflows/*.yml`.
-5. Add a CHANGELOG `## Changed` entry calling out the new minimum.
-
-SemVer: this is a MAJOR bump.
-
-## Playbook: public API deprecation
-
-Phased `[Obsolete]` progression; never remove a public symbol in one step.
-
-1. Release N: add `[Obsolete("Use NewApi instead.", error: false)]`. CHANGELOG `## Deprecated`.
-2. Release N+1 (next MINOR): keep deprecation warning; add `NewApi` and document the migration path. CHANGELOG `## Added` for `NewApi`.
-3. Release N+2 (next MINOR): change to `error: true`. CHANGELOG `## Deprecated` with removal target.
-4. Release N+3 (next MAJOR): remove the symbol. CHANGELOG `## Removed`.
-
-Rule: samples and tests that reference the deprecated symbol must be updated in step 2.
-
-## Playbook: adding `Tests/`, `Samples~/`, `Documentation~/`
-
-1. Create the folder.
-2. Create the asmdef (for `Tests/Editor/`).
-3. Add a single smoke test or a placeholder `README.md`.
-4. Update `package.json` `samples` array if adding `Samples~/`.
-5. Commit each step.
-
-## Validation rules
-
-After any migration, run:
-
-- `git grep -n "^namespace" -- Editor Runtime Tests` and confirm no stale namespaces.
-- `jq '.name, .rootNamespace, .references' **/*.asmdef` and confirm consistency.
-- `jq '.unity' package.json` against the CI matrix declared in `.github/workflows/*.yml`.
-- EditMode tests green on minimum Unity version and current LTS.
-
-## Good vs bad plan pairs
-
-**Bad:** single commit renaming namespace in 40 files across Runtime, Editor, and Tests plus renaming two asmdef files plus updating three downstream references.
-
-**Good:** six commits matching the "Commit plan" list above, each reviewable and revertable independently.
+The C++ or Rust signature, its `DllImport` and the struct layouts change in one pull request. The binaries are built after the push, so between the two the managed side meets a library without the new export: it has to fall back, not fail. That is the state of a platform with no binary anyway.
 
 ## Further reading
 
-- `_checklists/package-release.md`
-- `_shared/version-gates.md`
-- `_shared/naming-conventions.md`
 - `unity-package-architect/SKILL.md`
-- `unity-package-reviewer/SKILL.md`
+- `unity-ci-validation/SKILL.md`
+- `_shared/version-gates.md`
+- `_checklists/package-release.md`

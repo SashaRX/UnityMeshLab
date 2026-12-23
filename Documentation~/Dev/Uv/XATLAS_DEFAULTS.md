@@ -6,31 +6,32 @@ merged stretch results with the same selected xatlas defaults.
 
 The measured balanced default changes **roundness from 0.01 to 0.5**. Other
 chart weights, iteration count and packing defaults stay unchanged. This is a
-continuation of the [chart-merge experiment](../../EXPERIMENTS.md), using its repaired
+continuation of the [chart-merge experiment](../EXPERIMENTS.md), using its repaired
 UV pipeline. It is a corpus-based choice, not a universal optimum for every mesh.
 
 ## Recommended settings
 
-| Control | Default |
-|---|---:|
-| Max cost | 2 |
-| Normal deviation | 2 |
-| Roundness | **0.5** |
-| Straightness | 6 |
-| Hard edge seam | 4 |
-| Iterations | 1 |
-| Max island area / border | 0 / 0 (unlimited) |
-| Rotation | On |
-| Block alignment | Off |
-| Brute force | Off |
-| Texture size / padding | 2048 / 8 (unchanged) |
-| Reduce UV fragmentation | On (unchanged) |
-| Merge charts | Off, opt-in (unchanged) |
+| Control | In the tab | Default |
+|---|---|---:|
+| Max cost | Island growth | 2 |
+| Normal deviation | Avoid bends | 2 |
+| Roundness | Compact islands | **0.5** |
+| Straightness | Straight borders | 6 |
+| Hard edge seam | Cut at hard edges | 4 |
+| Iterations | Passes | 1 |
+| Max island area / border | Largest island area / Longest island border | 0 / 0 (unlimited) |
+| Rotation | Rotate islands | On |
+| Block alignment | Align to 4×4 blocks | Off |
+| Brute force | Best packing (slow) | Off |
+| Texture size / padding | Texture size / Space between islands | 2048 / 8 (unchanged) |
+| Reduce UV fragmentation | Fewer islands | On (unchanged) |
+| Merge charts | Merge islands | Off, opt-in (unchanged) |
 
-Previously saved settings are preserved. Use **Remesh & Bake → Unwrap →
-Islands & packing → Recommended xatlas settings** to apply the chart and packing
-defaults explicitly. The button preserves texture size/padding, optimizer toggles,
-mesh, shading and bake settings. It invalidates only the Unwrap stage settings key.
+Previously saved settings are preserved. **Defaults** of the Fine-tuning in the stage
+Normals & UV of Remesh & Bake applies the chart and packing defaults explicitly
+(`RemeshSettings.ApplyDefaultXatlasSettings`), with the default Normal weighting and
+Normal smoothing. It preserves texture size/padding, Fewer islands and Merge islands,
+hard edges, mesh and bake settings, and changes only the settings key of this stage.
 
 ## Method
 

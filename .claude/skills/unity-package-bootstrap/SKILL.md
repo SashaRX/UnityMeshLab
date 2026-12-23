@@ -20,7 +20,7 @@ Covered here:
 Delegated elsewhere:
 
 - **Package shape rules** → `unity-package-architect`.
-- **CI workflow** → `unity-ci-validation`.
+- **CI workflow** → `ci-for-a-new-package.md` beside this file. `unity-ci-validation` describes UnityMeshLab's own CI.
 - **Release checks** → `unity-package-reviewer`.
 
 ## Template inventory
@@ -63,7 +63,7 @@ Collect from the invoking user, with defaults:
 | `PackageId` | `com.sasharx.{lowercase(PackageName)}` | `com.sasharx.prefabdoctor` |
 | `DisplayName` | `{PackageName}` split on PascalCase boundaries | `Prefab Doctor` |
 | `Description` | required | `Nested prefab override conflict finder.` |
-| `UnityMinVersion` | `2021.3` | `2022.3` or `6000.0` |
+| `UnityMinVersion` | `6000.0` | `6000.2`; for an older one check each API by hand, `_shared/version-gates.md` covers Unity 6 only |
 | `Author` | `SashaRX` | |
 | `License` | `MIT` | |
 | `Year` | current year | `2026` (for LICENSE) |
@@ -79,7 +79,7 @@ Reject `PackageName` values that are not PascalCase, contain spaces, or equal a 
 4. **Rename `.template` files.** Strip the `.template` suffix from every file name. Also rename folders that contain `{{PackageName}}` in their path (the asmdef folder is not one of these; the asmdef *file* name uses the namespace).
 5. **Verify.** Parse `package.json` as JSON; parse each `.asmdef` as JSON; confirm no `{{...}}` markers remain anywhere under the new package.
 6. **Initialize git.** `git init`, `git add .`, commit with message `chore: bootstrap <PackageName> from template`.
-7. **Report.** Print the file tree, the resolved parameters, and the next steps (open in Unity, add CI via `unity-ci-validation`, add samples).
+7. **Report.** Print the file tree, the resolved parameters, and the next steps (open in Unity, add CI from `ci-for-a-new-package.md`, add samples).
 
 ## Post-bootstrap verification checklist
 
@@ -90,12 +90,12 @@ Reject `PackageName` values that are not PascalCase, contain spaces, or equal a 
 - [ ] File tree matches the canonical layout in `unity-package-architect/SKILL.md`.
 - [ ] Namespace in `Editor/PackageEditorEntryPoint.cs` matches the `Namespace` parameter.
 
-## Integration with `unity-ci-validation`
+## CI
 
 After the initial commit, prompt the user whether to add a GameCI workflow:
 
-- If yes, delegate to `unity-ci-validation` to author `.github/workflows/ci.yml` targeting `UnityMinVersion` and the current LTS.
-- If no, add a `## CI` section to `README.md` pointing at `unity-ci-validation/SKILL.md` for later setup.
+- If yes, write `.github/workflows/ci.yml` from `ci-for-a-new-package.md`, targeting `UnityMinVersion` and the current LTS.
+- If no, say in the report that the package has no CI yet.
 
 ## Good vs bad execution
 
@@ -106,6 +106,6 @@ After the initial commit, prompt the user whether to add a GameCI workflow:
 ## Further reading
 
 - `unity-package-architect/SKILL.md`
-- `unity-ci-validation/SKILL.md`
+- `ci-for-a-new-package.md`
 - `_shared/naming-conventions.md`
 - `_checklists/package-release.md`

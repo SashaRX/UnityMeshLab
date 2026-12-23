@@ -1,281 +1,80 @@
 ---
 name: unity-ci-validation
-description: Author and debug Unity CI workflows for UPM packages — GameCI actions, batch mode EditMode and PlayMode test runs, license activation, NUnit result parsing, and release gates on SemVer. Use when creating or editing .github/workflows/*.yml for Unity, diagnosing a failed CI run, or wiring semantic-release / GitHub Release automation. Knows -batchmode -nographics -runTests -testPlatform -testResults conventions and Application.isBatchMode guards.
-paths: [".github/workflows/**/*.yml", ".github/workflows/**/*.yaml"]
+description: Read, reproduce and change the CI of UnityMeshLab (a red check of a pull request, the EditMode shards on the self-hosted Unity runners, the licence-free compile, the source guards, the Sonar scan, native builds, and running Unity in batch mode by hand). Use when creating or editing .github/workflows/*.yml, diagnosing a failed CI run, adding a test or a check, or writing an -executeMethod entry point. Knows which code no CI job compiles and why -quit never goes with -runTests.
+paths: [".github/workflows/**/*.yml", ".github/workflows/**/*.yaml", "**/Tools~/**"]
 ---
 
 # unity-ci-validation
 
-Authoring and debugging skill for Unity CI. Covers GameCI workflows, batch-mode invocations, license activation, and release automation. This skill does not edit C# code; use `unity-editor-tooling` for that. The companion audit is `repo-auditor`.
+What each workflow is for is listed in `repo-conventions/SKILL.md`. This file says how to reproduce a check, what CI does not see, and how to change it.
 
-## Scope and delegations
+## Reproduce a red check
 
-Covered here:
+| Check | By hand |
+|---|---|
+| Compile C# against Unity reference assemblies | `python3 Tools~/compile_check.py` (.NET SDK 8 and NuGet; no Unity) |
+| Guard against undeclared identifiers | `python3 Tools~/check_undeclared_identifiers.py Editor Tests` |
+| tool and library boundaries | `python3 Tools~/check_tool_dependencies.py` |
+| nothing new holds the main thread | `python3 Tools~/check_main_thread.py` |
+| Validate .meta files | the loop in `meta-check.yml`; every file in `Editor/`, `Plugins/`, `Shaders/`, `Tests/` and at the root has one |
+| Package contents | `bash "Tools~/upm_package.sh"`; a new top-level entry goes into its `SHIP` or `KEEP` list |
+| EditMode tests | `Tools~/run-editmode-tests.ps1` with `-TestFilter`, on Windows with an activated Unity |
+| SonarQube | the findings are in the job summary and in the artifact `sonar-pr-findings-<N>`; fix them or leave them, never suppress them (`AGENTS.md`) |
+| Native libraries | `ctest` after a CMake build with `-DMESHLAB_BUILD_TESTS=ON`; `cargo test --release --locked` in `Native~/foil` |
 
-- `.github/workflows/*.yml` skeletons for test and release.
-- GameCI action versions and inputs.
-- License activation (personal and professional).
-- Batch-mode command-line flags.
-- NUnit XML result parsing and GitHub Check annotations.
-- Release automation via semantic-release or manual tag push.
+The first five need no Unity and answer in minutes. Run them before a push.
 
-Delegated elsewhere:
+## EditMode tests
 
-- **Package metadata checks** → `unity-package-reviewer`.
-- **Code-level test authoring** → `unity-serialized-workflow`, `unity-editor-tooling`.
-- **Namespace migration** → `migration-and-refactor-planner`.
+Self-hosted runners, because Unity no longer activates a Personal licence by hand, so a hosted runner cannot start the editor. `Documentation~/Dev/Tests/EDITMODE_CI.md` describes the shards, the weights, the memory hook and a run on one machine. In short:
 
-## GameCI skeleton (test + release)
+- Four shards, one Unity process each. The last shard takes every fixture that the weights file does not name, so a new fixture runs without being registered anywhere.
+- `result` checks that the shards together ran each test exactly once. A shard that is green by itself is not enough.
+- The runners' test project has no com.unity.modules.ai and no Burst.
+- Forks get no Unity run: their code never runs on the licensed host.
 
-Pin action versions to exact tags. Floating-version references are a common CI-flake source.
-
-```yaml
-name: ci
-on:
-  push:
-    branches: [main]
-    tags:   ['v*']
-  pull_request:
-    branches: [main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        unity-version: ['2021.3.45f1', '2022.3.50f1', '6000.0.33f1']
-        test-mode:     ['editmode']
-    steps:
-      - uses: actions/checkout@v4
-        with: { lfs: true }
-
-      - uses: actions/cache@v4
-        with:
-          path: Library
-          key: Library-${{ matrix.unity-version }}-${{ hashFiles('Packages/**/*.json', '**/*.asmdef') }}
-          restore-keys: |
-            Library-${{ matrix.unity-version }}-
-            Library-
-
-      - uses: game-ci/unity-test-runner@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-        with:
-          unityVersion: ${{ matrix.unity-version }}
-          testMode:     ${{ matrix.test-mode }}
-          artifactsPath: artifacts/${{ matrix.unity-version }}-${{ matrix.test-mode }}
-          githubToken:   ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: test-results-${{ matrix.unity-version }}-${{ matrix.test-mode }}
-          path: artifacts/**/*.xml
-
-  release:
-    needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
+```powershell
+pwsh -File .\Tools~\run-editmode-tests.ps1 -Root . -TemplateProject <template> `
+    -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' `
+    -Output D:\Temp\EditMode -TestFilter SashaRX.UnityMeshLab.Tests.MeshNamingTests
 ```
 
-Rules:
+The script copies the package into a project of its own; the checkout and the template stay as they are.
 
-- Matrix pins full Unity version strings (major.minor.patchNfN). Floating `2022.3` is not acceptable.
-- Library cache key includes `*.asmdef` hash so asmdef churn invalidates cache automatically.
-- `fail-fast: false` so one failing matrix row does not abort the others.
-- Release job gates on `refs/tags/v*` — the test job runs on every push and PR, the release job only on tag push.
+## What CI does not see
 
-## License activation
+- Code behind `MESHLAB_AI_MODULE`, `MESHLAB_BURST` and `MESHLAB_COLLECTIONS`: compiled by no job. `Tools~/run-visibility-navmesh-tests.ps1` covers the NavMesh half by hand.
+- Direct3D 12, Vulkan and Metal: the runners use Direct3D 11. For a change to a shader see `Documentation~/Dev/Tests/GRAPHICS_API.md`.
+- A test that skips itself for want of a graphics device, a module or a file is reported as skipped, not as failed.
+- The look of the interface, and how long anything takes.
 
-> **Important.** As of 2024, Unity disabled manual activation of Personal licenses. The legacy `game-ci/unity-request-activation-file` → upload `.alf` to `license.unity3d.com` → download `.ulf` flow only works for **Pro / Plus / Enterprise** seats. Personal-tier projects must either reuse a locally-activated `.ulf` (machine-bound — usually fails on a GitHub-hosted runner), use a self-hosted runner with a pre-activated Unity install, or accept that Unity test execution is unavailable in CI on this tier.
+Say in the pull request what of this the change touches, and whether it was run by hand.
 
-### Personal (free) tier — three realistic paths
-
-1. **License-gate the workflow** (default for free-tier repos). Skip the Unity job cleanly when no credentials are present so CI stays green; metadata, `.meta`, and namespace checks still run on every push and PR. Recipe in the next section.
-2. **Reuse a locally-activated `.ulf`.** Possible to try, low success rate. Personal `.ulf` files are bound to the original machine's hardware ID; GitHub-hosted runners typically fail validation. Worth attempting once before giving up.
-   - Windows: `C:\ProgramData\Unity\Unity_lic.ulf`
-   - macOS: `/Library/Application Support/Unity/Unity_lic.ulf`
-   - Linux: `~/.local/share/unity3d/Unity/Unity_lic.ulf`
-   - `base64 -w0 Unity_lic.ulf` → paste as `UNITY_LICENSE` repository secret.
-3. **Self-hosted runner.** A workstation that already has Unity Personal activated runs the GitHub Actions runner agent. Bypasses the licensing gate entirely. Overkill for small packages, sensible for active solo projects.
-
-### Professional / Plus tier
-
-- Set `UNITY_SERIAL`, `UNITY_EMAIL`, and `UNITY_PASSWORD` repository secrets; `unity-test-runner` picks them up automatically.
-- License is checked out at job start and returned at job end; concurrent jobs share the same seat sequentially (GameCI handles serialization).
-- Treat the serial as long-lived but rotate immediately if leaked.
-
-### License-gate pattern (canonical for any tier)
-
-Probe the secret presence in a separate job; gate the test matrix on the result. This is the only pattern that keeps CI green across all of: PR from a fork (no secret access), fresh clone before secret setup, and Personal-tier repos that cannot activate at all.
-
-```yaml
-jobs:
-  check-license:
-    runs-on: ubuntu-latest
-    outputs:
-      has-license: ${{ steps.check.outputs.has-license }}
-    steps:
-      - id: check
-        env:
-          HAS_PERSONAL: ${{ secrets.UNITY_LICENSE != '' }}
-          HAS_PRO: ${{ secrets.UNITY_SERIAL != '' && secrets.UNITY_EMAIL != '' && secrets.UNITY_PASSWORD != '' }}
-        run: |
-          if [ "$HAS_PERSONAL" = "true" ] || [ "$HAS_PRO" = "true" ]; then
-            echo "has-license=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has-license=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Unity license secrets not configured — skipping test job."
-          fi
-
-  editmode:
-    needs: check-license
-    if: needs.check-license.outputs.has-license == 'true'
-    # ... game-ci/unity-test-runner step ...
-
-  summary:
-    needs: [check-license, editmode]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          # 'skipped' is OK (no license); only real 'failure' fails the check.
-          [ "${{ needs.editmode.result }}" = "failure" ] && exit 1 || true
-```
-
-Notes:
-
-- `secrets.X != ''` evaluates BEFORE secret masking, so the comparison works even when the secret is empty/unset. The masked value never appears in logs.
-- Pass the comparison through an `env:` block, not a direct `${{ secrets.X }}` interpolation in `run:` — keeps the runner shell from ever touching the raw secret.
-- The `summary` job exists so the overall workflow check is green when the matrix legitimately skips. Without it, a `needs` graph with all-skipped leaves shows as "skipped" on the PR check, which some branch-protection rules interpret as failure.
-
-### Secrets layout (minimum scopes)
-
-- `UNITY_LICENSE` (personal) OR `UNITY_SERIAL` + `UNITY_EMAIL` + `UNITY_PASSWORD` (professional).
-- `GITHUB_TOKEN` is automatic for standard actions.
-- Never log secret contents. The GameCI action redacts by default; custom `run:` steps must not `echo` them. Use the env-var indirection pattern shown above.
-
-## Batch-mode invocations
-
-When a workflow invokes Unity directly (outside GameCI), use the canonical flag set:
+## Unity in batch mode
 
 ```
-unity -batchmode -nographics -quit \
-      -projectPath "$GITHUB_WORKSPACE" \
-      -logFile - \
-      -executeMethod SashaRX.<Package>.Editor.Ci.BuildExport.Run
+Unity.exe -batchmode -force-d3d11 -projectPath <project> -runTests -testPlatform EditMode
+          -testFilter <filter> -testResults <tests.xml> -logFile <unity.log>
 ```
 
-Test runner mode:
+- No `-quit` with `-runTests`: the test runner ends the editor itself, and `-quit` can end it before the results are written. The same goes for an `-executeMethod` that works on from the editor update.
+- No `-nographics` for the package's tests: those that render need a device.
+- `-force-d3d11`: under Direct3D 12 the editor can crash on exit after every test has passed.
+- Exit code 0 is a pass, 2 means that some cases did not pass, `[Ignore]`d ones included; the script lets a run through whose only cases of that kind are ignored. Any other code is a crash or a compile error, even beside a complete `tests.xml`: read the end of the log, and look for `error CS`.
 
-```
-unity -batchmode -nographics -quit \
-      -projectPath "$GITHUB_WORKSPACE" \
-      -runTests -testPlatform EditMode \
-      -testResults artifacts/editmode.xml \
-      -logFile -
-```
+An `-executeMethod` entry point is `public static` with no arguments and reads its options from the command line. It ends with `EditorApplication.Exit(code)`, only when `Application.isBatchMode`. `SmokeRun.RunBatch` and `PrepareBatch.Run` are examples. Nothing it reaches may open a dialog in batch mode: `EditorUtility.DisplayDialog` has nobody to answer it there, so such code asks `Application.isBatchMode` first and takes its default.
 
-Flags:
+## Changing a workflow
 
-- `-batchmode` disables interactive UI; required for CI.
-- `-nographics` disables GPU initialization; required on headless runners.
-- `-quit` exits after the method / test run completes.
-- `-logFile -` streams the log to stdout so GitHub Actions captures it.
-- `-testResults <path>` writes NUnit XML to the specified path.
-
-Exit codes: `0` success, `2` test failure, `3` build failure, `4` other failure. Treat any non-zero as failure unless explicitly mapped.
-
-## `Application.isBatchMode` guard
-
-Any `-executeMethod` entry point must guard against interactive dialogs. `EditorUtility.DisplayDialog` blocks indefinitely in batch mode unless gated.
-
-```csharp
-public static class CiBuildExport
-{
-    public static void Run()
-    {
-        if (!Application.isBatchMode)
-        {
-            // Interactive path for local testing
-            RunInteractive();
-            return;
-        }
-
-        try { RunHeadless(); }
-        catch (Exception e)
-        {
-            Debug.LogError($"[CI] {e}");
-            EditorApplication.Exit(1);
-        }
-    }
-}
-```
-
-Do not call `EditorUtility.DisplayDialog`, `EditorUtility.DisplayCancelableProgressBar`, or any `System.Windows.Forms` API from a batch-mode code path.
-
-## NUnit result parsing
-
-GameCI's `unity-test-runner` emits NUnit 3 XML at the `artifactsPath`. To surface failures as GitHub Check annotations, consume the XML in a follow-up step:
-
-```yaml
-      - name: Annotate failing tests
-        if: always()
-        uses: dorny/test-reporter@v1
-        with:
-          name: Unity ${{ matrix.unity-version }} ${{ matrix.test-mode }}
-          path: artifacts/**/*.xml
-          reporter: dotnet-trx
-```
-
-Alternative: upload the XML as an artifact (shown in the skeleton above) and download for post-mortem.
-
-## Release automation
-
-**Option A: manual tag push.**
-
-1. Maintainer bumps `package.json` `version` and `CHANGELOG.md`, commits, and pushes.
-2. Maintainer tags: `git tag v<version> && git push origin v<version>`.
-3. The `release` job gates on `refs/tags/v*` and creates a GitHub Release with generated notes.
-
-**Option B: semantic-release.**
-
-Use `cycjimmy/semantic-release-action@v4` with a Unity-specific plugin list in `.releaserc.json`:
-
-```json
-{
-  "branches": ["main"],
-  "plugins": [
-    "@semantic-release/commit-analyzer",
-    "@semantic-release/release-notes-generator",
-    ["@semantic-release/changelog", { "changelogFile": "CHANGELOG.md" }],
-    ["@semantic-release/npm", { "npmPublish": false }],
-    ["@semantic-release/git", { "assets": ["CHANGELOG.md", "package.json"] }],
-    "@semantic-release/github"
-  ]
-}
-```
-
-`"npmPublish": false` is mandatory — Unity packages are not published to npm; they are consumed via git URL or OpenUPM.
-
-## Debugging failed runs
-
-- **License activation failure on Personal tier** → expected as of 2024; Unity disabled manual `.alf`→`.ulf` activation for Personal seats. Use the license-gate pattern in §License activation, or move to a self-hosted runner. A locally-extracted `.ulf` from `Unity_lic.ulf` may work but is hardware-bound and usually fails on GitHub-hosted runners.
-- **License activation failure on Pro tier** → check the secret's base64 encoding is single-line, no trailing newline; verify `UNITY_EMAIL` and `UNITY_PASSWORD` belong to the same Unity ID seat that owns the serial.
-- **EditMode job fails in ~5 seconds** → GameCI's fast-fail when license env vars are all empty. Add the license-gate job (§License activation) so the matrix skips instead of failing.
-- **Library cache miss on every run** → the cache key includes a hash of a file that changes every run; narrow the hash inputs.
-- **Tests pass locally but fail in CI** → check `Application.isBatchMode` guards; check that tests do not depend on scene objects that exist only when the editor opens interactively.
-- **`EditorApplication.Exit(0)` reached too early** → a test assembly failed to compile and batch mode short-circuits; check the log for `error CS`.
-- **Release job runs but nothing publishes** → `npmPublish` left at `true` or tag format mismatched `v*`.
+- Pin an action to a commit, with the version in a comment. Older workflows still name `@v4`; do not copy that. `permissions` starts at `contents: read` or empty, and one job asks for more. `actions/checkout` gets `persist-credentials: false`.
+- A secret reaches a script through `env`, never by `${{ }}` inside `run`. The same goes for anything a pull request's author can write: a branch name, a title.
+- A push made with `GITHUB_TOKEN` starts no workflow. That is why `upm-branch.yml` also waits for the end of the bump and of the native build through `workflow_run`.
+- `meta-check.yml`, `version-bump.yml` and the Sonar scan run only for the paths they list. A new kind of file needs its path there.
+- A script a workflow depends on has a self-test that needs no secret and no Unity, and the workflow runs it first.
+- No check that is always green: a job that cannot run says so in a notice, and one that must run fails.
 
 ## Further reading
 
+- `Documentation~/Dev/Tests/EDITMODE_CI.md`, `Documentation~/Dev/Tests/SONAR.md`
+- `_shared/version-gates.md`
 - `_checklists/package-release.md`
-- `_shared/anti-patterns.md` (item 19)
-- `unity-package-reviewer/SKILL.md`

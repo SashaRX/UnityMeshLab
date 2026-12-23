@@ -1,7 +1,7 @@
 // PrefabBuilderTool.WithoutLodGroup.cs — LOD Setup with no LODGroup to work on: what to select, or the
 // LODGroup added to the selected model in one click, its meshes at the levels their names say. And what
 // the two save buttons under the tab write.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using UnityEditor;
 using UnityEngine;

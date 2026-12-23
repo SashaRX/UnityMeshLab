@@ -1,18 +1,28 @@
 # Planar Cap in the Unity Remesh pipeline
 
-Managed integration is opt-in. In Remesh & Bake,
-enable **Close holes**, choose **Closure method**, and enter comma-separated **Loop numbers**
-(`0` for the single SandbagRoundedcorner floor opening). Numbers start at zero,
-ordered by the lowest welded vertex in each oriented boundary cycle. They belong
-to the current filtered capture; inspect the log again after changing the source.
-Loop selection is explicit. **Caps** retains the original disk intent; **Bridge**
-requires exactly two rims; **Automatic** chooses a Bridge only for a unique mutual
-collar partner. Other supported contours receive local Caps. Ambiguous partners,
-unsupported geometry and exhausted search budgets leave the affected contours open.
+Managed integration is opt-in. In the stage Remesh of Remesh & Bake tick **Close holes**
+and choose a **Method**. **All holes** (on by default) closes every one; without it
+**Hole numbers** takes a list with commas (`0` for the single SandbagRoundedcorner floor
+opening). Numbers start at zero, ordered by the lowest welded vertex in each oriented
+boundary cycle. They belong to the current filtered capture: after a change of the source
+press **Read Model** and read them again in the list **Hole**.
 
-Enable **Local compound caps** to also allow a selected nonplanar cycle with one
-supported decomposition into continuous planar patches. The option is off in
-existing settings. Automatic mode enables local compound analysis implicitly.
+The tab speaks of holes and lids, the code and this document of rims (loops, contours),
+Caps and Bridges:
+
+| In the tab | Here and in the code |
+| --- | --- |
+| Method: Flat lids | `RemeshClosureMode.Caps`, a planar disk per rim |
+| Method: Curved lids | `SurfaceCaps`, a disk that bends with its rim |
+| Method: Join two holes | `Bridge`, exactly two rims |
+| Method: Automatic | `Automatic`: a Bridge only for a unique mutual collar partner, else local Caps |
+| Lids over a corner | `planarCapLocalPlanes`: a nonplanar rim with one supported decomposition into continuous planar patches; Automatic does it without the switch |
+| Flatness tolerance | `capPlaneTolerance`, the plane tolerance |
+| Lids when joining fails | `bridgeCapFallback`, [separate Caps after a refused Bridge](BRIDGE.md#optional-planar-caps-after-bridge-refusal-revision-13) |
+| Fit to original | `solve`, called Solve in the measurements |
+
+The last four stand in the stage's Fine-tuning. Ambiguous partners, unsupported geometry
+and exhausted search budgets leave the affected rims open.
 
 ## Revision 16: many rims, curved disks and thin skin pairs
 
@@ -66,7 +76,7 @@ When neither a two-plane split nor an audited three-plane corner succeeds, local
 Cap tries a bounded disk decomposition into continuous planar arcs. This also
 handles parallel planes without constructing an artificial common apex. Every
 patch needs at least four supported vertices; arbitrary triangular fans remain
-unsupported. Source positions and the configured **Cap plane tolerance** are
+unsupported. Source positions and the configured **Flatness tolerance** are
 preserved. The changed boundary is re-extracted and checked after every patch.
 
 The revision-9 fallback searched rims of at most 16 edges, with 2048 contour states, 32768
@@ -92,16 +102,17 @@ Closure support acceptance does not certify downstream native union geometry.
 
 ## Visual preparation and multiple holes
 
-Use **Prepare** before **Remesh**. The separate **Cap / Bridge**
-3D stage shows original faces grey, individual closure patches orange/purple and
-the original rims cyan. Refused contours are red; select their **Hole rim** entry
-to read the refusal reason. The summary counts refused contours, and the log and
-v3 geometry captures retain their original loop numbers and reasons.
-Use **Hole rim** to highlight all contours or one named node/loop at a time; these
-are the same loop numbers used by **Loop numbers**.
+Press **Read Model** before **Remesh**. The stage **Holes** of the 3D view shows
+original faces grey, individual closure patches orange/purple and the original rims
+cyan; **Faces shown** leaves only the original or only the lids. Refused contours are
+red; pick one in the list **Hole** to read the refusal reason. The summary says how many
+holes are closed and how many still open, and the log and v3 geometry captures retain
+their original loop numbers and reasons. **Hole** highlights all contours or one named
+node/hole at a time, by the numbers **Hole numbers** takes; **Find hole** and **Only
+holes not closed** shorten the list.
 Preparation does not run the native plugin and permits unselected openings to
-remain. Solid Remesh checks completeness afterward; a
-refusal preserves this preview. Source FBX, imported meshes and scene renderers
+remain. Solid Remesh checks completeness afterward, and one hole left open refuses the
+run; the refusal preserves this preview. Source FBX, imported meshes and scene renderers
 are not modified. The viewport camera is not reframed when changing stages.
 
 Closures run sequentially: one selected contour or one explicit/mutually matched
@@ -205,12 +216,13 @@ gives a valid closed surface: `NativeGuardRecoversMeasuredUnionOfIntersectingClo
   with normal-filtered interior samples. This is a geometric mask estimate,
   not exact native triangle ancestry. Unanimous samples identify closure or
   original surface; mixed/uncertain faces remain a separate orange mask.
-- **Simplified → Cap / Bridge faces** displays the mask. Shift-click selects a
-  connected region. **Max region area (m²)** selects pure closure regions by total
-  world-space area; native/UV vertex seams do not split a region. Mixed regions
-  require explicit selection and inspection.
-- **Remove selected closure faces** edits only working optimized geometry and
-  invalidates Normals & UV and Bake. **Restore removed faces** restores the exact
+- **Show lids** at the stage Simplified displays the mask. Shift-click picks a
+  connected region. **Pick Lids by Area** picks pure closure regions up to **Largest lid
+  (m²)**, their total world-space area; native/UV vertex seams do not split a region.
+  **Pick All Lids** picks every pure closure face. Mixed regions are never picked by
+  either: pick them by hand.
+- **Remove Picked Lids** edits only working optimized geometry and
+  invalidates Normals & UV and Bake. **Put Lids Back** restores the exact
   optimized baseline until the next Simplify/Remesh run. Original scene meshes,
   captured attributes and material/lightmap donors are never edited.
 - Baking continues projecting rays to the original/full donor. No synthetic
@@ -235,7 +247,7 @@ FBX reference-build variants and static dependency/identifier gates pass.
 
 Every boundary sample is tested against its support plane. Noncollinear evidence
 must exceed a relative cross-product conditioning threshold of 1e-12; maximum
-plane residual is bounded by the rim bounding-box diagonal times 1e-3 or by **Cap plane
+plane residual is bounded by the rim bounding-box diagonal times 1e-3 or by **Flatness
 tolerance**, whichever is larger (1e-5 before Cap revision 10). Only rim
 turns of at least 20 degrees may be arc endpoints, avoiding subdivision-generated
 fake junctions. Each arc must contain at least two edges, and its plane must
@@ -304,7 +316,7 @@ positions, UV0/UV2, normals, tangents, colors and material/lightmap references s
 in `node.source`; `node.support` holds the welded geometry and synthetic face range.
 
 A selected contour must be continuous, single-fan, simple in projection and wholly
-planar (maximum residual <= longest chord * 1e-3 or **Cap plane tolerance**, whichever is
+planar (maximum residual <= longest chord * 1e-3 or **Flatness tolerance**, whichever is
 larger; non-collinear support required).
 Constrained ear clipping retains every boundary edge/vertex. Exact Lawson incircle
 flips improve interior diagonals without changing those constraints. New triangles
@@ -320,9 +332,9 @@ These local gates do not audit all old/old intersections or certify intended sha
 
 The solid pipeline additionally requires closed oriented nonzero-volume components.
 Partial selection may be analyzed by the managed generator, but cannot feed this
-solid Remesh integration. BoundingBox skips preparation. LOD0 Two-sided shell
-skips it as well; Hull is a solid operation and can use it. Multiple disks can use
-**All boundaries** or explicit loop numbers; torus band gaps needing Bridge and unsupported compound
+solid Remesh integration. *Box per part* skips preparation. *Model surface* with Two-sided
+shell skips it as well; *Rough hull* is a solid operation and can use it. Multiple disks can use
+**All holes** or explicit hole numbers; torus band gaps needing Bridge and unsupported compound
 holes are not inferred or silently sealed.
 
 Voxelize, Trim and source-fitted Simplify all use prepared support. Bake and cage
@@ -340,8 +352,8 @@ No source scene objects or source mesh assets are edited by preparation.
 ### Small plane deviations and complete selection (revision 4)
 
 New settings select `all` boundaries by default when Cap is enabled. Existing
-serialized numeric selections remain unchanged. The UI exposes **All boundaries**
-and **Cap plane tolerance**. The latter defaults to `0.01` in source-local units (`0.00001` before Cap revision 10; saved
+serialized numeric selections remain unchanged. The UI exposes **All holes**
+and **Flatness tolerance**. The latter defaults to `0.01` in source-local units (`0.00001` before Cap revision 10; saved
 settings that hold the old default migrate, [why](CAP_RESEARCH.md#near-planar-source-rims-relaxed-tolerance-2026-10-10))
 and sets a minimum for plane fitting in planar/local/three-plane preparation.
 Boundary positions remain unchanged, relative plane tolerance still applies,

@@ -1,6 +1,6 @@
 // ProbeAirField.cs — the open ground's free air in cells, each with the light it stands in, read in layers over the floors and
 // joined into volumes of one light: what the structure placement reads its sites from (ProbeStructurePlacement,
-// Documentation~/LIGHT_PROBES_PLACEMENT_AUDIT.md 4.7). A layer is a slice of the air at one height over the ground (the layers
+// Documentation~/Dev/Probes/PLACEMENT_AUDIT.md 4.7). A layer is a slice of the air at one height over the ground (the layers
 // follow the floors), a volume a body of air in the sun, in the sun's shadow, under cover or in a room, with a size and a box.
 // The cells stand on every Stride-th column of the surface each way. Pure data: built on a worker.
 using System;

@@ -1,5 +1,5 @@
 // UvTransferWorkflow.Panel.cs — the UV2 Transfer tab's sidebar, drawn through the shared layer (Editor/Ui,
-// Documentation~/UI_GUIDELINES.md), in two pages. Setup: the model, the two choices a bake needs (how fine, one
+// Documentation~/Dev/UI_GUIDELINES.md), in two pages. Setup: the model, the two choices a bake needs (how fine, one
 // lightmap or one per LOD), the run, what came of it and the save, with the stages and their settings under
 // Fine-tuning (UvTransferWorkflow.Stages.cs). Check & Save: whether the result is good for a bake, each LOD's
 // problems, and the ways to keep the new UV2, try it or go back (UvTransferWorkflow.Result.cs).

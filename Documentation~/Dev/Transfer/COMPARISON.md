@@ -8,8 +8,8 @@ copies. Output is outside `Assets/` and `Packages/`.
 ## Run from Mesh Lab / Unity MCP
 
 The Diagnostics tab has **Compare Transfer Methods on Test Meshes** and
-**Compare Transfer Methods on Last Capture**. Equivalent menu paths, which work
-only with **Project Settings > Mesh Lab > Show Debug UI** on:
+**Compare Transfer Methods on Last Capture**. The tab and the equivalent menu paths
+show and work only with **Show Debug UI** on (Project Settings > Mesh Lab, part Debug):
 
 - `Tools/Mesh Lab/Diagnostics/Benchmark Transfer - Synthetic Corpus`
 - `Tools/Mesh Lab/Diagnostics/Benchmark Transfer - Last Capture`
@@ -19,8 +19,8 @@ MCP can invoke the first two with `execute_menu_item`; poll editor state and the
 `[TransferBenchmark]` console message to find the completed report. The config-file
 menu opens a file picker; use the batch entry point for unattended config runs.
 
-For the exact problematic scene run, enable **Capture the next UV2 run** and run the
-pipeline once. Preserve the complete capture directory. A current
+For the exact problematic scene run, enable **Capture the next UV2 run** and press
+**Make Lightmap UVs** in UV2 Transfer once. Preserve the complete capture directory. A current
 state snapshot has no historical transfer pairs and cannot be used as a corpus.
 See [capture and replay](CAPTURE.md).
 
@@ -99,7 +99,7 @@ symmetry modes. To isolate aspect correction, set `normalizeDensity=false` and
 `arap=false` for both cases. `weldUv0` and `preOptimize` default to false for existing
 configs. Pre-optimization preserves vertex identity and every vertex stream;
 only triangle order changes. The UV-aware edge weld then decides which seams may
-merge. To investigate the pipeline's pre-optimization checkbox, compare otherwise
+merge. To investigate the pipeline's **Sort triangles first** (stage 2), compare otherwise
 identical cases with `weldUv0=true` and `preOptimize` on/off. These preparation cases
 do not reproduce UI auto-tune, material/submesh resolution or a shared multi-mesh
 atlas; an exact captured pipeline run covers those.
@@ -220,7 +220,7 @@ The relevant environment variables are:
 | `MESHLAB_REVERSE_KAMAZ_WORKFLOW` | `1` |
 | `MESHLAB_REVERSE_JUNCTION_CUTS` | `1` |
 | `MESHLAB_REVERSE_REPACK_FINAL` | `1` |
-| `MESHLAB_REVERSE_FILL_FINAL` | `1` for the Viewer's default uniform final fill; `0` for a density-only control |
+| `MESHLAB_REVERSE_FILL_FINAL` | `1` for the uniform final fill (**Fill the square** in the tab, off by default); `0` for a density-only control |
 | `MESHLAB_TRANSFER_BOUNDARY_TEXELS` | `0.25` |
 
 Both modes use two-pixel shell padding. Forward uses adaptive symmetry splitting,
@@ -263,7 +263,7 @@ new UV, and intentional projected detail faces.
 - Final family packing exceeds the 16,000,000-work budget at both densities
   and in both overlap modes. The retained coordinates are valid but sparse.
   Raising density alone does not repair this fallback. The additional 32 tex/m
-  run with the Viewer's default uniform final fill enabled also passes both
+  run with the uniform final fill enabled also passes both
   independent audits and hits the same packing refusal: all 30 exported layouts
   are byte-identical to the density-only control.
 - At 10 tex/m, overlap Reverse retains 1378/3530 independently audited allowed

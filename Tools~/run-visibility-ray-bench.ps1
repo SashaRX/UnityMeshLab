@@ -22,7 +22,7 @@ A path that falls back (Embree asked, plugin missing; Burst asked, kernel not
 compiled) makes the bench exit 1 and the report say why: a fallback never
 counts as a result. Exit code: 0 when every set's every run was valid.
 .EXAMPLE
-pwsh -File Tools~/run-visibility-ray-bench.ps1 -ProjectPath C:\LostInExtraction\fps-project `
+pwsh -File Tools~/run-visibility-ray-bench.ps1 -ProjectPath C:\Projects\YourGame `
   -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' `
   -SceneSet 'Assets/Levels/Level_Plan.unity', 'Assets/Levels/PoliceStation.unity;Assets/Levels/PoliceStation_Interior.unity' `
   -Output D:\Temp\VisibilityRayBench

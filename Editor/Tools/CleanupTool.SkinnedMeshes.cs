@@ -2,7 +2,7 @@
 // mesh data and the import settings take meshes without bones (UvToolContext.MeshEntries): on a character they read
 // nothing, and a row that said OK would promise a check that did not take place. The checks of the hierarchy read
 // every renderer.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using System.Linq;
 using UnityEngine;

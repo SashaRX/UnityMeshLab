@@ -14,8 +14,8 @@ and must pass all original annulus, remaining-boundary and exact contact checks.
 Unequal-count correspondence remains handled by the bounded zipper.
 
 Revision 15 introduced automatic collar ambiguity handling that respects the
-explicit **Cap on Bridge refusal** option. Without it, an ambiguous partner graph
-still refuses Bridge. With it, no partner is guessed: each selected ambiguous rim
+explicit **Lids when joining fails** option ([the tab's words](CAP.md)). Without it, an
+ambiguous partner graph still refuses Bridge. With it, no partner is guessed: each selected ambiguous rim
 tries its own planar disk under the existing topology, contact and volume audits.
 The preview/capture retains the ambiguity reason and separate fallback masks.
 
@@ -225,7 +225,7 @@ boundary edges and Euler characteristic zero. Assembled Euler characteristic
 remains unchanged. Same-element closure retains component count; joining
 two elements reduces it by one. Both joined elements and earlier synthetic faces
 are protected in the contact audit. Unrelated elements do not block preparation.
-The preview names both connected loops, reports the completed search profile,
+The preview names both joined holes, reports the completed search profile,
 and shows the first rejected face contact when no candidate passes. Each accepted
 Bridge remains one synthetic patch for mask projection and later region removal.
 
@@ -284,8 +284,9 @@ arbitrary ambiguous pairs or intersecting contours.
 
 ## Optional planar Caps after Bridge refusal (revision 13)
 
-`Cap on Bridge refusal` is available in Bridge and Automatic. It is disabled in
-new and older saved settings. After an actual paired Bridge attempt refuses,
+**Lids when joining fails** (`bridgeCapFallback`, Fine-tuning of the stage Remesh) is
+available in Bridge and Automatic. It is disabled in new and older saved settings.
+After an actual paired Bridge attempt refuses,
 preparation rolls back that candidate and tries a planar disk on each original
 rim independently. Successful Bridges remain Bridges. Invalid selections and
 cancellation do not trigger a substitute closure. Since revision 15, ambiguous
@@ -300,9 +301,9 @@ Surface Caps or invent a compound closure.
 
 Separate disks change the intended shape. On one torus with two missing bands,
 four fallback disks leave two closed tube segments (Euler 2 each), whereas two
-successful Bridges restore one genus-one component (Euler 0). The preview labels
-accepted fallback rims `CAP FALLBACK`, reports the original Bridge refusal and
-keeps refused Caps red. Diagnostic metadata distinguishes fallback attempts from
+successful Bridges restore one genus-one component (Euler 0). In the list **Hole** an
+accepted fallback rim says `lid of its own` with the original Bridge refusal under it,
+and refused Caps stay red. Diagnostic metadata distinguishes fallback attempts from
 rims that actually remain refused, and includes the saved opt-in setting.
 
 Unity controls cover 129-edge rim refusals, nearby/opposite double cuts, a blocked

@@ -183,7 +183,7 @@ For a game that plays a sound or an effect by what is hit. How it works: "Tell t
 | **Component** | The component of your game that holds the surface, by its class name. Empty (at first): colliders get no surface. |
 | **Field** | The field of that component that takes the asset, named as in the code, for example `_surface`. |
 | **Asset Type** | The class of the surface assets. |
-| **Surface Words** | Which word in a name stands for which asset. At first wood, concrete, metal, glass, plastic, tile and cardboard, each for an asset of the same name. |
+| **Surface Words** | Which word in a name stands for which asset. At first wood, concrete, metal, glass, plastic, tile and cardboard, each for an asset of the same name. A word is found at the beginning of one word of the name: `wood` finds `Crate_Wooden`, but `reinforced_concrete` is two words and finds nothing. |
 | **Add Surface Word** | Adds a row: the word on the left, the name of the asset on the right. |
 
 A line under the three names says whether they were found in the project. **−** beside a word removes it.

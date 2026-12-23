@@ -77,7 +77,7 @@ try {
         }
     }
     # The prepare chain (Tools > Mesh Lab > Prepare, the Prepare tab) and the checks and collision
-    # placement it builds on: every suite runs here, since no other job runs Unity tests.
+    # placement it builds on.
     $prepareSuites = @('MeshNamingTagsTests','GeometryChecksTests','ModelFileChecksTests','ModelLodChecksTests',
         'ModelValidationTests','FindCollisionObjectsTests','CollisionRootPlacementTests','FbxCollisionPlacementTests',
         'PrepareCollidersTests','PreparePrefabTests','PrepareMaterialsTests','PrepareRecipesTests','PrepareValidateTests')
@@ -88,7 +88,7 @@ try {
     $arguments = @('-batchmode','-projectPath',$consumer,'-runTests','-testPlatform','EditMode','-testFilter',$testFilter,
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'),
         '-enableCodeCoverage','-debugCodeOptimization','-coverageResultsPath',(Join-Path $results 'coverage'),
-        '-coverageOptions','assemblyFilters:+SashaRX.UnityMeshLab.Editor')
+        '-coverageOptions','assemblyFilters:+SashaRX.UnityMeshLab.Editor,+SashaRX.UnityMeshLab.Core,+SashaRX.UnityMeshLab.Probes,+SashaRX.UnityMeshLab.Visibility')
     $start = [Diagnostics.ProcessStartInfo]::new($UnityPath)
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true

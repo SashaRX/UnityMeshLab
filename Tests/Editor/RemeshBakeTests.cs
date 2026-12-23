@@ -426,6 +426,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 while (!rays.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
                 Assert.IsTrue(rays.IsCompleted); Assert.IsFalse(rays.IsFaulted, rays.Exception?.ToString());
                 var near = gpu.NearestAsync(points, normals, count, true, nearest, CancellationToken.None);
+                // Each wait has ten seconds of its own: on a runner with several editors at work the
+                // reads and the comparisons before it would otherwise use up the time of the last one.
+                deadline = EditorApplication.timeSinceStartup + 10;
                 while (!near.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
                 Assert.IsTrue(near.IsCompleted); Assert.IsFalse(near.IsFaulted, near.Exception?.ToString());
                 for (int i = 0; i < count; ++i) {
@@ -446,6 +449,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(referenceNearest.IsCompleted); Assert.IsFalse(referenceNearest.IsFaulted, referenceNearest.Exception?.ToString());
                 var projectedRays = new GpuBvh.RayHit[count]; var projectedNearest = new GpuBvh.NearestHit[count];
                 var projection = gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, true, projectedRays, projectedNearest, CancellationToken.None);
+                deadline = EditorApplication.timeSinceStartup + 10;
                 while (!projection.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
                 Assert.IsTrue(projection.IsCompleted); Assert.IsFalse(projection.IsFaulted, projection.Exception?.ToString());
                 Assert.That(gpu.ProjectionBatchCount, Is.EqualTo(2));
@@ -457,10 +461,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 using (var cancellation = new CancellationTokenSource()) {
                     var cancelled = gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, false, projectedRays, projectedNearest, cancellation.Token);
                     cancellation.Cancel();
+                    deadline = EditorApplication.timeSinceStartup + 10;
                     while (!cancelled.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
+                    Assert.IsTrue(cancelled.IsCompleted, "The cancelled projection ends once its readback has drained");
                     Assert.IsTrue(cancelled.IsCanceled, "Cancellation waits until the submitted GPU readback has drained");
                 }
                 var reused = gpu.RaycastAsync(origins, directions, 1, false, hits, CancellationToken.None);
+                deadline = EditorApplication.timeSinceStartup + 10;
                 while (!reused.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
                 Assert.IsTrue(reused.IsCompleted); Assert.IsFalse(reused.IsFaulted, reused.Exception?.ToString());
                 Assert.AreEqual(0, hits[0].tri, "The same buffers remain usable after cancellation");

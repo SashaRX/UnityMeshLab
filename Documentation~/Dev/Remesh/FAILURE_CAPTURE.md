@@ -124,7 +124,7 @@ allowed by Simplify. Bakery lines only announce UV overlap checks. These logs
 contain neither geometry nor effective resolutions, so equal counts do not
 prove identical meshes or settings. The error does not establish that the
 source FBX is at fault; capture the next attempt to isolate source, native and
-Trim contributions. Experimental compound Cap remains outside production.
+Trim contributions.
 
 ## Verification
 

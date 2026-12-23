@@ -1,6 +1,7 @@
 # Progressive reverse UV transfer (experimental)
 
-Setup has a separate **Run Reverse UV** action. It starts at the highest included
+UV2 Transfer has a separate **Run Reverse UV** action: Fine-tuning ▸ **Experimental** ▸
+**Reverse UV: from the last LOD to LOD0**. It starts at the highest ticked
 LOD number and advances toward LOD0. The existing forward solver is unchanged.
 
 ## Contract
@@ -19,8 +20,8 @@ everything again: see [Current](#current-whole-shell-repair-and-full-shared-pack
   noise. The geometric/UV quality gates still apply. Manual mode searches a uniform density that fits the requested
   square. Auto mode retains the requested texels per world unit.
 - Preparation compares the normalized original placement with compact rectangle
-  packing, using the **Rotate charts** and **Align charts to axis** Repack
-  settings. Compact packing tests 0/90-degree placement; optional axis alignment
+  packing, using the settings **Turn islands to fit** and **Straighten islands** of
+  Repack Islands. Compact packing tests 0/90-degree placement; optional axis alignment
   uses sampled edge directions. Charts keep their metric and never undergo
   independent U/V stretching to fit a rectangle. Failed intrinsic rescue faces
   are stabilized at their final texel location before the seed is accepted.
@@ -90,7 +91,7 @@ everything again: see [Current](#current-whole-shell-repair-and-full-shared-pack
 
 ## Intentional overlap
 
-**Allow detail overlap** permits details to reuse parent light.
+**Details may overlap** permits details to reuse parent light.
 Shared-edge folds are still rejected. Previous layers take precedence over
 projection distance, so a closer detail cannot reorder its parent layer.
 
@@ -253,7 +254,7 @@ establish acceptable Kamaz exclusive packing or complete overlay correspondence.
 ## Diagnostics and benchmark
 
 Every run is audited in memory before it publishes; incomplete bounded overlap
-scans are refused. At the Verbose log level (Diagnostics → log filters) a successful
+scans are refused. At the Verbose log level (**Log** at the top right of the window) a successful
 run also writes the audit JSON under `BenchmarkReports/ReverseUV/`, keeping the last
 20; the benchmark writes every audit into its output override. A failed write is
 logged and does not change the result. Reports contain face decisions, per-mesh
@@ -318,7 +319,7 @@ metric and refusal of float placement collapse without source geometry changes.
 
 ## Current limits
 
-`Sew pieces cut for the atlas (experimental)` in Setup/Repack packs a flat surface
+**Sew cut pieces** (UV2 Transfer, Fine-tuning ▸ Experimental) packs a flat surface
 that was cut into pieces for a texture atlas (no tiling: every piece lies on the
 same part of the texture, each its own shell) as one island, by the same code as
 the mirrored halves below (`UvMirrorUnfold.Joins.Cut`). Two shells are joined where
@@ -334,7 +335,7 @@ the pack runs on a welded copy and its lightmap UVs are written back to the mesh
 it was, both vertices of a cut on one lightmap point. With both options on, a
 mirror line's vertices are welded in the mesh as before and only a cut's stay two.
 
-With either option on, `Cut narrow UV junctions` runs after the joins, on the
+With either option on, **Cut narrow junctions** runs after the joins, on the
 joined layout: a wall sewn from its pieces is a frame around a door only once it
 is one island, and the pieces alone have no junction to cut. The pack then runs on
 a copy with those cuts and the mesh takes its lightmap corner by corner
@@ -343,7 +344,7 @@ two vertices of a sewn cut share one lightmap point. Where nothing is joined the
 junctions are cut as before. Index-based readers therefore
 still see the pieces as separate UV2 shells that touch.
 
-`Unfold mirrored halves (experimental)` in Setup/Repack packs the mirrored halves
+**Unfold mirrored halves** (the same fold) packs the mirrored halves
 of a flat surface as one island (`Editor/Uv/UvMirrorUnfold.cs`). Two shells are
 joined where they meet along an edge of the model that only those two faces use,
 the faces across it lie within 5° of one plane, the shells have opposite UV
@@ -365,7 +366,7 @@ island like any other; Reverse UV itself never joins two islands of the donor, i
 only puts back together an island that came apart in the transfer. Skinned
 meshes and meshes with blend shapes are left as they are. Off by default.
 
-`Cut narrow UV junctions (experimental)` in Setup/Repack proposes cuts across
+**Cut narrow junctions** (the same fold) proposes cuts across
 U/T/F/E/H/O/X/C branches and frame corners along paths of existing triangle
 edges, including intermediate tessellation vertices. The shortest interior path
 must cross a narrow join with a limited detour; the resulting regions must reduce
@@ -381,9 +382,9 @@ the projection refinement handles target face interiors separately. Some seed
 cuts are still refused in Cafe_Table when they harm the finer chain. Atlas vacancy
 placement is shared by both the cut trial and its retained baseline.
 
-Forward **Transfer only** inherits the already prepared donor atlas. It does not
-run this splitter or repack the donor; enable the option before **Repack** / Full
-Pipeline. Reverse is a standalone alternative and performs coarsest preparation
+**Transfer to LODs** inherits the already prepared donor atlas. It does not
+run this splitter or repack the donor; turn the option on before **Repack Only** or
+**Make Lightmap UVs**. Reverse performs its preparation
 before projecting any finer LOD. Subsequent atlas vacancy placement uses rigid
 translations; seed-packing rotations never relocate already inherited UVs.
 
@@ -420,7 +421,7 @@ equal. Unity's connected unwrap uses its internal margin; pixel padding governs
 block borders and intrinsic rescue shelves, not every connected chart edge.
 
 Preparation supports 50000 combined seed faces, each transfer input supports
-250000 faces, and the UI limits the atlas to 8192 pixels. Projection, footprint and
+250000 faces, and a side of the atlas is at most 8192 pixels. Projection, footprint and
 overlap checks have comparison budgets. A failed independent intrinsic rescue is
 rebuilt at its final atlas location using cyclic triangle bases, quarter-turns and
 bounded sub-ULP translations inside its reserved texel rectangle. Nominal density,
@@ -429,10 +430,12 @@ Float32 density and distortion. If no representable placement passes, the triang
 is retained and publication is refused. Native unwrap runs on
 the editor thread; projection runs on a worker with cancellation support.
 
-Reverse is a standalone alternative to forward Transfer, available in Setup.
-With seed preparation enabled it builds the last included LOD directly from
-geometry; a prior forward pipeline is unnecessary. With preparation disabled,
-provide a valid coarsest UV2/repack. Full Pipeline continues to run the forward
+Reverse is an alternative to the forward run. With **Prepare with Transfer** on it makes
+the islands itself, by the five stages of the forward run on copies; a run before it is
+not needed, and the result of the last **Make Lightmap UVs** is taken again where it is
+exactly what the preparation would make. With it off it takes the lightmap UVs made last
+and groups them anew: every ticked LOD must have new ones, in one shared layout (**Atlas
+per mesh** off). **Make Lightmap UVs** always runs the forward
 workflow. A coarse LOD can legitimately occupy less of the common atlas than
 LOD0: finer-only details reserve space too. Filling 100% at a fixed texel density
 and pixel padding is not guaranteed.
@@ -545,7 +548,7 @@ Actual comparisons: `Cafe_Table_A_01-all-lods.png`, `Modern_Kitchen_A-all-lods.p
 and `kamaz_Off-all-lods.png` in the artifact root. Columns show ordinary Transfer,
 exclusive Reverse and overlap Reverse. Independent numeric and geometry checks
 are in `independent-audit.json`; full implementation details and rejected trials
-are documented in [the experiment log](../../EXPERIMENTS.md).
+are documented in [the experiment log](../EXPERIMENTS.md).
 
 ### Historical: required full repack with prepared or existing donor UV
 
