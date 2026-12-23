@@ -854,9 +854,9 @@ namespace SashaRX.UnityMeshLab
                     node.simplified.indices,node.voxel.positions,node.voxel.indices,node.voxelSyntheticFaces,token),token);
                 node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.simplified.TriangleCount] : null;
                 node.completeSyntheticFaces = node.syntheticFaces;
-                node.syntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot),token) : null;
+                node.syntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld),token) : null;
                 if (node.syntheticRegions != null) UvtLog.Info(UvtLog.Category.RemeshDiag,
-                    $"[{node.name}] Closure mask projected from remesh: {node.syntheticRegions.faces.Count} connected regions; areas measured in model-space square units. Mixed regions require manual inspection.");
+                    $"[{node.name}] Closure mask projected from remesh: {node.syntheticRegions.faces.Count} connected regions; areas measured in square metres of the scene. Mixed regions require manual inspection.");
                 node.syntheticPickBvh = node.syntheticFaces != null ? await Task.Run(() => new TriangleBvh(node.simplified.positions, node.simplified.indices), token) : null;
                 before += node.voxel.TriangleCount; after += node.simplified.TriangleCount;
                 BuildSimplifiedPreview(node);
@@ -901,7 +901,7 @@ namespace SashaRX.UnityMeshLab
                 for (int f = 0; f < node.syntheticFaces.Length; ++f) if (!node.selectedSyntheticFaces[f]) kept.Add(node.syntheticFaces[f]);
                 node.syntheticFaces = kept.ToArray(); node.selectedSyntheticFaces = new bool[kept.Count];
                 node.syntheticPickBvh = null;
-                node.syntheticRegions = RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot);
+                node.syntheticRegions = RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld);
             }
             Status = "The picked lids are removed. Run Unwrap and Bake again. They can be put back until Simplify runs again.";
             RebuildSimplifiedPreview();
@@ -916,7 +916,7 @@ namespace SashaRX.UnityMeshLab
                 node.syntheticFaces = node.completeSyntheticFaces;
                 node.syntheticPickBvh = null;
                 node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.syntheticFaces.Length] : null;
-                node.syntheticRegions = node.syntheticFaces != null ? RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot) : null;
+                node.syntheticRegions = node.syntheticFaces != null ? RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld) : null;
             }
             Status = "The lids are back. Run Unwrap and Bake again."; RebuildSimplifiedPreview();
         }

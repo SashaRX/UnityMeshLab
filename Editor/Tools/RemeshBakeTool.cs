@@ -695,7 +695,7 @@ namespace SashaRX.UnityMeshLab
             // The save job reads the nodes' meshes and maps: nothing here changes them while it runs.
             string blocked = pipeline.IsRunning || Busy ? RunningBlock : null;
             maximumClosureArea = Mathf.Max(0, UiFields.Float("Largest lid (m²)",
-                "Pick Lids by Area takes the lids up to this area, measured on the whole lid in the model's own units. Lids that are partly original surface are never taken: pick those by hand.", maximumClosureArea));
+                "Pick Lids by Area takes the lids up to this area: the whole lid, in square metres of the scene, at the size the model had when Remesh read it. Lids that are partly original surface are never taken: pick those by hand.", maximumClosureArea));
             if (UiActions.Button("Pick Lids by Area", "Picks every lid up to the area above.", blockedBy: blocked)) {
                 Array.Clear(node.selectedSyntheticFaces, 0, node.selectedSyntheticFaces.Length);
                 var regions = node.syntheticRegions;
