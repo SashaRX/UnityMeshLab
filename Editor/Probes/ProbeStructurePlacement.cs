@@ -16,6 +16,8 @@ namespace SashaRX.UnityMeshLab
         // The referee: a player's place of the open ground outside the probes, or taking more than HeavyLeak of its light
         // from behind a wall, gets a probe at its place, none closer than RefereeSpacing to another the referee put.
         public float RefereeSpacing = 4f;
+        // A probe by a wall with the player's air behind it gets its pair on the far side (ProbeWallPairs).
+        public bool WallPairs = true;
         // How far the outline may stray from the cells it straightens, metres.
         public float OutlineTolerance = .75f;
         // A vertex turns by at least this many degrees, with faces at least MinFace long on both sides.

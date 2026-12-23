@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
             return pairs;
         }
 
-        private sealed class SpatialHash
+        internal sealed class SpatialHash
         {
             private readonly float _cell;
             private readonly Dictionary<Vector3Int, List<(Vector3 position, int index)>> _cells = new Dictionary<Vector3Int, List<(Vector3, int)>>(GridKeyComparer.Cell3);

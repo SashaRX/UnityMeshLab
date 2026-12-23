@@ -1321,6 +1321,26 @@ namespace SashaRX.UnityMeshLab
                     yield return step;
                 foreach (string step in optimizer.Clear(candidates))
                     yield return step;
+                // A probe by a wall with the player behind it gets its pair on the far side before anything is measured
+                // (ProbeWallPairs): the rooms' probes and the open ground's stand together only here.
+                if (settings.Structure == null || settings.Structure.WallPairs)
+                {
+                    var pairCheck = WholeCheck(optimizer, objects, geometry, sources, settings);
+                    var standing = WholeProbes(candidates, fixedProbes);
+                    var pairToken = _cancel.Token;
+                    var pairing = Task.Run(() => ProbeWallPairs.Find(standing, pairCheck.Receivers, geometry, pairCheck.Barrier, surface.InExcludedArea, pairToken), pairToken);
+                    Track(pairing);
+                    while (!pairing.IsCompleted)
+                        yield return "pairs through the walls";
+                    Rethrow(pairing);
+                    if (pairing.Result.Count > 0)
+                    {
+                        candidates.AddRange(pairing.Result);
+                        foreach (string step in optimizer.Clear(candidates))
+                            yield return step;
+                        report.Notes.Add(ProbeWallPairs.Note(candidates));
+                    }
+                }
                 // The referee: the set measured once as it stands; only a heavy error gets a probe, at its own place, then
                 // the set is measured again with the final pass.
                 var first = settings.Copy();
