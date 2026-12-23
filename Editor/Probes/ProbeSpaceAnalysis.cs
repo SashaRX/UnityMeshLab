@@ -50,6 +50,44 @@ namespace SashaRX.UnityMeshLab
         public static ProbeSpaceSettings Stand() => new ProbeSpaceSettings { PoseRadius = .45f, PoseHeight = 1.7f };
     }
 
+    // Where the player gets to in the scene, as the read of the player's space found it (ProbeRun.PlayerSpace: the floors
+    // reached from the NavMesh by walking, stepping and climbing): a point on each such floor, a column of that read apart.
+    // A room's analysis starts its walk only where the player gets to: a locked stall beside an open one, a ledge of a facade
+    // and a garage behind a shut door hold places to stand that nobody comes to.
+    internal sealed class ProbeEnteredFloors
+    {
+        public Vector3[] Floors;
+        // The side of a column of the read: the floor one point stands for is Spacing × Spacing.
+        public float Spacing;
+        // The pose the read walked with. A room analysed with a lower or a thinner pose (prone, under a pipe the read's pose
+        // does not pass) holds places that read never reached: its walk then starts as without the read (Tells).
+        public float PoseHeight, PoseRadius;
+        // The rooms nobody named: read from the scene's structure alone (ProbeAreaScope.StructureRooms). One of them the
+        // player gets nowhere in is not walked (a facade's ledge, a shut garage). A room the level names is a room by that
+        // word: where the read reaches no part of it (a basement behind a door the read does not open), its walk starts as
+        // without the read.
+        public HashSet<string> Guessed = new HashSet<string>();
+
+        // Whether the read says where a pose of this size gets to: it walked with one no taller and no wider.
+        public bool Tells(ProbeSpaceSettings settings) => PoseHeight <= settings.PoseHeight + .001f && PoseRadius <= settings.PoseRadius + .001f;
+
+        // None where the read had no floor to start from and took every floor as reached: it says nothing then.
+        public static ProbeEnteredFloors Of(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings)
+        {
+            if (surface == null || settings == null || !surface.Seeded || surface.Spans == null)
+                return null;
+            var floors = new List<Vector3>();
+            for (int column = 0; column + 1 < surface.Start.Length; column++)
+            {
+                var foot = surface.ColumnCenter(column);
+                for (int i = surface.Start[column]; i < surface.Start[column + 1]; i++)
+                    if (surface.Spans[i].reachable)
+                        floors.Add(new Vector3(foot.x, surface.Spans[i].floor, foot.z));
+            }
+            return new ProbeEnteredFloors { Floors = floors.ToArray(), Spacing = surface.ColumnSize, PoseHeight = settings.PoseHeight, PoseRadius = settings.AgentRadius };
+        }
+    }
+
     [Serializable]
     internal sealed class ProbeSpaceZone
     {
@@ -57,6 +95,9 @@ namespace SashaRX.UnityMeshLab
         public bool selected;
         public Bounds bounds;
         public bool hasFreeSeed;
+        // The room stands on the ground: under its roof there is no floor of its own, and the air over what is there (the
+        // street's asphalt, a slab filed with the props) is taken as its own (GroundUnderRoofs).
+        public bool onGround;
         public bool hasReachSeed;
         public int freeCells;
         public int reachableCells;
@@ -135,6 +176,9 @@ namespace SashaRX.UnityMeshLab
             Array.Fill(ReachZone, NoFloor);
         }
 
+        // The floors the player gets to, where the scene's player space was read before the rooms; null where it was not.
+        private ProbeEnteredFloors _entered;
+
         public ProbeVoxelGrid Grid { get; }
         public List<ProbeSpaceZone> Zones { get; }
         public byte[] State { get; }
@@ -167,7 +211,7 @@ namespace SashaRX.UnityMeshLab
 
         // triangles/sources: visible geometry (free space, leaks, offsets); colliders: what stops the player (standing and walking).
         public static ProbeSpaceAnalysis Run(ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, ProbeTriangle[] colliders, ICollection<string> selectedZones,
-            Bounds region, ProbeSpaceSettings settings, CancellationToken cancel, Action<string> progress = null)
+            Bounds region, ProbeSpaceSettings settings, CancellationToken cancel, Action<string> progress = null, ProbeEnteredFloors entered = null)
         {
             var watch = Stopwatch.StartNew();
             var zoneNames = sources.Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null)
@@ -184,7 +228,7 @@ namespace SashaRX.UnityMeshLab
             var sourceZones = sources.Select(source => source.area != null && zoneIndex.TryGetValue(source.area, out short zone) ? zone : ProbeVoxelGrid.NoArea).ToList();
             ComputeZoneBounds(triangles, sourceZones, zones);
 
-            var analysis = new ProbeSpaceAnalysis(AlignedGrid(triangles, sourceZones, zones, region, settings), zones) { _progress = progress };
+            var analysis = new ProbeSpaceAnalysis(AlignedGrid(triangles, sourceZones, zones, region, settings), zones) { _progress = progress, _entered = entered };
             analysis.Lap("Grid", watch);
             ProbeVoxelizer.Rasterize(analysis.Grid, triangles, sources, sourceZones, cancel);
             ProbeVoxelizer.RasterizeMask(analysis.Grid, colliders, analysis.Collision, cancel);
@@ -192,6 +236,7 @@ namespace SashaRX.UnityMeshLab
             analysis.SealCracks(settings, cancel);
             analysis.Lap("Closing gaps", watch);
             analysis.AttributeColumns(cancel);
+            analysis.GroundUnderRoofs(cancel);
             analysis.Lap("Columns", watch);
             analysis.FloodFree(settings, cancel);
             analysis.ReclaimSealed(cancel);
@@ -424,6 +469,74 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        // A room that stands on the ground: a tent on the street's asphalt, a canopy's walls round a pavement, a garage whose slab
+        // is filed with its props. Under its roof there is no architecture, so its air had no floor (NoFloor) and was neither
+        // its volume nor a place to start its walk from. Where a room's roof in its box stands over such ground many times
+        // more than over a floor of its own (GroundOverFloor: by columns of the grid), the air between the ground and the roof
+        // is the room's. A building keeps its floor: the ground under its eaves and balconies stays outside, however wide
+        // they are beside a small house.
+        internal const int GroundOverFloor = 4;
+
+        private void GroundUnderRoofs(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int stride = grid.LayerStride;
+            for (int zone = 0; zone < Zones.Count; zone++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!Zones[zone].selected)
+                    continue;
+                var box = Zones[zone].bounds;
+                box.Expand(grid.CellSize * 2f);
+                var ground = new List<int>();
+                int groundColumns = 0, floorColumns = 0;
+                for (int column = 0; column < stride; column++)
+                {
+                    var foot = grid.Center(column);
+                    if (foot.x < box.min.x || foot.x > box.max.x || foot.z < box.min.z || foot.z > box.max.z)
+                        continue;
+                    // From the top: the cells under the room's own roof. From the bottom: those over the ground and no floor.
+                    int roof = -1;
+                    for (int y = grid.SizeY - 1; y >= 0 && roof < 0; y--)
+                    {
+                        int index = column + y * stride;
+                        if ((grid.Solid[index] & (byte)ProbeGeometryClass.Architecture) != 0 && grid.Area[index] == zone && box.Contains(grid.Center(index)))
+                            roof = y;
+                    }
+                    if (roof < 0)
+                        continue;
+                    bool onGround = false, floor = false;
+                    int first = ground.Count;
+                    for (int y = 0; y < roof; y++)
+                    {
+                        int index = column + y * stride;
+                        if ((grid.Solid[index] & (byte)ProbeGeometryClass.Furniture) != 0)
+                            onGround = true;
+                        if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed) || !box.Contains(grid.Center(index)))
+                            continue;
+                        // Air over a floor of the room's own; a wall's column has none, so a wall is no floor.
+                        if (ZoneBelow[index] == zone)
+                            floor = true;
+                        else if (ZoneBelow[index] == NoFloor && onGround)
+                            ground.Add(index);
+                    }
+                    // Under a floor of the room's own (a stall raised over the street) the air over the ground is not the room's.
+                    if (floor)
+                    {
+                        ground.RemoveRange(first, ground.Count - first);
+                        floorColumns++;
+                    }
+                    else if (ground.Count > first)
+                        groundColumns++;
+                }
+                if (groundColumns <= floorColumns * GroundOverFloor)
+                    continue;
+                foreach (int index in ground)
+                    ZoneBelow[index] = (short)zone;
+                Zones[zone].onGround = true;
+            }
+        }
+
         // Flood from a seed in each selected zone through empty cells. A leak is free space that is not enclosed:
         // no floor or no cover above, or the region boundary inside a selected zone. Boundary cells of other zones only truncate.
         private void FloodFree(ProbeSpaceSettings settings, CancellationToken cancel)
@@ -436,21 +549,25 @@ namespace SashaRX.UnityMeshLab
                 if (!Zones[zone].selected)
                     continue;
                 int floorOffset = (seedLayer + 1) * grid.LayerStride;
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
+                // A room of several compartments behind one front (a row of stalls under one roof, each closed off from the
+                // next) has its air in each of them: every group of seed cells at the height of the chosen one starts the flood.
+                var seeds = FindSeeds(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
                     && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Architecture) != 0
                     && HeightAboveFloor(index) == seedLayer);
                 // A room whose floor is a prop (a stall's boards, a garage's slab filed with its props) has no architecture under its
                 // air: its floor is then any solid but glass, so the room is not left without a volume.
-                if (seed < 0)
+                if (seeds.Count == 0)
                 {
-                    seed = FindSeed(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
+                    seeds = FindSeeds(zone, Zones[zone].bounds.center, index => grid.Solid[index] == 0 && !Has(index, ProbeCellStates.Sealed) && Has(index, ProbeCellStates.Covered)
                         && index >= floorOffset && (grid.Solid[index - floorOffset] & (byte)ProbeGeometryClass.Furniture) != 0
                         && FreeDownTo(index, floorOffset));
-                    Zones[zone].floorOnFurniture = seed >= 0;
+                    Zones[zone].floorOnFurniture = seeds.Count > 0;
                 }
-                Zones[zone].hasFreeSeed = seed >= 0;
-                if (seed >= 0 && !Has(seed, ProbeCellStates.Free))
+                Zones[zone].hasFreeSeed = seeds.Count > 0;
+                foreach (int seed in seeds)
                 {
+                    if (Has(seed, ProbeCellStates.Free))
+                        continue;
                     State[seed] |= (byte)ProbeCellStates.Free;
                     queue.Enqueue(seed);
                 }
@@ -876,19 +993,35 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Zones[zone].selected)
                     continue;
-                int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
-                // A roof over the room inside its box can hold more standing cells than the room's own floor, and a walk
-                // started on it never reaches the room: when the seed has no free air over it, a place to stand lower down
-                // under the room's free air is taken instead.
-                if (seed >= 0 && !UnderFreeAir(seed))
+                // Where the scene's player space was read, the walk starts in every part of the room the player gets to: a row
+                // of stalls is walked in the open ones. A room read from the structure alone that he gets nowhere in has no
+                // start (a facade's ledge, a shut garage); a room the level names keeps the start it has without the read.
+                var seeds = _entered != null && _entered.Tells(settings) ? EnteredSeeds(zone, step) : null;
+                if (seeds != null && seeds.Count == 0 && !_entered.Guessed.Contains(Zones[zone].name))
+                    seeds = null;
+                if (seeds == null)
                 {
-                    int under = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
-                    if (under >= 0 && under / grid.LayerStride < seed / grid.LayerStride)
-                        seed = under;
+                    seeds = new List<int>();
+                    int seed = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing));
+                    // A roof over the room inside its box can hold more standing cells than the room's own floor, and a walk
+                    // started on it never reaches the room; so does a walk started in the next compartment of a room that is
+                    // several behind one front (a row of stalls, floors at one height, the room's air found in another of them):
+                    // when the seed has no free air over it, a place to stand under the room's free air is taken instead,
+                    // whatever its height.
+                    if (seed >= 0 && !UnderFreeAir(seed))
+                    {
+                        int under = FindSeed(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing) && UnderFreeAir(index));
+                        if (under >= 0)
+                            seed = under;
+                    }
+                    if (seed >= 0)
+                        seeds.Add(seed);
                 }
-                Zones[zone].hasReachSeed = seed >= 0;
-                if (seed >= 0 && !Has(seed, ProbeCellStates.ReachableStanding))
+                Zones[zone].hasReachSeed = seeds.Count > 0;
+                foreach (int seed in seeds)
                 {
+                    if (Has(seed, ProbeCellStates.ReachableStanding))
+                        continue;
                     State[seed] |= (byte)ProbeCellStates.ReachableStanding;
                     ReachZone[seed] = (short)zone;
                     queue.Enqueue(seed);
@@ -1484,6 +1617,101 @@ namespace SashaRX.UnityMeshLab
 
         private int FindSeed(int zone, Vector3 near, Func<int, bool> candidate)
         {
+            var groups = SeedGroups(zone, near, candidate, null);
+            int best = Best(groups);
+            return best >= 0 ? groups[best].nearest : -1;
+        }
+
+        // The seed FindSeed takes first, then that of every other group of the zone's candidate cells that is no hollow and
+        // lies at the same height: the compartments of one room side by side.
+        private List<int> FindSeeds(int zone, Vector3 near, Func<int, bool> candidate)
+        {
+            var groups = SeedGroups(zone, near, candidate, null);
+            var seeds = new List<int>();
+            int best = Best(groups);
+            if (best < 0)
+                return seeds;
+            seeds.Add(groups[best].nearest);
+            int largest = groups.Max(group => group.size);
+            for (int i = 0; i < groups.Count; i++)
+                if (i != best && groups[i].lowest == groups[best].lowest && groups[i].size * SeedGroupShare >= largest)
+                    seeds.Add(groups[i].nearest);
+            return seeds;
+        }
+
+        // A part of a room is entered when the floors the player gets to cover at least this share of where the pose stands in
+        // it. One reached place at a shut door's threshold is no way in.
+        internal const float EnteredShare = .25f;
+
+        // The room's places to stand, in connected groups, that the player gets to (_entered): the walk's starts. None: the
+        // player gets nowhere in the room.
+        private List<int> EnteredSeeds(int zone, int step)
+        {
+            var grid = Grid;
+            var groupOf = new Dictionary<int, int>();
+            var groups = SeedGroups(zone, Zones[zone].bounds.center, index => Has(index, ProbeCellStates.Standing), groupOf);
+            var seeds = new List<int>();
+            if (groups.Count == 0)
+                return seeds;
+            var reached = new int[groups.Count];
+            var box = Zones[zone].bounds;
+            box.Expand(grid.CellSize * 4f + _entered.Spacing);
+            foreach (var floor in _entered.Floors)
+            {
+                if (!box.Contains(floor) || !grid.TryCell(floor + Vector3.up * (grid.CellSize * .5f), out int at))
+                    continue;
+                // The read's floor and the grid's differ by less than a step.
+                for (int k = 0; k <= step + 1; k++)
+                {
+                    if (groupOf.TryGetValue(at + k * grid.LayerStride, out int above))
+                    {
+                        reached[above]++;
+                        break;
+                    }
+                    if (k > 0 && groupOf.TryGetValue(at - k * grid.LayerStride, out int below))
+                    {
+                        reached[below]++;
+                        break;
+                    }
+                }
+            }
+            float perFloor = _entered.Spacing * _entered.Spacing / (grid.CellSize * grid.CellSize);
+            for (int i = 0; i < groups.Count; i++)
+                if (reached[i] > 0 && reached[i] * perFloor >= EnteredShare * groups[i].size)
+                    seeds.Add(groups[i].nearest);
+            return seeds;
+        }
+
+        // The lowest group that is not a hollow: the air over the room's own ceiling slab (an attic, a roof inside the
+        // room's box) can be larger than the floor, but it is above it. -1: no group.
+        private static int Best(List<(int size, int nearest, float distance, int lowest)> groups)
+        {
+            if (groups.Count == 0)
+                return -1;
+            int largest = groups.Max(group => group.size);
+            int best = -1, bestSize = 0, bestLowest = int.MaxValue;
+            float bestDistance = float.PositiveInfinity;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                var group = groups[i];
+                if (group.size * SeedGroupShare < largest)
+                    continue;
+                if (group.lowest < bestLowest || group.lowest == bestLowest
+                    && (group.size > bestSize || group.size == bestSize && group.distance < bestDistance))
+                {
+                    best = i;
+                    bestSize = group.size;
+                    bestLowest = group.lowest;
+                    bestDistance = group.distance;
+                }
+            }
+            return best;
+        }
+
+        // The zone's candidate cells in connected groups: each its size, its cell nearest to `near` in plan, how far that is
+        // and its lowest layer. groupOf, when given, takes each cell's group.
+        private List<(int size, int nearest, float distance, int lowest)> SeedGroups(int zone, Vector3 near, Func<int, bool> candidate, Dictionary<int, int> groupOf)
+        {
             var grid = Grid;
             var box = Zones[zone].bounds;
             box.Expand(grid.CellSize * 4f);
@@ -1519,6 +1747,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     int index = queue.Dequeue();
                     size++;
+                    if (groupOf != null)
+                        groupOf[index] = groups.Count;
                     var center = grid.Center(index);
                     float distance = (center.x - near.x) * (center.x - near.x) + (center.z - near.z) * (center.z - near.z);
                     int order = distance.CompareTo(nearestDistance);
@@ -1535,27 +1765,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 groups.Add((size, nearest, nearestDistance, lowest));
             }
-            if (groups.Count == 0)
-                return -1;
-            // The lowest group that is not a hollow: the air over the room's own ceiling slab (an attic, a roof inside the
-            // room's box) can be larger than the floor, but it is above it.
-            int largest = groups.Max(group => group.size);
-            int best = -1, bestSize = 0, bestLowest = int.MaxValue;
-            float bestDistance = float.PositiveInfinity;
-            foreach (var group in groups)
-            {
-                if (group.size * SeedGroupShare < largest)
-                    continue;
-                if (group.lowest < bestLowest || group.lowest == bestLowest
-                    && (group.size > bestSize || group.size == bestSize && group.distance < bestDistance))
-                {
-                    best = group.nearest;
-                    bestSize = group.size;
-                    bestLowest = group.lowest;
-                    bestDistance = group.distance;
-                }
-            }
-            return best;
+            return groups;
 
             void Visit(int x, int y, int z)
             {

@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(expectedRooms, discovered.Length, "This snapshot has another number of rooms; inspect discovered-rooms.json, then pass -ExpectedRooms.");
                 Assert.AreEqual(expectedRooms, discovered.Select(room => room.objectId).Distinct().Count(), "Distinct scene objects are required.");
                 Assert.IsNotEmpty(expectedStaticModules, "This snapshot contains no inferred StaticModules shell; its shell scenario was not exercised.");
-                foreach (string known in new[] { "Garage_A1_1", "GarageBlock_C", "FairStall", "Cafe", "Entrance", "Univer_Facade_BC" })
+                foreach (string known in new[] { "Garage_A1_1", "GarageBlock_C", "FairStall", "Cafe", "Entrance" })
                     Assert.IsTrue(found.Any(room => room.name == known), "The PR's known anchor room is absent: " + known);
 
                 // The original feature OFF/ON capture leaves named rooms unticked. Revision A/B opts them in so stairs

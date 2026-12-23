@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
@@ -32,10 +33,14 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCaseSource(nameof(Worlds))]
         public void ZeroThicknessPartitionIsNotCrossed(Matrix4x4 world)
         {
-            var (scene, analysis) = Analyze(world, closedDoor: true, partition: true);
-            bool west = State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellStates.Free);
-            bool east = State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellStates.Free);
-            Assert.AreNotEqual(west, east, "Free space must stay on one side of the partition.");
+            // The west half stands on a platform half a metre up: the room's air starts in the east half alone (a compartment at
+            // another height is no start of its own), so air in the west half would have come through the partition.
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: true, partition: true);
+            scene.Box(new Vector3(0f, 0f, 0f), new Vector3(2f, .5f, 3f), 0);
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellStates.Free), "The east half is the room's air");
+            Assert.IsFalse(State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellStates.Free), "Free space must stay on one side of the partition.");
         }
 
         [TestCaseSource(nameof(Worlds))]
@@ -194,6 +199,149 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(analysis.Zones.First(zone => zone.name == "Area_Low").reachableCells, 0, "The room is walked");
         }
 
+        // Level_Plan's Military_Tent_A_3: a tent on the street's asphalt. Its walls and roof are its shell, the ground under it is
+        // no architecture, and the player walks in through its door. Its air is its volume and it is walked from inside.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomStandingOnTheGroundIsWalkedOverThatGround(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int ground = scene.Source(null, false, "Asphalt", 20f, .2f);
+            int tent = scene.Source("Area_Tent", true, "ShellTent", 8f, .1f);
+            scene.Box(new Vector3(-6f, -.2f, -6f), new Vector3(10f, 0f, 9f), ground);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), tent);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), tent);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), tent);
+            // The front has a door 1 m wide.
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(1.5f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(2.5f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(1.5f, 2f, -.2f), new Vector3(2.5f, 2.7f, 0f), tent);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3.2f), tent);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Tent" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_Tent");
+            string seen = $"on ground {zone.onGround}, free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, "
+                + $"reachable {zone.reachableCells}, standing {zone.standingCells}";
+
+            Assert.IsTrue(zone.onGround, "The tent stands on the ground: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The tent's air: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "Walked over the asphalt: " + seen);
+            Assert.Greater(zone.reachableCells, 0, "The tent is walked: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, -3f), ProbeCellStates.Free), "Not the street in front of it: " + seen);
+        }
+
+        // A building on the same ground keeps its own floor: the ground under its eaves is no part of it.
+        [TestCaseSource(nameof(Worlds))]
+        public void TheGroundUnderABuildingsEavesStaysOutside(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int ground = scene.Source(null, false, "Asphalt", 20f, .2f);
+            int house = scene.Source("Area_House", true, "ShellHouse", 8f, .2f);
+            scene.Box(new Vector3(-6f, -.4f, -6f), new Vector3(10f, -.2f, 9f), ground);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.2f), house);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), house);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), house);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), house);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(4f, 2.7f, 3.2f), house);
+            // The roof reaches 1 m past the walls on every side.
+            scene.Box(new Vector3(-1.2f, 2.7f, -1.2f), new Vector3(5.2f, 2.9f, 4.2f), house);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_House" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_House");
+
+            Assert.IsFalse(zone.onGround, "The house has a floor of its own");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The house's air");
+            Assert.AreEqual(ProbeSpaceAnalysis.NoFloor, analysis.ZoneBelow[Cell(analysis, scene, new Vector3(-.7f, 1f, 1.5f))], "Under the eaves is no floor of the house");
+        }
+
+        // Level_Plan's FairStall: stalls in a row behind one front, read as one room, their floors at one height. Each stall
+        // has the room's air, and with no read of where the player gets to the room is walked from one of them.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomOfTwoCompartmentsIsWalkedWhereItsAirIs(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int stalls = scene.Source("Area_Stalls", true, "ShellStalls", 8.4f, .2f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(8.2f, 0f, 3.2f), stalls);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(8f, 0f, -.2f), new Vector3(8.2f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(8f, 2.7f, 0f), stalls);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(8f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(5f, 0f, 0f), new Vector3(5.2f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(8.2f, 2.9f, 3.2f), stalls);
+            // The larger stall's shelves, 30 cm apart from the floor to 30 cm under the roof, stop the player on all but a strip
+            // 1 m wide by the partition. Colliders are surfaces: one solid block would be hollow, and stood in.
+            var props = new ProbeTestGeometry(world);
+            int shelves = props.Source(null, false, "Shelves", 4f, .02f);
+            for (int k = 1; k <= 8; k++)
+                props.Box(new Vector3(0f, k * .3f, 0f), new Vector3(4f, k * .3f + .02f, 3f), shelves);
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles.Concat(props.Triangles).ToArray(), new[] { "Area_Stalls" },
+                scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var zone = analysis.Zones.First(room => room.name == "Area_Stalls");
+            string seen = $"free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, reachable {zone.reachableCells}, "
+                + $"standing {zone.standingCells}, closed {zone.closedToPlayer}";
+
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The room's air is in the larger stall: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(6.6f, 1f, 1.5f), ProbeCellStates.Free), "And in the next one: each compartment has it: " + seen);
+            Assert.Greater(zone.reachableCells, 0, "The room is walked: " + seen);
+        }
+
+        // Level_Plan's FairStall with the player's space read first: stalls in a row read as one room, each closed off from the
+        // next, the player let into some. Each stall has the room's air; the walk starts in the stalls the player gets to and
+        // in no other, and one reached place by a shut door is no way in.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomOfCompartmentsIsWalkedInThoseThePlayerGetsTo(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int stalls = scene.Source("Area_Stalls", true, "ShellStalls", 12.4f, .2f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(12.2f, 0f, 3.2f), stalls);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(12f, 0f, -.2f), new Vector3(12.2f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(12f, 2.7f, 0f), stalls);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(12f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(3.9f, 0f, 0f), new Vector3(4.1f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(7.9f, 0f, 0f), new Vector3(8.1f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(12.2f, 2.9f, 3.2f), stalls);
+
+            // The player gets all over the first stall, to one place of the second, nowhere in the third.
+            var floors = new List<Vector3>();
+            for (float x = .5f; x < 3.9f; x += .5f)
+                for (float z = .5f; z < 3f; z += .5f)
+                    floors.Add(scene.At(new Vector3(x, 0f, z)));
+            floors.Add(scene.At(new Vector3(6f, 0f, 1.5f)));
+            var entered = new ProbeEnteredFloors { Floors = floors.ToArray(), Spacing = .5f };
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: entered);
+            var zone = analysis.Zones.First(room => room.name == "Area_Stalls");
+            string seen = $"free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, reachable {zone.reachableCells}, "
+                + $"standing {zone.standingCells}, closed {zone.closedToPlayer}";
+
+            foreach (float x in new[] { 2f, 6f, 10f })
+                Assert.IsTrue(State(analysis, scene, new Vector3(x, 1f, 1.5f), ProbeCellStates.Free), $"Each stall has the room's air, x {x}: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "The stall the player gets to is walked: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(6f, .3f, 1.5f), ProbeCellStates.Reachable), "One reached place is no way in: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(10f, .3f, 1.5f), ProbeCellStates.Reachable), "The locked stall is not walked: " + seen);
+
+            // The player gets nowhere in a room read from the structure alone: no walk starts, and the room is taken by its
+            // enclosed air as a closed one.
+            var none = new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f };
+            none.Guessed.Add("Area_Stalls");
+            var nowhere = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: none);
+            var shut = nowhere.Zones.First(room => room.name == "Area_Stalls");
+            Assert.IsFalse(shut.hasReachSeed, "Nobody gets in: no start");
+            Assert.IsTrue(shut.closedToPlayer, "A closed room");
+
+            // The same room named by the level (a basement behind a door the read does not open): it is walked as without the read.
+            var named = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f });
+            var basement = named.Zones.First(room => room.name == "Area_Stalls");
+            Assert.IsTrue(basement.hasReachSeed, "A named room keeps its start");
+            Assert.IsFalse(basement.closedToPlayer, "And is walked");
+        }
+
         // Level_Plan's FairStall and the garage's Area_Service: closed rooms with nothing for the player to stand on inside. Their
         // enclosed air is their volume, so their corners and their fill get probes.
         [TestCaseSource(nameof(Worlds))]
@@ -308,6 +456,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, (colliders ?? scene).Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
                 settings ?? ProbeSpaceSettings.Prone(), CancellationToken.None);
             return (scene, analysis);
+        }
+
+        private static int Cell(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local)
+        {
+            Assert.IsTrue(analysis.Grid.TryCell(scene.At(local), out int index), $"{local} is outside the grid");
+            return index;
         }
 
         private static bool State(ProbeSpaceAnalysis analysis, ProbeTestGeometry scene, Vector3 local, ProbeCellStates state)
