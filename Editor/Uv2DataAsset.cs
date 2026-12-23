@@ -279,7 +279,6 @@ namespace SashaRX.UnityMeshLab
         internal bool Any => keys.Count > 0 || handMade.Count > 0;
     }
 
-    [CreateAssetMenu(menuName = "Mesh Lab/UV2 Data (internal)", fileName = "uv2data")]
     public class Uv2DataAsset : ScriptableObject, ISerializationCallbackReceiver
     {
         public const int CurrentSchemaVersion = 4;
