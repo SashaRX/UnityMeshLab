@@ -16,8 +16,10 @@ CLAUDE.md.meta
 Native~/
 
 # Kept on main only, as in the upm branch (Tools~/upm_package.sh): research
-# documentation and data, development tools, the tests
-Documentation~/
+# documentation and data, development tools, the tests. The guide is shipped:
+# the window shows it beside its tabs.
+Documentation~/*
+!Documentation~/Guide/
 Tools~/
 Tests/
 Tests.meta

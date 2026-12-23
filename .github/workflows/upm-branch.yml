@@ -112,7 +112,7 @@ jobs:
           if [ "$EVENT" = push ] && [ "$skip" = false ]; then
             case "$MESSAGE" in
               *"Bump version"*) watched='^Native~/|^\.github/workflows/build-native\.yml$' ;;
-              *) watched='^(Editor|Plugins|Native~)/|^\.github/workflows/build-native\.yml$' ;;
+              *) watched='^(Editor|Plugins|Native~|Shaders)/|^\.github/workflows/build-native\.yml$' ;;
             esac
             if FILES=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" --jq '.files[].filename' 2>/dev/null) \
               && grep -q -E "$watched" <<< "$FILES"; then
