@@ -1,5 +1,6 @@
-// MeshLabMenu.cs — the item of Tools ▸ Mesh Lab that opens the package's page of the Project Settings: naming rules,
-// importer recipes, the scene rules of Light Probes and Visibility, Show Debug UI.
+// MeshLabMenu.cs — the item of Tools ▸ Mesh Lab that opens the package's page of the Project Settings: which tabs
+// are shown, how files are saved, the defaults, the scene rules of Light Probes and Visibility, the recipes of
+// Prepare, Show Debug UI.
 //
 // The menu from top to bottom: the window (0), the checks of what is selected and Prepare (20–23), collision in the
 // file (40–42), this item (60), and the developer's Diagnostics (DiagnosticsMenu, 900 on). Each item stands with the

@@ -1,4 +1,6 @@
 using NUnit.Framework;
+using Unity.Collections;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -96,6 +98,78 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(ProbeSceneChanges.Matters(group.transform));
             Assert.IsTrue(ProbeSceneChanges.Matters(group));
             Assert.IsFalse(ProbeSceneChanges.Matters(group.GetComponent<LightProbeGroup>()));
+        }
+
+        // An Undo of the write that made the group deletes it: the walls stand as they did.
+        [Test]
+        public void TheDeletedGroupADraftWasWrittenToDoesNot()
+        {
+            var written = Child("Written probes", typeof(LightProbeGroup));
+            var other = Child("Other probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
+            Assert.IsFalse(DeletionCounts(written));
+            Assert.IsTrue(DeletionCounts(other), "What another deleted object was is not known");
+            Assert.IsFalse(DeletionCounts(written), "A Redo gives it back, and it can be deleted again");
+        }
+
+        [Test]
+        public void ADeletedGroupThatHeldAWallMatters()
+        {
+            var room = Child("Room", typeof(LightProbeGroup), typeof(BoxCollider));
+            ProbeSceneChanges.Remember(room.GetComponent<LightProbeGroup>());
+            Assert.IsTrue(DeletionCounts(room), "It held a wall when it was written");
+
+            var group = Child("Probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(group.GetComponent<LightProbeGroup>());
+            new GameObject("Wall", typeof(BoxCollider)).transform.SetParent(group.transform);
+            ProbeSceneChanges.ForgetGroupsWithGeometry();
+            Assert.IsTrue(DeletionCounts(group), "A wall was put under it since");
+        }
+
+        // The Undo of a write may tell of the group taken off its object too: both are gone when the batch is read.
+        [Test]
+        public void AWrittenGroupGoneAgainDoesNotInAnyChangeOfTheBatch()
+        {
+            var written = Child("Written probes", typeof(LightProbeGroup));
+            var other = Child("Other probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
+            var scene = written.scene;
+            int[] gone = { written.GetInstanceID(), written.GetComponent<LightProbeGroup>().GetInstanceID() };
+            int unknown = other.GetInstanceID();
+            Object.DestroyImmediate(written);
+            Object.DestroyImmediate(other);
+            foreach (int id in gone)
+                Assert.IsFalse(PropertiesCount(id, scene));
+            Assert.IsTrue(PropertiesCount(unknown, scene), "What another object that is gone was is not known");
+        }
+
+        static bool PropertiesCount(int id, UnityEngine.SceneManagement.Scene scene)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
+            try
+            {
+                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(id, scene);
+                builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+                var stream = builder.ToStream(Allocator.Temp);
+                try { return ProbeSceneChanges.Affects(ref stream, scene); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
+        }
+
+        // Whether the deletion of the object, as the editor tells of it, makes a result out of date.
+        static bool DeletionCounts(GameObject deleted)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
+            try
+            {
+                var args = new DestroyGameObjectHierarchyEventArgs(deleted.GetInstanceID(), deleted.scene);
+                builder.PushDestroyGameObjectHierarchyEvent(ref args);
+                var stream = builder.ToStream(Allocator.Temp);
+                try { return ProbeSceneChanges.Affects(ref stream, deleted.scene); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
         }
 
         [Test]

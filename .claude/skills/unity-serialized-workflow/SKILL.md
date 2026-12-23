@@ -1,12 +1,14 @@
 ---
 name: unity-serialized-workflow
-description: Implement CustomEditor and PropertyDrawer classes with correct SerializedObject lifecycle. Use when writing CustomEditor, CustomPropertyDrawer, EditorWindow with Inspector-style panels, or any code using SerializedObject/SerializedProperty/FindProperty/FindPropertyRelative. Always call serializedObject.Update() first and ApplyModifiedProperties() last; never call Update() mid-modification.
+description: CustomEditor and PropertyDrawer classes with a correct SerializedObject lifecycle, and changes to serialized fields that keep old files readable (the _uv2data.asset sidecar, Project Settings). Use when writing CustomEditor, CustomPropertyDrawer or any code using SerializedObject/SerializedProperty/FindProperty/FindPropertyRelative, or when renaming, adding or retyping a serialized field. Always call serializedObject.Update() first and ApplyModifiedProperties() last; never call Update() mid-modification.
 paths: ["**/Editor/**/*.cs"]
 ---
 
 # unity-serialized-workflow
 
-Canonical rules for editing Unity objects through the `SerializedObject` / `SerializedProperty` API. This skill is scoped to the lifecycle inside a `CustomEditor`, `PropertyDrawer`, or editor window inspector panel. Mutation outside that lifecycle belongs to `unity-undo-prefab-safety`.
+Rules for editing Unity objects through the `SerializedObject` / `SerializedProperty` API: the lifecycle inside a `CustomEditor`, a `PropertyDrawer` or an inspector panel, and changing the shape of data that is already saved. Mutation outside that lifecycle belongs to `unity-undo-prefab-safety`.
+
+A tab of the Mesh Lab window is not an inspector. Its settings are plain fields drawn with `UiFields` and kept with the tab's preferences; see `unity-editor-tooling`.
 
 ## Scope and delegations
 
@@ -18,10 +20,11 @@ Covered here:
 - `EditorGUI.BeginChangeCheck` / `EndChangeCheck` and when it is the right hammer.
 - `PropertyDrawer.OnGUI` with `BeginProperty` / `EndProperty`.
 - `ISerializationCallbackReceiver`, `[SerializeReference]`, `OnValidate`.
+- Saved data of an older version: the `_uv2data.asset` sidecar, Project Settings.
 
 Delegated elsewhere:
 
-- **EditorWindow, CustomEditor skeleton, menu items** → `unity-editor-tooling`.
+- **Tabs of the window, menu items** → `unity-editor-tooling`.
 - **Asset batching and postprocessors** → `unity-assetdatabase-tools`.
 - **Scene or prefab mutation outside the inspector** → `unity-undo-prefab-safety`.
 
@@ -58,9 +61,9 @@ Cache `SerializedProperty` handles in `OnEnable`; creating them every frame insi
 
 ## `FindProperty` vs `FindPropertyRelative`
 
-- `serializedObject.FindProperty("_fieldName")` — absolute from the object root.
-- `parentProperty.FindPropertyRelative("childField")` — relative to a property handle; used for nested structs and classes.
-- `parentProperty.GetArrayElementAtIndex(i)` — element of an array or list property.
+- `serializedObject.FindProperty("_fieldName")`: absolute from the object root.
+- `parentProperty.FindPropertyRelative("childField")`: relative to a property handle, used for nested structs and classes.
+- `parentProperty.GetArrayElementAtIndex(i)`: element of an array or list property.
 
 Serialized field names match the backing C# field names (including leading `_` or `m_`). When a field is renamed, add `[FormerlySerializedAs("oldName")]` to preserve asset compatibility.
 
@@ -106,7 +109,7 @@ if (EditorGUI.EndChangeCheck())
 serializedObject.ApplyModifiedProperties();   // still required
 ```
 
-`EndChangeCheck` detects that the GUI pass saw an interaction — it does NOT replace `ApplyModifiedProperties`. Always call both.
+`EndChangeCheck` detects that the GUI pass saw an interaction; it does NOT replace `ApplyModifiedProperties`. Always call both.
 
 `ApplyModifiedPropertiesWithoutUndo()` exists for edits that should not appear in the undo stack (e.g., internal cache updates). Use it sparingly; the default `ApplyModifiedProperties` records undo automatically.
 
@@ -139,13 +142,22 @@ public class MyDrawer : PropertyDrawer
 
 ## `[SerializeField]` vs `[SerializeReference]` vs `ISerializationCallbackReceiver`
 
-- `[SerializeField]` — default; serializes a concrete type by value. Fields must be public or have this attribute to appear in the inspector.
-- `[SerializeReference]` — serializes a polymorphic reference; required for interface fields and abstract base classes. The referenced type must be `[Serializable]`.
-- `ISerializationCallbackReceiver` — implement to customize the pre-serialize / post-deserialize step (e.g., round-trip a `Dictionary<TK, TV>` as two parallel lists).
+- `[SerializeField]`: the default, serializes a concrete type by value. Fields must be public or have this attribute to appear in the inspector.
+- `[SerializeReference]`: serializes a polymorphic reference, required for interface fields and abstract base classes. The referenced type must be `[Serializable]`.
+- `ISerializationCallbackReceiver`: implement to customize the pre-serialize / post-deserialize step (e.g., round-trip a `Dictionary<TK, TV>` as two parallel lists).
 
 ## `OnValidate`
 
-`OnValidate()` runs on script compile and on inspector edit. Use it for invariants that must hold whenever serialized data changes (clamping, ensuring non-null fallbacks). It runs on the `MonoBehaviour` / `ScriptableObject` instance after deserialization; setter-based invariants that bypass the serializer belong here.
+`OnValidate()` runs when the object is loaded in the editor and when a value changes in the Inspector. Use it for invariants that must hold whenever serialized data changes (clamping, non-null fallbacks). Create, destroy and import nothing in it.
+
+## Data that is already saved
+
+Sidecars and Project Settings files are in users' projects, written by every earlier version.
+
+- A renamed field keeps its data with `[FormerlySerializedAs("oldName")]`. A field whose type or meaning changed takes a new name and is filled from the old one.
+- `Uv2DataAsset` entries carry a `schemaVersion`, written from `Uv2DataAsset.CurrentSchemaVersion`. A change of what an entry means raises the constant, and the reader keeps the old meaning for a lower number (`EdgeRelativeWeldSchemaVersion` is the example).
+- A field that a file lacks loads as the type's default, not as the field's initialiser in a nested class of a list. `MeshLabProjectSettings.MigrateRecipes` brings old recipes up to date once, by a version kept in the file; a new recipe field that is on by default needs a step there.
+- An entry with a higher `schemaVersion` than the package knows is read with a warning in the log.
 
 ## Good vs bad pattern pairs
 
@@ -183,6 +195,5 @@ public override void OnGUI(Rect position, SerializedProperty property, GUIConten
 
 ## Further reading
 
-- `_shared/anti-patterns.md` (items 11–13)
-- `_shared/version-gates.md`
+- `_shared/anti-patterns.md` (items 11 to 13)
 - `unity-editor-tooling/SKILL.md`

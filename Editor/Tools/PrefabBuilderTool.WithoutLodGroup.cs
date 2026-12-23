@@ -1,7 +1,7 @@
 // PrefabBuilderTool.WithoutLodGroup.cs — LOD Setup with no LODGroup to work on: what to select, or the
 // LODGroup added to the selected model in one click, its meshes at the levels their names say. And what
 // the two save buttons under the tab write.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using UnityEditor;
 using UnityEngine;
@@ -42,6 +42,13 @@ namespace SashaRX.UnityMeshLab
             if (meshes < 0)
             {
                 UiStatus.Line(UiState.Running, $"Counting the meshes under '{selected.name}'…");
+                return;
+            }
+            if (meshes == 0 && StandaloneRendererCount.SkinnedOf(selected) > 0)
+            {
+                UiEmptyState.Draw($"'{selected.name}' has only skinned meshes",
+                    "They move with bones: Add LODGroup in this tab takes meshes without bones. Create LODGroup in LOD Gen takes skinned ones too. " +
+                    "Collision meshes and the meshes of a LODGroup below it do not count here.");
                 return;
             }
             if (meshes == 0)

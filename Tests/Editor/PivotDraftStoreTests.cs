@@ -67,5 +67,46 @@ namespace SashaRX.UnityMeshLab.Tests
             PivotDraftStore.Keep(Door, Tree(Nodes), 0, new PivotHierarchyDraft(Nodes));
             Assert.IsFalse(PivotDraftStore.Waiting(null).Any(k => k.path == Door));
         }
+
+        [Test]
+        public void TheTreeBeforeEachEditIsKeptWithTheEdits_AndGoesWithATreeThatChanged()
+        {
+            var before = new[] { new PivotHierarchyDraft(Nodes).Save() };
+            PivotDraftStore.Keep(Door, Tree(Nodes), 0, Edited(), before);
+            Assert.AreEqual(1, PivotDraftStore.Before(Door).Count);
+            Assert.AreEqual("Leaf", PivotDraftStore.Before(Door)[0].names[2]);
+            Assert.IsEmpty(PivotDraftStore.Before(Chair));
+
+            var now = new List<(string, int, bool)>(Nodes) { ("Handle", 2, true) };
+            PivotDraftStore.Take(Door, Tree(now), now, out _);
+            Assert.IsEmpty(PivotDraftStore.Before(Door));
+        }
+
+        [Test]
+        public void OfALargeTreeTheLastStepsAreKept()
+        {
+            var steps = Enumerable.Range(0, 5).Select(i =>
+            {
+                var saved = new PivotHierarchyDraft.Saved();
+                saved.names.AddRange(Enumerable.Repeat("Step" + i, 8000));
+                return saved;
+            }).ToList();
+            PivotDraftStore.Keep(Door, Tree(Nodes), 0, Edited(), steps);
+            CollectionAssert.AreEqual(new[] { "Step3", "Step4" }, PivotDraftStore.Before(Door).Select(s => s.names[0]), "the newest, in their order");
+        }
+
+        [Test]
+        public void OfATreeTooLargeForOneStepNoneIsKept_AndUndoEditSaysSo()
+        {
+            const int nodes = PivotDraftStore.KeptNodes + 1;
+            var step = new PivotHierarchyDraft.Saved();
+            step.names.AddRange(Enumerable.Repeat("Node", nodes));
+            PivotDraftStore.Keep(Door, Tree(Nodes), 0, Edited(), new[] { step });
+            Assert.IsEmpty(PivotDraftStore.Before(Door));
+
+            StringAssert.StartsWith("A model of more than 20,000 nodes keeps no steps", PivotTool.NoStepLeft(true, nodes));
+            StringAssert.StartsWith("The edits left are too far back", PivotTool.NoStepLeft(true, PivotDraftStore.KeptNodes));
+            Assert.AreEqual("No edit to take back", PivotTool.NoStepLeft(false, nodes));
+        }
     }
 }

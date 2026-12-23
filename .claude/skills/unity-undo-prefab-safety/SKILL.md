@@ -1,189 +1,97 @@
 ---
 name: unity-undo-prefab-safety
-description: ALWAYS invoke this skill when code modifies a Unity scene GameObject, Component, prefab asset, or prefab instance override, or when using Undo, PrefabUtility, PrefabStage, or EditorUtility.SetDirty. Do not mutate target fields directly in a CustomEditor; do not edit prefab assets via LoadAssetAtPath; do not use File.* on assets. Mandatory sequence — Undo.RecordObject BEFORE mutation, PrefabUtility.RecordPrefabInstancePropertyModifications AFTER instance edits, PrefabUtility.EditPrefabContentsScope (2020.1+) for asset edits.
+description: ALWAYS invoke this skill when code modifies a Unity scene GameObject, Component, prefab asset or prefab instance override, or when using Undo, PrefabUtility, PrefabStage or EditorUtility.SetDirty. Covers which call records what, the order around prefab instances, one undo step per action, edits inside a prefab asset through EditTargetWrite, and temporary meshes. The mandatory sequence is Undo.RecordObject BEFORE the change and PrefabUtility.RecordPrefabInstancePropertyModifications AFTER it on a prefab instance.
 paths: ["**/Editor/**/*.cs"]
 ---
 
 # unity-undo-prefab-safety
 
-Canonical rules for making every editor mutation undoable and every prefab edit safe. This is the flagship editor-mutation-safety skill. Asset-pipeline concerns (move, rename, batch import) live in `unity-assetdatabase-tools`.
+Rules for making every change of a scene undoable and every edit of a prefab safe. Imports, moves and FBX writes: `unity-assetdatabase-tools`.
 
-## Three mutation contexts
+## Which object is being changed
 
-Every editor mutation falls into exactly one context. Pick the right API for the context.
-
-| Context | API path | Records undo? |
+| What | How | Undo |
 |---|---|---|
-| Scene instance (GameObject/Component in an open scene) | `Undo.RecordObject` + mutation; or `SerializedObject` + `ApplyModifiedProperties` | Yes |
-| Prefab instance override (scene instance of a prefab, editing an override) | `Undo.RecordObject` → mutate → `PrefabUtility.RecordPrefabInstancePropertyModifications` | Yes |
-| Prefab asset (on disk, no scene instance) | `PrefabUtility.EditPrefabContentsScope` (2020.1+) | Editor re-opens dirty scene; no undo — users revert via git |
+| An object of an open scene, or of a prefab open in Prefab Mode | `Undo.RecordObject`, then the change | Yes |
+| A prefab instance in a scene (its override) | the same, then `PrefabUtility.RecordPrefabInstancePropertyModifications` | Yes |
+| A prefab asset on disk | its loaded contents, saved: `EditTargetWrite.Run` in a tab | No: the button's text says so |
 
-## `Undo.RecordObject`: what it covers and what it doesn't
+A tab that lets the user choose the level (this instance, the variant, the base prefab) writes its edit once, against a root and a map, and hands it to `EditTargetWrite.Run`. That runs it on the scene with Undo or in the prefab's contents.
 
-`Undo.RecordObject(obj, name)` captures a serialized-property-delta snapshot of `obj`. It does NOT capture:
+## What `Undo.RecordObject` does not record
 
-- Reparenting (`transform.parent = …`) — use `Undo.SetTransformParent`.
-- Component addition (`gameObject.AddComponent<T>()`) — use `Undo.AddComponent<T>`.
-- Object destruction (`Object.DestroyImmediate`) — use `Undo.DestroyObjectImmediate`.
-- Object creation that must participate in the current undo group — use `Undo.RegisterCreatedObjectUndo` immediately after creation.
+`Undo.RecordObject(obj, name)` records the serialized fields of one object. These have calls of their own:
 
-For full hierarchy edits (reorder, reparent, add/remove multiple children), use `Undo.RegisterFullObjectHierarchyUndo(root, name)`.
+| Change | Call |
+|---|---|
+| another parent | `Undo.SetTransformParent(child, parent, name)` |
+| order among siblings | `Undo.RegisterFullObjectHierarchyUndo(root, name)` before it |
+| a new component | `Undo.AddComponent<T>(go)` |
+| a new object | `Undo.RegisterCreatedObjectUndo(go, name)` right after it is made |
+| an object or component removed | `Undo.DestroyObjectImmediate(obj)` |
+| the contents of a mesh | `Undo.RegisterCompleteObjectUndo(mesh, name)` |
 
-## Ordering rules
+A new object is registered before anything else is recorded on it. Components added to it before that go with it.
 
-- `Undo.RecordObject` MUST be called BEFORE the mutation. After-the-fact calls capture the already-mutated state.
-- `Undo.RegisterCreatedObjectUndo` MUST be called AFTER creation but BEFORE any subsequent `RecordObject`. Inserting it later orphans intermediate edits.
-- For prefab instance overrides: `Undo.RecordObject` first, then mutate, then `PrefabUtility.RecordPrefabInstancePropertyModifications`. All three steps, in that order, for every instance edit.
-
-## Grouping multiple mutations
-
-When a single user action causes multiple mutations, collapse them into one undo group so that one Ctrl+Z reverses the whole batch.
+## Order
 
 ```csharp
-Undo.IncrementCurrentGroup();
-var group = Undo.GetCurrentGroup();
-Undo.SetCurrentGroupName("Refactor selection");
+Undo.RecordObject(filter, "Assign Mesh");                               // before the change
+filter.sharedMesh = mesh;
+if (PrefabUtility.IsPartOfPrefabInstance(filter))
+    PrefabUtility.RecordPrefabInstancePropertyModifications(filter);    // after it
+```
+
+Recorded after the change, the undo holds the changed state. Without the last call the override of a prefab instance is lost when the scene is loaded again. A change made through `SerializedObject.ApplyModifiedProperties` does both by itself.
+
+## One action, one undo step
+
+```csharp
+using (MeshHygieneUtility.BeginUndoGroup("Weld Meshes"))
+{
+    foreach (var filter in filters)
+        Replace(filter);
+}
+```
+
+One press of a button is undone by one Ctrl+Z. An operation that spreads over several frames as a job makes its scene changes in its last stage, in one step, so that a Cancel before it leaves the scene as it was.
+
+## Prefab assets
+
+`EditTargetWrite.Run` loads the contents, maps the scene's objects to them, runs the edit, saves when something changed and unloads. In code that has no scene object the pattern is
+
+```csharp
+var contents = PrefabUtility.LoadPrefabContents(path);
 try
 {
-    foreach (var obj in Selection.gameObjects)
+    if (Edit(contents))
     {
-        Undo.RecordObject(obj.transform, "Refactor");
-        obj.transform.localScale *= 2f;
+        PrefabUtility.SaveAsPrefabAsset(contents, path, out bool saved);
+        if (!saved) throw new InvalidOperationException($"'{path}' could not be saved.");
     }
 }
-finally
-{
-    Undo.CollapseUndoOperations(group);
-}
+finally { PrefabUtility.UnloadPrefabContents(contents); }
 ```
 
-The plan's `_checklists/undo-safety.md` repeats the idiom with a verification command.
+- `LoadPrefabContents` and `SaveAsPrefabAsset` import on the main thread. A new place needs its line in `Tools~/main_thread_holds.txt`. `PrefabUtility.EditPrefabContentsScope` does the same work and saves even when nothing changed.
+- Never change what `AssetDatabase.LoadAssetAtPath<GameObject>` returns.
+- Loaded contents are not in Undo's history, so objects in them are destroyed at once and not through `Undo`: `EditTargetWrite.Destroy` picks the right one for an edit that runs on both.
+- The contents of a variant are an instance of its base: a value set there is recorded with `RecordPrefabInstancePropertyModifications` too, or it may be missing from the saved variant.
+- A prefab that is open in Prefab Mode is edited there, not on disk behind the user's back: ask `PrefabStageUtility.GetCurrentPrefabStage()`, which is null outside Prefab Mode.
+- An instance made to be saved as a prefab is destroyed in a `finally`.
 
-## Prefab asset edit (preferred: disposable scope)
+## Meshes
 
-Available since Unity 2020.1. Opens the prefab in a temporary hierarchy, runs the body, saves on `Dispose`.
+- `sharedMesh`, never `MeshFilter.mesh`: in edit mode it makes a copy that nobody destroys.
+- The mesh of an imported model is never changed. Copy it, change the copy, assign the copy with Undo. For a mesh of the model shown in the window `MeshHygieneUtility.PrepareWritable` does this, a mesh that other renderers share included.
+- A mesh the package made (a working copy, a preview, a stage's result) is destroyed when it is replaced or its owner goes, unless a scene object, an asset or an undo step still uses it.
+- `RestoreWorkingMeshes()` runs before the LODGroup context is cleared or changed: until then the scene's renderers show working meshes.
 
-```csharp
-using (var scope = new PrefabUtility.EditPrefabContentsScope(prefabAssetPath))
-{
-    var root = scope.prefabContentsRoot;
-    Mutate(root);
-}
-```
+## `SetDirty` and `MarkSceneDirty`
 
-This is the correct path for every asset-on-disk edit. It avoids the `LoadPrefabContents`/`UnloadPrefabContents` ceremony and eliminates the common mistake of forgetting `UnloadPrefabContents(root, saveChanges: true)`.
-
-Manual pattern (pre-2020.1 fallback):
-
-```csharp
-var root = PrefabUtility.LoadPrefabContents(prefabAssetPath);
-try
-{
-    Mutate(root);
-    PrefabUtility.SaveAsPrefabAsset(root, prefabAssetPath);
-}
-finally
-{
-    PrefabUtility.UnloadPrefabContents(root);
-}
-```
-
-## Prefab instance override edit
-
-```csharp
-Undo.RecordObject(component, "Edit override");
-component.fieldValue = newValue;
-PrefabUtility.RecordPrefabInstancePropertyModifications(component);
-```
-
-Both calls, in this order, for every instance edit. The `RecordObject` call alone marks the scene dirty; without `RecordPrefabInstancePropertyModifications`, the override is lost when the scene is reloaded or the prefab is re-applied.
-
-For reverting overrides, use `PrefabUtility.RevertObjectOverride(obj, InteractionMode.UserAction)` so the action appears in the undo history.
-
-## PrefabStage
-
-`PrefabStage` is the API for prefabs currently open in Prefab Mode.
-
-```csharp
-#if UNITY_2021_2_OR_NEWER
-using UnityEditor.SceneManagement;
-#else
-using UnityEditor.Experimental.SceneManagement;
-#endif
-
-var stage = PrefabStageUtility.GetCurrentPrefabStage();
-if (stage != null)
-{
-    // stage.prefabContentsRoot is the live temporary hierarchy;
-    // edits here follow scene-instance rules, not asset rules.
-}
-```
-
-Always null-check `GetCurrentPrefabStage()`; Prefab Mode may not be active.
-
-## Mesh safety
-
-- `MeshFilter.mesh` in edit mode clones the shared asset and leaks the clone. Always use `sharedMesh`.
-- Editing `sharedMesh` mutates the authored asset for every instance; `Undo.RecordObject` alone does NOT make this safe for subsequent project state. Clone first: `var clone = Object.Instantiate(filter.sharedMesh);`.
-- `Mesh.UploadMeshData(true)` frees CPU-side mesh data after upload; the mesh becomes non-readable. Only call this when the mesh will not be inspected or re-edited.
-
-## `EditorUtility.SetDirty`
-
-`EditorUtility.SetDirty(asset)` marks an asset dirty for serialization but does NOT record an undo entry. It is a companion to `Undo.RecordObject`, not a substitute. Call order: `Undo.RecordObject(asset, name)` → mutate → `EditorUtility.SetDirty(asset)` if the asset is a `ScriptableObject` or similar.
-
-## `EditorSceneManager.MarkSceneDirty`
-
-`Undo.RecordObject` marks the scene dirty automatically. Call `MarkSceneDirty` explicitly only when mutating scene-level state that `RecordObject` does not cover (loaded scene metadata, lightmap data).
-
-## Good vs bad pattern pairs
-
-**Bad: `AddComponent` without undo**
-
-```csharp
-var c = go.AddComponent<MyBehaviour>();
-c.value = 42;
-```
-
-**Good:**
-
-```csharp
-var c = Undo.AddComponent<MyBehaviour>(go);
-Undo.RecordObject(c, "Configure");
-c.value = 42;
-```
-
-**Bad: reparenting via `transform.parent`**
-
-```csharp
-child.transform.parent = newParent.transform;
-```
-
-**Good:**
-
-```csharp
-Undo.SetTransformParent(child.transform, newParent.transform, "Reparent");
-```
-
-**Bad: prefab asset edit through `LoadAssetAtPath`**
-
-```csharp
-var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-go.GetComponent<Foo>().value = 1; // mutates asset directly; no serialization guarantee
-AssetDatabase.SaveAssets();
-```
-
-**Good: scope**
-
-```csharp
-using (var scope = new PrefabUtility.EditPrefabContentsScope(path))
-{
-    scope.prefabContentsRoot.GetComponent<Foo>().value = 1;
-}
-```
+`EditorUtility.SetDirty(asset)` marks an asset for saving and records no undo; it stands beside `Undo.RecordObject`, not instead of it. `EditorSceneManager.MarkSceneDirty` is needed only for a change that `RecordObject` did not see.
 
 ## Further reading
 
-- `_checklists/undo-safety.md`
-- `_checklists/prefab-safety.md`
-- `_shared/anti-patterns.md`
-- `_shared/version-gates.md`
+- `_checklists/undo-safety.md`, `_checklists/prefab-safety.md`
+- `_shared/anti-patterns.md` (items 1 to 5, 14, 15)

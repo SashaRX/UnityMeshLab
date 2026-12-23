@@ -1,8 +1,7 @@
 // MeshLabArtifactValidator.cs — Detect symptoms of bad external MeshLab settings
 // in imported meshes. Flags: collapsed UV seams (Merge Close Vertices),
 // recalculated normals (UseExistingNormals OFF), broken UV1 parameterization
-// (Flat Plane / wiped UV1). See Documentation~/EXPERIMENTS.md, section
-// "External MeshLab — Settings to Avoid Artifacts".
+// (Flat Plane / wiped UV1). Each warning names the MeshLab setting behind it.
 
 using System.Collections.Generic;
 using UnityEngine;

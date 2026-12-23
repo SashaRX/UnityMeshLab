@@ -129,9 +129,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<PivotHierarchyDraft.Saved> history = new List<PivotHierarchyDraft.Saved>();
         string renameText;
         bool renameFocus;
-        // The field was drawn in this pass; the row to bring into view for it; a name typed whose edit is not made yet, and
-        // one refused since the last press of a mouse button.
-        bool renameDrawn, nameEnded, nameRefused;
+        // The field was drawn in this pass; its name is taken and it only waits for the mouse button to be let go; a name
+        // typed whose edit is not made yet, and one refused since the last press of a mouse button.
+        bool renameDrawn, renameTaken, nameEnded, nameRefused;
         int revealItem = -1;
         Vector2 dragFrom;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
@@ -674,7 +674,7 @@ namespace SashaRX.UnityMeshLab
             {
                 new GUIContent(Placed ? PivotPart + " (placed)" : PivotPart, PartNotes[(int)Part.Pivot] + (Placed ? "\n\nA new pivot is placed and not written yet." : "")),
                 new GUIContent(edits > 0 ? $"{TreePart} ({edits})" : TreePart, PartNotes[(int)Part.Tree] + (edits > 0 ? $"\n\n{edits} edit(s) are not written yet." : "")),
-                new GUIContent(MeshesPart, "Split a mesh, merge meshes, bake a scale, straighten a part, take elements out. " + PartNotes[(int)Part.Meshes]),
+                new GUIContent(MeshesPart, "Split a mesh, merge meshes, bake a scale, straighten a part, take pieces out. " + PartNotes[(int)Part.Meshes]),
             };
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -869,7 +869,7 @@ namespace SashaRX.UnityMeshLab
                 : OtherLevels(target.nodes, edited);
             if (also != null) UiStatus.Note((edited == 0 ? "The meshes stay where they are. " : "") + also);
             if (canvasInUv)
-                DrawShow3D("The view shows the UV layout: the points to click are on the model.");
+                DrawShow3D("The canvas shows the UV layout: the points to click are on the model.");
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label("Place by", "What a click or a drag in the 3D view and the Scene view places the new pivot at.");

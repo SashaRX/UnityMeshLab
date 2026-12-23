@@ -87,8 +87,14 @@ namespace SashaRX.UnityMeshLab
         // Unity's own defaults on a model without lightmap UVs of the tool are no finding (ImportRow).
         (int errors, int observations) ImportCounts() => (importIssues?.Count(i => i.isHardIssue) ?? 0, 0);
 
-        /// <summary>A group's closed header: what its checks found, by level, or "not checked" before any ran.</summary>
-        static string Summary(bool scanned, (int errors, int observations) counts)
-            => scanned ? Counted(counts.errors, counts.observations) : UiCheckRow.NotCheckedWords;
+        /// <summary>
+        /// A group's closed header: what its checks found, by level, or "not checked" before any ran, or "nothing read" when
+        /// the model has nothing for them (<paramref name="nothingRead"/>, <see cref="NothingRead"/>).
+        /// </summary>
+        static string Summary(bool scanned, (int errors, int observations) counts, string nothingRead = null)
+        {
+            if (!scanned) return UiCheckRow.NotCheckedWords;
+            return nothingRead != null ? UiCheckRow.NothingReadWords : Counted(counts.errors, counts.observations);
+        }
     }
 }

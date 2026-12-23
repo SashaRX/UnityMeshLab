@@ -121,9 +121,9 @@ namespace SashaRX.UnityMeshLab
                 AskLayerCheck(false);
                 FollowLayerStack();
             }
-            string variant = editedVariant >= 0 && editedVariant < layerVariants.Count ? layerVariants[editedVariant].suffix : null;
+            string variant = VariantOpen;
             UiSection.Draw(variant == null ? "Stack" : "Stack: " + variant, DrawStackSection,
-                "The layers that make the vertex colours, the top one over the others.", "VertexColors.Stack");
+                "The layers that make the vertex colours, the top one over the others. " + StackHasNoUndo, "VertexColors.Stack");
             UiSection.Gap();
             var layer = SelectedLayer;
             if (layer != null)
@@ -140,6 +140,12 @@ namespace SashaRX.UnityMeshLab
         // ── Variants: each a stack of its own, saved as an FBX of its own ──
 
         readonly List<VariantExportPipeline.Variant> layerVariants = new List<VariantExportPipeline.Variant>();
+
+        const string StackHasNoUndo = "Undo (Ctrl+Z) does not take back a change made here.";
+        const string RemovedForGood = "Undo (Ctrl+Z) does not bring it back.";
+
+        // The name of the variant open in the stack; null: the model's own stack is there.
+        string VariantOpen => editedVariant >= 0 && editedVariant < layerVariants.Count ? layerVariants[editedVariant].suffix ?? "" : null;
 
         void DrawLayerVariants()
         {
@@ -172,7 +178,7 @@ namespace SashaRX.UnityMeshLab
                                 ? "Back to the model's own stack. The variant keeps its changes."
                                 : "Open this variant in the stack above: what you change there is changed in the variant. The model's own stack is kept and comes back with Close.",
                             UiTheme.RowWideButtonWidth)) open = i == editedVariant ? -1 : i;
-                    if (UiActions.Row("−", "Remove this variant. The files it was saved into stay.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                    if (UiActions.Row("−", "Remove this variant. The files it was saved into stay. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
                 }
                 layerVariants[i] = v;
             }
@@ -457,7 +463,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (editedVariant >= 0)
             {
-                UiStatus.Note("This is the variant's own stack: the preview, Apply and Overwrite FBX use it while it is open.");
+                UiStatus.Line(UiState.Warning, "This is the variant's own stack. While it is open, Apply and Overwrite FBX put its colours into the model itself.",
+                    "Export Variants, under Variants, writes each variant into an FBX file of its own and leaves the model's file as it is.");
                 if (UiActions.Button("Back to the Model's Stack", "Close the variant. It keeps its changes."))
                     Later(() => OpenVariant(-1));
             }
@@ -486,7 +493,7 @@ namespace SashaRX.UnityMeshLab
                             i == layerStack.layers.Count - 1 ? "It is the top layer." : null)) up = i;
                     if (UiActions.Row("▼", "Move the layer down: under the one below it.", UiTheme.RowIconButtonWidth, UiRole.Neutral,
                             i == 0 ? "It is the bottom layer." : null)) down = i;
-                    if (UiActions.Row("−", "Remove the layer.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                    if (UiActions.Row("−", "Remove the layer. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
                 }
             }
             if (up.HasValue) { Swap(up.Value, up.Value + 1); selectedLayer = up.Value + 1; }
@@ -625,7 +632,7 @@ namespace SashaRX.UnityMeshLab
 
         static void DrawPalette(VertexColorLayer layer)
         {
-            layer.paletteBy = UiFields.Choice("By", "Element: a random colour of the palette per connected piece, the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
+            layer.paletteBy = UiFields.Choice("By", "Piece: a random colour of the palette for each piece of a mesh (a stretch of its surface that touches no other), the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
             if (layer.paletteBy == VertexColorPaletteBy.Element)
                 layer.paletteSeed = UiFields.Int("Seed", "Another seed deals the colours to the pieces again.", layer.paletteSeed);
             layer.palette ??= new List<Color>();
@@ -634,7 +641,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     layer.palette[i] = UiFields.Colour("Colour " + (i + 1), "A colour of the palette.", layer.palette[i]);
-                    if (UiActions.Row("−", "Remove this colour.", UiTheme.RowIconButtonWidth, UiRole.Danger,
+                    if (UiActions.Row("−", "Remove this colour. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger,
                             layer.palette.Count <= 1 ? "A palette keeps one colour." : null)) remove = i;
                 }
             if (remove.HasValue) layer.palette.RemoveAt(remove.Value);
@@ -661,7 +668,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < layer.masks.Count; i++)
             {
                 var term = layer.masks[i];
-                string title = "Mask " + (i + 1) + ": " + term.field.kind + (term.enabled ? "" : " (off)");
+                string title = "Mask " + (i + 1) + ": " + KindName(term.field.kind) + (term.enabled ? "" : " (off)");
                 if (!UiSection.Fold("vertex_layers.mask" + i, title, true)) continue;
                 term.enabled = UiFields.Check("On", "The term counts in the mask.", term.enabled);
                 if (i > 0)
@@ -674,10 +681,13 @@ namespace SashaRX.UnityMeshLab
                 layer.masks.Add(new VertexColorMaskTerm());
         }
 
+        // A field's kind as its popup names it (InspectorName).
+        internal static string KindName(VertexColorFieldKind kind) => kind == VertexColorFieldKind.Element ? "Piece" : kind.ToString();
+
         // A field's kind and settings, then its shape in a fold.
         static void DrawField(VertexColorField field, string shapeFold)
         {
-            var kind = UiFields.Choice("Field", "What the value at a vertex is read from.", field.kind);
+            var kind = UiFields.Choice("Field", "What the value at a vertex is read from. Piece: a random value for each piece of a mesh (a stretch of its surface that touches no other), the same on every LOD.", field.kind);
             if (kind != field.kind) ChooseField(field, kind);
             switch (field.kind)
             {

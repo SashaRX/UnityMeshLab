@@ -30,6 +30,17 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Show in Scene is off", Shown(drawn: false));
         }
 
+        // The room chosen for the list of missing probes limits the refinement: its button says which one, and how to refine all.
+        [Test]
+        public void ARefinementOfOneRoomNamesIt()
+        {
+            string words = LightProbesTool.RefinesOneRoomWords("Kitchen");
+            StringAssert.Contains("Kitchen", words);
+            StringAssert.Contains("Every room", words);
+            StringAssert.StartsWith("Only the probes in no room are refined.", LightProbesTool.RefinesOneRoomWords(BakedProbeCheck.Room.Outside.label),
+                "The list's entry for the probes outside every room is no room's name");
+        }
+
         // How many a wall hides is not counted: the number is the most there can be, and the walls are named.
         [Test]
         public void WithThroughWallsOffTheWallsAreNamed()
@@ -127,6 +138,14 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("No Street area in step 1", LightProbesTool.GroundFallback(streets, streets: false, selected: 0));
             Assert.AreEqual(LightProbesTool.OutdoorScope.Streets, LightProbesTool.EffectiveScope(-1, streets: true, selected: 0), "nothing chosen yet");
             Assert.IsNull(LightProbesTool.GroundFallback(outside, streets: true, selected: 0));
+        }
+
+        [Test]
+        public void AResultNotTakenSaysEverythingThatDropsIt()
+        {
+            string words = LightProbesNext.Words(LightProbesNext.Kind.Take, new LightProbesNext.Facts());
+            foreach (string end in new[] { "the window closes", "another scene is opened", "Play starts", "scripts compile" })
+                StringAssert.Contains(end, words);
         }
 
         [Test]

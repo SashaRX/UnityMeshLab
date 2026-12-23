@@ -35,7 +35,8 @@ Thumbs.db
 # Native plugins are tracked (needed for UPM git install)
 # They are built from Native~/ by .github/workflows/build-native.yml
 
-# CMake build output (meshoptimizer, CoACD and Embree are fetched into it)
+# CMake output of a build made inside Native~ (meshoptimizer, CoACD and Embree are
+# fetched into it); the documented build goes to build/, ignored above
 Native~/_deps/
 
 # Local agent/session state and generated experiment output

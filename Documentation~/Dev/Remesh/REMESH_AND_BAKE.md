@@ -6,9 +6,9 @@ meshes, materials, importers, scene objects and LODGroups are not replaced, unle
 you ask for it with **Replace Source FBX…** (see *Save* below).
 
 Source-preview mesh reads and skinned posing are scheduled after IMGUI drawing.
-The sidebar shows `Preparing source preview…` while queued. Empty meshes are
+The right column says `Reading the original for its preview…` while queued. Empty meshes are
 omitted from the preview. If a nonempty mesh has no Position channel or its data
-cannot be read, the partial preview is discarded and the sidebar shows the error
+cannot be read, the partial preview is discarded and the right column shows the error
 with **Read Again**. Selecting another source or refreshing also retries.
 Queued work is cancelled when the preview/tool is cleared. MeshData availability
 is checked against the source layout/count; imported buffers use the Editor
@@ -27,16 +27,19 @@ date and why. A stage's rarer settings stand in its *Fine-tuning*.
 
 The tab reads the source and then runs four native/bake stages. **Read Model**
 in the Remesh stage captures and filters the source, welds the geometry-only
-support and prepares the selected closures without invoking native Remesh. The
-**Holes** preview shows all retained hierarchy nodes: grey original faces,
+support and prepares the selected closures without invoking native Remesh. **Close
+holes** is off by default: without it nothing is closed, and the Holes view says that
+the holes were not checked. Its methods and limits are in [CAP.md](CAP.md) and
+[BRIDGE.md](BRIDGE.md). The **Holes** preview shows all retained hierarchy nodes: grey original faces,
 orange/purple lids, cyan original hole rims and red holes that could not be closed.
 Each refused contour has a selectable reason; its refusal does not cancel closures
 on other contours. A failed compound Cap or Bridge is rolled back in full. Its summary
 reports how many meshes were read, what was left out, and how many holes are closed. A partial
-loop selection can be inspected even with other holes still open. Remesh consumes
-the same snapshot; a subsequent solid-input or native-output refusal retains it.
+selection of holes can be inspected even with other holes still open. Remesh then needs
+every hole closed; it consumes
+the same snapshot, and a subsequent solid-input or native-output refusal retains it.
 Changing capture/filter/closure settings requires reading the model again. Changing
-only Solve, trim, Simplify, UV or bake settings reuses the captured support.
+only Fit to original, Trim to original, Simplify, UV or bake settings reuses the captured support.
 
 A mesh the source cannot give (no UV0, an empty material slot, over 512 MiB of
 textures) is left out and named in the Remesh stage with the reason; **Show Left-Out
@@ -49,8 +52,8 @@ the updated connectivity. Unsupported contours still retain their refusal reason
 
 Automatic closure supports more than 16 selected contours, with work budgets for
 partner analysis instead of a global loop-count refusal. It recognizes mutually
-continuing collars and close, oppositely wound thin skins as Bridge candidates.
-Independent rims try local planar closure and then an audited curved Surface Cap.
+continuing collars and close, oppositely wound thin skins as Bridge candidates (Join
+two holes). Independent rims try flat lids and then an audited curved one.
 The full proposal is discarded on refusal; accepted closures on other rims remain.
 
 Each stage has its own settings and button; running a
@@ -69,10 +72,10 @@ panel previews the result:
   apply to the stage mesh like to any other mesh: with the result stage shown,
   the UV layer draws the atlas's islands and their borders on the model in 3D.
   The normal-map toggle applies the baked tangent-space normal map to the
-  result stage only (earlier stages have no tangents); with *Hard edges = UV
+  result stage only (earlier stages have no tangents); with *Hard edges* at *At UV
   islands* the vertex normals are smooth by design, so this toggle is what
-  shows the transferred detail — the vivid pink/cyan atlas in **Textures ▸ Normal**
-  is that same detail in tangent space, not corruption.
+  shows the transferred detail: the vivid pink/cyan atlas of the texture *Normal*
+  in the **Textures** view is that same detail in tangent space, not corruption.
   **Show trimmed faces**, at the *Remesh* stage, shows the untrimmed remesh coloured
   by what *Trim to original* did with each face: green kept, red the back
   of a sheet (a source face within reach faces the other way), orange a rim or a
@@ -85,8 +88,11 @@ panel previews the result:
   With *Keep hierarchy* the 3D view shows every part; **Part** picks the one whose
   textures, UVs and numbers are shown.
   The panel also reports the atlas: island count and texel usage.
-- **Textures** — each baked map (base color, normal, metallic/smoothness, occlusion,
-  emission).
+  With holes closed, **Show lids** on the simplified mesh also offers to take lids nobody
+  sees out of the result again and to put them back: [the mask and its
+  buttons](CAP.md#revision-3-bridge-three-planes-and-projected-masks).
+- **Textures**: each baked map, picked in **Texture** (base color, normal,
+  metallic and smoothness, occlusion, emission).
 
 The canvas's **UV** mode (the UV | 3D switch at its bottom) shows the result's
 atlas once Normals & UV ran — the same shells, wire, border, spot picking and
@@ -262,9 +268,10 @@ own, or the temporary ones of the remesh.
    The measured balanced chart default uses max cost 2, normal deviation 2,
    **roundness 0.5**, straightness 6, hard-edge seam 4 and one iteration.
    Rotation is on; block alignment and brute force are off. Previously saved
-   values stay intact. **Defaults** of the Fine-tuning explicitly applies these
-   chart/packing defaults while preserving texture size/padding, optimizer
-   toggles, mesh, shading and bake settings. See the
+   values stay intact. **Defaults** of the Fine-tuning applies these
+   chart/packing defaults and the default Normal weighting and Normal smoothing,
+   while preserving texture size/padding, optimizer
+   toggles, hard edges, mesh and bake settings. See the
    [settings comparison](../Uv/XATLAS_DEFAULTS.md) for the corpus and tradeoffs.
    **Fewer islands** is enabled by default, including restored settings.
    It compares the requested unwrap with up to two chart-growth alternatives
@@ -596,7 +603,7 @@ Normal maps are decoded on the GPU before readback and transformed from source
 TBN to destination TBN. Metallic/smoothness, occlusion and emission stay separate
 from base color. The output normal map is imported as a Unity normal map.
 
-The bake and the Textures view store canonical RGB normals. The Result Lit preview uses
+The bake and the Textures view store canonical RGB normals. The lit 3D view of the result uses
 a separate linear GPU texture packed for the active shader decoder. Android's
 DXT5nm setting enables AG decoding in URP, so its preview places normal X in alpha;
 feeding a raw RGB texture with alpha 1 would make lighting depend on chart tangents.

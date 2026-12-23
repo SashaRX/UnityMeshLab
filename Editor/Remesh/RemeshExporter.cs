@@ -426,12 +426,28 @@ namespace SashaRX.UnityMeshLab
 
         // ── pieces ──
 
-        internal static Shader ResolveShader(bool unlit, out bool urp)
+        /// <summary>
+        /// Why this project's render pipeline takes no result, or null: said before a run, since a run of minutes could
+        /// only end in a save that fails.
+        /// </summary>
+        internal static string RenderPipelineProblem()
         {
             var pipeline = GraphicsSettings.currentRenderPipeline;
-            urp = pipeline != null;
-            if (urp && !pipeline.GetType().Name.Contains("Universal"))
-                throw new InvalidOperationException("Result materials support Built-in and URP; HDRP export is not implemented.");
+            return pipeline ? RenderPipelineProblem(pipeline.GetType().Name) : null;
+        }
+
+        /// <summary>The same for a render pipeline asset of this type.</summary>
+        internal static string RenderPipelineProblem(string assetType)
+        {
+            if (assetType.Contains("Universal")) return null;
+            string used = assetType.Contains("HDRenderPipeline") ? "HDRP" : assetType;
+            return $"Remesh & Bake makes materials for the Built-in Render Pipeline and URP only. This project uses {used}, so a result could not be saved.";
+        }
+
+        internal static Shader ResolveShader(bool unlit, out bool urp)
+        {
+            urp = GraphicsSettings.currentRenderPipeline != null;
+            if (RenderPipelineProblem() is string problem) throw new InvalidOperationException(problem);
             string shaderName = unlit ? (urp ? "Universal Render Pipeline/Unlit" : "Unlit/Texture")
                 : urp ? "Universal Render Pipeline/Lit" : "Standard";
             var shader = Shader.Find(shaderName);

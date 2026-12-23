@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
     /// <summary>What a palette is picked by.</summary>
     internal enum VertexColorPaletteBy
     {
+        [InspectorName("Piece")]
         Element,  // a connected piece of the mesh, its vertices welded by position: random colour of the palette
         Submesh,  // the submesh's index, in palette order
         Mesh,     // the mesh's index in the model, in palette order
@@ -71,7 +72,8 @@ namespace SashaRX.UnityMeshLab
         Radial,     // distance from an axis through the centre (a cylinder), 1 at the farthest corner of the bounds
         Spherical,  // distance from the centre, 1 at the farthest corner of the bounds
         Noise,      // 3D gradient noise in model units, in octaves
-        Element,    // a random value per element, the same over the element
+        [InspectorName("Piece")]
+        Element,    // a random value per piece of the mesh, the same over the piece
         Submesh,    // the submesh's index over the last index
         Channel,    // a channel the mesh carries: a vertex colour component or a UV component
         Facing,     // how much the normal faces a direction: 0 away, ½ across, 1 towards

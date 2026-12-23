@@ -64,6 +64,58 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, Saved().GetComponent<LODGroup>().lodCount);
         }
 
+        static float[] Heights(LODGroup lodGroup) => lodGroup.GetLODs().Select(lod => lod.screenRelativeTransitionHeight).ToArray();
+
+        [Test]
+        public void AnAddedLevelHasRoomBeforeTheModelIsHidden()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            lods[1].screenRelativeTransitionHeight = .01f;
+            lodGroup.SetLODs(lods);
+
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .25f, .01f }).Within(1e-5f),
+                "Put after the last level's 1 %, the new one would show only between 0.5 % and 1 % of the screen.");
+            Assert.IsEmpty(lodGroup.GetLODs()[2].renderers);
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "A group made of one level gives the second its room too.");
+        }
+
+        [Test]
+        public void AnAddedLevelNeverHidesTheModelSooner()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            // Unity's own distances of a new LODGroup: half of the level before the new one is under the 10 % it was hidden at.
+            lodGroup.SetLODs(new[] { new LOD(.6f, lods[0].renderers), new LOD(.3f, lods[1].renderers), new LOD(.1f, new Renderer[0]) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .6f, .3f, .15f, .075f }).Within(1e-5f));
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) { fadeTransitionWidth = .4f } });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.AreEqual(.4f, lodGroup.GetLODs()[0].fadeTransitionWidth, 1e-5f, "The level keeps its cross-fade.");
+        }
+
+        [Test]
+        public void AfterARemovedLevelTheModelIsHiddenWhereItWas()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            LOD[] Three() => new[] { new LOD(.5f, lods[0].renderers), new LOD(.25f, lods[1].renderers), new LOD(.01f, new Renderer[0]) };
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 2, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The kept level's 25 % was only its switch to the level removed.");
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The other levels keep their distances.");
+        }
+
         [Test]
         public void RemoveIsRefusedWhereTheLevelCountDiffers()
         {

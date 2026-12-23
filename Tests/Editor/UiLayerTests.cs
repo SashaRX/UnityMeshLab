@@ -566,6 +566,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACheckThatReadNothingIsNotOk()
+        {
+            var row = new UiCheck { Name = "Bone weights", NothingRead = "nothing read: skinned meshes" };
+            Assert.AreEqual(UiCheckRow.NotCheckedWords, UiCheckRow.StatusText(row), "Not run yet");
+            row.Run = UiCheckRun.Checked;
+            Assert.AreEqual("nothing read: skinned meshes", UiCheckRow.StatusText(row));
+            Assert.AreEqual(UiState.Skipped, UiCheckRow.State(row));
+            Assert.AreEqual(UiCheckRow.NothingReadWords, UiCheckRow.Summary(row));
+
+            var ok = new UiCheck { Run = UiCheckRun.Checked };
+            Assert.AreEqual(UiCheckRow.OkWords, UiCheckRow.Summary(row, ok), "One row that read something is an answer");
+        }
+
+        [Test]
         public void ACheckRowsButtonSaysWhatItsFixDoes()
         {
             var row = new UiCheck { Found = 2, Fixable = true, Run = UiCheckRun.NotChecked };

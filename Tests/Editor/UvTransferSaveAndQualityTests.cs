@@ -209,6 +209,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunRefusedForItsReimportSaysWhatToTickAndWhere()
+        {
+            string meshes = UvTransferWorkflow.ReimportRefusedWords(true);
+            StringAssert.Contains("the UV2 of the other meshes too. Tick every mesh with all its LODs in the list at the right", meshes);
+            StringAssert.EndsWith("then redo single meshes.", meshes);
+            string one = UvTransferWorkflow.ReimportRefusedWords(false);
+            StringAssert.Contains("the UV2 of the LODs without a tick too. Tick every LOD in Fine-tuning", one);
+            StringAssert.DoesNotContain("mesh", one.Substring(one.IndexOf("and that drops", StringComparison.Ordinal)), "a model of one mesh has no other");
+        }
+
+        [Test]
         public void RemovingTheSavedUv2AsksForAllItTakes()
         {
             string plain = SavedUv2Removal.Question("Crate", 1, null, null, null);
@@ -332,6 +343,64 @@ namespace SashaRX.UnityMeshLab.Tests
             typeof(UvTransferWorkflow).GetMethod("RunStageRecorded", Private)
                 .Invoke(workflow, new object[] { 4, (Func<Task>)(() => Task.FromCanceled(new System.Threading.CancellationToken(true))) });
             Assert.AreEqual(UiState.NotRun, Stage(workflow, 4).State, "a Cancel is a choice, no failure");
+        }
+
+        [Test]
+        public void AStageThatFailedIsNoFaultOfTheRunAfterIt()
+        {
+            var context = new UvToolContext();
+            context.MeshEntries.Add(new MeshEntry { originalMesh = NewMesh("Crate"), transferredMesh = NewMesh("Reversed") });
+            var workflow = Workflow(context);
+            typeof(UvTransferWorkflow).GetMethod("RunStageRecorded", Private)
+                .Invoke(workflow, new object[] { 4, (Func<Task>)(() => Task.FromException(new InvalidOperationException("The layout is larger than 4096 px."))) });
+            Assert.AreEqual(UiState.Error, RunResult(workflow).state);
+
+            // As Run Reverse UV begins, and what it leaves.
+            typeof(UvTransferWorkflow).GetMethod("ForgetRunProblems", Private).Invoke(workflow, null);
+            context.HasRepack = context.HasTransfer = true;
+            typeof(UvTransferWorkflow).GetField("reverseSummary", Private).SetValue(workflow, "Atlas 512²");
+
+            Assert.AreEqual(UiState.Ok, RunResult(workflow).state);
+            StringAssert.StartsWith("New UV2 made by Reverse UV", RunResult(workflow).words);
+            Assert.AreNotEqual(UiState.Error, Stage(workflow, 4).State);
+        }
+
+        [Test]
+        public void ARunThatFailedSaysThatTheUv2MadeBeforeItIsStillThere()
+        {
+            var context = new UvToolContext { HasRepack = true };
+            foreach (string name in new[] { "Crate", "Lid" })
+            {
+                var go = new GameObject(name);
+                owned.Add(go);
+                context.MeshEntries.Add(new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), originalMesh = NewMesh(name), repackedMesh = NewMesh("Packed") });
+            }
+            var workflow = Workflow(context);
+            void Fail(Action during)
+            {
+                typeof(UvTransferWorkflow).GetMethod("NoteHeldBeforeRun", Private).Invoke(workflow, null);
+                typeof(UvTransferWorkflow).GetMethod("ForgetRunProblems", Private).Invoke(workflow, null);
+                during();
+                typeof(UvTransferWorkflow).GetMethod("RunStopped", Private).Invoke(workflow, new object[] { new InvalidOperationException("No layout") });
+                typeof(UvTransferWorkflow).GetMethod("NoteLostInRun", Private).Invoke(workflow, null);
+            }
+
+            Fail(() => { });
+            Assert.AreEqual((UiState.Error, "No layout. The new UV2 made before is still there and can be saved."),
+                (RunResult(workflow).state, RunResult(workflow).words));
+
+            // The run made one of them anew before it failed at another mesh.
+            Fail(() => context.MeshEntries[0].uv2Run = 1);
+            Assert.AreEqual("No layout. The new UV2 of the other meshes is still there.", RunResult(workflow).words);
+
+            context.MeshEntries[0].uv2Run = 0;
+            Fail(() => context.MeshEntries[0].repackedMesh = null);
+            Assert.AreEqual("No layout. The new UV2 made before for 1 mesh, not saved, is gone. The new UV2 of the other meshes is still there.",
+                RunResult(workflow).words);
+
+            // The run dropped the old one of the last mesh and made it anew before it failed.
+            Fail(() => context.MeshEntries[1].uv2Run = 1);
+            Assert.AreEqual("No layout", RunResult(workflow).words, "nothing of a run before is held");
         }
 
         // ── Whether it is good for a bake ──
@@ -490,6 +559,14 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("this model's", UvTransferWorkflow.SettingsPlaceWords(true, "Crate_uv2data.asset"));
             StringAssert.Contains("at the next save, in Crate_uv2data.asset", UvTransferWorkflow.SettingsPlaceWords(false, "Crate_uv2data.asset"));
             StringAssert.Contains("on this computer", UvTransferWorkflow.SettingsPlaceWords(false, null));
+        }
+
+        [Test]
+        public void AButtonThatWaitsForTheRunNamesItAndSaysWhereToCancelIt()
+        {
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish, or cancel it at the bottom of the window.", UvTransferWorkflow.WaitForRun("Reverse UV", true));
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish.", UvTransferWorkflow.WaitForRun("Reverse UV", false), "No Cancel is promised while there is none");
+            Assert.AreEqual("Wait for the run to finish.", UvTransferWorkflow.WaitForRun(null, false));
         }
     }
 }

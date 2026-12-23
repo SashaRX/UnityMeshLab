@@ -7,6 +7,7 @@
 // session (PivotDraftStore) and can be taken back (Undo Edit).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -35,14 +36,16 @@ namespace SashaRX.UnityMeshLab
             draftFor = signature;
             folded.Clear();
             ForgetPicks();
+            // The edits came back with the way back through them: Undo Edit goes on where it was.
+            history.Clear();
+            history.AddRange(PivotDraftStore.Before(target.fbxPath));
             if (dropped > 0)
                 Say(Place.Tree, UiState.Warning, $"'{System.IO.Path.GetFileName(target.fbxPath)}' changed since its tree was edited here: {dropped} edit(s) no longer fit and are gone");
         }
 
-        // Another tree: nothing picked in the old one, or edited before it, has a place in it.
+        // Another tree: nothing picked in the old one has a place in it.
         void ForgetPicks()
         {
-            history.Clear();
             picked.Clear();
             picked.Add(0);
             selectedItem = pickedFrom = 0;
@@ -114,7 +117,7 @@ namespace SashaRX.UnityMeshLab
             if (InTree(selectedItem)) picked.Add(selectedItem);
             else PickRow(draft.Items.FirstOrDefault(i => i.source == edited && InTree(i.id))?.id ?? 0);
             PivotDraftStore.Keep(target.fbxPath, PivotDraftStore.Signature(target.nodes.Select(n => (n.name, n.parent))),
-                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft);
+                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft, history);
         }
 
         bool InTree(int id) => id == 0 || (id > 0 && id < draft.Items.Count && draft.Items[id].parent >= 0);
@@ -500,7 +503,7 @@ namespace SashaRX.UnityMeshLab
                 if (several == 1 && item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeletePicked(true));
             }
             menu.AddSeparator("");
-            WritingItem(menu, "Split Elements", SplitProblem(item), item.source, StartSplit);
+            WritingItem(menu, SplitLabel, SplitProblem(item), item.source, StartSplit);
             WritingItem(menu, "Bake Scale", BakeScaleProblem(item), item.source, StartBakeScale);
             menu.AddSeparator("");
             menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
@@ -591,9 +594,10 @@ namespace SashaRX.UnityMeshLab
             renameFocus = true;
             Repaint();
             // Its name is being typed already: what is typed stays.
-            if (renaming == id) return;
+            if (renaming == id && !renameTaken) return;
             if (renaming >= 0) EndRenaming(true);
             renaming = id;
+            renameTaken = false;
             renameText = draft.Items[id].name;
         }
 
@@ -615,14 +619,30 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.FocusTextInControl(control);
                 renameFocus = false;
             }
-            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) EndRenaming(true);
+            else if (renameTaken)
+            {
+                // No button is held any more: the field may go.
+                if (e.rawType == EventType.MouseUp || e.rawType == EventType.MouseMove) EndRenaming(true);
+            }
+            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) TakeName(true);
         }
 
         void EndRenaming(bool keep)
         {
+            if (!renameTaken) TakeName(keep);
+            renaming = -1;
+            renameTaken = false;
+            Repaint();
+        }
+
+        // The name leaves the field, which a click away keeps on screen until the mouse button is up: Unity numbers the
+        // controls as they are drawn, and with the field gone between the two halves of a click the button pressed
+        // (Revert, Apply) would have another number and never hear that it was let go.
+        void TakeName(bool keep)
+        {
             bool typed = keep && NameTyped;
             int id = renaming;
-            renaming = -1;
+            renameTaken = true;
             // None outside an event of the window (the row's menu starts another rename): the new field takes the keyboard then.
             if (Event.current != null) GUI.FocusControl(null);
             if (typed)
@@ -641,7 +661,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Another name than the node's stands in the open field.
-        bool NameTyped => renaming > 0 && InTree(renaming) && draft.Items[renaming].name != renameText;
+        bool NameTyped => renaming > 0 && !renameTaken && InTree(renaming) && draft.Items[renaming].name != renameText;
 
         // A press anywhere in the window: the name it ends may be refused (EndRenaming), and one whose field is not drawn now,
         // its row scrolled away or the tree's box closed, is ended here as the field itself would end it.
@@ -682,7 +702,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Button("Undo Edit", "Takes back the last edit of the tree. (Ctrl+Z is Unity's own Undo: it takes back changes of the scene, not these.)",
-                        UiRole.Neutral, history.Count == 0 ? "No edit to take back" : WritingTreeBlock))
+                        UiRole.Neutral, UndoEditBlockedBy))
                         UndoEdit();
                     if (UiActions.Button("Revert", "Drops every edit of the tree not yet written: it is as the FBX has it again.", UiRole.Danger,
                         draft.Changed ? WritingTreeBlock : "Nothing edited"))
@@ -699,6 +719,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         string WritingTreeBlock => WritingTree ? "The tree is being written into the FBX" : null;
+
+        string UndoEditBlockedBy
+        {
+            get
+            {
+                if (history.Count > 0) return WritingTreeBlock;
+                return NoStepLeft(draft.Changed, draft.Items.Count);
+            }
+        }
+
+        // Why Undo Edit has no step to go back to, in a tree of so many nodes.
+        internal static string NoStepLeft(bool changed, int nodes)
+        {
+            if (!changed) return "No edit to take back";
+            return nodes > PivotDraftStore.KeptNodes
+                ? $"A model of more than {PivotDraftStore.KeptNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes keeps no steps "
+                    + "after another model was shown, the window was closed or scripts compiled: Revert drops all the edits"
+                : "The edits left are too far back to be taken back one by one: Revert drops them all";
+        }
 
         const string DeleteTooltip =
             "Takes the picked node(s) and everything below them out of the tree (Delete key). They leave the FBX with Apply Names & Hierarchy, together with " +

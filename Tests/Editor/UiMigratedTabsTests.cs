@@ -8,7 +8,7 @@ namespace SashaRX.UnityMeshLab.Tests
     /// <summary>
     /// A tab that moved to the shared interface layer stays on it: its file holds no colour
     /// literal, no tint of its own, no numeric size, no help box, no file written in place and no copy of a helper
-    /// (Documentation~/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
+    /// (Documentation~/Dev/UI_GUIDELINES.md). A tab's pull request adds its files to the list.
     /// </summary>
     public class UiMigratedTabsTests
     {
@@ -87,12 +87,14 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Uv/SavedUv2Removal.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
+            "Editor/Tools/CleanupTool.CheckModel.cs",
             "Editor/Tools/CleanupTool.FbxFile.cs",
             "Editor/Tools/CleanupTool.Findings.cs",
             "Editor/Tools/CleanupTool.Levels.cs",
             "Editor/Tools/CleanupTool.MaterialReplace.cs",
             "Editor/Tools/CleanupTool.MeshChecks.cs",
             "Editor/Tools/CleanupTool.MeshDefects.cs",
+            "Editor/Tools/CleanupTool.SkinnedMeshes.cs",
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",

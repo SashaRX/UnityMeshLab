@@ -70,6 +70,17 @@ namespace SashaRX.UnityMeshLab
         public static LastResult Last { get; private set; }
 
         /// <summary>
+        /// How many pieces of work have ended without their result so far, cancelled or stopped by an error. A lesson of
+        /// the guide reads it before and after a press: a step that waits for work is not done by work that came to
+        /// nothing. Every top-level operation counts itself; a run that is no operation of the strip's is told by its
+        /// tab (<see cref="NoteCutShort"/>). Main thread only.
+        /// </summary>
+        internal static int CutShort { get; private set; }
+
+        /// <summary>A run that is no operation of the strip's ended without its result.</summary>
+        internal static void NoteCutShort() => CutShort++;
+
+        /// <summary>
         /// True if the user clicked Cancel in the Background Tasks panel or
         /// in the inline status strip. Long loops should poll this between
         /// safe abort points.
@@ -283,6 +294,7 @@ namespace SashaRX.UnityMeshLab
                     status   = status,
                 };
                 _snapshot.active = false;
+                if (status != Progress.Status.Succeeded) NoteCutShort();
                 lock (_crossGate)
                 {
                     _cancelableNow = false;

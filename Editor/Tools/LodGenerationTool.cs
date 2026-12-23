@@ -94,6 +94,8 @@ namespace SashaRX.UnityMeshLab
         GameObject foundFor;
         List<(GameObject go, int lodIndex)> foundSiblings;
         readonly List<string> foundLines = new List<string>();
+        // LODGroups below the selection, which Create LODGroup replaces by one.
+        int groupsBelow;
         bool selectionStale = true;
 
         // ── Lifecycle ──
@@ -336,10 +338,13 @@ namespace SashaRX.UnityMeshLab
                 if (Context?.LodGroup == null) return null;
                 string reduced = sourceReduced ? $" LOD{Context.SourceLodIndex}'s full mesh in the file is replaced by the reduced one." : "";
                 return holdsGenerated
-                    ? "Saves the generated levels, and every other change made to this model in Mesh Lab, into its FBX." + reduced
-                    : "Saves every change made to this model in Mesh Lab into its FBX. The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
+                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + reduced
+                    : "Saves what is on this model's meshes into its FBX. " + HeldElsewhere +
+                      " The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
             }
         }
+
+        const string HeldElsewhere = "A result another tab still holds is saved from that tab.";
 
         public string SaveBlockedBy => null;
 
@@ -356,9 +361,9 @@ namespace SashaRX.UnityMeshLab
             switch (found)
             {
                 case Found.Siblings:
-                    if (UiEmptyState.Draw("LODs without a LODGroup",
-                            $"'{foundFor.name}' and the objects beside it are named _LOD{{N}}. Create the LODGroup that switches between them.",
-                            CreateLabel, "Make a LODGroup on the objects' parent with each object at its LOD. Undo takes it back.",
+                    if (UiEmptyState.Draw("LODs without a LODGroup", LodsHint(foundFor.name, foundSiblings.Count), CreateLabel,
+                            "Make a LODGroup on the objects' parent with each object at its LOD. " + AddLodGroupOptions.SwitchedOffTooltip +
+                            "Undo takes it back.",
                             Context.ModelKeptBy))
                         Later(CreateFromSiblings);
                     foreach (string line in foundLines) UiStatus.Note(line);
@@ -366,15 +371,16 @@ namespace SashaRX.UnityMeshLab
                 case Found.Chains:
                     if (UiEmptyState.Draw("Several models with LODs",
                             $"Below '{foundFor.name}' stand the LODs of more than one model. Select an object of one of them to give it a LODGroup " +
-                            "of its own, or create one LODGroup for all of them.",
-                            CreateLabel, CreateByNameTooltip, Context.ModelKeptBy))
+                            "of its own, or create one LODGroup for all of them." + AddLodGroupOptions.ReplacedWords(groupsBelow),
+                            CreateLabel, AddLodGroupOptions.CreateTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
                 case Found.Renderers:
                     if (UiEmptyState.Draw("No LODGroup",
-                            $"'{foundFor.name}' has meshes and no LODGroup. Create one: its meshes go to LOD0, those named _LOD{{N}} to LOD N.",
-                            CreateLabel, CreateByNameTooltip, Context.ModelKeptBy))
+                            $"'{foundFor.name}' has meshes and no LODGroup. Create one: its meshes named _LOD{{N}} go to LOD N; without such names all " +
+                            "go to LOD0." + AddLodGroupOptions.ReplacedWords(groupsBelow),
+                            CreateLabel, AddLodGroupOptions.CreateTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
@@ -386,8 +392,20 @@ namespace SashaRX.UnityMeshLab
         }
 
         const string CreateLabel = "Create LODGroup";
-        const string CreateByNameTooltip = "Make one LODGroup on the selected object: the meshes named _LOD{N} go to LOD N, the others to LOD0. " +
-            "LODGroups below it are replaced, their levels kept. Undo takes it back.";
+
+        /// <summary>
+        /// What the tab says of the objects named _LOD{N} it found (<see cref="LodGroupUtility.FindLodSiblings"/>): the selected
+        /// one and those of its name beside it, or those under a selected object that has no such name itself.
+        /// </summary>
+        internal static string LodsHint(string selected, int count)
+        {
+            bool itself = MeshNaming.HasLodSuffix(selected);
+            if (count == 1)
+                return (itself ? $"'{selected}' has no other LOD of its name beside it." : $"One object under '{selected}' is named _LOD{{N}}.") +
+                    " Create a LODGroup with this one level.";
+            return (itself ? $"'{selected}' and the objects of its name beside it are named _LOD{{N}}."
+                    : $"{count:N0} objects under '{selected}' are named _LOD{{N}}.") + " Create the LODGroup that switches between them.";
+        }
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
         void ReadSelection()
@@ -396,6 +414,7 @@ namespace SashaRX.UnityMeshLab
             foundFor = Selection.activeGameObject;
             foundSiblings = null;
             foundLines.Clear();
+            groupsBelow = 0;
             found = Found.Nothing;
             if (foundFor == null) return;
             var siblings = LodGroupUtility.FindLodSiblings(foundFor);
@@ -405,7 +424,7 @@ namespace SashaRX.UnityMeshLab
                 foundSiblings = siblings;
                 foreach (var (go, lodIndex) in siblings)
                 {
-                    var renderers = go.GetComponentsInChildren<Renderer>();
+                    var renderers = LodHierarchy.SiblingRenderers(go);
                     int tris = 0;
                     foreach (var r in renderers)
                     {
@@ -417,6 +436,8 @@ namespace SashaRX.UnityMeshLab
             }
             else if (LodGroupUtility.HasAmbiguousLodChains(foundFor)) found = Found.Chains;
             else if (foundFor.GetComponentInChildren<Renderer>() != null) found = Found.Renderers;
+            if (found == Found.Chains || found == Found.Renderers)
+                groupsBelow = foundFor.GetComponentsInChildren<LODGroup>(true).Count(group => group.gameObject != foundFor);
         }
 
         void CreateFromSiblings()
@@ -868,7 +889,8 @@ namespace SashaRX.UnityMeshLab
             if (Context?.LodGroup == null) return;
             lastGenerationError = null;
             var job = JobFromPreview() ?? GenerateJob(baselineStartLod);
-            if (job != null) Run(job);
+            // Refused (the message says why): a lesson that waits for the levels does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
             Repaint();
         }
 

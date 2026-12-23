@@ -1,8 +1,8 @@
 {
   "name": "com.sasharx.unitymeshlab",
-  "version": "1.2.615",
+  "version": "1.2.616",
   "displayName": "Mesh Lab",
-  "description": "Unity Editor tool suite: UV2 lightmap transfer, LOD generation, collision meshes, Remesh & Bake (voxel remesh, new UV0, material and lighting bakes), vertex colour baking, prefab building and mesh cleanup, with a shared UV / 3D canvas and FBX export.",
+  "description": "One editor window that takes a model from a raw FBX to a game-ready asset: checks and fixes, LOD levels, one lightmap layout for every LOD, colliders, baked shading and textures, prefabs. For whole levels: light probes and what the player never sees. A guide in English and Russian, with a lesson for each tab, opens inside the window (Tools > Mesh Lab > Open Mesh Lab).",
   "unity": "6000.0",
   "author": {
     "name": "SashaRX",
@@ -12,7 +12,7 @@
     "type": "git",
     "url": "https://github.com/SashaRX/UnityMeshLab.git"
   },
-  "documentationUrl": "https://github.com/SashaRX/UnityMeshLab",
+  "documentationUrl": "https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Guide/en/README.md",
   "changelogUrl": "https://github.com/SashaRX/UnityMeshLab/blob/main/CHANGELOG.md",
   "licensesUrl": "https://github.com/SashaRX/UnityMeshLab/blob/main/LICENSE",
   "keywords": [
@@ -20,13 +20,17 @@
     "uv",
     "lod",
     "xatlas",
-    "transfer",
+    "uv2",
+    "fbx",
     "editor",
     "remesh",
     "bake",
     "collision",
     "meshoptimizer",
-    "prefab"
+    "prefab",
+    "light probes",
+    "vertex colors",
+    "ambient occlusion"
   ],
   "license": "MIT",
   "dependencies": {

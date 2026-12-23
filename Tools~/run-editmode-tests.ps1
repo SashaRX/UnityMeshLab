@@ -164,7 +164,7 @@ try {
     if (Test-Path -LiteralPath $lockfile) { Remove-Item -LiteralPath $lockfile }
 
     # Direct3D 11: under Direct3D 12 this Editor can crash on exit, every test passed, as it saves its pipeline cache
-    # (D3D12PipelineCacheLibrary::SaveCache, exit code -1073741819; Documentation~/editmode-ci.md).
+    # (D3D12PipelineCacheLibrary::SaveCache, exit code -1073741819; Documentation~/Dev/Tests/EDITMODE_CI.md).
     # No managed debugger: no test needs one, and its listen socket fails on the native Windows runners.
     $arguments = @('-batchmode','-force-d3d11','-disableManagedDebugger','-projectPath',$consumer,'-runTests','-testPlatform','EditMode',
         '-testResults',(Join-Path $results 'tests.xml'),'-logFile',(Join-Path $results 'unity.log'))

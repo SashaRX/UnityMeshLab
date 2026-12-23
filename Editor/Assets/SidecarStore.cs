@@ -58,11 +58,10 @@ namespace SashaRX.UnityMeshLab
             string collision = KeptNames(data.collisionEntries?.Where(e => e != null).Select(e => e.sourceMeshName), meshes);
             // The save first: the UV2 taken out before it is in the file is lost.
             string uv2Out = replayed ?? PostprocessorDefineManager.IsEnabled()
-                ? "press Overwrite FBX, so that the file holds that UV2, then Remove Saved UV2 in the bar over the view"
-                : "the model does not use it while Sidecar UV2 Mode is off. To drop it, press Remove Saved UV2 in the bar over the view; to keep it, "
+                ? "press Overwrite FBX, so that the file holds that UV2, then Remove Saved UV2 in the bar over the canvas"
+                : "the model does not use it while Sidecar UV2 Mode is off. To drop it, press Remove Saved UV2 in the bar over the canvas; to keep it, "
                     + "turn the mode on in Project Settings ▸ Mesh Lab, reimport the model and press Overwrite FBX first";
-            // The button takes out what the file has: collision kept only here goes into the file first.
-            string collisionOut = "take it out with Remove from FBX… in the Collision tab (while that is off, press Overwrite FBX first), and make it again after this change";
+            const string collisionOut = "take it out with Remove from FBX… in the Collision tab, and make it again after this change";
             if (uv2 != null && collision != null)
                 return $"Mesh Lab keeps UV2 of {uv2} and collision of {collision} beside the FBX, made for the points as they are now. For the UV2, {uv2Out}. For the collision, {collisionOut}";
             if (uv2 != null) return $"Mesh Lab keeps UV2 of {uv2} beside the FBX, made for the points as they are now: {uv2Out}";
@@ -243,6 +242,29 @@ namespace SashaRX.UnityMeshLab
                 else AssetDatabase.DeleteAsset(sidecarPath);
             }
             if (cleared > 0) AssetDatabase.SaveAssets();
+            return cleared;
+        }
+
+        /// <summary>How many meshes the sidecar of <paramref name="fbxPath"/> keeps collision of.</summary>
+        internal static int CollisionCount(string fbxPath) => Load(fbxPath)?.collisionEntries?.Count ?? 0;
+
+        /// <summary>
+        /// Drops the collision kept in every sidecar behind <paramref name="fbxPaths"/>, the FBX untouched: for files that hold
+        /// no collision mesh, where no save would take it out. The plan it was made by and everything else stay; a sidecar left
+        /// with nothing is deleted. Returns the number of sidecars that had collision.
+        /// </summary>
+        internal static int ClearCollisionEntries(IEnumerable<string> fbxPaths)
+        {
+            int cleared = 0;
+            foreach (string fbxPath in fbxPaths)
+            {
+                if (CollisionCount(fbxPath) == 0) continue;
+                var data = Load(fbxPath);
+                data.collisionEntries.Clear();
+                cleared++;
+                if (IsEmpty(data)) AssetDatabase.DeleteAsset(PathFor(fbxPath));
+                else Save(data);
+            }
             return cleared;
         }
 

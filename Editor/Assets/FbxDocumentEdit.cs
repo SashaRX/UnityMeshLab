@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
         public static FbxSourceDocument Load(string path)
         {
             try { return new FbxSourceDocument(path); }
-            catch (DllNotFoundException ex) { throw new InvalidOperationException("FBX SDK native library unavailable.", ex); }
+            catch (DllNotFoundException ex) { throw new InvalidOperationException("The library of the FBX SDK (package com.autodesk.fbx) did not load. Restart Unity. If that does not help, close Unity, delete the project's folder Library/PackageCache and open the project again: Unity then installs the packages anew.", ex); }
         }
 
         /// <summary>Writes the document with project export settings and the source's file version.</summary>
@@ -540,7 +540,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The colour set Unity imports: layer 0's, or null. Unity reads vertex colours from
-        /// layer 0 only (TS_UnityExport_SDK FBX_PIPELINE_CHECKLIST I4); a set on another
+        /// layer 0 only (Documentation~/Dev/Fbx/FBX.md §3); a set on another
         /// layer is invisible to it and is left alone.
         /// </summary>
         internal static FbxLayerElementVertexColor ColorElement(FbxMesh mesh)

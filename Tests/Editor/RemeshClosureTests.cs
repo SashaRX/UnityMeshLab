@@ -844,5 +844,24 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally {pipeline.Dispose();}
         }
+
+        [Test]
+        public void ALidIsMeasuredInTheSceneNotInTheModelsOwnUnits()
+        {
+            var mesh=new RemeshNative.IndexedMesh {positions=Box,indices=Faces}.PrepareChannels();
+            var labels=new int[12]; labels[0]=labels[1]=1;
+            // A model of its own units a tenth of a metre long: a side of it is a hundredth of its own area in the scene.
+            var node=new RemeshPipeline.Node {simplified=mesh,completeSimplified=mesh,completeSyntheticFaces=labels,
+                spaceToWorld=Matrix4x4.Scale(Vector3.one*.1f)};
+            var pipeline=new RemeshPipeline();
+            var nodes=(List<RemeshPipeline.Node>)typeof(RemeshPipeline).GetField("nodes",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pipeline);
+            nodes.Add(node);
+            try {
+                pipeline.RestoreSyntheticFaces();
+                double own=RemeshSyntheticFaces.Group(mesh,labels,Matrix4x4.identity).areas[0];
+                Assert.That(node.syntheticRegions.areas[0],Is.EqualTo(own*.01).Within(own*1e-5));
+            }
+            finally {pipeline.Dispose();}
+        }
     }
 }

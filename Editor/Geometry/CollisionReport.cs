@@ -204,7 +204,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static string Engines(Node node)
         {
-            if (node.coacdUnavailable) return "Cutting by planes is not in this build of the native plugin: every group of pieces was cut by voxels";
+            if (node.coacdUnavailable) return "Mesh Lab's library is too old to cut by planes, so every group of pieces was cut by voxels. " + NativeLibraryWords.Update;
             if (node.coacdParts == 0 && node.notClosedParts == 0 && node.overBudgetParts == 0) return null;
             string line = $"Cut by planes: {Groups(node.coacdParts)}";
             if (node.notClosedParts > 0) line += $"; by voxels: {Groups(node.notClosedParts)}, not closed (open edges or holes)";

@@ -213,7 +213,7 @@ namespace SashaRX.UnityMeshLab
                 var node = string.IsNullOrEmpty(path) ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
                 outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the model"
-                    : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
+                    : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its pieces share its bones"
                     : mesh == null ? $"'{node.name}' shows no mesh"
                     : SidecarStore.KeptFor(SidecarStore.Load(modelPath), new[] { mesh.name });
                 plan.split = node;
@@ -249,7 +249,7 @@ namespace SashaRX.UnityMeshLab
         /// pick: beside LOD siblings the parts are a LOD chain of their own, which Unity's import puts in the same LOD
         /// levels), placed where they were, with the node's materials; the node keeps the rest
         /// in its mesh, under the mesh's own name (its ID kept). The polygons are found through a tagged import: each FBX
-        /// corner's place in the Unity mesh, matched to the picked places. Refused as Split Elements is, and where a pick
+        /// corner's place in the Unity mesh, matched to the picked places. Refused as Split into Pieces is, and where a pick
         /// is none or all of a mesh's elements.
         /// </summary>
         internal static Outcome DetachElements(string modelPath, IReadOnlyList<ElementPick> picks)
@@ -304,7 +304,7 @@ namespace SashaRX.UnityMeshLab
         static string PickRefusal(Transform node, Mesh mesh, ElementPick pick, Uv2DataAsset data)
         {
             if (node == null) return $"'{CollisionHierarchyAnalyzer.NodeName(pick.path)}' is not a node below the model's root";
-            if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its elements share its bones";
+            if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its pieces share its bones";
             if (mesh == null) return $"'{node.name}' shows no mesh";
             if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
             return SidecarStore.KeptFor(data, new[] { mesh.name });
@@ -1603,8 +1603,8 @@ namespace SashaRX.UnityMeshLab
                 if (outcome.rebound.Count > 0) Timed("the rebound files' imports and their scenes opened again");
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = plan.removedWords != null ? plan.removedWords
-                    : plan.detached.Count > 0 ? $"picked elements taken out to {(plan.detachedGroup != null ? $"'{plan.detachedGroup}': " : "")}{string.Join(", ", plan.splitParts)}"
-                    : !(plan.split is null) ? $"'{plan.NameOf(plan.split)}' split into {plan.splitParts.Count} element(s): {string.Join(", ", plan.splitParts)}"
+                    : plan.detached.Count > 0 ? $"picked pieces taken out to {(plan.detachedGroup != null ? $"'{plan.detachedGroup}': " : "")}{string.Join(", ", plan.splitParts)}"
+                    : !(plan.split is null) ? $"'{plan.NameOf(plan.split)}' split into {plan.splitParts.Count} piece(s): {string.Join(", ", plan.splitParts)}"
                     : string.Join(", ", plan.changed.Select(n => $"'{n.oldName}' -> '{n.newName}'"));
                 UvtLog.Info($"[FBX Rename] '{modelPath}': {what}; {outcome.rebound.Count} scene/prefab file(s) rebound");
                 foreach (string warning in outcome.warnings) UvtLog.Warn($"[FBX Rename] '{modelPath}': {warning}");
@@ -2048,7 +2048,7 @@ namespace SashaRX.UnityMeshLab
             return chain;
         }
 
-        /// <summary>The most parts Split Elements makes of one mesh.</summary>
+        /// <summary>The most parts Split into Pieces makes of one mesh.</summary>
         internal const int MaxSplitParts = 64;
 
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
@@ -2060,7 +2060,7 @@ namespace SashaRX.UnityMeshLab
                 ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
             var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
             if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; split one that only it shows");
-            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its pieces share its deformers");
             if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
                 throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
             if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
@@ -2074,12 +2074,12 @@ namespace SashaRX.UnityMeshLab
                 for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
             }
             var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
-            if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one element: there is nothing to split");
+            if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one piece: there is nothing to split");
             // A detailed model (bolts, rivets, handles) has hundreds of elements: as many nodes and meshes would hold the
             // editor for minutes and leave a hierarchy no one can work in.
             if (count > MaxSplitParts)
-                throw new FbxStructureRefusalException($"'{name}' has {count} elements: more than {MaxSplitParts} parts are not made by Split Elements. " +
-                    "Split a mesh with fewer elements");
+                throw new FbxStructureRefusalException($"'{name}' has {count} pieces, and Split into Pieces makes {MaxSplitParts} parts at most. " +
+                    "Split a mesh with fewer pieces");
             var byGroup = new List<int>[count];
             for (int g = 0; g < count; g++) byGroup[g] = new List<int>();
             for (int p = 0; p < polygonCount; p++) byGroup[groups[p]].Add(p);
@@ -2143,8 +2143,8 @@ namespace SashaRX.UnityMeshLab
                 var node = FbxNodeAt(root, plan.PathOf(transform))
                     ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
                 var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
-                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; take elements out of one that only it shows");
-                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its elements share its deformers");
+                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; take pieces out of one that only it shows");
+                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its pieces share its deformers");
                 if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
                     throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
                 if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
@@ -2168,8 +2168,8 @@ namespace SashaRX.UnityMeshLab
                 var picked = new List<int>();
                 var rest = new List<int>();
                 for (int p = 0; p < polygonCount; p++) (chosen[groups[p]] > 0 ? picked : rest).Add(p);
-                if (picked.Count == 0) throw new FbxStructureRefusalException($"none of the picked elements of '{name}' was found in the FBX: pick them again");
-                if (rest.Count == 0) throw new FbxStructureRefusalException($"every element of '{name}' is picked: nothing would stay on it");
+                if (picked.Count == 0) throw new FbxStructureRefusalException($"none of the picked pieces of '{name}' was found in the FBX: pick them again");
+                if (rest.Count == 0) throw new FbxStructureRefusalException($"every piece of '{name}' is picked: nothing would stay on it");
 
                 var parent = node.GetParent() ?? throw new FbxStructureRefusalException($"'{name}' has no parent in the FBX");
                 // The part stands beside the node with no transform of its own: its points take the node's placement.
@@ -2237,7 +2237,7 @@ namespace SashaRX.UnityMeshLab
             if (others.ContainsExactly(at)) return -1;
             bool near = picked.Contains(at), nearOther = others.Contains(at);
             if (near && nearOther)
-                throw new FbxStructureRefusalException($"'{name}': a picked element and another stand too close to tell apart in the FBX; pick otherwise");
+                throw new FbxStructureRefusalException($"'{name}': a picked piece and another stand too close to tell apart in the FBX; pick otherwise");
             return near ? 1 : -1;
         }
 

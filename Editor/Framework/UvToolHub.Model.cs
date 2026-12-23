@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An object with a mesh that is no part of the model shown: a click on a light or a camera, or on a part of the
-        // model, changes nothing.
+        // model, changes nothing. A character is one too, so that the tabs can say that its meshes move with bones.
         bool OtherModel(GameObject go)
         {
             if (go == null) return false;
@@ -48,10 +48,13 @@ namespace SashaRX.UnityMeshLab
             if (group != null) return group != ctx.LodGroup;
             if (ctx.ShowsStandalone(go)) return false;
             return SingleMesh(go) != null
-                || go.GetComponentInChildren<MeshFilter>() != null
-                || go.GetComponentInChildren<MeshRenderer>() != null
+                || MeshBelow(go)
+                || go.GetComponentInChildren<SkinnedMeshRenderer>() != null
                 || LodGroupUtility.FindLodSiblings(go) != null;
         }
+
+        static bool MeshBelow(GameObject go) =>
+            go.GetComponentInChildren<MeshFilter>() != null || go.GetComponentInChildren<MeshRenderer>() != null;
 
         static MeshRenderer SingleMesh(GameObject go)
         {
@@ -86,7 +89,8 @@ namespace SashaRX.UnityMeshLab
                 _cachedLodCount = 0;
                 _cachedRendererCount = 0;
             }
-            onlyMeshesBelow = group == null && mesh == null ? go : null;
+            // No mesh of a character brings the save buttons: a click on one is not offered.
+            onlyMeshesBelow = group == null && mesh == null && MeshBelow(go) ? go : null;
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
         }
 
@@ -157,6 +161,11 @@ namespace SashaRX.UnityMeshLab
                 if (words != null) heldWords = words;
                 else OnSelectionChange();
             }
+        }
+
+        // The line's own words set how tall it stands: measured with the interface's styles, so inside OnGUI only.
+        void MeasureHeldStrip()
+        {
             heldStripHeight = heldWords == null ? 0f : Mathf.Max(UiTheme.ActionHeight, UiStatus.LineHeight(HeldMessage,
                 BodyWidth - HeldButtonWidth - UiTheme.RowWideButtonWidth - UiTheme.SettingsChrome)) + 2f * UiTheme.RowGap;
         }

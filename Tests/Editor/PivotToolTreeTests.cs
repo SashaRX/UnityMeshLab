@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -152,6 +153,49 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AClickThatEndsARenameReachesTheButtonItIsOn()
+        {
+            const string fold = "reStruct.Model";
+            bool open = UiFolds.Get(fold, true);
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            try
+            {
+                var tool = new PivotTool();
+                Show(tool, Model(ModelA));
+                Call(tool, "StartRenaming", 3);
+                Set(tool, "renameText", "Crate");
+                int pressed = 0;
+                window.HandleEvent = () =>
+                {
+                    if (Get<int>(tool, "renaming") == 3) Call(tool, "DrawRenameField", new Rect(0, 0, 300, 20));
+                    if (GUI.Button(new Rect(0, 60, 300, 200), "Revert")) pressed++;
+                    EditorGUI.TextField(new Rect(0, 300, 300, 20), "another field of the tab");
+                };
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                void Send(EventType type)
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = new Vector2(100, 160), button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
+                    Assert.IsNull(window.Failure);
+                }
+
+                Send(EventType.MouseMove);
+                Send(EventType.MouseDown);
+                Assert.AreEqual(3, Get<int>(tool, "renaming"), "the field stands while the button is held: without it the controls after it are numbered anew");
+                UiLater.Tick();
+                Assert.AreEqual("Crate", Draft(tool).Items[3].name, "the name is taken before the button does its work");
+                Send(EventType.MouseUp);
+                Assert.AreEqual(1, pressed);
+                Assert.AreEqual(-1, Get<int>(tool, "renaming"), "and goes once it is up");
+            }
+            finally
+            {
+                window.Close();
+                UiFolds.Set(fold, open);
+            }
+        }
+
+        [Test]
         public void ThePickedNodeIsFoundByItsObjectWhereverTheTreePutsIt()
         {
             var box = new GameObject("Box");
@@ -195,6 +239,47 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Show(tool, Model(ModelA));
             Assert.AreEqual(1, Draft(tool).DeletedCount, "back at the first model its edit is there again");
+        }
+
+        [Test]
+        public void UndoEditGoesOnWhereItWasAfterAnotherModel()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            foreach (int id in new[] { 3, 2 })
+            {
+                Pick(tool, id);
+                Call(tool, "DeletePicked", false);
+            }
+            Assert.AreEqual(2, Draft(tool).DeletedCount);
+
+            Show(tool, Model(ModelB));
+            Call(tool, "UndoEdit");
+            Assert.IsFalse(Draft(tool).Changed, "the other model has no edit to take back");
+
+            Show(tool, Model(ModelA));
+            Call(tool, "UndoEdit");
+            Assert.AreEqual(1, Draft(tool).DeletedCount, "the last edit alone is taken back");
+            Assert.IsTrue(Draft(tool).Items[3].deleted);
+            Call(tool, "UndoEdit");
+            Assert.IsFalse(Draft(tool).Changed);
+        }
+
+        [Test]
+        public void ARevertCanBeTakenBackAfterAnotherModel()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            Pick(tool, 3);
+            Call(tool, "DeletePicked", false);
+            Call(tool, "Revert");
+
+            Show(tool, Model(ModelB));
+            Assert.IsEmpty(PivotDraftStore.Waiting(ModelB).Where(k => k.path == ModelA), "a tree put back as it was has nothing to write");
+            Show(tool, Model(ModelA));
+            Assert.IsFalse(Draft(tool).Changed);
+            Call(tool, "UndoEdit");
+            Assert.AreEqual(1, Draft(tool).DeletedCount, "Undo Edit brings the edits back, as Revert says");
         }
 
         [Test]

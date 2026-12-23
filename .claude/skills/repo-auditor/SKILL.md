@@ -1,141 +1,70 @@
 ---
 name: repo-auditor
-description: Audit a Unity UPM repository's health — skill directory structure, AGENTS.md/CLAUDE.md coherence, CI workflow presence, LICENSE, CHANGELOG, package.json correctness, .gitignore safety. Use when onboarding a new repo, before a release, or when asked to "audit", "review the repo", or "check project health". Produces a prioritized findings report with line-referenced citations.
+description: Audit the UnityMeshLab repository for what CI does not check (skills, AGENTS.md, CLAUDE.md and the documents against the code, dead links and paths, names of removed things, leftovers, private data). Use when asked to audit or clean up the repository, to check its documentation, or before a release. Reads only, and gives findings with file and line, each with its fix.
 ---
 
 # repo-auditor
 
-Read-only audit skill for Unity UPM repositories. Produces a prioritized Markdown report; never edits files. Findings are actionable — each cites the file, the line number when applicable, and the skill that owns the rule being checked so the reader can route a fix to the right author skill.
+CI already checks that each `.meta` file exists, the JSON, the compile, the tests, the assembly boundaries, main-thread holds and the contents of the package: read its last run on main and do not repeat it. This audit is for the rest, which goes stale without a sign.
 
-## Scope and delegations
+## What to look at
 
-Covered here:
-
-- Skills directory structure and internal reference coherence.
-- Agent docs (`AGENTS.md`, `CLAUDE.md`) presence and consistency with each other.
-- `.github/workflows/` presence for Unity CI and release automation.
-- `LICENSE`, `CHANGELOG.md`, `README.md` presence and format.
-- `package.json` correctness (delegates per-field checks to `unity-package-reviewer`).
-- Asmdef platform filter sanity (delegates to `unity-package-reviewer`).
-- `.gitignore` safety (no `*.meta` rule, no `Library/` commit).
-- `Samples~` / `Documentation~` presence when declared.
-
-Delegated elsewhere:
-
-- **Per-release audit** → `unity-package-reviewer` and `_checklists/package-release.md`.
-- **Migration planning from findings** → `migration-and-refactor-planner`.
-- **Rule authority** → each finding cites the skill owning the rule.
-
-## Audit dimensions
-
-| Dimension | Checks |
+| Where | Question |
 |---|---|
-| Skills | `.claude/skills/` exists, contains canonical skills, `_shared/` and `_checklists/` populated, no orphan references, every skill has valid frontmatter |
-| Agent docs | `AGENTS.md` or `CLAUDE.md` present; if both, they do not contradict; neither duplicates skill content |
-| CI workflows | `.github/workflows/*.yml` includes a test workflow targeting the minimum Unity version in `package.json` |
-| License | `LICENSE` file at repo root; SPDX matches `package.json` `license` |
-| Changelog | `CHANGELOG.md` follows Keep-a-Changelog; latest version matches `package.json` `version` |
-| Readme | `README.md` present; install-via-git-URL example cites default branch or a tagged version |
-| package.json | Reverse-DNS name, SemVer version, `unity` LTS, no non-standard fields |
-| Asmdef | Runtime/Editor pair present, platform filters correct, `rootNamespace` consistent |
-| Namespace | Every `.cs` file uses `SashaRX.<Package>` (or documented deviation in `repo-conventions`) |
-| .gitignore | No `*.meta` rule; `Library/`, `Logs/`, `Temp/`, `UserSettings/` ignored |
-| Samples | Every `samples[]` entry in `package.json` has a matching `Samples~/<Name>/` folder |
-| Documentation | `Documentation~/` exists if referenced by `documentationUrl` field |
+| `CLAUDE.md`, `AGENTS.md`, `.claude/skills/` | Does each type, method, file and script they name exist? Do two of them say different things? |
+| `Documentation~/Dev/` | Does a document describe what the code does today? Is it a status report, or a plan that was carried out or dropped? Is it in the index? |
+| `Documentation~/Dev/EXPERIMENTS.md` | Does each experiment still say what was tried and why it was dropped? It is kept so that nobody repeats it: never cut for length. |
+| `.meta` files | Do two of them have the same GUID? Did a file that was moved or edited get a new one? No check in CI looks at GUIDs. |
+| `README.md`, the guide, `package.json` | Are the words those of the interface? Are the version, the install line and the list of tabs right? |
+| comments and headers in `Editor/`, `Tools~/`, `.github/` | A size, a time or a count that was true once; a pull request number where the reason should stand |
+| the lists | `Tools~/main_thread_holds.txt`, `Tools~/editmode-shard-weights.txt`, `SHIP` and `KEEP` in `Tools~/upm_package.sh`, `.npmignore`, `.github/CODEOWNERS`, `paths` in the workflows: entries for things that are gone |
+| everything | Paths, scene and object names of a private project; keys and addresses; files nobody uses |
 
-## Report format
-
-```
-# Audit: SashaRX/<Repo> at <short-sha>
-
-## Summary
-- critical: N, warning: N, info: N
-- verdict: CLEAN / NEEDS-WORK / BROKEN
-
-## Skills
-- [severity] .claude/skills/<name>/SKILL.md:NN — <problem>  (skill: <owning-skill>)
-
-## Agent docs
-- …
-
-## CI workflows
-- …
-
-## License, Changelog, Readme
-- …
-
-## package.json
-- …  (skill: unity-package-reviewer)
-
-## Asmdef
-- …  (skill: unity-package-architect)
-
-## Namespace
-- …  (skill: unity-package-architect / repo-conventions)
-
-## .gitignore
-- …
-
-## Samples and Documentation
-- …
-
-## Recommended follow-up
-- Route `migration-and-refactor-planner` for: <list of migrations>
-```
-
-Severity levels:
-
-- `critical` — blocks release or development (no CI, no LICENSE, namespace non-compliance).
-- `warning` — ship after fix (missing sample README, outdated CHANGELOG header).
-- `info` — defer (style drift, optional folders absent).
-
-## Discovery commands
-
-The skill runs these commands (read-only) to build the report:
+## How to look
 
 ```bash
-test -f package.json && jq -r '.name, .version, .unity, .license' package.json
-test -f LICENSE && head -3 LICENSE
-test -f CHANGELOG.md && head -20 CHANGELOG.md
-test -f README.md && head -40 README.md
-test -d .claude/skills && find .claude/skills -maxdepth 2 -name SKILL.md | sort
-test -d .github/workflows && ls .github/workflows
-git grep -n "^namespace " -- 'Editor/*.cs' 'Runtime/*.cs' | head -20
-git ls-files '*.asmdef'
-git check-ignore -v Library/ Logs/ Temp/ UserSettings/ 2>/dev/null
-grep -n '^\*\.meta$' .gitignore 2>/dev/null
+# relative links of the documents that lead nowhere (an index in brackets followed by parentheses, as the changelog has, is no link)
+python3 - <<'PY'
+import re, subprocess
+from pathlib import Path
+for name in subprocess.check_output(['git', 'ls-files', '*.md'], text=True).splitlines():
+    text = Path(name).read_text(encoding='utf-8')
+    for link in re.findall(r'\]\(([^)#\s]+)', text):
+        if '://' not in link and not (Path(name).parent / link).exists():
+            print(f'{name}: {link}')
+PY
+
+# paths in backticks that do not exist (some are examples: read the list)
+git grep -ohE '`[A-Za-z~._-]+(/[A-Za-z0-9~._-]+)+\.(cs|py|ps1|md|yml|sh|mjs|txt)`' -- '*.md' | tr -d '`' | sort -u |
+  while read -r f; do [ -e "$f" ] || echo "$f"; done
+
+# GUIDs that two .meta files share
+git grep -hE '^guid: ' -- '*.meta' | sort | uniq -d
+
+# paths of somebody's machine
+git grep -nIE '[A-Z]:\\(Users|Projects)|/home/|/Users/' -- ':!*.meta'
+
+# files that nothing names (a test script found by its name is not a finding)
+git ls-files 'Tools~/*' | while read -r f; do
+  [ "$(git grep -lF "$(basename "$f")" | grep -vxF "$f" | wc -l)" -eq 0 ] && echo "$f"; done
 ```
 
-## Integration with other skills
+For a type or a method a document names: `git grep -nw <Name> -- '*.cs'`. For a claim of behaviour, read the code; a document that agrees with another document proves nothing.
 
-Every finding should name a follow-up target:
-
-- Skills directory findings → this skill (`repo-auditor`).
-- Agent doc findings → manual resolution; this skill does not author.
-- CI findings → `unity-ci-validation`.
-- package.json / asmdef findings → `unity-package-reviewer` for audit, `unity-package-architect` for fix.
-- Namespace findings → `migration-and-refactor-planner`.
-- Bootstrap findings (missing package skeleton) → `unity-package-bootstrap`.
-
-## Good vs bad finding pairs
-
-**Bad:**
+## The report
 
 ```
-- There's no license.
+# Audit at <short-sha>
+
+- [critical] Documentation~/Dev/X.md:12: a path of a private project. Replace it with C:\Projects\YourGame.
+- [warning] CLAUDE.md:40: names `Foo.Bar`, removed. The call is `Foo.Baz` now.
+- [info] Tools~/old.py: nothing uses it since 2026-10. Delete it.
 ```
 
-**Good:**
-
-```
-- [critical] LICENSE — missing; package.json:7 declares "license": "MIT" but no LICENSE file exists.
-  Route: add MIT LICENSE via unity-package-bootstrap template.
-```
+`critical` is what must not be public or sends somebody wrong at once, `warning` is wrong, `info` is untidy. Sort by severity, one line each, with the fix. Say what was not checked. The audit changes no file: fixes are a separate task.
 
 ## Further reading
 
-- `_checklists/package-release.md`
-- `_shared/anti-patterns.md`
+- `repo-conventions/SKILL.md`
 - `unity-package-reviewer/SKILL.md`
-- `unity-package-architect/SKILL.md`
-- `migration-and-refactor-planner/SKILL.md`
+- `_checklists/package-release.md`

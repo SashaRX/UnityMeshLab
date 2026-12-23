@@ -2,7 +2,7 @@
 // alone, or every mesh under a selected object (UvToolContext.RefreshStandaloneHierarchy),
 // all as LOD0. The mesh checks, the materials, Split / Merge, the colliders and the import
 // settings work as on a LODGroup; the LOD checks of the hierarchy need one and are skipped.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using System.Collections.Generic;
 using UnityEditor;
@@ -50,6 +50,13 @@ namespace SashaRX.UnityMeshLab
             if (meshes < 0)
             {
                 UiStatus.Line(UiState.Running, "Counting the meshes under '" + selected.name + "'…");
+                return;
+            }
+            if (meshes == 0 && StandaloneRendererCount.SkinnedOf(selected) > 0)
+            {
+                UiEmptyState.Draw("'" + selected.name + "' has only skinned meshes",
+                    "They move with bones: without a LODGroup this tab takes meshes without bones. Collision meshes and the meshes of a LODGroup below it do not count here. " +
+                    ValidateWords);
                 return;
             }
             if (meshes == 0)

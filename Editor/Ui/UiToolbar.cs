@@ -10,11 +10,17 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class UiToolbar
     {
-        /// <summary>A button; as wide as its words, or <paramref name="width"/>.</summary>
-        internal static bool Button(string label, string tooltip, float width = 0f)
+        /// <summary>
+        /// A button; as wide as its words, or <paramref name="width"/>. <paramref name="name"/> is what the guide calls it
+        /// where the words on it are a sign; <paramref name="blockedBy"/> is why it is off, and it is on without one.
+        /// </summary>
+        internal static bool Button(string label, string tooltip, float width = 0f, string name = null, string blockedBy = null)
         {
-            bool pressed = GUILayout.Button(UiContent.Temp(label, tooltip), EditorStyles.toolbarButton, Wide(width));
-            return Marked(pressed, label, tooltip);
+            using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
+            {
+                bool pressed = GUILayout.Button(UiContent.Temp(label, UiActions.Tooltip(tooltip, blockedBy)), EditorStyles.toolbarButton, Wide(width));
+                return Marked(pressed, name ?? label, tooltip);
+            }
         }
 
         /// <summary>A button of a row where one is chosen, pressed in while it is. True when it was pressed.</summary>

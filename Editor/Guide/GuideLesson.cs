@@ -12,7 +12,8 @@
 //           model    a model is shown in the window
 //           tab      the step's tab is open
 //           press    the target was pressed
-//           finish   the target was pressed and the work it started is over
+//           finish   the target was pressed and the work it started is over; work that was cancelled or
+//                    stopped by an error does not count: the step waits for another press, or for Next
 //           visible  the target is on the screen (a fold was opened)
 //
 // GuideLessonRun is a lesson being taken: which step, and whether what the window shows
@@ -60,6 +61,8 @@ namespace SashaRX.UnityMeshLab
         internal bool Model;
         /// <summary>Work is in flight, in any tab.</summary>
         internal bool Busy;
+        /// <summary>How many pieces of work have ended without their result so far (<see cref="UvProgress.CutShort"/>).</summary>
+        internal int CutShort;
         /// <summary>The step's target is on the screen.</summary>
         internal bool Target;
         /// <summary>Seconds, from any start.</summary>
@@ -77,10 +80,14 @@ namespace SashaRX.UnityMeshLab
         internal int Index { get; private set; }
         /// <summary>What the step asked for is there.</summary>
         internal bool StepDone { get; private set; }
+        /// <summary>The work the step waited for ended without its result: the step waits for another press, or for Next.</summary>
+        internal bool WorkCutShort { get; private set; }
 
         // What was there already when the step came waits for Next: only a change the user made moves the lesson on by itself.
         bool first = true, byUser;
         double doneAt, pressedAt = -1;
+        // The work cut short so far, as last seen and at the press.
+        int cutSeen, cutAtPress;
 
         internal GuideLessonRun(GuidePage lesson)
         {
@@ -93,7 +100,7 @@ namespace SashaRX.UnityMeshLab
         internal void Go(int index)
         {
             Index = Math.Max(0, Math.Min(Lesson.Steps.Count - 1, index));
-            StepDone = false;
+            StepDone = WorkCutShort = false;
             first = true;
             byUser = false;
             pressedAt = -1;
@@ -103,13 +110,20 @@ namespace SashaRX.UnityMeshLab
         internal void Pressed(string key, double time)
         {
             var target = Step.Target;
-            if (target.Length > 0 && key == UiLandmarks.Key(target[target.Length - 1])) pressedAt = time;
+            if (target.Length == 0 || key != UiLandmarks.Key(target[target.Length - 1])) return;
+            pressedAt = time;
+            cutAtPress = cutSeen;
+            WorkCutShort = false;
         }
 
         /// <summary>Holds the step against what the window shows. True when the lesson moved to the next step.</summary>
         internal bool Look(GuideSight sight)
         {
-            bool done = Holds(sight);
+            cutSeen = sight.CutShort;
+            bool over = Step.Done == GuideStepDone.Finish && WorkOver(sight);
+            // Work that failed once the step is done was other work.
+            WorkCutShort = over && !StepDone && cutSeen != cutAtPress;
+            bool done = over ? !WorkCutShort : Holds(sight);
             if (done && !StepDone)
             {
                 byUser = !first;
@@ -122,12 +136,15 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        // The work a press started is over, whichever way it ended.
+        bool WorkOver(GuideSight sight) => pressedAt >= 0 && !sight.Busy && sight.Time - pressedAt > WorkStartsWithin;
+
+        // Of a step that waits for work: never by itself, WorkOver says it.
         bool Holds(GuideSight sight) => Step.Done switch
         {
             GuideStepDone.Model => sight.Model,
             GuideStepDone.Tab => sight.Tab == Step.Tab,
             GuideStepDone.Press => pressedAt >= 0,
-            GuideStepDone.Finish => pressedAt >= 0 && !sight.Busy && sight.Time - pressedAt > WorkStartsWithin,
             GuideStepDone.Visible => sight.Target,
             _ => false,
         };

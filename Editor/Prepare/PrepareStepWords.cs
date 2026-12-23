@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab
                 case ValidateStep.StepName: return "checks, changes nothing";
                 case FixStep.StepName: return "repairs and cleans the FBX file";
                 case PresetStep.StepName:
-                    return step is PresetStep preset && !preset.HasPreset ? "no preset chosen in the recipe" : "sets the FBX's import settings";
+                    return step is PresetStep preset && !preset.HasPreset ? PresetStep.NoPreset : "sets the FBX's import settings";
                 case MaterialStep.StepName: return "connects the project's materials";
                 case LodStep.StepName: return "adds LODs to an FBX without";
                 case Uv2Step.StepName: return "makes a lightmap UV where none was made";

@@ -323,9 +323,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What a recipe for a folder is called: the folder's own name.</summary>
         internal static string FolderName(string folder) => Path.GetFileName((folder ?? "").TrimEnd('/'));
 
-        /// <summary>The folder <see cref="AddOwn"/> can take from <paramref name="recipe"/> for this target; null when there is none.</summary>
-        internal static string OwnFolder(PrepareRecipe recipe, PrepareTarget target) => OwnFolder(recipe, FolderFor(target), Subjects(target));
-
         /// <summary>
         /// <paramref name="folder"/>, when a recipe of its own would take from <paramref name="recipe"/> what that one takes
         /// by the name alone; null when that one is for a folder already, when the folder is no more than the whole project,
@@ -336,6 +333,27 @@ namespace SashaRX.UnityMeshLab
             if (recipe == null || !string.IsNullOrWhiteSpace(recipe.folderPattern)) return null;
             if (string.IsNullOrEmpty(folder) || folder == "Assets") return null;
             return subjects.Any(s => s.Folder == folder && recipe.Matches(s.Name, s.Folder)) ? folder : null;
+        }
+
+        internal const string SeveralFolders = "The selected models lie in several folders, and none of these folders holds all the others (Assets itself does not count). "
+            + "A recipe of their own is for one folder and the folders inside it: select the models of one such folder.";
+        internal const string SeveralRecipes = "The selected models take different recipes, and a recipe of their own is a copy of one. Select models that take one recipe.";
+
+        /// <summary>
+        /// One recipe of their own for several models: the recipe to copy and the folder to make the copy for, one that holds
+        /// every one of them; with the reason when there is no such folder. All null when none of the models can have one.
+        /// </summary>
+        internal static (PrepareRecipe general, string folder, string problem) OwnForAll(
+            IReadOnlyList<(PrepareRecipe recipe, string folder, IReadOnlyList<Subject> subjects)> models)
+        {
+            var offers = models.Select(m => (m.recipe, folder: OwnFolder(m.recipe, m.folder, m.subjects))).Where(o => o.folder != null).ToList();
+            if (offers.Count == 0) return (null, null, null);
+            var general = offers[0].recipe;
+            if (models.Any(m => m.recipe != general)) return (general, null, SeveralRecipes);
+            // As the copy will match: a subject of the model in the folder or under it.
+            string shared = offers.Select(o => o.folder).Distinct().FirstOrDefault(folder =>
+                models.All(m => m.subjects.Any(s => FolderMatches(folder, s.Folder) && general.Matches(s.Name, s.Folder))));
+            return (general, shared, shared == null ? SeveralFolders : null);
         }
 
         /// <summary>
