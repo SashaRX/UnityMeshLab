@@ -558,12 +558,14 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// How the last save of a tab's result ended, for the tab to say where the user looks: the files written, the
-        /// files that already held what was asked for, or a save cancelled before its first file.
+        /// ones written though an import setting they need could not be set, the ones that already held what was asked
+        /// for, or a save cancelled before its first file.
         /// </summary>
         internal sealed class ToolSaveEnd
         {
             internal bool cancelled;
             internal readonly List<string> written = new List<string>();
+            internal readonly List<string> unfinished = new List<string>();
             internal readonly List<string> upToDate = new List<string>();
         }
 
@@ -1251,12 +1253,18 @@ namespace SashaRX.UnityMeshLab
                 RelinkStandalone();
                 if (!isVariantExport && refreshContext && ctx?.LodGroup != null)
                     FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, ctx.LodGroup);
+                LastToolSave.unfinished.Add(collisionTarget);
                 exported = false;
             }
             if (!exported)
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.
-                if (collisionWrittenOnly) { SaveCollisionSidecar(); RelinkStandalone(); }
+                if (collisionWrittenOnly)
+                {
+                    SaveCollisionSidecar();
+                    RelinkStandalone();
+                    LastToolSave.unfinished.Add(collisionTarget);
+                }
                 if (collisionAlreadyThere)
                 {
                     SaveCollisionSidecar();
