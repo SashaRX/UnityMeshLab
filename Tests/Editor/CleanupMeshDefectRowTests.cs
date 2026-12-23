@@ -221,7 +221,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(0, 2, "2 observations")]
         [TestCase(2, 1, "2 errors, 1 observation")]
         public void HeadersCountErrorsAndObservationsApart(int errors, int observations, string expected)
-            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private).Invoke(null, new object[] { errors, observations }));
+            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private, null, new[] { typeof(int), typeof(int) }, null).Invoke(null, new object[] { errors, observations }));
 
         [Test]
         public void ShowDrawsTheFlippedFaceAndTheOpenEdges()

@@ -235,7 +235,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.That(CollisionPlan.IsMesh(method), Is.True);
                 var decision = Named(method, Part(lods: 3), CollisionPlan.Target.Dynamic);
                 Assert.That(decision.method, Is.EqualTo(method), "the choice stays: only its reason is shown");
-                Assert.That(decision.blocked, Does.Contain("Static"), method.ToString());
+                Assert.That(decision.blocked, Does.Contain("Stands Still"), method.ToString());
             }
             foreach (var method in new[] { CollisionPlan.Method.Compound, CollisionPlan.Method.Hull, CollisionPlan.Method.Primitive, CollisionPlan.Method.None })
             {
