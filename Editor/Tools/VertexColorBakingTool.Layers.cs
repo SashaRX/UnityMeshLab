@@ -632,7 +632,7 @@ namespace SashaRX.UnityMeshLab
 
         static void DrawPalette(VertexColorLayer layer)
         {
-            layer.paletteBy = UiFields.Choice("By", "Element: a random colour of the palette per connected piece, the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
+            layer.paletteBy = UiFields.Choice("By", "Piece: a random colour of the palette for each piece of a mesh (a stretch of its surface that touches no other), the same on every LOD. Submesh and Mesh: the palette in order.", layer.paletteBy);
             if (layer.paletteBy == VertexColorPaletteBy.Element)
                 layer.paletteSeed = UiFields.Int("Seed", "Another seed deals the colours to the pieces again.", layer.paletteSeed);
             layer.palette ??= new List<Color>();
@@ -668,7 +668,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < layer.masks.Count; i++)
             {
                 var term = layer.masks[i];
-                string title = "Mask " + (i + 1) + ": " + term.field.kind + (term.enabled ? "" : " (off)");
+                string title = "Mask " + (i + 1) + ": " + KindName(term.field.kind) + (term.enabled ? "" : " (off)");
                 if (!UiSection.Fold("vertex_layers.mask" + i, title, true)) continue;
                 term.enabled = UiFields.Check("On", "The term counts in the mask.", term.enabled);
                 if (i > 0)
@@ -681,10 +681,13 @@ namespace SashaRX.UnityMeshLab
                 layer.masks.Add(new VertexColorMaskTerm());
         }
 
+        // A field's kind as its popup names it (InspectorName).
+        internal static string KindName(VertexColorFieldKind kind) => kind == VertexColorFieldKind.Element ? "Piece" : kind.ToString();
+
         // A field's kind and settings, then its shape in a fold.
         static void DrawField(VertexColorField field, string shapeFold)
         {
-            var kind = UiFields.Choice("Field", "What the value at a vertex is read from.", field.kind);
+            var kind = UiFields.Choice("Field", "What the value at a vertex is read from. Piece: a random value for each piece of a mesh (a stretch of its surface that touches no other), the same on every LOD.", field.kind);
             if (kind != field.kind) ChooseField(field, kind);
             switch (field.kind)
             {

@@ -180,6 +180,8 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
             tool.ApplyKind("Surface");
             StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
+            StringAssert.StartsWith("One Surface", tool.KeptWhere);
+            StringAssert.Contains("every model you pick opens this way", tool.KeptWhere, "and so is the way itself: the next model is not Automatic");
         }
 
         [Test]
@@ -330,6 +332,15 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(UiState.Error, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd(), 1, "10:00").state);
             Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
+        }
+
+        [Test]
+        public void WhatIsKeptBesideAFileIsSaidOfThatFile()
+        {
+            StringAssert.Contains("though the FBX has none", CollisionMeshTool.KeptBesideWords(2, 0));
+            string other = CollisionMeshTool.KeptBesideWords(1, 3);
+            StringAssert.Contains("The collision of 1 mesh is still kept beside another FBX of this model", other);
+            StringAssert.DoesNotContain("the FBX has none", other, "one of the model's files has a collision mesh");
         }
 
         // ── Make Colliders ──

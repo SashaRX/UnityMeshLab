@@ -35,14 +35,16 @@ namespace SashaRX.UnityMeshLab
             draftFor = signature;
             folded.Clear();
             ForgetPicks();
+            // The edits came back with the way back through them: Undo Edit goes on where it was.
+            history.Clear();
+            history.AddRange(PivotDraftStore.Before(target.fbxPath));
             if (dropped > 0)
                 Say(Place.Tree, UiState.Warning, $"'{System.IO.Path.GetFileName(target.fbxPath)}' changed since its tree was edited here: {dropped} edit(s) no longer fit and are gone");
         }
 
-        // Another tree: nothing picked in the old one, or edited before it, has a place in it.
+        // Another tree: nothing picked in the old one has a place in it.
         void ForgetPicks()
         {
-            history.Clear();
             picked.Clear();
             picked.Add(0);
             selectedItem = pickedFrom = 0;
@@ -114,7 +116,7 @@ namespace SashaRX.UnityMeshLab
             if (InTree(selectedItem)) picked.Add(selectedItem);
             else PickRow(draft.Items.FirstOrDefault(i => i.source == edited && InTree(i.id))?.id ?? 0);
             PivotDraftStore.Keep(target.fbxPath, PivotDraftStore.Signature(target.nodes.Select(n => (n.name, n.parent))),
-                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft);
+                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft, history);
         }
 
         bool InTree(int id) => id == 0 || (id > 0 && id < draft.Items.Count && draft.Items[id].parent >= 0);
@@ -500,7 +502,7 @@ namespace SashaRX.UnityMeshLab
                 if (several == 1 && item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeletePicked(true));
             }
             menu.AddSeparator("");
-            WritingItem(menu, "Split Elements", SplitProblem(item), item.source, StartSplit);
+            WritingItem(menu, SplitLabel, SplitProblem(item), item.source, StartSplit);
             WritingItem(menu, "Bake Scale", BakeScaleProblem(item), item.source, StartBakeScale);
             menu.AddSeparator("");
             menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
@@ -682,7 +684,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Button("Undo Edit", "Takes back the last edit of the tree. (Ctrl+Z is Unity's own Undo: it takes back changes of the scene, not these.)",
-                        UiRole.Neutral, history.Count == 0 ? "No edit to take back" : WritingTreeBlock))
+                        UiRole.Neutral, UndoEditBlockedBy))
                         UndoEdit();
                     if (UiActions.Button("Revert", "Drops every edit of the tree not yet written: it is as the FBX has it again.", UiRole.Danger,
                         draft.Changed ? WritingTreeBlock : "Nothing edited"))
@@ -699,6 +701,15 @@ namespace SashaRX.UnityMeshLab
         }
 
         string WritingTreeBlock => WritingTree ? "The tree is being written into the FBX" : null;
+
+        string UndoEditBlockedBy
+        {
+            get
+            {
+                if (history.Count > 0) return WritingTreeBlock;
+                return draft.Changed ? "The edits left are too far back to be taken back one by one: Revert drops them all" : "No edit to take back";
+            }
+        }
 
         const string DeleteTooltip =
             "Takes the picked node(s) and everything below them out of the tree (Delete key). They leave the FBX with Apply Names & Hierarchy, together with " +

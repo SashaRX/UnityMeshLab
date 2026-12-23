@@ -674,7 +674,7 @@ namespace SashaRX.UnityMeshLab
             {
                 new GUIContent(Placed ? PivotPart + " (placed)" : PivotPart, PartNotes[(int)Part.Pivot] + (Placed ? "\n\nA new pivot is placed and not written yet." : "")),
                 new GUIContent(edits > 0 ? $"{TreePart} ({edits})" : TreePart, PartNotes[(int)Part.Tree] + (edits > 0 ? $"\n\n{edits} edit(s) are not written yet." : "")),
-                new GUIContent(MeshesPart, "Split a mesh, merge meshes, bake a scale, straighten a part, take elements out. " + PartNotes[(int)Part.Meshes]),
+                new GUIContent(MeshesPart, "Split a mesh, merge meshes, bake a scale, straighten a part, take pieces out. " + PartNotes[(int)Part.Meshes]),
             };
             using (new EditorGUILayout.HorizontalScope())
             {

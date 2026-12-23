@@ -394,6 +394,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(Named(CollisionPlan.Method.Lod, element).blocked, Does.Contain("mesh's row"));
             Assert.That(Named(CollisionPlan.Method.Keep, element).blocked, Does.Contain("mesh's row"));
             Assert.That(Named(CollisionPlan.Method.Hull, element).blocked, Is.Null);
+            string moving = Named(CollisionPlan.Method.Proxy, element, CollisionPlan.Target.Dynamic).blocked;
+            Assert.That(moving, Does.Contain("choose Hull or Primitive"));
+            Assert.That(moving, Does.Not.Contain("Compound"), "a piece's row does not offer it");
+            Assert.That(Named(CollisionPlan.Method.Proxy, Part(), CollisionPlan.Target.Dynamic).blocked, Does.Contain("choose Compound, Hull or Primitive"));
             // Auto on an element: none for a small one, its hull where one follows it, else by the model's body.
             element.sizeShare = .01f;
             Assert.That(Auto(element).method, Is.EqualTo(CollisionPlan.Method.None));
