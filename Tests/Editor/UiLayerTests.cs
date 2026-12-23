@@ -122,6 +122,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("2  Simplify: 2,340 tris", UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Ok }));
             Assert.AreEqual("2  Simplify: 2,340 tris" + UiStageRow.StaleWords,
                 UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Stale }));
+            Assert.AreEqual("2  Simplify: 2,340 tris (earlier stage changed)",
+                UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Stale, StaleWords = "earlier stage changed" }),
+                "Out of date for a reason other than its own settings");
             Assert.AreEqual("Output", UiStageRow.HeaderText(new UiStage { Title = "Output" }), "No number: a stage outside the count");
         }
 
