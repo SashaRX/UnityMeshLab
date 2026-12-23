@@ -210,6 +210,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void NormalizeNamesTheLevelsAfterTheRootBesideAMeshInNoLevelFurtherDown()
+        {
+            var root = new GameObject("Crate");
+            try
+            {
+                var high = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                high.name = "High";
+                high.transform.SetParent(root.transform, false);
+                var low = Cube("Low", root.transform);
+                var handles = new GameObject("Handles");
+                handles.transform.SetParent(root.transform, false);
+                Cube("Handle_LOD0", handles.transform);
+                var lodGroup = root.AddComponent<LODGroup>();
+                var levels = new[] { high.GetComponent<Renderer>(), low.GetComponent<Renderer>() };
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { levels[0] }), new LOD(.1f, new[] { levels[1] }) });
+
+                Normalize(lodGroup);
+
+                Assert.AreEqual("Crate_LOD0", high.name);
+                Assert.AreEqual("Crate_LOD1", low.name, "one part of two LODs, not High and Low of one each");
+                var lods = lodGroup.GetLODs();
+                Assert.AreEqual(2, lods.Length);
+                CollectionAssert.AreEqual(new[] { levels[0] }, lods[0].renderers, "in LOD0 alone the handle would be gone at LOD1");
+                CollectionAssert.AreEqual(new[] { levels[1] }, lods[1].renderers);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
         public void NormalizeMovesTheRootsMeshToAChildInItsLevel()
         {
             var root = Cube("Crate", null);

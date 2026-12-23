@@ -373,7 +373,7 @@ namespace SashaRX.UnityMeshLab
                     pendingNames.Remove(id);
         }
 
-        const string NormalizeTooltip = "With no _LOD ending on any mesh, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
+        const string NormalizeTooltip = "With no _LOD ending on any mesh of the levels, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
             "Else only adds the ending to those without: their level in the LODGroup. A mesh in no level stays as it is, drawn at every distance. " +
             "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
             "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
@@ -521,9 +521,11 @@ namespace SashaRX.UnityMeshLab
                 // Children with same or similar polycount are in the same LOD tier.
                 meshChildren.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
 
-                // If meshes already have valid _LOD{N} suffixes, here or in a group container, just ensure suffix is correct
+                // If meshes already have valid _LOD{N} suffixes, here or on a level's mesh in a group container, just ensure suffix
+                // is correct. One further down that is in no level says nothing about the levels here.
                 var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
-                bool hasExistingLodNames = byName.Count > 0 || meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
+                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name))
+                    || byName.Values.Any(level => level.Exists(r => r.transform != root && MeshNaming.HasLodSuffix(r.name)));
 
                 if (hasExistingLodNames)
                 {
