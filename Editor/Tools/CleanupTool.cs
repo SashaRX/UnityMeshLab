@@ -368,8 +368,9 @@ namespace SashaRX.UnityMeshLab
 
         // A name alone does not keep it: an object named so and in no level is this very line. The LODGroup's own line fills the levels.
         const string OrphanTip = "Without a tick on this line the object stays. A LOD the LODGroup has no mesh for yet starts without the tick: " +
-            "the fix of the LODGroup's own line puts it into its level. A part the LODGroup shows nothing of goes in only with a LOD for every level: " +
-            "with fewer it would be gone at the others. To place an object yourself, drag it into a level of the LODGroup in the Inspector.";
+            "the fix of the LODGroup's own line puts it into its level. A part the LODGroup shows nothing of stays out when it has fewer LODs than " +
+            "the LODGroup, since it would be gone at the others, or when it is switched off. To place an object yourself, drag it into a level of " +
+            "the LODGroup in the Inspector.";
 
         void ScanScene()
         {

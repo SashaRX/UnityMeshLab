@@ -243,38 +243,125 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { body1 }, lg.GetLODs()[1].renderers);
         }
 
-        [Test]
-        public void ARebuildKeepsTheCarriedLodOfAPartBesideAnotherOfItsName()
+        // Runs a test with a folder of its own under Assets; the scene objects go before the prefabs they come from.
+        void InFolder(System.Action<string> test)
         {
             string folder = AssetDatabase.GUIDToAssetPath(
                 AssetDatabase.CreateFolder("Assets", "__MeshLabLodHierarchyTests_" + System.Guid.NewGuid().ToString("N")));
-            try
-            {
-                var root = Node("Set", null);
-                var bodies = new List<Renderer[]>();
-                foreach (int lods in new[] { 2, 3 })
-                {
-                    var part = Node("Part" + lods, null);
-                    for (int i = 0; i < lods; i++) Node("Body_LOD" + i, part.transform, Tris(4 - i));
-                    var prefab = PrefabUtility.SaveAsPrefabAsset(part, $"{folder}/{part.name}.prefab");
-                    var placed = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root.transform);
-                    scratch.Add(placed);
-                    bodies.Add(placed.GetComponentsInChildren<Renderer>());
-                }
-                var lg = LodHierarchy.CreateByName(root, true, out int levels, out _, out _);
-                Assert.AreEqual(3, levels);
-                var last = new[] { bodies[0][1], bodies[1][2] };
-                CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers);
-
-                LodHierarchy.RebuildFromNames(lg, recursive: true, keepDistances: true);
-                CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers, "the other part's Body_LOD2 is none of this one's");
-            }
+            try { test(folder); }
             finally
             {
                 foreach (var o in scratch) if (o is GameObject go && go != null) Object.DestroyImmediate(go);
                 scratch.RemoveAll(o => o is GameObject);
                 AssetDatabase.DeleteAsset(folder);
             }
+        }
+
+        // The object saved as a prefab, and an instance of it under the parent.
+        GameObject Placed(GameObject model, string folder, Transform parent)
+        {
+            var prefab = PrefabUtility.SaveAsPrefabAsset(model, $"{folder}/{model.name}.prefab");
+            var placed = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
+            scratch.Add(placed);
+            return placed;
+        }
+
+        [Test]
+        public void ARebuildKeepsTheCarriedLodOfAPartBesideAnotherOfItsName() => InFolder(folder =>
+        {
+            var root = Node("Set", null);
+            var bodies = new List<Renderer[]>();
+            foreach (int lods in new[] { 2, 3 })
+            {
+                var part = Node("Part" + lods, null);
+                for (int i = 0; i < lods; i++) Node("Body_LOD" + i, part.transform, Tris(4 - i));
+                bodies.Add(Placed(part, folder, root.transform).GetComponentsInChildren<Renderer>());
+            }
+            var lg = LodHierarchy.CreateByName(root, true, out int levels, out _, out _);
+            Assert.AreEqual(3, levels);
+            var last = new[] { bodies[0][1], bodies[1][2] };
+            CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers);
+
+            LodHierarchy.RebuildFromNames(lg, recursive: true, keepDistances: true);
+            CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers, "the other part's Body_LOD2 is none of this one's");
+        });
+
+        [Test]
+        public void CreateByNameJoinsTheLodsPlacedAsModelsOfTheirOwn() => InFolder(folder =>
+        {
+            var root = Node("Crate", null);
+            var crate = new Renderer[2];
+            for (int i = 0; i < crate.Length; i++)
+                crate[i] = Placed(Node("Crate_LOD" + i, null, Tris(2 - i)), folder, root.transform).GetComponent<Renderer>();
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _, out int shortChains, out _).GetLODs();
+
+            Assert.AreEqual(2, levels, "one part with two LODs: apart, LOD0 would be left out and drawn over LOD1");
+            Assert.AreEqual(0, shortChains);
+            CollectionAssert.AreEqual(new[] { crate[0] }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { crate[1] }, lods[1].renderers);
+        });
+
+        [Test]
+        public void APartOfALaterLevelAloneGoesInAsThatLevel()
+        {
+            var root = Node("House", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var far = Node("House_Far_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(3, LodHierarchy.RebuildFromNames(lg, false, keepDistances: true), "it misses no level from its first one on");
+            CollectionAssert.AreEqual(new[] { far }, lg.GetLODs()[2].renderers);
+        }
+
+        [Test]
+        public void ARebuildLeavesACopyAndAVariantSwitchedOff()
+        {
+            var root = Node("Crate", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var backup = Node("Backup", root.transform);
+            Node("Body_LOD0", backup.transform, Tris(4));
+            backup.SetActive(false);
+            var damaged = new Renderer[3];
+            for (int i = 0; i < damaged.Length; i++)
+            {
+                damaged[i] = Node("Damaged_LOD" + i, root.transform, Tris(3 - i)).GetComponent<Renderer>();
+                damaged[i].enabled = false;
+            }
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(2, LodHierarchy.RebuildFromNames(lg, recursive: true, keepDistances: true));
+
+            Assert.IsFalse(backup.activeSelf, "the body is drawn at LOD0 already");
+            foreach (var r in damaged)
+            {
+                Assert.IsFalse(r.enabled, "a variant all switched off is no part of what is shown");
+                foreach (var lod in lg.GetLODs()) CollectionAssert.DoesNotContain(lod.renderers, r);
+            }
+        }
+
+        [Test]
+        public void AddLodGroupLeavesACopyOfADrawnLodSwitchedOff()
+        {
+            var root = Node("Crate", null);
+            var crate0 = Node("Crate_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var crate1 = Node("Crate_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            crate1.enabled = false;
+            var backup = Node("Backup", root.transform);
+            Node("Crate_LOD0", backup.transform, Tris(4));
+            backup.SetActive(false);
+
+            var lods = AddLodGroupOptions.AddTo(root, out string words).GetLODs();
+
+            Assert.AreEqual(2, lods.Length);
+            CollectionAssert.AreEqual(new[] { crate0 }, lods[0].renderers, "both would be drawn over each other");
+            CollectionAssert.AreEqual(new[] { crate1 }, lods[1].renderers);
+            Assert.IsFalse(backup.activeSelf);
+            StringAssert.Contains("1 LOD object switched on", words);
         }
 
         [Test]

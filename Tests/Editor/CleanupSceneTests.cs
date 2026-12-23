@@ -114,6 +114,31 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheLevelsAreFilledAsTheLineSaysAlsoWhenTheSameFixNamesLod0()
+        {
+            var root = new GameObject("Bench");
+            created.Add(root);
+            var body = Child(root.transform, "Body");
+            var frame = Enumerable.Range(0, 3).Select(i => Child(root.transform, "Frame_LOD" + i).GetComponent<Renderer>()).ToArray();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[]
+            {
+                new LOD(0.5f, new[] { body.GetComponent<Renderer>() }), new LOD(0.3f, new Renderer[0]), new LOD(0.1f, new Renderer[0]),
+            });
+            var issues = new List<CleanupScene.Issue>();
+            CleanupScene.Scan(root.transform, group, issues);
+            StringAssert.Contains("3 levels by the names", issues.Single(i => i.kind == CleanupScene.Issue.Kind.LodGroupMismatch).description);
+
+            CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
+
+            Assert.AreEqual("Body_LOD0", body.name);
+            var lods = group.GetLODs();
+            CollectionAssert.AreEquivalent(new[] { body.GetComponent<Renderer>(), frame[0] }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { frame[1] }, lods[1].renderers);
+            CollectionAssert.AreEqual(new[] { frame[2] }, lods[2].renderers);
+        }
+
+        [Test]
         public void APartBesideAnotherModelsPartOfItsNameIsNotDeleted()
         {
             var root = new GameObject("Set");

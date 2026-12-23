@@ -93,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. A single level is hidden only below 1 % of the screen, before below half of it.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
 - 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
@@ -214,6 +214,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
 - LOD Setup, Normalize: mesh colliders move with their meshes, a collider it would move or resize turns the button off with the object named, and one Undo brings back every mesh. Names with a dash or a space before LOD, or a number after it (`Crate_LOD1.001`), are read as LOD names.
 - LOD Setup, Normalize; Cleanup, Fix Scene: a part left out of the LODGroup for its fewer LODs, or a mesh without LODs, stays out and is drawn at every distance. It was put back into its few levels and was gone at the others. A mesh of a LODGroup further down stays in that one alone, and the last LOD a part repeats is kept beside another model's part of the same name.
+- Add LODGroup and Create LODGroup: LODs placed side by side as models of their own (Crate_LOD0.fbx, Crate_LOD1.fbx) are the levels of one part. LOD0 was left out, drawn at every distance.
 - LOD Setup: Normalize is off, with the reason, when it would move a light, a reflection probe, an audio source, a particle system or another component that acts where it stands.
 - LOD Setup, Check before Saving: finds an object of a level with an empty MeshFilter, and empty material slots while a preview is on.
 - Cleanup: Mesh Attributes starts from the channels of the model shown, not of the one before it, and says which channels Apply removes from how many meshes.
