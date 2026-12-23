@@ -480,36 +480,35 @@ namespace SashaRX.UnityMeshLab
         private void CoverWallGaps(CancellationToken cancel)
         {
             var grid = Grid;
-            int stride = grid.LayerStride;
             int widest = Mathf.CeilToInt(WallGap / grid.CellSize - 1e-4f);
             var gaps = new System.Collections.Concurrent.ConcurrentBag<int>();
             Parallel.For(0, grid.SizeY, new ParallelOptions { CancellationToken = cancel }, y =>
             {
                 for (int z = 0; z < grid.SizeZ; z++)
-                    Line(grid.Index(0, y, z), 1, grid.SizeX);
+                    WallGapsOfLine(grid.Index(0, y, z), 1, grid.SizeX, widest, gaps);
                 for (int x = 0; x < grid.SizeX; x++)
-                    Line(grid.Index(x, y, 0), grid.SizeX, grid.SizeZ);
+                    WallGapsOfLine(grid.Index(x, y, 0), grid.SizeX, grid.SizeZ, widest, gaps);
             });
             foreach (int index in gaps)
                 State[index] |= (byte)ProbeCellStates.Covered;
+        }
 
-            // One line of cells: a run of air with no cover between two cells of covered air.
-            void Line(int first, int step, int length)
+        // One line of cells: the runs of air with no cover, at most `widest` cells, between two cells of covered air.
+        private void WallGapsOfLine(int first, int step, int length, int widest, System.Collections.Concurrent.ConcurrentBag<int> gaps)
+        {
+            int run = -1;
+            for (int k = 0; k < length; k++)
             {
-                int run = -1;
-                for (int k = 0; k < length; k++)
+                int index = first + k * step;
+                if (Has(index, ProbeCellStates.Covered))
                 {
-                    int index = first + k * step;
-                    if (Has(index, ProbeCellStates.Covered))
-                    {
-                        if (run > 0 && k - run <= widest)
-                            for (int gap = run; gap < k; gap++)
-                                gaps.Add(first + gap * step);
-                        run = k + 1;
-                    }
-                    else if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed))
-                        run = -1;
+                    if (run > 0 && k - run <= widest)
+                        for (int gap = run; gap < k; gap++)
+                            gaps.Add(first + gap * step);
+                    run = k + 1;
                 }
+                else if (Grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed))
+                    run = -1;
             }
         }
 
