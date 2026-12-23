@@ -194,10 +194,13 @@ namespace SashaRX.UnityMeshLab
             PutBack(ticket.kept);
         }
 
-        /// <summary>Puts a kept file back (the file's own steps stopped after its write, before it waited).</summary>
-        internal static void PutBack(Kept kept)
+        /// <summary>
+        /// Puts a kept file back (the file's own steps stopped after its write, before it waited). False when it could not
+        /// be: the file holds the save, and the log says so.
+        /// </summary>
+        internal static bool PutBack(Kept kept)
         {
-            if (kept == null) return;
+            if (kept == null) return true;
             string full = Path.GetFullPath(kept.path);
             try
             {
@@ -214,14 +217,27 @@ namespace SashaRX.UnityMeshLab
                 // The importer the save set up (Generate Lightmap UVs off, material remaps) reads its .meta again: the file
                 // is the one imported before, so this import brings back what was there.
                 if (settingsChanged) AssetDatabase.ImportAsset(kept.path, ImportAssetOptions.ForceUpdate);
-                UvtLog.Info($"[FBX Export] '{kept.path}' put back as it was before the save: the save stopped before its import.");
+                UvtLog.Info($"[FBX Export] '{kept.path}' put back as it was before the save, which stopped.");
+                return true;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
                 UvtLog.Error($"[FBX Export] '{kept.path}' was written, and putting it back after the save stopped failed: {error.Message}. " +
                     "The file holds the save; reimport it.");
+                return false;
             }
         }
+
+        /// <summary>Whether a kept file and its .meta are on disk as they were kept: a write that stopped before its end changed nothing.</summary>
+        internal static bool Untouched(Kept kept)
+        {
+            string full = Path.GetFullPath(kept.path);
+            return Same(kept.file, full) && Same(kept.meta, full + MetaSuffix);
+        }
+
+        // A copy that is null was of no file.
+        static bool Same(string copy, string file)
+            => copy == null || !File.Exists(file) ? copy == null && !File.Exists(file) : SameBytes(File.ReadAllBytes(copy), File.ReadAllBytes(file));
 
         static bool SameBytes(byte[] a, byte[] b)
         {

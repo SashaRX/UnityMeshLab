@@ -46,6 +46,10 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        /// <summary>
+        /// Writes the results into the FBX files they came from: all of them or none. A file that cannot be written or
+        /// imported stops the save, and those written before it are put back.
+        /// </summary>
         internal static string[] Overwrite(IReadOnlyList<FoliageTargetSnapshot> targets,
             Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
         {
@@ -64,26 +68,26 @@ namespace SashaRX.UnityMeshLab
                     null, null, shadingSelection: group.selection, validationOnly: true))
                     throw new InvalidOperationException($"Foliage FBX preflight failed for '{group.source}'. No source was overwritten.");
             }
-            var paths = new List<string>();
+            // It holds the files' copies only: each file is imported on its own.
+            using var copies = new ModelImportBatch();
             EditorApplication.LockReloadAssemblies();
             try
             {
-                foreach (var group in prepared)
+                // Every copy is made before the first write: one that cannot be stops the save with nothing changed.
+                var sources = prepared.Select(group => new OverwrittenSource
                 {
-                    var selection = group.selection;
-                    selection.allowSourceOverwrite = true;
-                    var relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray();
-                    var importer = selection.importAsset;
-                    bool importAttempted = false;
-                    selection.importAsset = (path, options) => { importAttempted = true; importer(path, options); };
-                    bool written;
-                    try { written = FbxExport.WriteChannels(group.source, group.entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, null, selection); }
-                    catch (FbxExport.PostCommitException ex) { UvtLog.Error("[FBX Export] " + ex.Message); written = false; }
-                    finally { if (importAttempted) RelinkSourceMeshes(group.source, relinks); }
-                    if (!written) throw new InvalidOperationException($"Foliage FBX overwrite did not complete for '{group.source}'. If import failed after writing, fix the import and reimport this FBX; see the Mesh Lab log.");
-                    paths.Add(group.source);
+                    before = copies.Keep(group.source),
+                    relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray(),
+                    selection = group.selection,
+                    importer = group.selection.importAsset,
+                }).ToArray();
+                for (int i = 0; i < prepared.Length; i++)
+                {
+                    if (OverwriteSource(prepared[i].source, prepared[i].entries, sources[i])) continue;
+                    var left = sources.Take(i + 1).Where(source => !PutBack(source)).Select(source => Path.GetFileName(source.before.path)).ToArray();
+                    throw new InvalidOperationException(FoliageNormalsWords.OverwriteStopped(Path.GetFileName(prepared[i].source), left));
                 }
-                return paths.ToArray();
+                return prepared.Select(group => group.source).ToArray();
             }
             finally { EditorApplication.UnlockReloadAssemblies(); }
 #else
@@ -117,6 +121,49 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // A file an overwrite writes: as it was before, the scene's objects that show its meshes, and how it is imported.
+        sealed class OverwrittenSource
+        {
+            internal ModelImportBatch.Kept before;
+            internal (MeshFilter filter, string name)[] relinks;
+            internal FbxExport.ShadingSelection selection;
+            internal Action<string, ImportAssetOptions> importer;
+        }
+
+        static bool OverwriteSource(string path, List<MeshEntry> entries, OverwrittenSource source)
+        {
+            bool importAttempted = false;
+            source.selection.importAsset = (imported, options) => { importAttempted = true; source.importer(imported, options); };
+            try
+            {
+                bool written = FbxExport.WriteChannels(path, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, null, source.selection);
+                if (importAttempted) RelinkSourceMeshes(path, source.relinks);
+                return written;
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error("[FBX Export] " + ex.Message);
+                return false;
+            }
+        }
+
+        // The file as it was before the save, and what the scene shows of it; false when it holds the save still.
+        static bool PutBack(OverwrittenSource source)
+        {
+            string path = source.before.path;
+            if (ModelImportBatch.Untouched(source.before)) return true;
+            if (!ModelImportBatch.PutBack(source.before)) return false;
+            foreach (var error in source.selection.mediaOwnership.Rollback())
+                UvtLog.Warn($"[Foliage] A texture that the stopped save had taken out of '{path}' could not be removed: {error.Message}");
+            try
+            {
+                source.importer(path, ImportAssetOptions.ForceUpdate);
+                RelinkSourceMeshes(path, source.relinks);
+            }
+            catch (Exception ex) { UvtLog.Warn($"[Foliage] '{path}' is as it was before the save, but importing it again failed: {ex.Message}. Reimport it once the cause is fixed."); }
+            return true;
+        }
+
         static Dictionary<string, List<FoliageTargetSnapshot>> GroupSources(IReadOnlyList<FoliageTargetSnapshot> targets)
         {
             var groups = new Dictionary<string, List<FoliageTargetSnapshot>>(StringComparer.OrdinalIgnoreCase);
@@ -181,7 +228,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void RelinkSourceMeshes(string source, (UnityEngine.MeshFilter filter, string name)[] relinks)
+        static void RelinkSourceMeshes(string source, (MeshFilter filter, string name)[] relinks)
         {
             var meshes = AssetDatabase.LoadAllAssetsAtPath(source).OfType<UnityEngine.Mesh>().ToArray();
             foreach (var (filter, name) in relinks)

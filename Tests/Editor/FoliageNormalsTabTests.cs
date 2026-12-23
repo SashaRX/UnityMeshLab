@@ -403,6 +403,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("1 mesh", FoliageNormalsWords.Levels(0, 1));
         }
 
+        [Test]
+        public void AStoppedSaveSaysWhatItLeftInTheFiles()
+        {
+            string whole = FoliageNormalsWords.OverwriteStopped("Oak.fbx", new string[0]);
+            StringAssert.StartsWith("Oak.fbx could not be written or imported", whole);
+            StringAssert.Contains("every file is as it was before", whole);
+            Assert.AreEqual(whole, FoliageNormalsWords.Failure(whole), "said as it is");
+            StringAssert.Contains("could not be taken back from Ash.fbx, Elm.fbx. They hold the new normals", FoliageNormalsWords.OverwriteStopped("Oak.fbx", new[] { "Ash.fbx", "Elm.fbx" }));
+        }
+
         [UnityTest]
         public IEnumerator AFailedRunMarksItsStageAndACancelIsNoFailure()
         {
