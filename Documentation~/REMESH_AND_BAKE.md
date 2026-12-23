@@ -20,7 +20,7 @@ not the strict geometry validation of Remesh/Reverse UV stages.
 ## Workflow
 
 The left column holds, from the top: **Original model** (the source and its size), **Main settings**
-(the few most models need: shape, voxel resolution, triangle limit, texture size, bake
+(the few most models need: shape, voxel resolution, where Simplify stops, texture size, bake
 mode), **Run All Stages**, the **Result** with its save once there is one, and under them
 the four stages, each a closed fold whose header says what it holds, whether it is out of
 date and why. A stage's rarer settings stand in its *Fine-tuning*.

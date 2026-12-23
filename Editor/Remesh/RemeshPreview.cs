@@ -283,7 +283,9 @@ namespace SashaRX.UnityMeshLab
             var area = GUILayoutUtility.GetRect(0, buttonHeight * 3 + gap * 2, GUILayout.ExpandWidth(true));
             var running = PreviewStage(data.runningStage);
             var stages = new[] { Stage.Source, Stage.Closure, Stage.Remesh, Stage.Simplified, Stage.Result };
-            var labels = new[] { "Source", "Holes", "Remesh", "Simplify", "Result" };
+            // The model as it is at the stage, never the stage's own name: the guide tells a control by its words, and a
+            // stage and its button in the left column are called Remesh and Simplify.
+            var labels = new[] { "Source", "Holes", "Remeshed", "Simplified", "Result" };
             var ready = new[] { data.sourceVertices > 0 || data.meshes[0], data.closureReady, data.remeshReady, data.simplifyReady, data.unwrapReady };
             var stale = new[] { false, data.closureStale, data.remeshStale, data.simplifyStale, data.unwrapStale || data.bakeStale };
             var tips = new[] {
