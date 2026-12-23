@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] SnapOptions =
         {
-            new GUIContent("Free", "Drag the new pivot anywhere; type a position for an exact one."),
+            new GUIContent("Free", "Drag the new pivot anywhere; for an exact place, type how far it moves under Move by."),
             new GUIContent("BBox", "Click one of the 27 points of the box around the picked node: corners, middles of edges, centres of faces, the centre."),
             new GUIContent("Vertex", "Click a vertex of the picked node's meshes: the one nearest the cursor lights up."),
         };
@@ -828,7 +828,7 @@ namespace SashaRX.UnityMeshLab
         // A node's name on a button or a title, cut where it would push the rest out of the sidebar.
         static string Short(string name, int most = 26) => name.Length <= most ? name : name.Substring(0, most - 1) + "…";
 
-        // What the pivot belongs to, as the title and the button say it.
+        // What the pivot belongs to, as the title says it.
         string Whose => edited == 0 ? "the whole model" : $"'{Short(Node.name)}'";
 
         void DrawPivotPart()
@@ -865,7 +865,7 @@ namespace SashaRX.UnityMeshLab
                 DrawShow3D("The view shows the UV layout: the points to click are on the model.");
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label("Pick", "How the new pivot is picked in the 3D view and the Scene view.");
+                UiFields.Label("Place by", "What a click or a drag in the 3D view and the Scene view places the new pivot at.");
                 int chosen = UiActions.Segments((int)snap, SnapOptions);
                 if (chosen != (int)snap)
                 {
@@ -879,7 +879,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(SnapHints[(int)snap]);
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label("Box", "The box whose points a click takes, and that Bottom Centre, Centre and Along the box's sides go by.");
+                UiFields.Label("Box", "The box whose points a click takes, and that Bottom Centre, Box Centre and Along the box's sides go by.");
                 int pressed = UiActions.SegmentPressed(leastBox == null ? 0 : 1, BoxOptions, new[] { null, leastBox == null ? JobBlockedBy : null });
                 if (pressed == 0 && leastBox != null) DropLeastBox();
                 else if (pressed == 1 && leastBox == null) Later(() => StartLeastBox(Place.Pivot));
@@ -897,7 +897,7 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
             }
             var metres = PivotMove.ToMetres(pivot, MetresPerUnit);
-            var typed = UiFields.Vector("New pivot (m)", $"How far the pivot moves, in metres of the scene along the axes of '{Node.name}'. Zero leaves it where it is.", metres);
+            var typed = UiFields.Vector("Move by (m)", $"How far the pivot moves, in metres of the scene along the axes of '{Node.name}'. Zero leaves it where it is.", metres);
             if (typed != metres) SetPivot(PivotMove.FromMetres(typed, MetresPerUnit));
 
             using (new EditorGUILayout.HorizontalScope())
@@ -907,7 +907,7 @@ namespace SashaRX.UnityMeshLab
                     (leastBox == null ? $"its {(bottom % 2 == 0 ? "lowest" : "highest")} {AxisNames[bottom / 2]} here." : "of the smallest box here.") +
                     " For an object that leans in the scene, the side that is down in the model's own file."))
                     SetPivot(PivotMove.SideCentre(Box, bottom));
-                if (UiActions.Button("Centre", "The middle of the box."))
+                if (UiActions.Button("Box Centre", "The middle of the box."))
                     SetPivot(leastBox == null ? Bounds.center : Box.Point((Box.min + Box.max) * .5f));
                 if (UiActions.Button("Reset", "Back to where the pivot is now.", UiRole.Neutral, Placed ? null : "The new pivot is the current one"))
                     SetPivot(Vector3.zero);
