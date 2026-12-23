@@ -31,7 +31,9 @@ read and made.
 **Leaves are** decides which faces take part. The Whole Model takes every material and
 says so when there are several, since the trunk would be lit like leaves; **Likely
 Leaves Only** ticks the materials whose name says leaves and those drawn as cutouts
-(`FoliageLeafMaterials`). The 3D view paints what is taken.
+(`FoliageLeafMaterials`). A new plant starts at These Materials with those ticked, or at
+The Whole Model where nothing tells the leaves apart; These Submeshes stays chosen. The
+3D view paints what is taken.
 
 Enable **Soften further** in **Leaf Normals** to smooth the final directions after
 projection and blend, separately from smoothing the shape. **Soften passes** (0–100,
@@ -530,5 +532,6 @@ and preserves other channels and hierarchy. **Export New FBX** uses the separate
 Foliage FBX workflow. A missing or stale transfer disables the footer actions, which say why;
 the hub never substitutes unrelated context meshes. Successful overwrite relinks
 imported meshes and clears the old capture, so rebuild before another transfer.
-An import failure after the atomic file commit is reported as a failed operation;
-the source is retained and can be reimported after fixing the importer failure.
+Several sources are saved together: when one cannot be written or imported, every
+file of the save is put back as it was, its `.meta` too, and a file that could not be
+is named in the message.

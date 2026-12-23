@@ -491,10 +491,20 @@ namespace SashaRX.UnityMeshLab
             outcomeCarried = true;
             pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
             RefreshFilters();
-            if (settings.selection == FoliageFaceSelection.SelectedMaterials) settings.materials = (Material[])likelyLeaves.Clone();
+            StartFromTheGuess();
             ReadSaveProblem();
             RefreshSourcePreview();
             Repaint();
+        }
+
+        // A new plant starts with its likely leaves ticked, or as the whole model where the names and the cut-outs tell
+        // nothing apart: never with what the plant before it had. Submeshes stay the user's: there is no guess of them.
+        void StartFromTheGuess()
+        {
+            if (settings.selection == FoliageFaceSelection.SelectedSubmeshIndices) return;
+            bool tellsApart = likelyLeaves.Length > 0 && likelyLeaves.Length < availableMaterials.Length;
+            settings.selection = tellsApart ? FoliageFaceSelection.SelectedMaterials : FoliageFaceSelection.AllTriangleSubmeshes;
+            if (tellsApart) settings.materials = (Material[])likelyLeaves.Clone();
         }
 
         void RefreshFilters()
