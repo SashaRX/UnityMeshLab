@@ -490,6 +490,11 @@ namespace SashaRX.UnityMeshLab
                 if (objects[node] != null)
                     scope.ShellObjects.Add(objects[node]);
             }
+            foreach (int node in report.ShellPieces)
+            {
+                if (objects[node] != null)
+                    scope.ShellPieces.Add(objects[node]);
+            }
         }
     }
 
@@ -511,6 +516,9 @@ namespace SashaRX.UnityMeshLab
         public bool VolumeEnabled { get; set; }
         // Exact containers inferred from their geometry, not all scene objects sharing a name.
         public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
+        // Models read as a room's shell one by one where its walls are filed with its props (ProbeStructureReport.ShellPieces):
+        // architecture, but not what bounds the room (ProbeSceneRules.BoundsRoom).
+        public HashSet<Transform> ShellPieces { get; } = new HashSet<Transform>();
         // The rooms among Rooms that only the structure reads (no rule, no area's object or name): the first calculation that
         // knows where the player can be ticks those the player can stand in.
         public HashSet<Transform> StructureRooms { get; } = new HashSet<Transform>();
@@ -533,6 +541,7 @@ namespace SashaRX.UnityMeshLab
             copy.ExcludedBoxes.AddRange(ExcludedBoxes);
             copy.VolumeBoxes.AddRange(VolumeBoxes);
             copy.ShellObjects.UnionWith(ShellObjects);
+            copy.ShellPieces.UnionWith(ShellPieces);
             copy.StructureRooms.UnionWith(StructureRooms);
             copy.OpenRooms.UnionWith(OpenRooms);
             copy.Missing.AddRange(Missing);
@@ -540,7 +549,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         public bool IsEmpty => Streets.Count == 0 && Rooms.Count == 0 && Excluded.Count == 0 && StreetBoxes.Count == 0 && RoomBoxes.Count == 0
-            && ExcludedBoxes.Count == 0 && !HasVolume && ShellObjects.Count == 0;
+            && ExcludedBoxes.Count == 0 && !HasVolume && ShellObjects.Count == 0 && ShellPieces.Count == 0;
 
         public bool HasStreets => Streets.Count > 0 || StreetBoxes.Count > 0;
 
