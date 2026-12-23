@@ -341,9 +341,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(Saving))
             {
-                UiSection.Draw("Images", DrawImages);
+                UiSection.Draw("Images", DrawImages, "The images the three textures are made of: where to drop them, and what came of the ones dropped.");
                 UiSection.Gap();
-                UiSection.Draw("Output", DrawSettings);
+                UiSection.Draw("Output", DrawSettings, "What the saved textures are called, where they go and how large they are.");
             }
             UiSection.Gap();
             UiStatus.Message(UiState.Error, error.TrimEnd());

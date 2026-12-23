@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] channelTypeNames = Enumerable.Range(0, UvTargets).Select(TextureAoBakePanel.UvLabel).Prepend("Vertex Color").ToArray();
         static readonly string[] colorCompNames  = { "R", "G", "B", "A", "RGB" };
         static readonly string[] uvCompNames     = { "X", "Y" };
-        static readonly string[] occluderModeLabels = { "The Baked Meshes", "Meshes Nearby Too" };
+        static readonly string[] occluderModeLabels = { "The Baked Meshes", "This Object's Meshes Too" };
 
         int channelType = MeshLabProjectSettings.Instance.aoChannelType;
         int channelComp = MeshLabProjectSettings.Instance.aoChannelComp;
@@ -664,7 +664,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (bakeKind != BakeKind.AO) continue;
                     GUILayout.FlexibleSpace();
-                    if (UiActions.Row(HasAoOf(e) ? "Rebake" : "Bake", "Bake this mesh alone with the settings below. The other meshes keep their result.",
+                    if (UiActions.Row(HasAoOf(e) ? "Rebake" : "Bake Alone", "Bake this mesh alone with the settings below. The other meshes keep their result.",
                             UiTheme.RowWideButtonWidth, UiRole.Neutral, rebakeBlockedBy)) rebake = e;
                 }
             }
@@ -802,7 +802,7 @@ namespace SashaRX.UnityMeshLab
             if (bakeTypeIndex == 0)
                 groundPlane = UiFields.Check("Ground Plane", "The model stands on a ground, which darkens its bottom. Off for what hangs in the air or stands on a wall.", groundPlane);
             if (UiSection.Tuning("VertexColors.Tuning", BakeTuningIsDefault, ResetBakeTuning)) DrawBakeTuning();
-        }, foldKey: "VertexColors.Bake");
+        }, "What is baked, into which channel, how far a surface looks for others and how finely.", "VertexColors.Bake");
 
         // The channel the result goes into, and a warning where the model keeps something of its own there.
         void DrawTarget()
@@ -877,7 +877,7 @@ namespace SashaRX.UnityMeshLab
             backfaceCulling = UiFields.Check("Ignore Back Faces", "A face seen from behind does not darken. Less false shadow on thin walls and open meshes; turn it off for one-sided planes that should cast shadow both ways.", backfaceCulling);
             if (groundPlane)
                 groundOffset = Mathf.Max(0, UiFields.Float("Ground Offset", "How far below the lowest point of the model the ground is, in metres.", groundOffset));
-            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nMeshes Nearby Too: other meshes of the same root in the scene, close to them, darken them too.",
+            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nThis Object's Meshes Too: other meshes close by that stand under the same object in the Hierarchy darken them too: under the same LODGroup or prefab, in Hierarchy Mode under the same top object of the scene. What stands outside that object, a wall beside a crate, does not.",
                 occluderModeIndex, occluderModeLabels);
             if ((VertexAOOccluderMode)occluderModeIndex == VertexAOOccluderMode.SelfOnly) return;
             occluderRadiusMultiplier = UiFields.Slider("Nearby Within", "Which meshes count as near: those within this many times the size of the baked mesh, and never farther than Radius. A large selection is baked in parts, each with the meshes near its own.",
@@ -964,7 +964,7 @@ namespace SashaRX.UnityMeshLab
             bool all = textureAllLevels && levels > 1;
             var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
                 (hierarchyMode || all || e.lodIndex == ctx.PreviewLod)).ToList();
-            TexturePanel.Draw(targets, ResolveOccluderRoot(targets), levels <= 1 ? null : new TextureAoBakePanel.Levels
+            TexturePanel.Draw(targets, ResolveOccluderRoot(targets), TickWords, levels <= 1 ? null : new TextureAoBakePanel.Levels
             {
                 count = levels,
                 chosen = all ? levels : Mathf.Clamp(ctx.PreviewLod, 0, levels - 1),
@@ -1050,7 +1050,7 @@ namespace SashaRX.UnityMeshLab
                 ? entries.Select(e => AssetDatabase.GetAssetPath(FbxMeshOf(e))).ToList()
                 : new List<string> { ctx?.SourceFbxPath }, out string noSource);
             string wrong = toExport.Count == 0 ? "Add a variant first." : VariantProblem(toExport)
-                ?? (entries.Count == 0 ? "No mesh to export: every mesh is left out." : noSource);
+                ?? (entries.Count == 0 ? "No mesh to export: every mesh is left out. To take one, " + TickWords : noSource);
             if (wrong != null)
             {
                 variantOutcome = Refused(wrong);
@@ -1188,7 +1188,7 @@ namespace SashaRX.UnityMeshLab
                     DrawUseVariantButton(offer, prefab);
                 if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
                     variantOffer = null;
-            });
+            }, "The prefabs just saved in the variants' colours. Put one in place of the objects that were selected, or leave the scene as it is.");
         }
 
         void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
@@ -1202,6 +1202,8 @@ namespace SashaRX.UnityMeshLab
                     $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
                     UiRole.Apply, blockedBy))
                 Later(() => UseVariant(prefab));
+            // The button carries a prefab's name: the guide finds it under this one.
+            UiLandmarks.MarkLast("Use Variant", "Put this variant in place of the objects that were selected in the scene.");
         }
 
         void UseVariant(GameObject prefab)
@@ -1230,7 +1232,7 @@ namespace SashaRX.UnityMeshLab
         {
             string busy = BakeBlockedBy;
             string blocked = busy ?? (ActiveEntries().Any(e => e.include && e.renderer != null) ? null
-                : hierarchyMode ? "Tick a mesh in the Meshes list." : "Every mesh of this model is left out.");
+                : hierarchyMode ? "Tick a mesh in the Meshes list." : "Every mesh of this model is left out: " + TickWords);
             if (UiActions.Primary("Bake Vertex AO", "Bake by the settings above and show the result on the model, dark where it is occluded. Nothing is saved yet.", blocked))
                 Later(ExecuteBake);
             if (UiActions.Button("Load from Mesh", "Take the values already stored in the target channel of these meshes as the result, to adjust them and save them again.", UiRole.Check,
@@ -1261,7 +1263,7 @@ namespace SashaRX.UnityMeshLab
             if (UnsavedWords(aoUnsavedInFbx, aoUnsavedInScene, bakedRawAO?.Count ?? 0) is string unsaved)
                 UiStatus.Line(UiState.Warning, unsaved,
                     "The result is kept while this window is open and the meshes stay as they are, also when another tab is opened.");
-        });
+        }, "What was baked or read, the channel it goes into and whether it is saved.");
 
         // The darkest faces lifted, the smoothing and the levels: each change works the result out again for the preview.
         void DrawPostProcessing() => UiSection.Draw("Adjust", () =>
@@ -1280,7 +1282,7 @@ namespace SashaRX.UnityMeshLab
                 ResetAdjust();
                 AdjustChanged();
             }
-        });
+        }, "Changes the result without baking again. The preview on the model follows.");
 
         void DrawAoSmoothing()
         {
@@ -1347,7 +1349,7 @@ namespace SashaRX.UnityMeshLab
         const string ApplyLabel = "Apply (Not Saved)";
 
         // The preview, Apply, Clear and, in Hierarchy mode, which FBX files Overwrite FBX writes.
-        void DrawApplyAndExportRow() => UiSection.Draw("Apply", () =>
+        void DrawApplyAndExportRow() => UiSection.Draw("Show and Apply", () =>
         {
             bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model in the Scene view, in grey instead of its materials. Nothing is written.", previewActive);
             if (show != previewActive) Later(() => ShowAoPreview(show));
@@ -1361,7 +1363,7 @@ namespace SashaRX.UnityMeshLab
             }
             DrawOutcome(applyOutcome);
             if (hierarchyMode) DrawFbxOverwritePicker();
-        });
+        }, "See the result on the model and try it in the meshes, before Overwrite FBX saves it.");
 
         void ShowAoPreview(bool show)
         {
@@ -1521,7 +1523,7 @@ namespace SashaRX.UnityMeshLab
 
             if (entries.Count == 0)
             {
-                NotBaked("Nothing to bake: every mesh is left out.");
+                NotBaked("Nothing to bake: every mesh is left out. To take one, " + TickWords);
                 return;
             }
 
@@ -2443,7 +2445,7 @@ namespace SashaRX.UnityMeshLab
 
             if (entries.Count == 0)
             {
-                bakeOutcome = Refused("Nothing to read: every mesh is left out.");
+                bakeOutcome = Refused("Nothing to read: every mesh is left out. To take one, " + TickWords);
                 Repaint();
                 return;
             }

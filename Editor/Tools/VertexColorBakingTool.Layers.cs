@@ -128,7 +128,7 @@ namespace SashaRX.UnityMeshLab
                 UiSection.Draw("Layer: " + layer.name, () => DrawLayerSettings(layer), "What the layer chosen in the stack does.", "VertexColors.Layer");
                 UiSection.Gap();
             }
-            UiSection.Draw("Result", DrawLayerResult, foldKey: "VertexColors.LayerResult");
+            UiSection.Draw("Result", DrawLayerResult, "The colours the stack comes to: see them on the model, try them in the meshes, then save them with Overwrite FBX.", "VertexColors.LayerResult");
             UiSection.Gap();
             UiSection.Draw("Variants", DrawLayerVariants, "The same model in other colours, each saved as an FBX file of its own.", "VertexColors.Variants");
             DrawVariantOffer();
@@ -789,7 +789,7 @@ namespace SashaRX.UnityMeshLab
             else if (layerTask != null || layerRead != null || layerDirty && layerTargets.Count > 0)
                 UiStatus.Line(UiState.Running, "Working out the colours…");
             else if (layerTargets.Count == 0)
-                UiStatus.Line(UiState.Warning, hierarchyMode ? "No mesh to paint: tick one in the Meshes list." : "No mesh to paint: this model has only collision meshes, or every mesh of it is left out.");
+                UiStatus.Line(UiState.Warning, hierarchyMode ? "No mesh to paint: tick one in the Meshes list." : "No mesh to paint: this model has only collision meshes, or every mesh of it is left out. To take one, " + TickWords);
 
             bool shownOn = layerPreviewOn && layerInUse;
             bool on = UiFields.Check(ShowOnModelLabel, "Show the stack on the model in the Scene view, instead of its materials. It comes on with the first change of the stack. Nothing is written.", shownOn);

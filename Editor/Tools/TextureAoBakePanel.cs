@@ -156,12 +156,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal string SaveLabel => lighting ? "Save Lit TGA" : "Save AO TGA";
+        string BakeLabel => lighting ? "Bake Texture Lighting" : "Bake Texture AO";
+
+        // What ResolveOccluderRoot of the tab hands over: with no LODGroup or prefab around a mesh, its top object in the
+        // scene, so that the parts of a model put together by hand still shade each other.
+        const string SourceWhenEmpty = "Empty: the selected model, all of its LODGroup or prefab. " +
+            "For a mesh in neither of them, and in Hierarchy Mode, everything under the same top object of the Hierarchy: set this field to take less.";
 
         /// <summary>A UV channel by its number and its use: UV1 is the lightmap's, the one Unity's importer calls UV2.</summary>
         internal static string UvLabel(int uv) => uv == 0 ? "UV0 (textures)" : uv == 1 ? "UV1 (lightmap)" : "UV" + uv;
         static readonly string[] UvLabels = Enumerable.Range(0, 8).Select(UvLabel).ToArray();
 
-        internal void Draw(List<MeshEntry> targets, GameObject defaultSource, Levels levels)
+        /// <summary><paramref name="tickWords"/> says where a mesh that is left out is ticked again.</summary>
+        internal void Draw(List<MeshEntry> targets, GameObject defaultSource, string tickWords, Levels levels)
         {
             var root = sourceRoot ? sourceRoot : defaultSource;
             using (new EditorGUI.DisabledScope(running))
@@ -176,22 +183,22 @@ namespace SashaRX.UnityMeshLab
                     uvChannel = UiFields.Popup("Target UV", "The UVs of the model the texture is laid out in: the ones the material reads it with. UV0 for most materials.", uvChannel, UvLabels);
                     settings.textureResolution = IntChoice("Texture Size", "Width and height of the texture, in pixels.", settings.textureResolution, TextureSizes);
                     sourceRoot = UiFields.Object("Bake From", lighting
-                        ? "The model whose lit look is baked, with its own materials. Empty: the selected model itself."
-                        : "The model whose shading is baked: a detailed version of the target, in the same place. Empty: the selected model itself.", sourceRoot);
+                        ? "The model whose lit look is baked, with its own materials. " + SourceWhenEmpty
+                        : "The model whose shading is baked: a detailed version of the target, in the same place. " + SourceWhenEmpty, sourceRoot);
                     if (!lighting) DrawRays(settings.sourceAO, "");
                     if (UiSection.Tuning(lighting ? "VertexColors.TextureLightTuning" : "VertexColors.TextureAoTuning", TuningIsDefault, ResetTuning))
                         DrawTuning();
                     if (lighting)
                         UiStatus.Note("Bakes the scene's lights with their shadows, lightmaps, ambient and reflection probes, as the player sees them. For light per vertex: Vertices, Colours, a layer with Fill set to Lighting. For a new mesh with UVs of its own: Remesh & Bake, with Beauty.");
-                }, foldKey: "VertexColors.TextureBake");
+                }, "Which mesh gets a texture, what it is baked from and how finely.", "VertexColors.TextureBake");
             UiSection.Gap();
             string blocked = running ? "A bake is running: the strip at the bottom of the window shows it, with Cancel."
-                : targets.Count == 0 ? (levels == null ? "There is no mesh to bake into." : levels.Name + " has no mesh to bake into. Choose another LOD.")
+                : targets.Count == 0 ? (levels == null ? "There is no mesh to bake into: " + tickWords : levels.Name + " has no mesh to bake into. Choose another LOD, or " + tickWords)
                 : !root ? "Set Bake From, or select a model in the scene." : UiJob.BusyReason;
             if (targets.Count > 0)
                 UiStatus.Note((levels == null ? "Bakes into " : $"Bakes into {levels.Name}: ") +
                               (targets.Count == 1 ? "1 mesh, 1 texture." : $"{targets.Count} meshes, a texture each."));
-            if (UiActions.Primary("Bake " + Name, lighting
+            if (UiActions.Primary(BakeLabel, lighting
                     ? "Bake the model as the scene lights it into a texture in its UVs. Nothing is saved yet."
                     : "Bake soft shadows in corners and crevices into a texture in the model's UVs. Nothing is saved yet.", blocked))
             {
@@ -201,7 +208,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Line(running ? UiState.Running : status.state, status.text);
             if (results.Count == 0) return;
             UiSection.Gap();
-            UiSection.Draw("Result", () => DrawResult(levels), foldKey: "VertexColors.TextureResult");
+            UiSection.Draw("Result", () => DrawResult(levels), "The baked textures: look at one, save it as a file.", "VertexColors.TextureResult");
         }
 
         void DrawResult(Levels levels)
