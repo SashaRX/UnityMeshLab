@@ -39,6 +39,10 @@ namespace SashaRX.UnityMeshLab
         // The renderers whose mesh held a new UV2 when the run in flight began, and how many of them hold none after it.
         List<Renderer> heldBeforeRun = new List<Renderer>();
         int lostInRun;
+        // The number of the last run before it (uv2Runs), and what is said, when it failed, of a new UV2 of such a run that is
+        // still held; null for none.
+        int runsBefore;
+        string keptInRun;
         // The import settings turned off for a new UV2 that are still off, by the model's files and in words.
         List<string> turnedOff = new List<string>();
         string turnedOffWords = "";
@@ -155,10 +159,21 @@ namespace SashaRX.UnityMeshLab
                 return (UiState.Running, "Working. Progress and Cancel are at the bottom of the window.", null);
             var (state, words, tooltip) = LastRunResult();
             string lost = LostWords(lostInRun, HoldsResult);
-            if (lost == null) return (state, words, tooltip);
-            return (state == UiState.Error ? state : UiState.Warning, words + " " + lost,
+            string kept = state == UiState.Error && HoldsResult ? keptInRun : null;
+            if (lost == null && kept == null) return (state, words, tooltip);
+            // An error's own words may end without a full stop.
+            if (!words.EndsWith(".", StringComparison.Ordinal)) words += ".";
+            return (state == UiState.Error ? state : UiState.Warning, string.Join(" ", new[] { words, lost, kept }.Where(part => part != null)),
                 tooltip ?? "A run drops the new UV2 of the meshes it works on before it makes another.");
         }
+
+        /// <summary>
+        /// That a run which failed left a new UV2 of an earlier one: <paramref name="all"/> of it, or that of the meshes it did
+        /// not work on. Of a part no save is named: after a Repack alone it is the other LODs', made from a layout that is gone.
+        /// </summary>
+        internal static string KeptWords(bool all) => all
+            ? "The new UV2 made before is still there and can be saved."
+            : "The new UV2 of the other meshes is still there.";
 
         /// <summary>
         /// That a run which came to nothing for <paramref name="meshes"/> meshes took the new UV2 they had, not saved;
@@ -172,15 +187,22 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Around a run: what is held before it, and what of that the run dropped without making it anew.
-        void NoteHeldBeforeRun() => heldBeforeRun = ctx?.MeshEntries == null ? new List<Renderer>()
-            : ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).Select(e => e.renderer).ToList();
+        void NoteHeldBeforeRun()
+        {
+            runsBefore = uv2Runs;
+            heldBeforeRun = ctx?.MeshEntries == null ? new List<Renderer>()
+                : ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).Select(e => e.renderer).ToList();
+        }
 
         void NoteLostInRun()
         {
             if (heldBeforeRun.Count == 0) return;
             // By renderer: a run may read the model anew, and its entries with it.
-            var holding = new HashSet<Renderer>(ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).Select(e => e.renderer));
+            var held = ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).ToList();
+            var holding = new HashSet<Renderer>(held.Select(e => e.renderer));
             lostInRun = heldBeforeRun.Count(renderer => !holding.Contains(renderer));
+            int kept = held.Count(e => e.uv2Run <= runsBefore);
+            keptInRun = kept == 0 ? null : KeptWords(kept == heldBeforeRun.Count);
             heldBeforeRun.Clear();
         }
 
@@ -292,14 +314,18 @@ namespace SashaRX.UnityMeshLab
             heldWhenDrawn = false;
         }
 
-        // A new run starts with nothing said of the one before.
+        // A new run starts with nothing said of the one before: a stage that failed in it neither, or its row and the line
+        // would still say so after Reverse UV or Transfer to LODs made the UVs.
         void ForgetRunProblems()
         {
             runProblem = partialRunRefused = savedWords = null;
             fullPipelineCancelled = heldWhenDrawn = droppedUnsaved = false;
             lostInRun = 0;
+            keptInRun = null;
             meshProblems.Clear();
             Array.Clear(stageProblems, 0, stageProblems.Length);
+            for (int n = 0; n < stageOutcome.Length; n++)
+                if (stageOutcome[n] == StageStatus.Failed) stageOutcome[n] = StageStatus.Idle;
         }
 
         // ──────────────── Before the first run: the model's import ────────────────
@@ -383,6 +409,8 @@ namespace SashaRX.UnityMeshLab
         // Stored for the model's import and the model reimported: kept in the sidecar, or for this one import.
         void ApplyNow(string title)
         {
+            // What is said from here on is of the save, not of a run before it.
+            keptInRun = null;
             var unstored = ctx.Assets.ResultsApplyCannotStore(out bool writesAny);
             if (unstored.Count > 0)
             {

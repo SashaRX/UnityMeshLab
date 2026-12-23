@@ -146,6 +146,9 @@ namespace SashaRX.UnityMeshLab
             return stopped + $"and the save could not be taken back from {string.Join(", ", left)}. {they} the new normals: reimport {them} once the cause is fixed.";
         }
 
+        /// <summary>A save that stopped after a file was imported: its message, and that the result went with it.</summary>
+        internal static string ResultDropped(string stopped) => $"{stopped} The result was dropped: press {MakeNormals} again before the next save.";
+
         /// <summary>"3 LODs", or "1 mesh" for a plant without levels.</summary>
         internal static string Levels(int levels, int meshes)
         {

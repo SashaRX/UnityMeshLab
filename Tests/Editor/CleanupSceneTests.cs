@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AnObjectInNoLevelSaysThatFixDeletesItAndStaysWithoutItsTick()
+        public void AMissingLodSaysThatFixPutsItIntoItsLevelAndStaysWithoutItsTick()
         {
             var root = new GameObject("Crate");
             created.Add(root);
@@ -56,11 +56,9 @@ namespace SashaRX.UnityMeshLab.Tests
             var issues = new List<CleanupScene.Issue>();
             CleanupScene.Scan(root.transform, group, issues);
             int orphan = issues.FindIndex(i => i.kind == CleanupScene.Issue.Kind.OrphanedLod);
-            Assert.AreEqual("deletes it", issues[orphan].repair);
-
-            var left = issues[orphan];
-            left.LeftOut = true;
-            issues[orphan] = left;
+            Assert.IsTrue(issues[orphan].LeftOut, "deleting it waits for a tick");
+            Assert.AreEqual("Crate_LOD1: in no level of the LODGroup, so it is drawn at every distance. " +
+                "Fix puts it into its level with the LODGroup's own line, and deletes it only with a tick here.", CleanupFindings.Line(issues[orphan]));
             CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
 
             Assert.IsTrue(lod1 != null, "a line without its tick is left alone");
@@ -82,6 +80,7 @@ namespace SashaRX.UnityMeshLab.Tests
             group.SetLODs(new[] { new LOD(0.5f, new[] { lod0 }), new LOD(0.1f, new[] { lod1 }) });
             var issues = new List<CleanupScene.Issue>();
             CleanupScene.Scan(root.transform, group, issues);
+            Assert.AreEqual("deletes it", issues.Single(i => i.gameObject == copy).repair, "a copy starts with its tick");
 
             CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
 

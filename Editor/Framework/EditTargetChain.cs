@@ -134,23 +134,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The base prefab: the last prefab level, not a variant; null when the chain has only variants of a model or no prefab.</summary>
         internal EditTargetLink BasePrefab => Links.LastOrDefault(l => l.Level == EditLevel.Prefab && !l.Variant);
 
-        /// <summary>The chain on one line: "Barrier (Prefab instance, 2 overrides) → Barrier_Red.prefab → Barrier.prefab → Barrier.fbx".</summary>
-        internal string Summary => string.Join(" → ", Links.Select(Describe));
-
-        /// <summary>A level as the summary words it: the name, and for the instance its kind and overrides.</summary>
-        internal static string Describe(EditTargetLink link)
-        {
-            if (link.Level != EditLevel.Instance) return link.Name;
-            if (!link.PrefabInstance) return $"{link.Name} (Scene object)";
-            return $"{link.Name} ({InstanceWords(link.Overrides)})";
-        }
-
-        static string InstanceWords(int overrides) => overrides switch
-        {
-            EditTargetLink.NotCounted or EditTargetLink.CountFailed or EditTargetLink.TooLarge or 0 => "Prefab instance",
-            1 => "Prefab instance, 1 override",
-            _ => $"Prefab instance, {overrides} overrides",
-        };
+        /// <summary>The chain by its names alone, for a line that has to fit a column: "Barrier → Barrier_Red.prefab → Barrier.fbx".</summary>
+        internal string Names => string.Join(" → ", Links.Select(l => l.Name));
 
         /// <summary>
         /// The chain of <paramref name="selected"/>: a scene object (its nearest prefab instance's

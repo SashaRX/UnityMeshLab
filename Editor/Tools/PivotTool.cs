@@ -869,7 +869,7 @@ namespace SashaRX.UnityMeshLab
                 : OtherLevels(target.nodes, edited);
             if (also != null) UiStatus.Note((edited == 0 ? "The meshes stay where they are. " : "") + also);
             if (canvasInUv)
-                DrawShow3D("The view shows the UV layout: the points to click are on the model.");
+                DrawShow3D("The canvas shows the UV layout: the points to click are on the model.");
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label("Place by", "What a click or a drag in the 3D view and the Scene view places the new pivot at.");

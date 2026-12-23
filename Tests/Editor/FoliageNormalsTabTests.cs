@@ -435,6 +435,10 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("every file is as it was before", whole);
             Assert.AreEqual(whole, FoliageNormalsWords.Failure(whole), "said as it is");
             StringAssert.Contains("could not be taken back from Ash.fbx, Elm.fbx. They hold the new normals", FoliageNormalsWords.OverwriteStopped("Oak.fbx", new[] { "Ash.fbx", "Elm.fbx" }));
+            string dropped = FoliageNormalsWords.ResultDropped(whole);
+            StringAssert.StartsWith(whole, dropped);
+            StringAssert.Contains("press Make Leaf Normals again before the next save", dropped);
+            Assert.AreEqual(dropped, FoliageNormalsWords.Failure(dropped), "said as it is");
         }
 
         [UnityTest]

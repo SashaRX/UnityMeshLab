@@ -673,6 +673,7 @@ namespace SashaRX.UnityMeshLab
                     importer(path, options);
                 });
             }
+            catch (InvalidOperationException e) when (sourceCommitted) { throw new InvalidOperationException(FoliageNormalsWords.ResultDropped(e.Message), e); }
             finally { if (sourceCommitted) ClearFrom(Stage.Capture); }
         }
 

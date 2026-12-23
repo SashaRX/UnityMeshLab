@@ -362,7 +362,8 @@ namespace SashaRX.UnityMeshLab
             {
                 case Found.Siblings:
                     if (UiEmptyState.Draw("LODs without a LODGroup", LodsHint(foundFor.name, foundSiblings.Count), CreateLabel,
-                            "Make a LODGroup on the objects' parent with each object at its LOD. Undo takes it back.",
+                            "Make a LODGroup on the objects' parent with each object at its LOD. " + AddLodGroupOptions.SwitchedOffTooltip +
+                            "Undo takes it back.",
                             Context.ModelKeptBy))
                         Later(CreateFromSiblings);
                     foreach (string line in foundLines) UiStatus.Note(line);
@@ -423,7 +424,7 @@ namespace SashaRX.UnityMeshLab
                 foundSiblings = siblings;
                 foreach (var (go, lodIndex) in siblings)
                 {
-                    var renderers = go.GetComponentsInChildren<Renderer>();
+                    var renderers = LodHierarchy.SiblingRenderers(go);
                     int tris = 0;
                     foreach (var r in renderers)
                     {

@@ -308,6 +308,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx.RepackPerMesh)
             {
+                ForgetRunProblems();
                 FireAndForget(() => ExecRegenerateMeshPartAsync(key), RedoWords(key));
                 return;
             }
@@ -398,6 +399,15 @@ namespace SashaRX.UnityMeshLab
             return keys == null ? ExecFullPipelineAsync() : ExecMeshPartsAsync(keys, "The ticked LODs");
         }
 
+        /// <summary>
+        /// Why a run over a part of the model did not start: the reimport it needs drops what the rest holds, the other
+        /// meshes (<paramref name="meshList"/>: they have ticks in the list) or, on a model of one mesh, its LODs without a tick.
+        /// </summary>
+        internal static string ReimportRefusedWords(bool meshList) =>
+            "Not run. The model must first be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off, and that drops the UV2 of "
+            + (meshList ? "the other meshes too. Tick every mesh with all its LODs " : "the LODs without a tick too. Tick every LOD ")
+            + TicksPlace(meshList) + " and make the lightmap UVs once" + (meshList ? "; then redo single meshes." : ".");
+
         // The full pipeline over the meshes partKeys (their LODs, the copies of one FBX mesh among them),
         // the other meshes switched off for the run and left as they are.
         async Task ExecMeshPartsAsync(IReadOnlyCollection<string> partKeys, string what)
@@ -421,8 +431,7 @@ namespace SashaRX.UnityMeshLab
                     || SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx.MeshEntries), out _, out _, withUv2: true);
                 if (othersHaveResults)
                 {
-                    partialRunRefused = "Not run. The model must first be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off, "
-                        + "and that drops the UV2 of the other meshes too. Tick every mesh with all its LODs and make the lightmap UVs once; then redo single meshes.";
+                    partialRunRefused = ReimportRefusedWords(TicksInMeshList);
                     UvtLog.Warn($"[Pipeline] {what}: " + partialRunRefused);
                     RequestRepaint?.Invoke();
                     return;

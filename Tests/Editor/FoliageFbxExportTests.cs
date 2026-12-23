@@ -238,8 +238,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 var task = pipeline.Run(root, settings, FoliageNormalsPipeline.Stage.Transfer);
                 yield return FoliageNormalsToolTests.Await(task); Assert.IsTrue(task.Result, pipeline.Status);
                 LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(".*overwrite did not complete: Injected source import failure.*"));
-                Assert.Throws<InvalidOperationException>(() => pipeline.OverwriteFbx(_ => true,
+                var error = Assert.Throws<InvalidOperationException>(() => pipeline.OverwriteFbx(_ => true,
                     (path, options) => throw new InvalidOperationException("Injected source import failure")));
+                StringAssert.Contains("press Make Leaf Normals again", error.Message, "the result went with the import");
                 Assert.IsTrue(File.Exists(source)); Assert.IsTrue(File.Exists(source + ".meta"));
                 CollectionAssert.AreEqual(bytes, File.ReadAllBytes(source), "A save that stopped leaves the file as it was.");
                 Assert.IsFalse(pipeline.Has(FoliageNormalsPipeline.Stage.Capture)); Assert.IsEmpty(pipeline.Targets);

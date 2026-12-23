@@ -7,6 +7,7 @@
 // session (PivotDraftStore) and can be taken back (Undo Edit).
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -707,8 +708,18 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 if (history.Count > 0) return WritingTreeBlock;
-                return draft.Changed ? "The edits left are too far back to be taken back one by one: Revert drops them all" : "No edit to take back";
+                return NoStepLeft(draft.Changed, draft.Items.Count);
             }
+        }
+
+        // Why Undo Edit has no step to go back to, in a tree of so many nodes.
+        internal static string NoStepLeft(bool changed, int nodes)
+        {
+            if (!changed) return "No edit to take back";
+            return nodes > PivotDraftStore.KeptNodes
+                ? $"A model of more than {PivotDraftStore.KeptNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes keeps no steps "
+                    + "after another model was shown, the window was closed or scripts compiled: Revert drops all the edits"
+                : "The edits left are too far back to be taken back one by one: Revert drops them all";
         }
 
         const string DeleteTooltip =

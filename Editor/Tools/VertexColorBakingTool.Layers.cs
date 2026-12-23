@@ -641,7 +641,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     layer.palette[i] = UiFields.Colour("Colour " + (i + 1), "A colour of the palette.", layer.palette[i]);
-                    if (UiActions.Row("−", "Remove this colour.", UiTheme.RowIconButtonWidth, UiRole.Danger,
+                    if (UiActions.Row("−", "Remove this colour. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger,
                             layer.palette.Count <= 1 ? "A palette keeps one colour." : null)) remove = i;
                 }
             if (remove.HasValue) layer.palette.RemoveAt(remove.Value);
