@@ -45,19 +45,22 @@ namespace SashaRX.UnityMeshLab
         internal static float WindowWidth => body > 0f ? body : EditorGUIUtility.currentViewWidth;
 
         /// <summary>The tab drawn inside has this much of the window's width.</summary>
-        internal static BodyScope Body(float width) => new BodyScope(width);
+        internal static BodyScope Body(float width)
+        {
+            var scope = new BodyScope(body);
+            SetBody(width);
+            return scope;
+        }
+
+        static void SetBody(float width) => body = width;
 
         internal readonly struct BodyScope : IDisposable
         {
             readonly float outer;
 
-            internal BodyScope(float width)
-            {
-                outer = body;
-                body = width;
-            }
+            internal BodyScope(float outer) { this.outer = outer; }
 
-            public void Dispose() => body = outer;
+            public void Dispose() => SetBody(outer);
         }
 
         /// <summary>The result pane's width in a window, beside a settings column this wide or under it.</summary>
