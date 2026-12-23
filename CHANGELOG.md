@@ -193,7 +193,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Overwrite FBX keeps the importer's remap of a material named Lit or No Name while the model shows its material.
 - A tab that is not shown because another tab has its id is named in the Console.
 - Overwrite FBX writes the lightmap UV that Mesh Lab keeps beside a model into its file also when the model is imported with Read/Write off. It said there was nothing to save, and Remove Saved UV2 then deleted the only copy.
-- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not. An unticked copy of a mesh several objects show gives way to the new UV2 of a ticked one, and LOD Setup's check before a save looks at the same meshes the save writes.
+- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not. Where several objects show one mesh of the FBX, the UV2 made last for it is saved, whichever of them is ticked, and LOD Setup's check before a save looks at the same meshes the save writes.
 - UV2 Transfer: on a model of one mesh a run no longer drops the unsaved new UV2 of a LOD that is not ticked.
 - Try UV2 on the Model and a sidecar save no longer turn Generate Lightmap UVs off with no way back: the setting is remembered and put back with the others.
 - UV2 Transfer: another LODGroup put into the field no longer leaves the old one held on one LOD in the Scene view.

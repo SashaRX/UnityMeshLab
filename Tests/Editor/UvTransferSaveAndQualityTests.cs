@@ -138,6 +138,30 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { newer, older }, Saved(newer, older), "nothing newer to give way to");
         }
 
+        // The ticks may change between a run and the save: which UV2 is newer is the run's to say, not the tick's.
+        [Test]
+        public void TheUv2MadeLastIsSavedWhicheverCopyIsTicked()
+        {
+            var last = Window(true, "Made last");
+            var before = Window(true, "Made before");
+            before.uv2Run = 1;
+            last.uv2Run = 2;
+            var group = FbxExport.GroupByFbx(new[] { last, before }, e => e.repackedMesh ?? e.originalMesh, "Assets/Crate.fbx")["Assets/Crate.fbx"];
+            Assert.AreSame(last.repackedMesh, group.Find(p => p.entry == last).resultMesh);
+            Assert.AreSame(before.fbxMesh, group.Find(p => p.entry == before).resultMesh, "its tick put back, its object is saved and its older UV2 is not");
+            CollectionAssert.AreEquivalent(new[] { before }, MeshInstances.WithoutPlaceInSidecar(new[] { last, before }));
+
+            last.include = false;
+            CollectionAssert.Contains(Saved(last, before), last, "the only copy of the UV2 made last");
+            CollectionAssert.AreEquivalent(new[] { before }, MeshInstances.WithoutPlaceInSidecar(new[] { last, before }));
+            before.include = false;
+            CollectionAssert.AreEqual(new[] { last }, Saved(last, before), "with neither ticked too");
+
+            last.include = before.include = true;
+            before.uv2Run = 2;
+            CollectionAssert.IsEmpty(MeshInstances.WithOlderUv2(new[] { last, before }), "one run made both: a save compares them");
+        }
+
         [Test]
         public void ASidecarKeepsTheNewUv2OfAMeshNotTheOneItsCopyHas()
         {

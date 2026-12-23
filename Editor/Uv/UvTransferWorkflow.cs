@@ -54,6 +54,9 @@ namespace SashaRX.UnityMeshLab
             return hasRepack || hasTransfer;
         }
 
+        // The runs that made a new UV2 so far: a result carries the number of its run (MeshEntry.uv2Run).
+        int uv2Runs;
+
         /// <summary>
         /// A model the pipeline can run on: a LODGroup, or meshes without one
         /// (<see cref="UvToolContext.StandaloneMesh"/>), which take a new UV2 and transfer nothing.
@@ -993,6 +996,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         async Task<bool> ExecFullPipelineCoreImpl(bool useAsync)
         {
+            uv2Runs++;
             var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex);
             if (pipelineScope != null)
                 copies = copies.Where(kv => InPipelineScope(kv.Key) && InPipelineScope(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -1031,6 +1035,7 @@ namespace SashaRX.UnityMeshLab
         {
             TakeModelChanges();
             if (!HasModel) return;
+            uv2Runs++;
             var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex)
                 .Where(kv => kv.Key.lodIndex == ctx.SourceLodIndex && kv.Value.lodIndex == ctx.SourceLodIndex)
                 .ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -1069,6 +1074,7 @@ namespace SashaRX.UnityMeshLab
                 ProblemOf(copy, meshProblems.TryGetValue(copied, out string why) ? why : null);
                 var result = copied.repackedMesh ? copied.repackedMesh : copied.transferredMesh;
                 if (!result) continue;
+                copy.uv2Run = copied.uv2Run;
                 if (copy.lodIndex == ctx.SourceLodIndex)
                 {
                     copy.repackedMesh = CopyOf(result);
@@ -1765,6 +1771,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     }
                     validEntries[i].repackedMesh = meshCopies[i];
+                    validEntries[i].uv2Run = uv2Runs;
                     handedOver = i + 1;
                     uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
                     uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
@@ -2453,6 +2460,7 @@ namespace SashaRX.UnityMeshLab
             om.SetUVs(1, new List<Vector2>(tr.uv2));
             DestroyWorkingMesh(ref tgt.transferredMesh);
             tgt.transferredMesh = om;
+            tgt.uv2Run = uv2Runs;
             if (!string.IsNullOrEmpty(tgt.reverseTransferJson)) DestroyWorkingMesh(ref tgt.repackedMesh);
             tgt.reverseTransferJson = null;
             tgt.shellTransferResult = tr;

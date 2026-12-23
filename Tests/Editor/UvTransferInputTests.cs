@@ -354,6 +354,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(made, far.transferredMesh);
             Assert.IsTrue(ctx.HasTransfer, "and it is still there to save");
             Assert.IsFalse(far.include);
+            Assert.Greater(near.uv2Run, far.uv2Run, "a save tells the newer UV2 of the mesh by its run");
         }
 
         [Test]
