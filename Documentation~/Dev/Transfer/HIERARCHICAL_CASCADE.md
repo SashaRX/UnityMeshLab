@@ -2,7 +2,9 @@
 
 Status: carried out. Stages A–E2 were in by 2026-06-03 and the metrics (E3) on 2026-06-11; what each of them showed is in
 [the experiment log](../../EXPERIMENTS.md). The code is `Editor/HierarchicalRepack.cs` and `Editor/HierarchicalApply.cs`. The plan below (in Russian)
-is kept for the architecture, the data model and the non-goals; its stage marks are those of its day.
+is kept for the architecture, the data model and the non-goals; its stage marks are those of its day. Stage E was built differently: projecting the
+members onto the canonical shell's geometry folded curved shells, so each shell keeps its own UV0 and takes its group's placement (`BuildCascadedUv2`;
+the log's entry of 2026-06-03, Stage E fix 2).
 [How to judge a run](#how-to-judge-a-run) is current.
 
 Architecture (оператор, уточнённая): каскад deeper→finer LOD
@@ -206,7 +208,7 @@ Per case: `lod0_shells.png`, `lod1_shells.png`, … `lod{deepest}_shells.png`
 
 `stage_e_metrics.csv` holds a row per LOD, `stage_d_sweep.csv` the same numbers per cell of a threshold sweep
 (both written by `HierarchicalRepack`). The gates are those of the test plan of 2026-07-22;
-`utilizationPct` assumes the pack efficiency of 0.5.
+`utilPct` assumes the pack efficiency of 0.5.
 
 | Metric | Flat models (WoodenBox, Gazebo) | Curved or dense ones (Carousel, Playground) |
 |---|---|---|
@@ -219,14 +221,14 @@ Per case: `lod0_shells.png`, `lod1_shells.png`, … `lod{deepest}_shells.png`
 | `tpuSpread` (p99 / p1) | **< 1.3×** | < 2.0× |
 | `xLodContainedPct` | **> 90%** | > 85% |
 | `misalignedGroups` | **0** | ≤ 2 |
-| `utilizationPct` | > 45% | > 45% |
+| `utilPct` | > 45% | > 45% |
 
 Look at `xLodContainedPct` first: when it is low the model's LODs do not share a UV0 layout, one bake is not valid
 across them and the cascade does not apply. That is the model, not a bug.
 
 What a bad number points to:
 
-- **Overlap is high on a flat model:** shells reuse mirrored UV0. See the red in `lodN_overlap.png`; `overlapShellPairs` names the shells.
+- **Overlap is high on a flat model:** shells reuse mirrored UV0. See the red in `lodN_overlap.png`; `overlapShellPairs` counts the pairs, up to 4096.
 - **Overlap is high only on a curved model** (Carousel's rim): the canonical chart is folded, stage E1; the charts in `domains_atlas.png` look like bow ties.
 - **`xLodContainedPct` is low:** the LODs do not share a UV0 layout (the model), or stage D took a domain apart: see `lodN_groups.png`.
 - **`unplacedFaces` above 0:** stage E1 gave a group no placement; look in the log for the fallback of a degenerate axis.

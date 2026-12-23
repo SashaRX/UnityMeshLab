@@ -5,6 +5,10 @@ LOD number and advances toward LOD0. The existing forward solver is unchanged.
 
 ## Contract
 
+Status: the first three points and those on donor-seam subdivision, new-face unwrap and refinement describe the earlier solver, which only the Reverse
+benchmark and the tests still run. **Run Reverse UV** prepares with the ordinary Transfer, repairs whole shells, projects whole islands and packs
+everything again: see [Current](#current-whole-shell-repair-and-full-shared-packing). Input cleanup, reimport and staged publication hold for both.
+
 - **Normalize and repair coarsest LOD** builds one atlas across its included
   renderers in world space. Fragmented UV0 and rectangular source textures do not
   control this parameterization. Connected charts are retained where valid;
@@ -73,7 +77,7 @@ LOD number and advances toward LOD0. The existing forward solver is unchanged.
   Reverse UV leaves FBX files unchanged. The shared reader may temporarily
   reimport an unreadable model when MeshData is unavailable and restores its
   Read/Write setting.
-- With **Prepare with ordinary Transfer**, Reverse first prepares included models
+- With **Prepare with Transfer**, Reverse first prepares included models
   whose importer still compresses, optimizes or welds meshes, as the forward
   pipeline does. That reimport changes the importer settings and resets the whole
   working chain (weld, symmetry, repack, Transfer and Reverse results) without
@@ -86,7 +90,7 @@ LOD number and advances toward LOD0. The existing forward solver is unchanged.
 
 ## Intentional overlap
 
-**Allow projected detail overlap** permits details to reuse parent light.
+**Allow detail overlap** permits details to reuse parent light.
 Shared-edge folds are still rejected. Previous layers take precedence over
 projection distance, so a closer detail cannot reorder its parent layer.
 

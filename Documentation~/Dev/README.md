@@ -20,9 +20,9 @@ before changing the transfer pipeline.
 | [COMPARISON](Transfer/COMPARISON.md) | How to compare transfer methods on frozen inputs without the editor's scene, and the Kamaz benchmark's variables | How to measure |
 | [CAPTURE](Transfer/CAPTURE.md) | How to capture a transfer that went wrong and replay it | How to measure |
 | [METRICS_AUDIT](Transfer/METRICS_AUDIT.md) | Where the pipeline's stages judge the same layout differently, and which of those are still open | Reference, part of it open |
-| [REVERSE_UV](Transfer/REVERSE_UV.md) | How Reverse UV works, what it promises, how underlays are packed, how it compares with the forward transfer | Reference; its sections named Historical are research |
+| [REVERSE_UV](Transfer/REVERSE_UV.md) | How Reverse UV works, what it promises, how underlays are packed, how it compares with the forward transfer | Reference; the first points of its Contract and the sections named Historical describe earlier solvers |
 | [INPUT_PRECISION](Transfer/INPUT_PRECISION.md) | Why models are reimported uncompressed before a transfer | Reference |
-| [HIERARCHICAL_CASCADE](Transfer/HIERARCHICAL_CASCADE.md) *(ru)* | How the hierarchical atlas is built, what it does not try to do, how to judge its run | Reference |
+| [HIERARCHICAL_CASCADE](Transfer/HIERARCHICAL_CASCADE.md) *(ru)* | The plan the hierarchical atlas was built by, what it does not try to do, how to judge its run | Research (a plan carried out); How to judge a run is reference |
 | [PERFORMANCE](Transfer/PERFORMANCE.md) | Where a transfer spends its time, which optimisations paid off and which were refused | Research |
 | [MODERN_REPRO](Transfer/MODERN_REPRO.md) | What the modern furniture models showed, one by one: what was fixed and which attempts were refused | Research |
 | [FURNITURE_RESEARCH](Transfer/FURNITURE_RESEARCH.md) | How a corpus of 80 furniture FBX files transfers and packs: its defects, the recovery steps taken in, the variants refused | Research |

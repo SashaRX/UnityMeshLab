@@ -15,10 +15,11 @@ collapses or folds the source atlas before transfer begins.
 The bridge recomputes the UV face mask after a successful AddUvMesh and before
 ComputeCharts. It rejects non-finite coordinates and compares double area
 against `4 * DBL_EPSILON * max(edgeLengthSquared)`. Uniform UV units, density
-options and exported ABI are unchanged. The pinned upstream snapshot is
-unmodified; its implementation is compiled in the bridge translation unit so
-the local adapter can access the face mask. Updating that snapshot must also
-review this adapter.
+options and exported ABI are unchanged. The upstream implementation is compiled
+in the bridge translation unit so the local adapter can access the face mask.
+The snapshot was unmodified then; it now carries the patches listed in
+`Native~/third_party/xatlas/MESHLAB_PATCHES.md`. An update of xatlas must keep
+those patches and review this adapter.
 
 ## Source stage probe
 

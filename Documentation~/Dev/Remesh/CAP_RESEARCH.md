@@ -894,7 +894,7 @@ geometry nor native binaries are committed.
 
 #### Production integration still required
 
-Follow `CAP.md`: keep synthetic support separate from original
+Follow [the plan of 2026-10-09](CAP.md#the-plan-of-2026-10-09-working-model-data-boundaries-controls): keep synthetic support separate from original
 material/lightmap donors, define selected-hole policy, preserve the support
 through fitting/Trim, track its provenance and invalidation, and capture original
 versus prepared geometry separately. Test Bake/Simplify and incomplete/Bridge
