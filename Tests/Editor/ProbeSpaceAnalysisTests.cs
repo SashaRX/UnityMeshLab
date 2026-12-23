@@ -33,10 +33,14 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCaseSource(nameof(Worlds))]
         public void ZeroThicknessPartitionIsNotCrossed(Matrix4x4 world)
         {
-            var (scene, analysis) = Analyze(world, closedDoor: true, partition: true);
-            bool west = State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellStates.Free);
-            bool east = State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellStates.Free);
-            Assert.AreNotEqual(west, east, "Free space must stay on one side of the partition.");
+            // The west half stands on a platform half a metre up: the room's air starts in the east half alone (a compartment at
+            // another height is no start of its own), so air in the west half would have come through the partition.
+            var scene = ProbeTestGeometry.Rooms(world, closedDoor: true, partition: true);
+            scene.Box(new Vector3(0f, 0f, 0f), new Vector3(2f, .5f, 3f), 0);
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            Assert.IsTrue(State(analysis, scene, new Vector3(3.5f, 1.5f, 1.5f), ProbeCellStates.Free), "The east half is the room's air");
+            Assert.IsFalse(State(analysis, scene, new Vector3(.5f, 1.5f, 1.5f), ProbeCellStates.Free), "Free space must stay on one side of the partition.");
         }
 
         [TestCaseSource(nameof(Worlds))]
@@ -251,9 +255,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeSpaceAnalysis.NoFloor, analysis.ZoneBelow[Cell(analysis, scene, new Vector3(-.7f, 1f, 1.5f))], "Under the eaves is no floor of the house");
         }
 
-        // Level_Plan's FairStall: stalls in a row behind one front, read as one room, their floors at one height. The room's air
-        // is found in the larger stall, where shelves leave the player a strip to stand on; the walk's first start falls in the
-        // next stall, which has more floor and none of the room's air. The walk starts under the room's air.
+        // Level_Plan's FairStall: stalls in a row behind one front, read as one room, their floors at one height. Each stall
+        // has the room's air, and with no read of where the player gets to the room is walked from one of them.
         [TestCaseSource(nameof(Worlds))]
         public void ARoomOfTwoCompartmentsIsWalkedWhereItsAirIs(Matrix4x4 world)
         {
@@ -280,8 +283,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 + $"standing {zone.standingCells}, closed {zone.closedToPlayer}";
 
             Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 1.5f), ProbeCellStates.Free), "The room's air is in the larger stall: " + seen);
-            Assert.IsFalse(State(analysis, scene, new Vector3(6.6f, 1f, 1.5f), ProbeCellStates.Free), "And not in the next one: " + seen);
-            Assert.IsTrue(State(analysis, scene, new Vector3(4.5f, .3f, 1.5f), ProbeCellStates.Reachable), "Walked on the strip under its air: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(6.6f, 1f, 1.5f), ProbeCellStates.Free), "And in the next one: each compartment has it: " + seen);
             Assert.Greater(zone.reachableCells, 0, "The room is walked: " + seen);
         }
 
