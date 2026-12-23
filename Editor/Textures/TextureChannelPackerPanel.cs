@@ -30,6 +30,10 @@ namespace SashaRX.UnityMeshLab
             public string model = "";
             // What the channel means in the user's shader: a reminder, no texture is made by it.
             public string meaning = "";
+            // The image was put in by hand and has not been looked at yet: an A slot then chooses what it reads.
+            public bool justPut;
+            // The A slot reads R by itself, for an image without an alpha: the next image with one is read by its alpha again.
+            public bool redForAlpha;
         }
 
         [Serializable]
@@ -487,7 +491,7 @@ namespace SashaRX.UnityMeshLab
                     DrawSlot(output, output.slots[1], "G", "What the green channel is taken from.", true, mask);
                     DrawSlot(output, output.slots[2], "B", "What the blue channel is taken from.", true, mask);
                 }
-                if (!isNormal) DrawSlot(output, output.slots[3], "A", "What the alpha channel is taken from: an image here goes before the RGB image's alpha.", true, mask);
+                if (!isNormal) DrawSlot(output, output.slots[3], "A", "What the alpha channel is taken from: an image here goes before the RGB image's alpha. One without an alpha of its own is read by its R.", true, mask);
                 if (!isNormal && (output.split || mask))
                     UiStatus.Note("A channel without an image is its Value everywhere, 255 (white) at first." +
                         (mask ? " White in a metallic channel makes the whole surface metal." : ""));
@@ -554,7 +558,8 @@ namespace SashaRX.UnityMeshLab
                 if (has)
                 {
                     UiFields.Label("Reads", "The channel of the image this slot reads.", UiTheme.SmallLabelWidth);
-                    slot.channel = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(UiTheme.SmallLabelWidth));
+                    int reads = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(UiTheme.SmallLabelWidth));
+                    if (reads != slot.channel) ReadChannel(slot, reads);
                     GUILayout.FlexibleSpace();
                 }
                 else if (AlphaFromRgb(output, slot)) UiStatus.Note("From the RGB image");
@@ -565,12 +570,48 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (EditorGUI.EndChangeCheck()) ClearPreviews();
+            string alpha = has && loaded.TryGetValue(slot.path, out var source) ? AlphaWords(slot, source.image) : null;
+            if (alpha != null)
+                UiStatus.Line(slot.channel == 3 ? UiState.Warning : UiState.Ok, alpha,
+                    "Its alpha is white in every pixel. In a grey image R, G and B are the same: any of them is the map. Reads chooses the channel.");
             if (!named) return;
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label("Holds", "What this channel means in your shader, such as Metallic or Roughness. A reminder for you, kept with the tab's settings: it changes no texture.",
                     UiTheme.SmallLabelWidth);
                 slot.meaning = EditorGUILayout.TextField(slot.meaning);
+            }
+        }
+
+        // The user's own choice of a channel stays, whatever image comes next.
+        private static void ReadChannel(Slot slot, int channel)
+        {
+            slot.channel = channel;
+            slot.justPut = slot.redForAlpha = false;
+        }
+
+        // What a slot says of an image without an alpha; null where there is nothing to say.
+        private static string AlphaWords(Slot slot, TexturePackingImage image) => !image.Opaque ? null :
+            slot.channel == 3 ? "This image has no alpha: the channel is white." :
+            slot.redForAlpha ? "This image has no alpha: its R is read." : null;
+
+        // A grey map mostly has no alpha, and read by it the channel is white all over: a smoothness map put into A then
+        // makes everything glossy. So an image just put into an A slot is read by its R where it has no alpha. Only then:
+        // what a slot was saved with, or the user chose, is left as it is.
+        private static void ChooseAlphaSource(Slot slot, TexturePackingImage image)
+        {
+            if (!slot.justPut) return;
+            slot.justPut = false;
+            if (image.Opaque)
+            {
+                if (slot.channel != 3) return;
+                slot.channel = 0;
+                slot.redForAlpha = true;
+            }
+            else if (slot.redForAlpha)
+            {
+                slot.channel = 3;
+                slot.redForAlpha = false;
             }
         }
 
@@ -614,6 +655,8 @@ namespace SashaRX.UnityMeshLab
                 LoadSource(fullPath);
                 slot.path = fullPath;
                 slot.model = NameForImages;
+                slot.justPut = slot == output.slots[3];
+                if (loaded.TryGetValue(fullPath, out var source)) ChooseAlphaSource(slot, source.image);
                 output.enabled = true;
                 ClearPreviews();
                 PruneSources();
@@ -805,6 +848,9 @@ namespace SashaRX.UnityMeshLab
             DropSource(path);
             unread.Remove(path);
             loaded.Add(path, new LoadedSource { image = image, thumbnail = thumbnail });
+            foreach (var output in Outputs)
+                foreach (var slot in output.slots)
+                    if (slot.path == path) ChooseAlphaSource(slot, image);
         }
 
         private void ReloadSources()
