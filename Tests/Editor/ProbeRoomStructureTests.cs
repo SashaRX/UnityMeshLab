@@ -47,6 +47,102 @@ namespace SashaRX.UnityMeshLab.Tests
                     $"Room A's probe {point} stands outside it:\n{list}");
         }
 
+        // What stands on the floor by a wall is no rise of the floor: the air over a table and in a window's reveal over its
+        // sill, and the foot of a standing player's reach rounded up by a wall, give no probes "where the floor rises along
+        // the wall" (the probes round every window and piece of furniture on Level_Plan, 2026-12-22). The room's own corners stay.
+        [Test]
+        public void ATableAndAWindowSillAreNoRiseOfTheFloor([Values(false, true)] bool standing)
+        {
+            var scene = ProbeTestGeometry.TwoRooms(Matrix4x4.identity);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                standing ? ProbeSpaceSettings.Stand() : ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var candidates = ProbeRoomStructure.Place(space, scene.Triangles, scene.Build(), scene.Sources, new ProbeCandidateSettings(), null, null, null, null,
+                CancellationToken.None);
+            var rises = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason.Contains(ProbeStructurePlacement.RiseWords)).ToList();
+            Assert.IsEmpty(rises, string.Join("\n", rises.Select(candidate => $"{candidate.position} {candidate.reason}")));
+            Assert.IsTrue(candidates.Any(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.CornerLow));
+        }
+
+        // The walked floors of a loop, the same wherever the loop starts.
+        private static float[] Walked(params float[] floors)
+        {
+            var walked = ProbeStructurePlacement.WalkedFloors(floors, ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing);
+            for (int shift = 1; shift < floors.Length; shift++)
+                CollectionAssert.AreEqual(walked.Skip(shift).Concat(walked.Take(shift)).ToArray(),
+                    ProbeStructurePlacement.WalkedFloors(floors.Skip(shift).Concat(floors.Take(shift)).ToArray(), ProbeRoomStructure.RiseStep, ProbeRoomStructure.RiseSpacing),
+                    $"the loop from side {shift}");
+            return walked;
+        }
+
+        [Test]
+        public void AThingOnTheFloorIsTheFloorBesideIt()
+        {
+            // A table .8 high by the wall, and a sofa: its seat .4 and its back .9.
+            CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f, 0f));
+            CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, .4f, .4f, .9f, .9f, .9f, .9f, .9f, 0f, 0f, 0f));
+            // A table by one wall of a corner and a window's sill in the other, three sides of floor between them.
+            var corner = new System.Collections.Generic.List<float>();
+            foreach (var (floor, sides) in new[] { (.05f, 6), (.8f, 1), (.05f, 3), (.95f, 4), (.05f, 50) })
+                for (int i = 0; i < sides; i++)
+                    corner.Add(floor);
+            CollectionAssert.AreEqual(Enumerable.Repeat(.05f, 64).ToArray(), Walked(corner.ToArray()));
+            // A sofa's back over its seat, beside a table.
+            var things = new[] { 0f, 0f, 0f, 0f, .4f, .4f, .4f, .4f, .9f, .9f, 0f, .8f, .8f, 0f, 0f, 0f, 0f, 0f };
+            CollectionAssert.AreEqual(new float[things.Length], Walked(things));
+            // A low stage with a thing on it, the stage walked onto by a step: all of it stands under a rise's spacing.
+            CollectionAssert.AreEqual(new float[16], Walked(0f, 0f, 0f, 0f, 0f, .2f, .4f, .4f, .4f, .4f, .8f, .4f, .4f, .4f, .4f, .2f));
+            // A counter long enough to be a level stretch of its own.
+            CollectionAssert.AreEqual(new float[14], Walked(0f, 0f, 0f, 0f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 1.1f, 0f, 0f, 0f, 0f));
+        }
+
+        [Test]
+        public void TheReachRoundedUpByAWallIsTheFloor()
+        {
+            // By a corner the foot of a standing player's reach stands .2 - .3 off the floor: reached by no step higher than
+            // the walk's, and back on the same floor.
+            CollectionAssert.AreEqual(new float[12], Walked(0f, 0f, 0f, 0f, .2f, .3f, .2f, 0f, 0f, 0f, 0f, 0f));
+            // A table in that corner.
+            CollectionAssert.AreEqual(new float[13], Walked(0f, 0f, 0f, 0f, .2f, .8f, .8f, .3f, .2f, 0f, 0f, 0f, 0f));
+        }
+
+        [Test]
+        public void TheWalkedFloorsAreTheSameWhereverTheLoopStarts()
+        {
+            var random = new System.Random(1);
+            var heights = new[] { 0f, 0f, 0f, .2f, .4f, .8f, 1.2f, 2.4f };
+            for (int loop = 0; loop < 400; loop++)
+            {
+                var floors = new System.Collections.Generic.List<float>();
+                while (floors.Count < 24)
+                {
+                    float floor = heights[random.Next(heights.Length)];
+                    for (int run = random.Next(1, 7); run > 0; run--)
+                        floors.Add(floor);
+                }
+                Walked(floors.ToArray());
+            }
+        }
+
+        [Test]
+        public void AFlightKeepsItsFloors()
+        {
+            // Up a flight between two landings and down the drop behind the upper one: nothing is taken back.
+            var flight = new[] { 0f, 0f, 0f, 0f, .2f, .4f, .6f, .8f, 1f, 1.2f, 1.2f, 1.2f, 1.2f, 1.2f };
+            CollectionAssert.AreEqual(flight, Walked(flight));
+            // A steep flight read two treads to a side, its head at the drop.
+            var steep = new[] { 0f, 0f, 0f, 0f, .5f, 1f, 1.5f, 2f };
+            CollectionAssert.AreEqual(steep, Walked(steep));
+            // Round a diagonal flight (45 degrees, rise .2, a side taking two treads): up one wall, over the head, down the other.
+            var round = new System.Collections.Generic.List<float>();
+            void Add(float floor, int sides) { for (int i = 0; i < sides; i++) round.Add(floor); }
+            Add(30.05f, 3); Add(30.45f, 2); Add(30.9f, 2); Add(31.45f, 2); Add(31.85f, 2); Add(32.3f, 2); Add(32.45f, 12);
+            Add(32.3f, 2); Add(31.85f, 2); Add(31.45f, 2); Add(30.9f, 2); Add(30.45f, 2); Add(30.05f, 61);
+            CollectionAssert.AreEqual(round.ToArray(), Walked(round.ToArray()));
+            // A landing over the floor with its flight: raised at one end only by a step.
+            var gallery = new[] { 0f, 0f, 0f, 0f, 2.4f, 2.4f, 2.4f, 2.4f, 2.2f, 2f, 1.8f, 1.6f, 1.4f, 1.2f, 1f, .8f, .6f, .4f, .2f };
+            CollectionAssert.AreEqual(gallery, Walked(gallery));
+        }
+
         [Test]
         public void AnOpenGroundRoleTakesARoomsPurpose()
         {

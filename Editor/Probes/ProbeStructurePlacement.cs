@@ -31,6 +31,9 @@ namespace SashaRX.UnityMeshLab
         // flight is held by probes of the flight, not by those of the floors it joins. The same under a cover whose ceiling
         // comes down along an edge (the underside of a flight): a site wherever it stands this much lower or higher. 0: none.
         public float RiseSpacing;
+        // The highest step of a floor the player walks, as a loop's sides read it (a tread's rise and a cell of the grid): what
+        // stands higher over the floor at both its ends is a thing on the floor, no rise of it (WalkedFloors).
+        public float RiseStep;
         // Along an edge of a floor, a site where the ceiling over one ground comes down by this much or more under a slab (a
         // stair landing over the ground, a gallery): the air under the slab has probes at its mouth, by the walls that carry
         // it, and is not held by the probes on the walls' other side. 0: none.
@@ -433,7 +436,7 @@ namespace SashaRX.UnityMeshLab
                     yield return new Turning { vertex = vertex, cells = new[] { sides[(at + sides.Count - 1) % sides.Count], sides[at] } };
                 }
                 if (structure.RiseSpacing > 0f)
-                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, left), structure.RiseSpacing))
+                    foreach (var rise in Rises(floors.Air, (points, sides), (polygon, left), structure.RiseSpacing, structure.RiseStep))
                         yield return rise;
                 if (structure.CoverStep > 0f)
                     foreach (var mouth in Mouths(floors.Air, (points, sides), (polygon, left), structure.CoverStep))
@@ -448,13 +451,17 @@ namespace SashaRX.UnityMeshLab
         // loop: its points and the cell of the side that starts at each; straight: the loop straightened and the place in
         // the loop of each of its vertices.
         private static List<Turning> Rises(ProbeAirField air, (List<Vector2Int> points, List<int> sides) loop, (List<Vector2> polygon, List<int> places) straight,
-            float spacing)
+            float spacing, float step)
         {
             var rises = new List<Turning>();
             var (points, sides) = loop;
             var (polygon, places) = straight;
             int count = points.Count;
-            float Floor(int at) => air.Surface.Spans[air.Cells[sides[at]].span].floor;
+            var raw = new float[count];
+            for (int i = 0; i < count; i++)
+                raw[i] = air.Surface.Spans[air.Cells[sides[i]].span].floor;
+            var walked = WalkedFloors(raw, step, spacing);
+            float Floor(int at) => walked[at];
             var level = Level(count, Floor);
             float last = Floor(places[0]);
             for (int i = 0; i < polygon.Count; i++)
@@ -465,9 +472,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var inward = Vector2.Perpendicular(along.normalized);
                 int length = ((places[next] - places[i]) % count + count) % count;
-                for (int step = 0; step < length; step++)
+                for (int k = 0; k < length; k++)
                 {
-                    int at = (places[i] + step) % count, back = (at + count - 1) % count;
+                    int at = (places[i] + k) % count, back = (at + count - 1) % count;
                     float floor = Floor(at);
                     // Where the floor leaves a level stretch or comes to one: a flight's foot and its head.
                     bool end = level[at] != level[back];
@@ -483,6 +490,123 @@ namespace SashaRX.UnityMeshLab
             }
             rises.AddRange(Slopes(air, loop, straight, spacing));
             return rises;
+        }
+
+        // The floor the player walks beside each side of a loop, from the floors of the sides' cells in the loop's order: what
+        // stands on the floor by a wall is no rise of the floor. A room's air also stands over a table, a sofa and a counter
+        // and in a window's reveal over its sill, and by a wall the foot of the air a standing player reaches is rounded up
+        // off the floor; read as floors, each gave the sites of a flight's foot and head (the probes round every window and
+        // piece of furniture on Level_Plan, 2026-12-22). Two things are taken back to the floor beside them:
+        // a stretch raised by more than a step (`step`) over the sides at both its ends, which are floor (level, within
+        // a step of a level stretch beside them, or the low place between two things) and stand within a step of each other, and no more than a step from flat:
+        // the top of a thing. A flight is none: where a side takes two treads of a diagonal flight its head stands more
+        // than a step over the treads at both its ends, but treads are no level floor;
+        // what lies between two level stretches of one floor, over it by less than `spacing`: a low thing or a low
+        // stage, which gives no site of a rise by its height and is no flight between two floors.
+        internal static float[] WalkedFloors(IReadOnlyList<float> raw, float step, float spacing)
+        {
+            int count = raw.Count;
+            var floors = new float[count];
+            for (int i = 0; i < count; i++)
+                floors[i] = raw[i];
+            // A thing on a thing (a sofa's back over its seat) comes down a pass at a time.
+            for (int pass = 0, changed = 1; pass < count && changed > 0; pass++)
+            {
+                changed = 0;
+                // Every stretch of a pass is judged by the floors the pass began with, whatever order the loop gives them in.
+                var now = (float[])floors.Clone();
+                var ground = Level(count, at => now[at]);
+                // Whether the side beside a raised stretch is floor: a level stretch, or within a step of one a few sides on
+                // (the reach rounded up by a wall). A flight's treads are none: round a flight the loop goes up one wall,
+                // over the head and down the other, and its head is no thing standing on its treads.
+                bool Floor(int side, int direction)
+                {
+                    for (int j = 0; j < LevelRun; j++)
+                    {
+                        int at = ((side + direction * j) % count + count) % count;
+                        if (Mathf.Abs(now[at] - now[side]) > step + Tolerance)
+                            break;
+                        if (ground[at])
+                            return true;
+                    }
+                    // The floor between two things in a corner, shorter than a level stretch: lower by more than a step
+                    // than what stands at both its ends. A tread has a lower one at one end.
+                    int low = side, high = side;
+                    float top = now[side];
+                    for (int j = 1; j < count && Mathf.Abs(now[((low - 1) % count + count) % count] - now[(low % count + count) % count]) <= step + Tolerance; j++)
+                        top = Mathf.Max(top, now[((--low) % count + count) % count]);
+                    for (int j = 1; j < count && Mathf.Abs(now[(high + 1) % count] - now[high % count]) <= step + Tolerance; j++)
+                        top = Mathf.Max(top, now[(++high) % count]);
+                    return high - low + 1 < count && now[((low - 1) % count + count) % count] - top > step + Tolerance && now[(high + 1) % count] - top > step + Tolerance;
+                }
+                int first = -1;
+                for (int i = 0; i < count && first < 0; i++)
+                    if (Mathf.Abs(now[i] - now[(i + count - 1) % count]) > step + Tolerance)
+                        first = i;
+                if (first < 0)
+                    break;
+                for (int i = 0; i < count;)
+                {
+                    int from = (first + i) % count, length = 1;
+                    float low = now[from], high = low;
+                    while (i + length < count && Mathf.Abs(now[(first + i + length) % count] - now[(first + i + length - 1) % count]) <= step + Tolerance)
+                    {
+                        float floor = now[(first + i + length) % count];
+                        low = Mathf.Min(low, floor);
+                        high = Mathf.Max(high, floor);
+                        length++;
+                    }
+                    float before = now[(from + count - 1) % count], after = now[(first + i + length) % count];
+                    int end = (first + i + length) % count;
+                    if (length < count && high - low <= step + Tolerance && low - before > step + Tolerance && low - after > step + Tolerance
+                        && Mathf.Abs(before - after) <= step + Tolerance && Floor((from + count - 1) % count, -1) && Floor(end, 1))
+                    {
+                        for (int j = 0; j < length; j++)
+                            floors[(from + j) % count] = before;
+                        changed++;
+                    }
+                    i += length;
+                }
+            }
+
+            // Each pass by the floors it began with, a side taken back by two floors to the lower: the same wherever the loop
+            // starts. A stage with a thing on it comes down a pass at a time.
+            for (int pass = 0, changed = 1; pass < count && changed > 0; pass++)
+            {
+                changed = 0;
+                var now = (float[])floors.Clone();
+                var level = Level(count, at => now[at]);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!level[i] || (level[(i + 1) % count] && Mathf.Abs(now[(i + 1) % count] - now[i]) < LevelStep))
+                        continue;
+                    // `i`: the last side of a level stretch. On to where the loop is back on that floor, if it left it by little.
+                    int length = -1;
+                    for (int j = 1; j < count; j++)
+                    {
+                        int at = (i + j) % count;
+                        float off = now[at] - now[i];
+                        if (level[at] && Mathf.Abs(off) < LevelStep)
+                        {
+                            length = j - 1;
+                            break;
+                        }
+                        // Over this floor only: seen from a low thing's top the floor round it would be the thing.
+                        if (off >= spacing || off <= -LevelStep)
+                            break;
+                    }
+                    for (int j = 1; j <= length; j++)
+                    {
+                        int at = (i + j) % count;
+                        if (now[i] < floors[at])
+                        {
+                            floors[at] = now[i];
+                            changed++;
+                        }
+                    }
+                }
+            }
+            return floors;
         }
 
         // Along a loop, under a cover lower than the air is read to (a flight's underside, a sloping roof), a place wherever
@@ -621,6 +745,8 @@ namespace SashaRX.UnityMeshLab
         // Floors this near are one level, metres; and how many sides of a loop in a row make a level stretch.
         private const float LevelStep = .05f;
         private const int LevelRun = 4;
+        // Two heights of cells this near are one, metres: a step is compared with it to spare.
+        private const float Tolerance = .01f;
 
         // A vertex that turns this far back is a wall's or a drop's end, degrees.
         private const float EndTurn = 150f;
