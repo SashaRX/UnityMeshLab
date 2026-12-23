@@ -206,49 +206,72 @@ namespace SashaRX.UnityMeshLab
             return zones;
         }
 
-        // The scene's objects a step of the zones' walk asks about.
+        // A zone's renderers a step boxes.
         private const int ZoneStep = 256;
 
-        // ZoneBoxes in the short steps of a job's sliced stage: a few hundred of the scene's objects a step. An object destroyed
+        // ZoneBoxes in the short steps of a job's sliced stage: the walk over the scene for its zones, then a few hundred of a
+        // zone's renderers a step (one zone may hold a whole level: boxed in one step it held the editor). An object destroyed
         // between two steps is passed over; take gets the boxes at the end.
         public static IEnumerator<float> ZoneBoxesSteps(Scene scene, ProbeSceneRules rules, Action<List<(Transform zone, Bounds bounds)>> take,
             bool withinVolume = true)
         {
-            var zones = new List<(Transform zone, Bounds bounds)>();
-            var roots = scene.GetRootGameObjects();
-            for (int index = 0; index < roots.Length; index++)
+            List<Transform> found = null;
+            using (var steps = ProbeZoneKeys.ZoneObjectsSteps(scene, rules, read => found = read, inactive: false))
             {
-                if (roots[index] == null)
-                    continue;
-                var transforms = roots[index].GetComponentsInChildren<Transform>(false);
-                for (int i = 0; i < transforms.Length; i++)
+                while (steps.MoveNext())
+                    yield return .5f * steps.Current;
+            }
+            var zones = new List<(Transform zone, Bounds bounds)>();
+            for (int index = 0; index < found.Count; index++)
+            {
+                var zone = found[index];
+                using (var steps = ZoneBoxSteps(zone, rules, withinVolume, bounds => zones.Add((zone, bounds))))
                 {
-                    var transform = transforms[i];
-                    if (transform != null && rules.IsZone(transform) && ZoneBox(transform, rules, withinVolume, out var bounds))
-                        zones.Add((transform, bounds));
-                    if (i % ZoneStep == ZoneStep - 1)
-                        yield return (index + i / (float)transforms.Length) / roots.Length;
+                    while (steps.MoveNext())
+                        yield return .5f + .5f * (index + steps.Current) / found.Count;
                 }
-                yield return (index + 1f) / roots.Length;
             }
             // A room destroyed after the step that boxed it is no room.
             zones.RemoveAll(zone => zone.zone == null);
             take(zones);
         }
 
-        private static bool ZoneBox(Transform transform, ProbeSceneRules rules, bool withinVolume, out Bounds bounds)
+        // The box around one zone's enabled renderers, its shell's when it has one, a few hundred of them a step. take is not
+        // called for a zone without renderers, nor for one whose middle stands outside the calculation's volume (withinVolume):
+        // that is not one of the scene's rooms.
+        private static IEnumerator<float> ZoneBoxSteps(Transform zone, ProbeSceneRules rules, bool withinVolume, Action<Bounds> take)
         {
-            bounds = default;
-            var all = transform.GetComponentsInChildren<MeshRenderer>(false).Where(renderer => renderer.enabled).ToArray();
-            var shell = all.Where(renderer => rules.BoundsRoom(renderer.transform, transform)).ToArray();
-            var renderers = shell.Length > 0 ? shell : all;
-            if (renderers.Length == 0)
-                return false;
-            bounds = renderers[0].bounds;
-            foreach (var renderer in renderers)
-                bounds.Encapsulate(renderer.bounds);
-            // The calculation's volume: a room whose middle stands outside it is not one of the scene's rooms.
-            return !withinVolume || rules.Areas == null || rules.Areas.InVolume(bounds.center);
+            UiJob.Doing("listing a room's renderers");
+            var renderers = zone != null ? zone.GetComponentsInChildren<MeshRenderer>(false) : Array.Empty<MeshRenderer>();
+            Bounds all = default, shell = default;
+            bool any = false, shelled = false;
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                if (i % ZoneStep == 0)
+                {
+                    yield return i / (float)renderers.Length;
+                    UiJob.Doing("the box around a room");
+                }
+                var renderer = renderers[i];
+                if (renderer == null || !renderer.enabled)
+                    continue;
+                var bounds = renderer.bounds;
+                Grow(ref all, ref any, bounds);
+                if (rules.BoundsRoom(renderer.transform, zone))
+                    Grow(ref shell, ref shelled, bounds);
+            }
+            var box = shelled ? shell : all;
+            if (any && (!withinVolume || rules.Areas == null || rules.Areas.InVolume(box.center)))
+                take(box);
+        }
+
+        private static void Grow(ref Bounds box, ref bool any, Bounds added)
+        {
+            if (any)
+                box.Encapsulate(added);
+            else
+                box = added;
+            any = true;
         }
 
         // The root that holds the probes placed by hand; it is kept out of the geometry. Null when the scene has none.

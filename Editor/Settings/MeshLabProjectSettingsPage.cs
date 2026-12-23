@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (string part in Sections) UiFolds.Set(FoldKey(part), part == section);
             if (section == Recipes && recipe >= 0)
                 for (int i = 0; i < (MeshLabProjectSettings.Instance.recipes?.Count ?? 0); i++) UiFolds.Set(RecipeKey(i), i == recipe);
-            SettingsService.OpenProjectSettings(Path);
+            UiHoldMeter.UnityCall("opening the Project Settings window", () => SettingsService.OpenProjectSettings(Path));
             SettingsService.RepaintAllSettingsWindow();
         }
 

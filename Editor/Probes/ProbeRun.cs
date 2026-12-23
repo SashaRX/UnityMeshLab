@@ -697,6 +697,11 @@ namespace SashaRX.UnityMeshLab
             {
                 Cancelled = true;
             }
+            catch (ProbeSceneException exception)
+            {
+                Error = exception.Message;
+                UvtLog.Warn("Light probes: " + exception.Message);
+            }
             catch (Exception exception)
             {
                 Error = exception.Message;
@@ -1032,7 +1037,7 @@ namespace SashaRX.UnityMeshLab
             var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
-                throw new InvalidOperationException("The ground here is a Unity Terrain, or another kind of collider that is not read yet. Add a mesh or box "
+                throw new ProbeSceneException("The ground here is a Unity Terrain, or another kind of collider that is not read yet. Add a mesh or box "
                     + "collider over it, or place these probes by hand.");
             var regionBox = new ProbeBox(scope.Region.min, scope.Region.max);
             var navMesh = level.Count > 0 ? level.Where(triangle => triangle.Bounds.Intersects(regionBox)).ToList() : ProbeNavMeshCapture.Capture(scope.Region);
