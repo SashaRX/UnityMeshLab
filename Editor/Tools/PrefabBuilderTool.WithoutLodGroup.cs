@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab
                     $"This tab arranges the levels of a LODGroup. Add one with {(meshes == 1 ? "its mesh" : $"its {meshes:N0} meshes")} as LOD0, " +
                     "then add levels here, or make lighter meshes for them in LOD Gen.",
                     $"Add LODGroup to '{selected.name}'",
-                    $"Add a LODGroup to '{selected.name}' with every mesh below it as LOD0. One Undo step."))
+                    $"Add a LODGroup to '{selected.name}' with every mesh below it as LOD0. One Undo step.", ctx.ModelKeptBy))
                 AfterThisEvent(() => AddLodGroup(selected));
         }
 

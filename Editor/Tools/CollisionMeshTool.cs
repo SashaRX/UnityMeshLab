@@ -131,9 +131,6 @@ namespace SashaRX.UnityMeshLab
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
             Updates(ResultStep, true);
-            // Left once, the steps of Undo go on being the tab's: it hears of them until the window closes.
-            Undo.undoRedoPerformed -= ReadUndone;
-            Undo.undoRedoPerformed += ReadUndone;
             // What was made is held against the model as it is now: another tab may have changed it.
             CheckModel();
         }
@@ -169,7 +166,6 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             StopWatching();
-            Undo.undoRedoPerformed -= ReadUndone;
             KeepPlan();
             ForgetUndo();
             StopPreview();
@@ -315,7 +311,7 @@ namespace SashaRX.UnityMeshLab
             if (UiEmptyState.Draw($"'{loneObject.name}' has no LODGroup",
                     "Collision is made for a model with a LODGroup, also when it has only one level.",
                     $"Add LODGroup to '{loneObject.name}'",
-                    "Adds a LODGroup to the object in the scene. Meshes named _LOD0, _LOD1 become its levels; with no such names everything is one level, drawn at every distance. Undo takes it off again."))
+                    "Adds a LODGroup to the object in the scene. Meshes named _LOD0, _LOD1 become its levels; with no such names everything is one level, drawn at every distance. Undo takes it off again.", ctx.ModelKeptBy))
                 Later(AddLodGroup);
         }
 

@@ -67,6 +67,17 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal Action ShowModelIn3D;
 
+        /// <summary>
+        /// Why the model cannot be read again now, in words for a button that is off: work on it is in flight, or a tab
+        /// holds work that is in no file yet and would go with the meshes. Null while nothing stands in the way. A button
+        /// that changes what the model is made of and then calls <see cref="Refresh"/> (Add LODGroup) takes it as its
+        /// <c>blockedBy</c>.
+        /// </summary>
+        internal string ModelKeptBy => KeepsModel?.Invoke();
+
+        /// <summary>Set by the window, which knows the tabs; null where a context has none (batch, tests).</summary>
+        internal Func<string> KeepsModel;
+
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
         public int AtlasResolution;

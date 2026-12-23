@@ -264,6 +264,17 @@ namespace SashaRX.UnityMeshLab
         UnityEngine.GameObject WorkRoot { get; }
     }
 
+    /// <summary>
+    /// The tab's own settings go back with Unity's Undo (the Collision tab's plan). The window asks it after each Undo or
+    /// Redo, on this tab or behind another: a step that was only the tab's leaves the model, and the work of the other
+    /// tabs on it, as they are.
+    /// </summary>
+    internal interface IUvToolUndo
+    {
+        /// <summary>Takes back what the step changed of the tab's own settings; true where it changed any.</summary>
+        bool TakeUndo();
+    }
+
     /// <summary>Optional hooks around shared asset writes. Only the active tool is called.</summary>
     public interface IUvToolAssetLifecycle
     {

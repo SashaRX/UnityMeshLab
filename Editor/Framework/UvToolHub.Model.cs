@@ -156,6 +156,32 @@ namespace SashaRX.UnityMeshLab
             Focus();
         }
 
+        // For the button of a tab that makes the model anew (Add LODGroup): it would take the meshes away under the work.
+        string WhyModelIsKept()
+        {
+            if (ToolBusy()) return "Work on this model is in flight: wait for it or cancel it.";
+            string words = HeldWords(tools);
+            return words == null ? null : $"Not saved yet: {words}. Save it, or drop it in its tab: this reads the model again, and it would be lost.";
+        }
+
+        // Whether the step just undone was a tab's own settings. Every tab is asked: each takes back what is its own.
+        internal static bool TabTookUndo(IReadOnlyList<IUvTool> tools)
+        {
+            bool took = false;
+            for (int i = 0; i < (tools?.Count ?? 0); i++)
+                took |= tools[i] is IUvToolUndo undo && undo.TakeUndo();
+            return took;
+        }
+
+        // The levels hold the renderers they held when the model was read, and every mesh listed still has its object.
+        bool ModelStandsAsRead()
+        {
+            if (LodRendererKey(ctx.LodGroup) != cachedLodRendererKey) return false;
+            foreach (var entry in ctx.MeshEntries)
+                if (entry == null || !entry.renderer || !entry.meshFilter) return false;
+            return true;
+        }
+
         // An Undo or Redo reads the model again, and what a tab had made of it and not saved goes: said, never in silence.
         // before: HeldWords before the model was read again.
         void SayUndoDropped(string before)

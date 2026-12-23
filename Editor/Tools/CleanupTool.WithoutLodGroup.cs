@@ -94,7 +94,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (selected.GetComponent<LODGroup>() != null) return;
             if (!UiActions.Button("Add LODGroup to '" + selected.name + "'",
-                    "Adds a LODGroup to '" + selected.name + "' with every mesh below it as LOD0; the checks of the LOD levels then run too. One Undo step."))
+                    "Adds a LODGroup to '" + selected.name + "' with every mesh below it as LOD0; the checks of the LOD levels then run too. One Undo step.",
+                    blockedBy: ctx.ModelKeptBy))
                 return;
             // Every renderer below the root becomes LOD0.
             var lodGroup = LodHierarchy.CreateFromRenderers(selected, 0.5f, requireRenderers: false, out int rendererCount);

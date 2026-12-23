@@ -186,6 +186,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AButtonThatMakesTheModelAnewIsOffWhileATabHoldsWorkOnIt()
+        {
+            Assert.IsNull(ctx.ModelKeptBy);
+            holder.Unsaved = "a bake";
+            StringAssert.Contains("a bake (Holder)", ctx.ModelKeptBy);
+            holder.Busy = true;
+            StringAssert.Contains("in flight", ctx.ModelKeptBy);
+        }
+
+        // A tab whose settings go back with Undo.
+        sealed class Undoer : MeshLabTab, IUvToolUndo
+        {
+            public override string ToolName => "Undoer";
+            public override string ToolId => "undoer";
+            public override int ToolOrder => 1002;
+            public bool Mine;
+            public bool TakeUndo() => Mine;
+        }
+
+        [Test]
+        public void AnUndoOfATabsSettingsLeavesTheModelAsItWasRead()
+        {
+            var undoer = new Undoer { Mine = true };
+            ((List<IUvTool>)Field("tools")).Add(undoer);
+            var read = ctx.MeshEntries.Single();
+            Call("OnUndoRedo");
+            Assert.AreSame(read, ctx.MeshEntries.Single(), "A slider taken back is no change of the model");
+            undoer.Mine = false;
+            Call("OnUndoRedo");
+            Assert.AreNotSame(read, ctx.MeshEntries.Single(), "Any other step reads it again");
+        }
+
+        [Test]
         public void EveryTabsWorkIsNamed()
         {
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));

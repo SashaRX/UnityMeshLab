@@ -12,7 +12,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal sealed partial class CollisionMeshTool
+    internal sealed partial class CollisionMeshTool : IUvToolUndo
     {
         /// <summary>The settings as they are written down: plain fields, so what is kept stays readable whatever the generators' own structs become.</summary>
         [Serializable]
@@ -188,16 +188,18 @@ namespace SashaRX.UnityMeshLab
         void Change(string what, Action edit) => Later(() => EditPlan(what, edit));
 
         /// <summary>
-        /// Takes what an Undo or a Redo gave back: the settings, and the plan of each model it touched. Nothing where
-        /// the step was not the tab's.
+        /// Takes what an Undo or a Redo gave back: the settings, and the plan of each model it touched. False, and nothing
+        /// changed, where the step was not the tab's.
         /// </summary>
-        internal void ReadUndone()
+        public bool TakeUndo()
         {
+            bool took = false;
             if (settingsState != null && settingsState.json != JsonUtility.ToJson(SettingsNow()))
             {
                 var undone = JsonUtility.FromJson<KeptSettings>(settingsState.json);
                 if (undone != null)
                 {
+                    took = true;
                     Take(undone);
                     WritePreferences();
                     SettingsChanged();
@@ -210,17 +212,20 @@ namespace SashaRX.UnityMeshLab
                 if (!shown)
                 {
                     if (!sessionPlans.TryGetValue(pair.Key, out var held) || JsonUtility.ToJson(held) == pair.Value.json) continue;
+                    took = true;
                     sessionPlans[pair.Key] = held = JsonUtility.FromJson<CollisionPlan.Model>(pair.Value.json);
                     CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(pair.Key), held, SidecarStore.CollisionPlanOf(pair.Key));
                     continue;
                 }
                 if (JsonUtility.ToJson(plan) == pair.Value.json) continue;
+                took = true;
                 plan = JsonUtility.FromJson<CollisionPlan.Model>(pair.Value.json);
                 // A row for a piece that was never found stands and goes with the plan.
                 partRowsStale = true;
                 PlanChanged();
                 PlanToKeep();
             }
+            return took;
         }
 
         // The window closes: its steps go from the Undo list with it, since nothing would answer them.

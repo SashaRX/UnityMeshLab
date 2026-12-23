@@ -133,6 +133,7 @@ namespace SashaRX.UnityMeshLab
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
             ctx.OnEditTargetCounted += Repaint;
             ctx.ShowModelIn3D = () => SetCanvas3D(true);
+            ctx.KeepsModel = WhyModelIsKept;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -426,6 +427,8 @@ namespace SashaRX.UnityMeshLab
         void OnUndoRedo()
         {
             if (ctx == null) return;
+            // A slider of a tab taken back changes nothing of the model: what other tabs made of it stays.
+            if (TabTookUndo(tools) && ModelStandsAsRead()) { Repaint(); return; }
             ctx.Assets?.StopSave();
             string held = HeldWords(tools);
 

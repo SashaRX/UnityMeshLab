@@ -343,7 +343,8 @@ namespace SashaRX.UnityMeshLab
                 case Found.Siblings:
                     if (UiEmptyState.Draw("LODs without a LODGroup",
                             $"'{foundFor.name}' and the objects beside it are named _LOD{{N}}. Create the LODGroup that switches between them.",
-                            CreateLabel, "Make a LODGroup on the objects' parent with each object at its LOD. Undo takes it back."))
+                            CreateLabel, "Make a LODGroup on the objects' parent with each object at its LOD. Undo takes it back.",
+                            Context.ModelKeptBy))
                         Later(CreateFromSiblings);
                     foreach (string line in foundLines) UiStatus.Note(line);
                     break;
@@ -351,14 +352,14 @@ namespace SashaRX.UnityMeshLab
                     if (UiEmptyState.Draw("Several models with LODs",
                             $"Below '{foundFor.name}' stand the LODs of more than one model. Select an object of one of them to give it a LODGroup " +
                             "of its own, or create one LODGroup for all of them.",
-                            CreateLabel, CreateByNameTooltip))
+                            CreateLabel, CreateByNameTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
                 case Found.Renderers:
                     if (UiEmptyState.Draw("No LODGroup",
                             $"'{foundFor.name}' has meshes and no LODGroup. Create one: its meshes go to LOD0, those named _LOD{{N}} to LOD N.",
-                            CreateLabel, CreateByNameTooltip))
+                            CreateLabel, CreateByNameTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
