@@ -192,6 +192,8 @@ namespace SashaRX.UnityMeshLab
         // FireAndForget helper short-circuits if it's already set, so even
         // a stale event reaching the click path can't double-trigger.
         bool _pipelineInFlight;
+        // The run in flight, by the words on its button.
+        string runInFlight;
         readonly List<System.Action> whenIdle = new List<System.Action>();
 
         bool IUvToolBusy.Busy => _pipelineInFlight;
@@ -201,7 +203,11 @@ namespace SashaRX.UnityMeshLab
         /// sweep of the Diagnostics tab runs a pipeline of its own on the same meshes, also behind this tab).
         /// The tab's own run first: it shows its own progress, which would be named as other work.
         /// </summary>
-        string Busy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
+        string Busy => _pipelineInFlight ? WaitForRun(runInFlight, UvProgress.IsActive && UvProgress.Current.cancelable) : UiJob.BusyReason;
+
+        /// <summary>Why a button waits for the tab's own run, by the run's name; Cancel only while the run can be cancelled.</summary>
+        internal static string WaitForRun(string run, bool cancelable) =>
+            "Wait for " + (string.IsNullOrEmpty(run) ? "the run" : "\"" + run + "\"") + " to finish" + (cancelable ? ", or cancel it at the bottom of the window." : ".");
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
@@ -216,6 +222,7 @@ namespace SashaRX.UnityMeshLab
         void EndPipelineOperation()
         {
             _pipelineInFlight = false;
+            runInFlight = null;
             soloStage = 0;
             EditorApplication.UnlockReloadAssemblies();
             var waiting = whenIdle.ToArray();
@@ -264,6 +271,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            runInFlight = label;
             NoteHeldBeforeRun();
             // The operation awaits native packs on worker threads and holds meshes it has not
             // handed over yet. A script reload in the middle unloads the domain under them: the
@@ -3134,8 +3142,8 @@ namespace SashaRX.UnityMeshLab
                 else if (mode == "Status")
                 {
                     UiStatus.Swatch(UvCanvasView.cAccept, "Good", "The island came across from the source LOD with no fault.", small: true);
-                    UiStatus.Swatch(UvCanvasView.cAmbig, "Small faults", "Up to a third of the island's faces have a fault: usable, look at it after the bake.", small: true);
-                    UiStatus.Swatch(UvCanvasView.cMis, "Bad", "More than a third of the island's faces have a fault: its light is likely wrong.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cAmbig, "Small faults", "Up to 30% of the island's faces have a fault: usable, look at it after the bake.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cMis, "Bad", "More than 30% of the island's faces have a fault: its light is likely wrong.", small: true);
                     UiStatus.Swatch(UvCanvasView.cReject, "No place", "The island fitted nowhere on the source LOD: its faces have no lightmap UV.", small: true);
                     if (!AnyStatusShown())
                         StatusNote("Nothing to show yet", "Status shows how each island of another LOD came across from the source LOD. Run Transfer to LODs to see it.");

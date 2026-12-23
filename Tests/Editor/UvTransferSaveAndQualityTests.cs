@@ -422,5 +422,13 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("at the next save, in Crate_uv2data.asset", UvTransferWorkflow.SettingsPlaceWords(false, "Crate_uv2data.asset"));
             StringAssert.Contains("on this computer", UvTransferWorkflow.SettingsPlaceWords(false, null));
         }
+
+        [Test]
+        public void AButtonThatWaitsForTheRunNamesItAndSaysWhereToCancelIt()
+        {
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish, or cancel it at the bottom of the window.", UvTransferWorkflow.WaitForRun("Reverse UV", true));
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish.", UvTransferWorkflow.WaitForRun("Reverse UV", false), "No Cancel is promised while there is none");
+            Assert.AreEqual("Wait for the run to finish.", UvTransferWorkflow.WaitForRun(null, false));
+        }
     }
 }

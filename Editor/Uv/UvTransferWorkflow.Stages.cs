@@ -94,8 +94,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (indent > 0f) GUILayout.Space(indent);
-                bool include = EditorGUILayout.Toggle(GUIContent.none, e.include, GUILayout.Width(UiTheme.CheckWidth));
-                if (include != e.include) SetIncluded(new[] { e }, include);
+                bool include = e.include;
+                if (UiFields.RowTick(ref include, "Work on this LOD", "Ticked: a run works on this LOD of the mesh. Not ticked: it keeps the UV2 it has."))
+                    SetIncluded(new[] { e }, include);
                 string tris = MeshHygieneUtility.GetTriangleCount(e.originalMesh).ToString("N0", CultureInfo.InvariantCulture) + " tris";
                 string tooltip = e.renderer.name + ", " + tris + "\n" + HeldWords(e) + "\nTicked: a run works on it. Not ticked: it keeps the UV2 it has.";
                 GUILayout.Label(UiContent.Temp("LOD" + e.lodIndex + (e.lodIndex == ctx.SourceLodIndex && !WithoutLodGroup ? " (source)" : ""), tooltip),
@@ -285,7 +286,7 @@ namespace SashaRX.UnityMeshLab
         void DrawIslandControls()
         {
             ctx.CorrectSourceTextureAspect = UiFields.Check("Correct for texture shape",
-                "Islands laid out for a texture wider than tall are evened out for the square lightmap, by the material's texture size and tiling.",
+                "Islands laid out for a texture that is not square are evened out for the square lightmap, by the material's texture size and tiling.",
                 ctx.CorrectSourceTextureAspect);
             ctx.NormalizeTexelDensity = UiFields.Check("Even density",
                 "Each island gets room by its size on the model, so the light is equally fine everywhere. Off: the islands keep the sizes they have in the texture UV.",
