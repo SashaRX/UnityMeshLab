@@ -1383,6 +1383,30 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
         }
 
+        // Two rooms' heavy places within the referee's spacing: with a wall between them each gets its probe, in one room
+        // the worse one's probe stands for both (a flat's small rooms on a real level, 2026-12-23).
+        [Test]
+        public void TheRefereesProbeBehindAWallCoversNoPlace()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var open = Ground(out _);
+            var air = ProbeAirField.Build(Build(open, settings: settings), null, null, settings, null, CancellationToken.None);
+            var walled = Ground(out int ground);
+            walled.Box(new Vector3(21f, 0f, 15f), new Vector3(21.2f, 3f, 25f), ground);
+            ProbeReceiver Room(float x, string zone) => new ProbeReceiver { position = new Vector3(x, 1.4f, 20f), zone = zone };
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((Room(20f, "Flat/Room_A"), true, .6f, 3));
+            quality.Problems.Add((Room(22.5f, "Flat/Room_B"), true, .4f, 3));
+
+            var apart = new List<ProbeCandidate>();
+            ProbeStructurePlacement.Referee(quality, air, walled.Build(), settings, null, apart, ProbeRun.OutdoorZone);
+            var together = new List<ProbeCandidate>();
+            ProbeStructurePlacement.Referee(quality, air, open.Build(), settings, null, together, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(2, apart.Count, "a wall between the two places: each its own probe");
+            Assert.AreEqual(1, together.Count, "nothing between them: the worse place's probe stands for both");
+        }
+
         // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
         // wall from is taken back; the probe put for the place itself and one far from it stay (Area_4_5 on Level_Plan, 2026-12-22).
         [Test]

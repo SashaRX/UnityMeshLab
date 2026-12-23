@@ -1333,7 +1333,7 @@ namespace SashaRX.UnityMeshLab
 
         // The referee after the structure: the measure's problem places of the open ground that are heavy (outside the
         // probes, or more than HeavyLeak of the light from behind a wall), worst first, each a probe at the place's own cell
-        // of air, no two places of one floor within RefereeSpacing: an outside place the column's pair, low and high, a leaking one a probe
+        // of air, no two places of one floor within RefereeSpacing and in sight of each other: an outside place the column's pair, low and high, a leaking one a probe
         // at the place itself. A room's player place is in the same measure, the rooms' probes and the open ground's together:
         // the rooms were placed before the open ground stood beside them, so a heavy leak there now is mostly the open ground's
         // probe seen through the room's wall (Market on Level_Plan, 2026-12-22: 37 places by the rooms' probes, 253 with the
@@ -1355,7 +1355,9 @@ namespace SashaRX.UnityMeshLab
                     cancel.ThrowIfCancellationRequested();
                 var problem = heavy[i];
                 var at = problem.receiver.position;
-                if (Covered(put, spacing, settings.LevelGap, at))
+                // A place with a wall between it and the probe put for another is not covered by it: the probe stands in the
+                // room next door (a flat's rooms 3 m across, each lit through the wall from the next one's referee probe).
+                if (Covered(put, spacing, settings.LevelGap, at, geometry))
                     continue;
                 if (RefereeProbes(problem, air, geometry, settings, candidates, problem.receiver.zone != zone))
                     File(put, spacing, at);
