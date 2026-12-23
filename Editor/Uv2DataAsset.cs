@@ -279,6 +279,7 @@ namespace SashaRX.UnityMeshLab
         internal bool Any => keys.Count > 0 || handMade.Count > 0;
     }
 
+    // No Create menu item: a sidecar is of one model and is made with it (SidecarStore); an empty one is read by nothing.
     public class Uv2DataAsset : ScriptableObject, ISerializationCallbackReceiver
     {
         public const int CurrentSchemaVersion = 4;
