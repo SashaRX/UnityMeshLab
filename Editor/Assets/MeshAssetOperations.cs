@@ -446,7 +446,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 finally
                 {
-                    next = Reached(ended);
+                    next = EndedFromStart(ended);
                     written = 0;
                     for (int i = 0; i < count; i++) if (ended[i] && ok[i]) written++;
                 }
@@ -472,7 +472,7 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
         // How many files, from the first, a save reached to the end of their steps.
-        static int Reached(bool[] ended)
+        static int EndedFromStart(bool[] ended)
         {
             int n = 0;
             while (n < ended.Length && ended[n]) n++;
@@ -2013,7 +2013,7 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                for (int i = Reached(ended); i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
+                for (int i = EndedFromStart(ended); i < chosen.Count; i++) MarkUnsaved(chosen[i].group);
                 try { EndSourceSaves(); }
                 finally { asksNothing = false; }
             }

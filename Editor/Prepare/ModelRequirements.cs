@@ -112,20 +112,20 @@ namespace SashaRX.UnityMeshLab
             if (requireNormals) channelNames.Add("normals");
             if (requireTangents) channelNames.Add("tangents");
             var lines = new List<string>();
-            Group(lines, "Geometry", ("finite values", finiteValues), ("degenerate faces", degenerateFaces), ("unused vertices", unusedVertices),
+            AddGroupLine(lines, "Geometry",("finite values", finiteValues), ("degenerate faces", degenerateFaces), ("unused vertices", unusedVertices),
                 ("non-manifold edges", nonManifoldEdges), ("flipped normals", flippedNormals), ("tiny faces", smallFaces),
                 ("short edges", shortEdges), ("concave polygons", file && fbx && polygons ? concaveFaces : off));
-            Group(lines, "Channels", (channelNames.Count > 0 ? "has " + string.Join(", ", channelNames) : null, channels),
+            AddGroupLine(lines, "Channels",(channelNames.Count > 0 ? "has " + string.Join(", ", channelNames) : null, channels),
                 ("has a lightmap UV", MissingLightmapUv), ("lightmap UV inside [0,1]", lightmapInsideUnit));
-            Group(lines, file ? "File" : "Scale", ("import scale", file ? importScale : off), ("units", file ? fileUnits : off),
+            AddGroupLine(lines, file ? "File" : "Scale",("import scale", file ? importScale : off), ("units", file ? fileUnits : off),
                 ("node scale", nodeScale), ("size", modelSize), ("smoothing groups", file && fbx ? smoothingGroups : off));
-            Group(lines, "LODs and names", ("vertex limit", vertexLimit), ("LOD reduction", lodReduction), ("LOD ratio", lodRatio),
+            AddGroupLine(lines, "LODs and names",("vertex limit", vertexLimit), ("LOD reduction", lodReduction), ("LOD ratio", lodRatio),
                 ("LOD chain", lodChain), ("duplicate names", duplicateNames));
             return lines;
         }
 
         // "Geometry: a, b (error); c (warning)"; nothing when every check of the group is off.
-        static void Group(List<string> lines, string name, params (string check, RequirementLevel level)[] checks)
+        static void AddGroupLine(List<string> lines,string name, params (string check, RequirementLevel level)[] checks)
         {
             var parts = new List<string>();
             foreach (var level in new[] { RequirementLevel.Error, RequirementLevel.Warning })

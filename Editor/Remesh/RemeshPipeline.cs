@@ -664,7 +664,8 @@ namespace SashaRX.UnityMeshLab
             if (IsRunning || !hierarchy || node == null || node == previous || !nodes.Contains(node)) return;
             if (unfilteredRoot != null && node.unfilteredSource == null) {
                 var whole = unfilteredRoot; var toNode = node.LocalToRoot.inverse; float size = node.source.diagonal;
-                var donor = await Task.Run(() => whole.InSpace(toNode, size));
+                // No run is in flight here, so there is nothing that could cancel it.
+                var donor = await Task.Run(() => whole.InSpace(toNode, size), CancellationToken.None);
                 // A run started or the capture was dropped meanwhile: the part is no longer there to look at.
                 if (IsRunning || !nodes.Contains(node)) return;
                 node.unfilteredSource = donor;

@@ -43,10 +43,10 @@ namespace SashaRX.UnityMeshLab
         internal static event Action Changed;
 
         // Read once after a reload: a file is asked for again only when a note was written.
-        static List<string> lost;
+        static List<string> lostPaths;
 
         /// <summary>The models whose new export has none of the LODs or collision an Apply had added, by path.</summary>
-        internal static IReadOnlyList<string> Lost => lost ??= All().Where(note => note.lost).Select(note => note.path)
+        internal static IReadOnlyList<string> Lost => lostPaths ??= All().Where(note => note.lost).Select(note => note.path)
             .OrderBy(path => path, StringComparer.Ordinal).ToList();
 
         static string Folder => Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Library", NotesFolder);
@@ -64,7 +64,7 @@ namespace SashaRX.UnityMeshLab
             note.lods |= lods;
             note.collision |= collision;
             // What the run did not make again is looked at anew: a part it left out may still be missing.
-            note.lost = Missing(note) != null;
+            note.lost = MissingFromModel(note) != null;
             Write(note);
         }
 
@@ -98,7 +98,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var note = Read(FileOf(path));
                 if (note == null) continue;
-                string missing = Missing(note);
+                string missing = MissingFromModel(note);
                 if (missing != null && !note.lost) gone.Add($"'{path}' (its {missing})");
                 if (note.lost == (missing != null)) continue;
                 note.lost = missing != null;
@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab
                     + "Its prefab has lost these parts too: prepare it again from the Prepare tab");
         }
 
-        static string Missing(Note note) => note.Missing(ModelLods.Has(note.path, out _), ModelCollision.Has(note.path, out _));
+        static string MissingFromModel(Note note) => note.Missing(ModelLods.Has(note.path, out _), ModelCollision.Has(note.path, out _));
 
         /// <summary>The model is no longer looked after: it was deleted, or its new export is meant to be as it is.</summary>
         internal static void Forget(string path)
@@ -126,7 +126,7 @@ namespace SashaRX.UnityMeshLab
 
         static void Told()
         {
-            lost = null;
+            lostPaths = null;
             Changed?.Invoke();
         }
 

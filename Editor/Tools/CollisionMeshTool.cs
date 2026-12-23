@@ -129,7 +129,7 @@ namespace SashaRX.UnityMeshLab
             partRowsStale = true;
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
-            Selection.selectionChanged += PickFromScene;
+            SelectionSteps(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
             Updates(ResultStep, true);
@@ -142,6 +142,13 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.update -= step;
             if (on) EditorApplication.update += step;
+        }
+
+        // The selection's callback is a static field: joined and left the same way.
+        static void SelectionSteps(Action step, bool on)
+        {
+            Selection.selectionChanged -= step;
+            if (on) Selection.selectionChanged += step;
         }
 
         // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
@@ -158,7 +165,7 @@ namespace SashaRX.UnityMeshLab
         void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
-            Selection.selectionChanged -= PickFromScene;
+            SelectionSteps(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
             Updates(ResultStep, false);

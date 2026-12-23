@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab
         bool SettingsHeld => _pipelineInFlight || ctx != null && ctx.SettingsLent;
 
         // The settings are the shown tab's to keep: a workflow no window shows (Prepare, Diagnostics) starts from the defaults.
-        bool KeepsOwnSettings => this is IUvTool;
+        protected virtual bool KeepsOwnSettings => false;
 
         UvTransferPipelineSettings CurrentSettings()
         {

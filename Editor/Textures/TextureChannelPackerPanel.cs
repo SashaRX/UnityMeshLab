@@ -749,7 +749,7 @@ namespace SashaRX.UnityMeshLab
             {
                 try { look.changed = ChangedOnDisk(files); }
                 finally { look.done = true; }
-            });
+            }, CancellationToken.None);
         }
 
         private void EndDiskLook()

@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!result.Reached) return "not reached";
                     if (result.NoRecipe) return "no recipe";
-                    if (result.Refused == null) return PrepareSummary.Word(overall);
+                    if (result.Refused == null) return CellWord(overall);
                     return result.PartlyApplied ? "in part" : "not applied";
                 }
             }
@@ -118,7 +118,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>A cell in a word or two: what a column of the table shows.</summary>
-        internal static string Word(Cell cell)
+        internal static string CellWord(Cell cell)
         {
             switch (cell)
             {
@@ -211,7 +211,7 @@ namespace SashaRX.UnityMeshLab
                 text.Append('\n').Append(CsvUtil.Escape(row.Name)).Append(',').Append(CsvUtil.Escape(row.result.Target.Display))
                     .Append(',').Append(CsvUtil.Escape(row.result.Recipe ?? "")).Append(',').Append(CsvUtil.Escape(row.result.State()));
                 for (int c = 0; c < steps.Count; c++)
-                    text.Append(',').Append(CsvUtil.Escape(Word(row.cells[c]))).Append(',').Append(CsvUtil.Escape(OneLine(row.words[c])));
+                    text.Append(',').Append(CsvUtil.Escape(CellWord(row.cells[c]))).Append(',').Append(CsvUtil.Escape(OneLine(row.words[c])));
             }
             return text.Append('\n').ToString();
         }
