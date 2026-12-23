@@ -289,6 +289,8 @@ namespace SashaRX.UnityMeshLab
         {
             internal string name;
             internal bool stays;
+            // Nothing is made for the parts it is of: every one of them is named None.
+            internal bool nothingMade;
             // Why it stays: the part it is also the collision of and what that part came to ("keeps it", "has no
             // collider", "was not built"), or what stands under it that is not its to take: a node that is no
             // collision node, or (holdsCollision) the collision of another name.
@@ -299,13 +301,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the save does with a collision mesh that is already in the model, as one line.</summary>
         internal static string Line(HandMade made)
         {
+            if (!made.stays && made.nothingMade)
+                return $"'{made.name}', already in the model, leaves the FBX with the save, and nothing is made in its place (method None). " +
+                       "A collider that uses its mesh is left without one";
             if (!made.stays)
                 return $"'{made.name}', already in the model, leaves the FBX with the save: the collision made here takes its place. " +
                        "A collider that uses its mesh is left without one until it is made again (Prepare)";
+            string stays = $"'{made.name}', already in the model, stays in the FBX" + (made.nothingMade ? "" : " beside the collision made here");
             if (made.holds != null)
-                return $"'{made.name}', already in the model, stays in the FBX beside the collision made here: it holds '{made.holds}', " +
-                       (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");
-            return $"'{made.name}', already in the model, stays in the FBX beside the collision made here: it is also the collision of {made.part}, which {made.why}";
+                return stays + $": it holds '{made.holds}', " + (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");
+            return stays + $": it is also the collision of {made.part}, which {made.why}";
         }
 
         /// <summary>Whether the model's triangle limit has something to say: a part was loosened for it, or it is not met.</summary>

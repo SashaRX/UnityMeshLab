@@ -418,8 +418,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         readonly List<InTheModel> inTheModel = new List<InTheModel>();
-        // By the plan, or the way shown, as it stands: the ones the save would replace and the ones that stay.
-        readonly List<InTheModel> leaving = new List<InTheModel>(), staying = new List<InTheModel>();
+        // By the plan, or the way shown, as it stands: the ones the save would take out, with something made in their
+        // place or with nothing, and the ones that stay.
+        readonly List<InTheModel> replaced = new List<InTheModel>(), takenOut = new List<InTheModel>(), staying = new List<InTheModel>();
 
         // The models whose collision made by hand stays when One Surface or Convex Pieces makes collision; Per Part
         // says it on the rows (Keep Existing).
@@ -427,7 +428,8 @@ namespace SashaRX.UnityMeshLab
         bool KeepsExisting => keepExistingOf.Contains(planModel ?? "");
 
         /// <summary>Their names, and the picked row: what a test reads.</summary>
-        internal List<string> LeavingWithTheSave => leaving.ConvertAll(one => one.name);
+        internal List<string> LeavingWithTheSave => replaced.Concat(takenOut).Select(one => one.name).ToList();
+        internal List<string> TakenOutForNothing => takenOut.ConvertAll(one => one.name);
         internal List<string> StayingInTheFile => staying.ConvertAll(one => one.name);
         internal string PickedRow => pickedRow;
 
@@ -460,17 +462,24 @@ namespace SashaRX.UnityMeshLab
         // (RememberHandMade), and the result says so.
         void ReadReplaced()
         {
-            leaving.Clear();
+            replaced.Clear();
+            takenOut.Clear();
             staying.Clear();
             if (inTheModel.Count == 0) return;
-            var made = mode == CollisionMode.Parts ? RowsMade() : null;
+            HashSet<string> none = null;
+            var done = mode == CollisionMode.Parts ? RowsDone(out none) : null;
             foreach (var one in inTheModel)
-                (one.held || (made != null ? !one.rows.TrueForAll(made.Contains) : KeepsExisting) ? staying : leaving).Add(one);
+            {
+                bool stays = one.held || (done != null ? !one.rows.TrueForAll(done.Contains) : KeepsExisting);
+                (stays ? staying : none != null && one.rows.TrueForAll(none.Contains) ? takenOut : replaced).Add(one);
+            }
         }
 
         // The mesh rows the plan makes a collider of, or names None: what is in the model for them leaves with the save.
-        HashSet<string> RowsMade()
+        // Of these, none: the ones for which nothing is made, not of a piece with a method of its own either.
+        HashSet<string> RowsDone(out HashSet<string> none)
         {
+            none = new HashSet<string>(StringComparer.Ordinal);
             var facts = new Dictionary<string, CollisionPlan.Facts>(StringComparer.Ordinal);
             var rows = new List<string>();
             foreach (var row in partRows)
@@ -488,9 +497,17 @@ namespace SashaRX.UnityMeshLab
                 // Auto's None for a part too small is no word on what was made by hand.
                 if (decision.method == CollisionPlan.Method.None && settings.method != CollisionPlan.Method.None) continue;
                 made.UnionWith(part.members);
+                if (decision.method == CollisionPlan.Method.None) none.UnionWith(part.members.Where(member => !MakesAPiece(member)));
             }
             return made;
         }
+
+        // Whether a piece of the mesh on a row is named a method that makes a collider, whatever its mesh is made by.
+        bool MakesAPiece(string row) => CollisionPlan.ElementRows(plan, row).Exists(piece =>
+        {
+            var method = CollisionPlan.Find(plan, CollisionPlan.Element(row, piece)).method;
+            return method != CollisionPlan.Method.Inherit && method != CollisionPlan.Method.Join && method != CollisionPlan.Method.None;
+        });
 
         // A part of several meshes has a collision mesh when every one of them has, and the LOD levels all of them have.
         static CollisionPlan.Facts FactsOf(List<string> members, Dictionary<string, CollisionPlan.Facts> facts)
@@ -513,16 +530,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Over Generate: what the save will do with the collision meshes made by hand, and the way to have it otherwise.</summary>
         void DrawReplaced()
         {
-            if (leaving.Count > 0)
-                using (new EditorGUILayout.HorizontalScope())
-                {
-                    UiStatus.Line(UiState.Warning, $"The model has {Names(leaving)}. Saving replaces {(leaving.Count == 1 ? "it" : "them")}.",
-                        "A collision mesh that Mesh Lab did not make: an artist's, or another tool's. The save takes it out of the FBX and puts the one made here in its place.");
-                    if (UiActions.Row(leaving.Count == 1 ? "Keep It" : "Keep Them",
-                            mode == CollisionMode.Parts ? "Sets the method Keep Existing on its parts: it stays in the file, and nothing new is made for them."
-                                : "It stays in the file, and nothing new is made for the meshes it is of.", UiTheme.RowWideButtonWidth, UiRole.Neutral, JobBlockedBy))
-                        Later(KeepExisting);
-                }
+            DrawLeaving(replaced, $"Saving replaces {(replaced.Count == 1 ? "it" : "them")}.",
+                "The save takes it out of the FBX and puts the one made here in its place.");
+            DrawLeaving(takenOut, $"Saving takes {(takenOut.Count == 1 ? "it" : "them")} out of the FBX; nothing is made in {(takenOut.Count == 1 ? "its" : "their")} place (method None).",
+                "The method None says that its part has no collision at all, so the save takes this one out of the FBX too.");
             if (staying.Count == 0) return;
             string stays = $"The model has {Names(staying)}. {(staying.Count == 1 ? "It stays" : "They stay")} in the file";
             if (staying.TrueForAll(one => one.held))
@@ -544,7 +555,25 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        internal void KeepExisting()
+        // The collision meshes one save would take out of the file, what comes in their place, and the way to keep them.
+        void DrawLeaving(List<InTheModel> ones, string saving, string how)
+        {
+            if (ones.Count == 0) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.Warning, $"The model has {Names(ones)}. {saving}",
+                    "A collision mesh that Mesh Lab did not make: an artist's, or another tool's. " + how);
+                if (UiActions.Row(ones.Count == 1 ? "Keep It" : "Keep Them",
+                        mode == CollisionMode.Parts ? "Sets the method Keep Existing on its parts: it stays in the file, and nothing new is made for them."
+                            : "It stays in the file, and nothing new is made for the meshes it is of.", UiTheme.RowWideButtonWidth, UiRole.Neutral, JobBlockedBy))
+                    Later(() => KeepExisting(ones));
+            }
+        }
+
+        /// <summary>Every collision mesh made by hand that the save would take out stays instead.</summary>
+        internal void KeepExisting() => KeepExisting(replaced.Concat(takenOut).ToList());
+
+        void KeepExisting(List<InTheModel> ones)
         {
             if (mode != CollisionMode.Parts)
             {
@@ -552,7 +581,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             var rows = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var one in leaving) rows.UnionWith(one.rows);
+            foreach (var one in ones) rows.UnionWith(one.rows);
             EditPlan("Keep Existing Collision", () =>
             {
                 // Of every part: said once, on the model's row. Then on each row that still has a method of its own.
@@ -2160,7 +2189,7 @@ namespace SashaRX.UnityMeshLab
                 var its = members.FindAll(member => Its(KeyOf(member), ParentOf(member)));
                 bool Done(PartMember member) => made.Contains(member) || none.Contains(member);
                 if (!its.Exists(Done)) continue;
-                var words = new CollisionReport.HandMade { name = hand.node.name };
+                var words = new CollisionReport.HandMade { name = hand.node.name, nothingMade = !its.Exists(made.Contains) };
                 var other = its.Find(member => !Done(member) || held.ContainsKey(member));
                 int outside = leftOut.FindIndex(part => Its(part.key, part.parent));
                 if (other != null)

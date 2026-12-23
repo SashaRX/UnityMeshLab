@@ -282,6 +282,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(tool.ReplacedHandMade);
         }
 
+        [Test]
+        public void ACollisionMeshOfAPartNamedNone_LeavesWithNothingInItsPlace_AndThatIsSaid()
+        {
+            Model(2);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            ReadRowsAgain();
+            tool.ApplyKind("Static Prop");
+            Assert.IsEmpty(tool.TakenOutForNothing, "a new one takes its place");
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.TakenOutForNothing);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            Generate();
+            StringAssert.Contains("nothing is made in its place", CollisionReport.Line(tool.HandMadeReport[0]));
+
+            // A piece of the mesh with a method of its own: something is made after all.
+            tool.EditPlan("a piece", () => CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 0)).method = CollisionPlan.Method.Hull);
+            Assert.IsEmpty(tool.TakenOutForNothing);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+
+            tool.KeepExisting();
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void OneSurfaceTreatsItAsThePartsDo(bool keep)
