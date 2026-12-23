@@ -426,7 +426,8 @@ namespace SashaRX.UnityMeshLab
 
         static string PreviewWords(PartsPreview made)
         {
-            string words = FormattableString.Invariant($"Preview: {made.colliders} {(made.colliders == 1 ? "collider" : "colliders")}, {made.triangles:N0} triangles");
+            // Of a part each, and one can be several shapes. Collision, not colliders: those come after the save.
+            string words = FormattableString.Invariant($"Preview: collision for {made.colliders} {(made.colliders == 1 ? "part" : "parts")}, {made.triangles:N0} triangles");
             return made.failed > 0 ? words + FormattableString.Invariant($", {made.failed} not built") : words;
         }
 

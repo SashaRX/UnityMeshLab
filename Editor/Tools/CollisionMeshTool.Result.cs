@@ -172,7 +172,7 @@ namespace SashaRX.UnityMeshLab
             string words = null;
             if (unsaved && resultOf != null)
                 words = ctx?.LodGroup == null || ctx.LodGroup.GetInstanceID() != resultOf.group
-                    ? $"The colliders made for '{resultOf.name}' were dropped: another model is shown. Select '{resultOf.name}' and press Generate to make them again."
+                    ? $"The collision meshes made for '{resultOf.name}' were dropped: another model is shown. Select '{resultOf.name}' and press Generate to make them again."
                     : "The result was dropped: the model's meshes are not the ones it was made of any more. Press Generate to make it again.";
             DestroyGeneratedMeshes();
             droppedWords = words;
@@ -233,7 +233,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        string IUvToolUnsaved.Unsaved => unsaved ? "the colliders made" : null;
+        string IUvToolUnsaved.Unsaved => unsaved ? "the collision meshes made" : null;
 
         void IUvToolUnsaved.DropUnsaved()
         {

@@ -1182,7 +1182,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var source in sources) lastReport.Add(source.node);
             unsaved = generatedMeshes.Count > 0;
             if (lastResults.Count > 0)
-                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
+                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collision mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
             Repaint();
             SceneView.RepaintAll();
         }

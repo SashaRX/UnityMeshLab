@@ -166,7 +166,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Generate();
             Assert.IsNull(Blocked);
             Assert.IsTrue(tool.ResultStands);
-            Assert.AreEqual("the colliders made", Unsaved);
+            Assert.AreEqual("the collision meshes made", Unsaved);
 
             Undo.IncrementCurrentGroup();
             tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Proxy);
@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Generate();
             tool.OnRefresh();
             Assert.AreEqual(2, Generated.Count);
-            Assert.AreEqual("the colliders made", Unsaved);
+            Assert.AreEqual("the collision meshes made", Unsaved);
 
             var other = Object.Instantiate(ctx.MeshEntries[0].originalMesh);
             owned.Add(other);
