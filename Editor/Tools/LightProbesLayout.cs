@@ -173,6 +173,8 @@ namespace SashaRX.UnityMeshLab
             {
                 case Step.Areas:
                     // The areas are optional: without them the whole scene is taken.
+                    if (volumeProblem != null)
+                        return UiState.Warning;
                     return Areas().areas.Any(area => area.enabled) ? UiState.Ok : UiState.Skipped;
                 case Step.Calculate:
                     return RunState(running);
@@ -281,6 +283,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Open ground density", DrawDensity, "How far apart the probes of the open ground stand. Dense: sharper small shadows, more probes.");
             UiSection.Gap();
             UiStatus.Message(UiState.Warning, TerrainWords(Terrains()));
+            UiStatus.Message(UiState.Warning, volumeProblem);
             int fromGroup = DraftFromGroup();
             if (fromGroup > 0)
                 UiStatus.Line(UiState.Warning, $"The draft holds {MeshValidation.Plural(fromGroup, Probe, Probes)} opened from a group.",

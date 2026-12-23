@@ -25,9 +25,12 @@ namespace SashaRX.UnityMeshLab
         // The scene's objects a step of the walk asks about.
         private const int ZoneStep = 256;
 
+        // What a step of the walk is at, for UiJob.Doing.
+        private const string ListingRoot = "listing the objects of a root for the rooms", ZonesAsked = "which of the scene's objects are rooms";
+
         // ZoneObjects in the short steps of a job's sliced stage: a few hundred of the scene's objects a step; take gets them at
-        // the end. An object destroyed between two steps is passed over.
-        public static IEnumerator<float> ZoneObjectsSteps(Scene scene, ProbeSceneRules rules, Action<List<Transform>> take)
+        // the end. An object destroyed between two steps is passed over. inactive: false for the active ones alone.
+        public static IEnumerator<float> ZoneObjectsSteps(Scene scene, ProbeSceneRules rules, Action<List<Transform>> take, bool inactive = true)
         {
             var zones = new List<Transform>();
             var roots = scene.GetRootGameObjects();
@@ -35,13 +38,18 @@ namespace SashaRX.UnityMeshLab
             {
                 if (roots[index] == null)
                     continue;
-                var transforms = roots[index].GetComponentsInChildren<Transform>(true);
+                UiJob.Doing(ListingRoot);
+                var transforms = roots[index].GetComponentsInChildren<Transform>(inactive);
+                yield return index / (float)roots.Length;
+                UiJob.Doing(ZonesAsked);
                 for (int i = 0; i < transforms.Length; i++)
                 {
                     if (transforms[i] != null && rules.IsZone(transforms[i]))
                         zones.Add(transforms[i]);
-                    if (i % ZoneStep == ZoneStep - 1)
-                        yield return (index + i / (float)transforms.Length) / roots.Length;
+                    if (i % ZoneStep != ZoneStep - 1)
+                        continue;
+                    yield return (index + i / (float)transforms.Length) / roots.Length;
+                    UiJob.Doing(ZonesAsked);
                 }
                 yield return (index + 1f) / roots.Length;
             }

@@ -26,6 +26,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout)
             {
                 ReadPipelineOnFocus();
+                ReadVolumeProblem();
                 ReadHeader();
                 ReadNext();
             }
@@ -72,7 +73,8 @@ namespace SashaRX.UnityMeshLab
                 OpenSceneRules();
         }
 
-        static void OpenSceneRules() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
+        // After the GUI event of the press: Unity opens a window of its own.
+        void OpenSceneRules() => Later(() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules));
 
         // What a running calculation's bar in the window's strip says: short, so a narrow window does not cut it; the stage is on
         // the tab's own line (RunStage).

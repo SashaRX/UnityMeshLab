@@ -1396,7 +1396,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var empty = Track(new GameObject("Nothing_Test"));
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("no collider"));
+            if (UvtLog.Current >= UvtLog.Level.Warning && UvtLog.IsCategoryEnabled(UvtLog.Category.General))
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("no collider"));
             using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), new[] { empty.transform }, Lightmapping.Tetrahedralize))
             {
                 Pump(run);

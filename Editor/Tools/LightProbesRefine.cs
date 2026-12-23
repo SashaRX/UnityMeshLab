@@ -236,6 +236,7 @@ namespace SashaRX.UnityMeshLab
             var inCollider = ProbeRun.ColliderTest(draftScene);
             var path = new ProbeRefinePath(draftScene, geometry);
             var zoneBoxes = DarkZoneBoxes();
+            UiJob.Doing("the refinement planned");
             Func<int, bool> inRoom = null;
             if (gapRoom != null)
             {

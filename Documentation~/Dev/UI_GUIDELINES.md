@@ -289,7 +289,9 @@ The window never freezes the editor.
   before the step is held against the budget, and the log names it on its own.
 - What holds the editor outside a job's steps is named in the log too: a tab's drawing,
   its Scene view drawing or a button's action over 0.25 s, with the last button pressed
-  before it (`UiHoldMeter`).
+  before it (`UiHoldMeter`). One call of Unity's that takes long there (opening the
+  Project Settings window) goes through `UiHoldMeter.UnityCall`: it is logged as Unity's
+  and left out of the span around it.
 - Progress and Cancel stand in one place for every tab: the strip at the bottom of
   the window. A job's row is there (`UvProgress`), and so is a row for a tab's own run
   that is no job (`MeshLabTab.OwnWork`, `OwnWorkProgress`, `OwnWorkWords`,

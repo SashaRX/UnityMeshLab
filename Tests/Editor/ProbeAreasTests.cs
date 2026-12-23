@@ -253,7 +253,7 @@ namespace SashaRX.UnityMeshLab.Tests
             areas.Excluded.Add(ground.transform);
             var rules = new ProbeSceneRules().WithAreas(areas);
 
-            var error = Assert.Throws<System.InvalidOperationException>(() =>
+            var error = Assert.Throws<ProbeSceneException>(() =>
                 ProbeOutdoorScope.Read(ground.scene, rules, null, new ProbeOutdoorSettings()));
             StringAssert.Contains("Exclude wins", error.Message);
         }
@@ -409,6 +409,149 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(scope.InVolume(Vector3.zero));
         }
 
+        // The words the calculation is refused with name the area, and are there only while the volume holds nothing.
+        [Test]
+        public void AVolumeWithoutBoundsSaysWhichAreaItIs()
+        {
+            var marker = Track(new GameObject("Marker_VolumeProblemTest"));
+            var set = new ProbeAreaSet();
+            var area = new ProbeArea { name = "MLP Group 0", kind = ProbeAreaKind.Volume };
+            area.objects.Add(ProbeAreaSet.Reference(marker.transform));
+            set.areas.Add(area);
+
+            var scope = set.Resolve(marker.scene);
+            Assert.That(scope.VolumeProblem, Does.Contain("\"MLP Group 0\" has no bounds").And.Contain("Add Box"));
+            Assert.AreEqual(scope.VolumeProblem, scope.Copy().VolumeProblem, "A copy of the scope says the same");
+            var error = Assert.Throws<ProbeSceneException>(() =>
+                ProbeOutdoorScope.Read(Ground(new Vector3(5600f, 0f, 5600f)).scene, new ProbeSceneRules().WithAreas(scope), null, new ProbeOutdoorSettings()));
+            Assert.AreEqual(scope.VolumeProblem, error.Message);
+
+            set.areas.Add(new ProbeArea { name = "Second", kind = ProbeAreaKind.Volume });
+            Assert.That(set.Resolve(marker.scene).VolumeProblem, Does.Contain("\"MLP Group 0\", \"Second\" have no bounds"));
+
+            area.boxes.Add(new ProbeAreaBox { center = Vector3.zero, size = Vector3.one });
+            Assert.IsNull(set.Resolve(marker.scene).VolumeProblem, "One box is enough");
+            Assert.IsNull(new ProbeAreaScope().VolumeProblem, "No volume at all");
+        }
+
+        // Magic Light Probes' group as it stands in a scene: an empty object, a cube with its renderer off and no collider scaled
+        // to the volume, and under that parts with sizes in metres and nothing to draw, which are no part of the box.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AVolumeTakesTheCubeWithItsRendererOff(bool objectOn)
+        {
+            var group = Track(new GameObject("MLP Group 0"));
+            group.transform.position = new Vector3(-40.5f, 19.5f, -111f);
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(group.transform, out _), "An empty object");
+
+            var volume = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            volume.name = "MLP Group 0 Volume (Outdoor)";
+            Object.DestroyImmediate(volume.GetComponent<BoxCollider>());
+            volume.GetComponent<MeshRenderer>().enabled = false;
+            volume.transform.SetParent(group.transform, false);
+            volume.transform.localScale = new Vector3(209f, 55f, 360f);
+            var part = new GameObject("Volume Part 1");
+            part.transform.SetParent(volume.transform, false);
+            part.transform.localScale = new Vector3(20f, 20f, 20f);
+            volume.SetActive(objectOn);
+
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(group.transform, out var box));
+            AreClose(new Vector3(-145f, -8f, -291f), box.min);
+            AreClose(new Vector3(64f, 47f, 69f), box.max);
+        }
+
+        // A collider switched off and a reflection probe's box mark a place too.
+        [Test]
+        public void AVolumeTakesTheBoxAnObjectMarksWithoutGeometry()
+        {
+            var trigger = Track(new GameObject("Off_VolumeMarksTest"));
+            trigger.transform.position = new Vector3(0f, 1f, 0f);
+            trigger.transform.localScale = new Vector3(2f, 1f, 1f);
+            var collider = trigger.AddComponent<BoxCollider>();
+            collider.size = new Vector3(3f, 2f, 5f);
+            collider.enabled = false;
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(trigger.transform, out var box));
+            AreClose(new Vector3(-3f, 0f, -2.5f), box.min);
+            AreClose(new Vector3(3f, 2f, 2.5f), box.max);
+
+            var reflection = Track(new GameObject("Reflection_VolumeMarksTest"));
+            reflection.AddComponent<ReflectionProbe>().size = new Vector3(6f, 3f, 8f);
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(reflection.transform, out box));
+            AreClose(new Vector3(6f, 3f, 8f), box.size);
+        }
+
+        // A box with no height holds nothing: a flat mesh, on or off, is no volume. Nor is a probe group, whose probes hang over
+        // the floor: a box around them would leave the ground out.
+        [Test]
+        public void AFlatObjectOrAProbeGroupGivesNoVolume()
+        {
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Quad));
+            floor.transform.rotation = Quaternion.Euler(90f, 30f, 0f);
+            Object.DestroyImmediate(floor.GetComponent<Collider>());
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(floor.transform, out _), "A flat mesh");
+            floor.GetComponent<MeshRenderer>().enabled = false;
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(floor.transform, out _), "A flat mesh switched off");
+
+            var probes = Track(new GameObject("Probes_VolumeMarksTest"));
+            probes.AddComponent<LightProbeGroup>().probePositions = new[] { new Vector3(-2f, .5f, -3f), new Vector3(2f, 2.5f, 3f) };
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(probes.transform, out _), "A probe group");
+        }
+
+        // Geometry that is on is the object's box alone: a marker beside it adds nothing.
+        [Test]
+        public void AVolumeObjectsGeometryComesBeforeItsMarks()
+        {
+            var cube = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            cube.AddComponent<ReflectionProbe>().size = Vector3.one * 40f;
+            Physics.SyncTransforms();
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(cube.transform, out var box));
+            AreClose(Vector3.one, box.size);
+        }
+
+        private static void AreClose(Vector3 expected, Vector3 actual) =>
+            Assert.Less(Vector3.Distance(expected, actual), .01f, $"expected {expected}, was {actual}");
+
+        private GameObject Ground(Vector3 at)
+        {
+            var ground = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            ground.transform.position = at;
+            ground.transform.localScale = new Vector3(40f, 1f, 40f);
+            Physics.SyncTransforms();
+            return ground;
+        }
+
+        // A room of more renderers than one step boxes is read in several steps, and its box is the one around them all; a part
+        // that is its shell gives the box alone.
+        [Test]
+        public void ARoomOfManyRenderersIsBoxedInSeveralSteps()
+        {
+            var room = Track(new GameObject("Area_ManyRenderersTest"));
+            room.transform.position = new Vector3(6700f, 0f, 6700f);
+            var cube = Track(GameObject.CreatePrimitive(PrimitiveType.Cube)).GetComponent<MeshFilter>().sharedMesh;
+            const int count = 600;
+            for (int i = 0; i < count; i++)
+            {
+                var part = new GameObject("Part");
+                part.transform.SetParent(room.transform, false);
+                part.transform.localPosition = new Vector3(i * .1f, 0f, 0f);
+                part.AddComponent<MeshFilter>().sharedMesh = cube;
+                part.AddComponent<MeshRenderer>();
+            }
+            var rules = new ProbeSceneRules();
+            List<(Transform zone, Bounds bounds)> read = null;
+            int steps = 0;
+            using (var reading = ProbeSceneCapture.ZoneBoxesSteps(room.scene, rules, boxes => read = boxes))
+                while (reading.MoveNext())
+                    // The first half is the walk over the scene for its rooms.
+                    if (reading.Current > .5f)
+                        steps++;
+            Assert.GreaterOrEqual(steps, count / 256, "One step for all of them held the editor");
+            var box = read.Single(entry => entry.zone == room.transform).bounds;
+            AreClose(new Vector3(6699.5f, -.5f, 6699.5f), box.min);
+            AreClose(new Vector3(6760.4f, .5f, 6700.5f), box.max);
+            Assert.AreEqual(box, ProbeSceneCapture.ZoneBoxes(room.scene, rules).Single(entry => entry.zone == room.transform).bounds);
+        }
+
         // A Volume area gives its boxes and the boxes around its objects.
         [Test]
         public void AVolumeAreaTakesItsBoxesAndTheBoxesAroundItsObjects()
@@ -552,7 +695,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             areas.VolumeBoxes.Clear();
             areas.VolumeBoxes.Add(new Bounds(new Vector3(9000f, 0f, 9000f), Vector3.one));
-            var error = Assert.Throws<System.InvalidOperationException>(() =>
+            var error = Assert.Throws<ProbeSceneException>(() =>
                 ProbeOutdoorScope.Read(ground.scene, new ProbeSceneRules().WithAreas(areas), null, new ProbeOutdoorSettings()));
             StringAssert.Contains("volume", error.Message);
         }

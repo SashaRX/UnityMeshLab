@@ -456,6 +456,8 @@ namespace SashaRX.UnityMeshLab
                 while (steps.MoveNext())
                     yield return .5f + .5f * steps.Current;
             }
+            yield return 1f;
+            UiJob.Doing("the rooms' keys");
             // An object destroyed during the later steps is no room, nor one the second walk no longer read as a room.
             objects.RemoveAll(zone => zone == null);
             var rooms = new HashSet<Transform>(objects);

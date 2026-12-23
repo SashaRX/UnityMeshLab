@@ -6,6 +6,13 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
+    // The scene or its areas give a calculation nothing to work on: the message tells the user what to change. No fault of the
+    // code, so it is logged by its message alone.
+    internal sealed class ProbeSceneException : InvalidOperationException
+    {
+        public ProbeSceneException(string message) : base(message) { }
+    }
+
     // What an open-space calculation takes from a scene's hierarchy, by the project's scene rules: the region (the box around
     // the colliders that stop the player and are filed under no room (open ground named as a zone is no room), or around the colliders of the objects asked for) and
     // the rooms in it, which are left to the interior calculation. Main thread; the scene is not changed.
@@ -77,13 +84,13 @@ namespace SashaRX.UnityMeshLab
             else if (asked.Count > 0)
             {
                 if (outsideCount == 0)
-                    throw new InvalidOperationException("The selected objects have no collider that stops the player: there is no ground to stand on.");
+                    throw new ProbeSceneException("The selected objects have no collider that stops the player: there is no ground to stand on.");
                 scope.From = $"the colliders of the selected objects ({string.Join(", ", asked.Take(4).Select(transform => transform.name))}{(asked.Count > 4 ? ", …" : "")})";
             }
             else if (streets)
             {
                 if (outsideCount == 0)
-                    throw new InvalidOperationException(streetsExcluded > 0
+                    throw new ProbeSceneException(streetsExcluded > 0
                         ? $"The street areas have no collider left: an Exclude area also takes their objects ({streetsExcluded} colliders), and Exclude wins. Take the street's objects out of the Exclude area."
                         : "The street areas have no collider that stops the player: there is no ground to stand on.");
                 scope.From = "the colliders of the street areas";
@@ -98,7 +105,7 @@ namespace SashaRX.UnityMeshLab
                 scope.From = "every collider that stops the player (all of them are under rooms)";
             }
             else
-                throw new InvalidOperationException("The scene has no collider that stops the player: there is no ground to stand on.");
+                throw new ProbeSceneException("The scene has no collider that stops the player: there is no ground to stand on.");
 
             scope.Colliders = outsideCount;
             // Room over the top collider for the high probes and for what hangs over them.
@@ -108,7 +115,8 @@ namespace SashaRX.UnityMeshLab
             if (areas != null && areas.HasVolume)
             {
                 if (!areas.Clip(ref outside))
-                    throw new InvalidOperationException("The calculation's volume holds none of the open space: move or size its box in the Areas step.");
+                    throw new ProbeSceneException(areas.VolumeProblem
+                        ?? "The calculation's volume holds none of the open space: move or size its box in the Areas step.");
                 beyond = ProbeAreaScope.Outside(outside, areas.VolumeBoxes.Select(box => box.Bounds).ToList());
                 scope.Volume.AddRange(areas.VolumeBoxes);
                 scope.From += ", within the calculation's volume";
