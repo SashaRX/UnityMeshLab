@@ -530,6 +530,9 @@ namespace SashaRX.UnityMeshLab
             Array.Clear(stageSettingsAtRun, 0, stageSettingsAtRun.Length);
             Array.Clear(stageProblems, 0, stageProblems.Length);
             meshProblems.Clear();
+            // What the rows and the Reverse UV fold say of the result: it is gone with it.
+            lastSymmetrySplitLods.Clear();
+            ClearReverseSummary();
         }
 
         /// <summary>
