@@ -26,15 +26,14 @@ SHIP=(
   Shaders
   package.json
   README.md
+  README.ru.md
   CHANGELOG.md
   LICENSE
-  LICENSE.md
-  "Third Party Notices.md"
   THIRD-PARTY-NOTICES.md
 )
 
 # Kept on main only: development, research and the tests. The tests install
-# from main (the git URL without #upm), see README "Running the tests".
+# from main (the git URL without #upm), see Documentation~/Dev/DEVELOPMENT.md.
 KEEP=(
   Documentation~
   Tools~

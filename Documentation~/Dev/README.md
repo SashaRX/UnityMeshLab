@@ -15,6 +15,7 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 
 | Document | What it answers | Kind |
 |---|---|---|
+| [DEVELOPMENT](DEVELOPMENT.md) | How to set up the package for work on it, the checks and tests, what CI does, how to build the native libraries | Reference |
 | [ARCHITECTURE](ARCHITECTURE.md) | Which assembly and folder holds what, how a tab is made, how long work runs, how a mesh travels from the FBX and back, where native code is called, what is still untidy | Reference |
 | [UI_GUIDELINES](UI_GUIDELINES.md) | How every tab looks and behaves: which control for what, sizes, colours, words, lists, keys | Reference |
 | [EXPERIMENTS](EXPERIMENTS.md) *(ru)* | What was tried on the transfer, the remesh and their UV, by date, and why it was kept or dropped. Read it before changing the transfer pipeline | Research |

@@ -105,6 +105,8 @@ jobs:
             CHANGELOG.md
             CLAUDE.md
             README.md
+            README.ru.md
+            THIRD-PARTY-NOTICES.md
           )
           for f in "${ROOT_FILES[@]}"; do
             if [ -f "$f" ] && [ ! -f "${f}.meta" ]; then
