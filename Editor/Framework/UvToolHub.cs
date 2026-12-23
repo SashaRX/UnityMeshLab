@@ -1850,9 +1850,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static void NukeAllSidecarsStatic() => NukeAllSidecars();
 
+        // Every sidecar of the project, after one question that says how many there are and what goes with them.
         static void NukeAllSidecars()
         {
-            // Find and delete all sidecar assets
             var sidecarGuids = AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset");
             var sidecarPaths = new List<string>();
             foreach (var guid in sidecarGuids)
@@ -1864,38 +1864,25 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                UiDialogs.Ask("Nothing to clean",
-                    "No sidecar assets found in the project.", "OK");
+                UiDialogs.Ask("Delete All Sidecars", "There is no sidecar (_uv2data.asset) in this project: nothing to delete.", "OK");
                 return;
             }
 
+            string files = MeshValidation.Plural(sidecarPaths.Count, "sidecar", "sidecars");
             if (!UiDialogs.Ask("Delete All Sidecars",
-                $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
-                "Import settings (weldVertices etc.) are left as-is —\n" +
-                "they do not break meshes.\n\nThis cannot be undone.",
+                $"Delete {files} (_uv2data.asset) from this project?\n\n"
+                + "Lost with them: the lightmap UVs and collision that are not saved into the FBX files, and the settings Mesh Lab keeps for each model. "
+                + "The FBX files and their import settings stay as they are.\n\n"
+                + (PostprocessorDefineManager.IsEnabled() ? "Sidecar UV2 Mode stays on: a sidecar is made again when a lightmap UV is saved.\n\n" : "")
+                + "There is no Undo.",
                 "Delete", "Cancel"))
                 return;
 
-            int deleted = 0;
-            foreach (var sp in sidecarPaths)
-            {
-                if (AssetDatabase.DeleteAsset(sp))
-                    deleted++;
-            }
-
-            // Offer to disable persistent sidecar mode if active
-            if (PostprocessorDefineManager.IsEnabled())
-            {
-                if (UiDialogs.Ask("Disable Sidecar Mode?",
-                    "Sidecar UV2 Mode is currently enabled.\n" +
-                    "Disable it to stop persistent UV replay on future reimports?\n" +
-                    "One-shot replay during overwrite/apply will still work.",
-                    "Disable", "Keep Enabled"))
-                    PostprocessorDefineManager.SetEnabled(false);
-            }
-
-            UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            var kept = sidecarPaths.Where(path => !AssetDatabase.DeleteAsset(path)).ToList();
+            UvtLog.Info($"[Sidecar] deleted {sidecarPaths.Count - kept.Count} of {files}.");
+            if (kept.Count == 0) return;
+            UvtLog.Warn("[Sidecar] Unity could not delete: " + string.Join(", ", kept));
+            UiDialogs.Ask("Delete All Sidecars", $"{kept.Count} of {files} could not be deleted; the Console lists them. A file may be read-only or locked by version control.", "OK");
         }
 
         void SetPreviewLod(int lodIndex)

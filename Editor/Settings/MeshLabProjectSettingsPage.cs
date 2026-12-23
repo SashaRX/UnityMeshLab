@@ -352,11 +352,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Delete All Sidecars",
-                        "Deletes every <model>_uv2data.asset of the project: the lightmap UVs, collision and settings Mesh Lab keeps beside the models. No Undo.", UiRole.Danger)
-                    && UiDialogs.Ask("Delete All Sidecars",
-                        "Delete every _uv2data.asset in the project?\n\nThe lightmap UVs, collision and settings kept in them are lost where they are not in the FBX. There is no Undo.",
-                        "Delete", "Cancel"))
-                    UvToolHub.NukeAllSidecarsStatic();
+                        "Deletes every <model>_uv2data.asset of the project: the lightmap UVs, collision and settings Mesh Lab keeps beside the models. "
+                        + "It counts them and asks first. No Undo.", UiRole.Danger))
+                    UiLater.Run(UvToolHub.NukeAllSidecarsStatic);
                 if (UiActions.Button("Reset to Defaults",
                         "Puts every setting on this page back to what a new project starts with, the recipes too. The models, their sidecars and the scenes stay as they are.", UiRole.Danger)
                     && UiDialogs.Ask("Reset Mesh Lab Settings",
