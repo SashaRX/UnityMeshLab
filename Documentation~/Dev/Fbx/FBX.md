@@ -274,7 +274,9 @@ it refuses, so that nobody "fixes" one of these into a silent guess:
   written outside the project, which has no importer to remap them; a renderer with fewer materials than the import gives
   it; the file's own material put back in one slot while the importer remaps its name.
 
-Every such case is an `FbxStructureRefusalException` or a refused channel; the code is the full list.
+The structure and material cases, meshes that import under one name, and the normals and tangents are an
+`FbxStructureRefusalException`; the other channel cases a `CornerPairingException` or a plain `InvalidOperationException`
+of `FbxChannelWrite`. The code is the full list.
 
 **Tests** (all in `Tests/Editor/`): `FbxChannelWriteTests`, `FbxStructureWriteTests`, `FbxKeepTopologyTests`,
 `FbxPolygonSplitFileTests`, `FbxWriteSettingsTests` (format, media), `FbxExportTests` (atomic write, normalised files),

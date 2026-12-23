@@ -107,11 +107,11 @@ it before writing another tab.
   a file says so on its button ("Fix in FBX…", in the overwrite colour), and one that
   replaces the FBX asks first. Over Cleanup's folds stands its Primary, Check Model, one
   button that runs every check: it opens the folds with something found and says in one
-  line what the model came to. The line names the meshes that could not be read, and it
-  goes as soon as one row is out of date. LOD Setup runs its checks with Check All, an
-  ordinary button. A fold's Check All / Fix All stand side by side over
-  its rows; candidates a fix takes one by one (Split, Merge) are listed under their row
-  with a switch each and one button for the chosen ones.
+  line what the model came to. The line counts the meshes that could not be read (the
+  Mesh Data fold names them), and it goes as soon as one row is out of date. LOD Setup
+  runs its checks with Check All, an ordinary button. A fold's Check All / Fix All stand
+  side by side over its rows; candidates a fix takes one by one (Split, Merge) are
+  listed under their row with a switch each and one button for the chosen ones.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
   180 px slider, popup, text or object field, then free space. A row of several short
   numbers has a 92 px label and 34 px numbers with their own small labels.
@@ -347,20 +347,23 @@ The window never freezes the editor.
   a LODGroup field of its own), so such a tab is told while the old meshes are
   still there and reads the new entries when it is shown again.
 - A call Unity only allows on the main thread and that cannot be sliced (an asset
-  import, a `Lightmapping.Tetrahedralize`) is a step of its own in an `InSlices` stage,
-  named with `UiJob.UnityCall`, and the strip says it while it runs. A stage that is
-  nothing but one such call may be `AtOnce`; `Tools~/main_thread_holds.txt` lists it with
-  its reason. Pure work is never an `AtOnce` stage, and neither is an FBX SDK edit: the
-  file is read and edited on a worker, and imported on the main thread. CI holds the line:
-  `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
+  import, a `Lightmapping.Tetrahedralize`) is a step of its own in an `InSlices` stage.
+  The strip shows the stage's title, so the title says what is waited for. A long call
+  that is no import is also named with `UiJob.UnityCall`: its time is taken out of the
+  step's budget, and the log names it. A stage that is nothing but one such call may be
+  `AtOnce`; `Tools~/main_thread_holds.txt` lists it with its reason. Pure work is never
+  an `AtOnce` stage, and neither is an FBX SDK edit: the file is read and its channels
+  are written on a worker, and it is imported on the main thread. (The structure edit of
+  a save, `FbxStructureWrite.Apply`, is still a step on the main thread.) CI holds the
+  line: `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
   blocking wait (`.GetAwaiter().GetResult()`, `.Wait()`, `Task.WaitAll`, `WaitForExit`),
   `Thread.Sleep`, modal progress bar, `AssetDatabase.Refresh`, synchronous import
   (`ImportAsset`, `SaveAndReimport`, `LoadPrefabContents`, `SaveAsPrefabAsset`,
   `ModelExporter`), read of a whole FBX (`FbxSourceDocument.Load`, fine on a worker),
   scan that grows with the project (`FindAssets`, `GetDependencies`,
   `CollectDependencies`, `FindObjectsOfTypeAll`), `SaveAssets` or `OpenScene` that
-  `Tools~/main_thread_holds.txt` does not list with its reason, and on a count there that
-  is higher than the code's: the list only shrinks.
+  `Tools~/main_thread_holds.txt` does not list with its reason, and on a count there
+  that is higher than the code's: the list only shrinks.
 
 ## Keys and mouse
 

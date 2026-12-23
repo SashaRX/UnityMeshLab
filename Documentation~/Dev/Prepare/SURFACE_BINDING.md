@@ -13,8 +13,9 @@ It makes no surface asset, reads nothing inside one and never sets `Collider.sha
    beside storing the reference (a cache, a tag) does not happen. The field is named as it is serialized, an underscore
    included, and may be private with `[SerializeField]`.
 2. **A surface word is the beginning of one word of a name.** Names are split at separators, changes of case and digits.
-   `wood` finds `Crate_Wooden`; `reinforced_concrete` is two words and never finds anything. For a special surface take
-   one word that no other surface begins with, and give it the asset's real name.
+   `wood` finds `Crate_Wooden`; `reinforced_concrete` is two words and never finds anything. The first rule of the list
+   that fits wins, and a new rule goes to its end: `metalgrate` is read as `metal`. For a special surface take a word that
+   begins with no other surface's word, and give it the asset's real name.
 3. **Of several assets with the name, the nearest wins**: the one that shares the most leading folders with the target,
    then the first by path. A scene object counts from its scene's folder, a model from its own, so the two can find
    different assets. Keep the names unique.
@@ -35,7 +36,7 @@ one wins.
 | No surface found, or no asset of that name | A warning. No component is added; the collider is still made |
 | Apply once more | What is bound is kept; no second component |
 | The root already has a MeshCollider with a mesh | It stays the main collider. Its surface is read from its mesh's name as a part's, then from that part's materials, then from the model's name. Collision nodes it does not stand for get their collider and surface on their own nodes |
-| The asset is added after a run that missed it | A later Apply binds it, as long as a name still says the surface: a node's own, or the collider mesh's for the root |
+| The asset is added after a run that missed it | A later Apply binds it, as long as something left still says the surface: the node's name (for the root its collider mesh's, or its own when the collider is a box, a sphere or a capsule), a material of the part's render meshes, or the model's name. The collision node's own material is gone by then |
 | The largest collision node goes to the root | The root gets the surface. The node is removed when it holds nothing but its mesh, renderer and collider; else it stays, and its own surface component is not carried over |
 | Several colliders on one object | They share the one component |
 

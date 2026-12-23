@@ -71,7 +71,7 @@ Most tabs of **Model** and **Surface** work on the object you select in the **Hi
 - **Export New FBX** leaves the old file as it is.
 - **Replace Source FBX…** in Remesh & Bake writes the new mesh over the original's file: the LODs, collision and animation in that file are gone. It asks first.
 - Some buttons write files at once, and their tooltips say so. Examples are those of reStruct, which keeps a copy of every file it changed, **Fix in FBX…** and **Fix and Reimport…** in Cleanup, **Remove from FBX…** in Collision and **Apply** in Prepare.
-- If the object is a copy of a prefab, **Fix** of a Scene row in Cleanup and the names and levels in LOD Setup change the prefab at once, for every copy and without Undo. Choose **Instance** above the button to change only this object.
+- If the object is a copy of a prefab, **Fix** in the Scene row of Cleanup (and **Fix All** over it) and the names and levels in LOD Setup change the prefab at once, for every copy and without Undo. Choose **Instance** above the button to change only this object.
 - UV2 Transfer turns off the import settings of the model that would change its mesh. It names them before the run and can put them back until the new UVs are saved into the FBX; after that they have to stay off.
 - A model is prepared without a press only where a recipe of Prepare has **Run on First Import** on. It is off to begin with.
 - Long work runs in the background with progress and **Cancel**; Unity stays usable meanwhile.
