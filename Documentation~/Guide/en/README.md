@@ -49,3 +49,7 @@ The tabs of the group **Level**.
 ## For the whole project
 
 - [Project Settings and menus](settings.md): which tabs are shown, how files are saved, the recipes of Prepare, the scene rules.
+
+## For the work on Mesh Lab itself
+
+- [Diagnostics](diagnostics.md): write a UV2 run to files for a report of a fault, compare settings and methods, filter the log. The tab shows while **Show Debug UI** is on, and has no lesson.

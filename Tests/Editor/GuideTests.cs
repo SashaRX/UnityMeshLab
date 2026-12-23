@@ -657,6 +657,27 @@ That is all.
             Assert.IsNotNull(book.Find(GuidePane.WindowPage), "What the window's own controls do");
         }
 
+        // The Start tab's cards under Whole jobs are the pages marked job=yes: with none marked the cards are never drawn.
+        [Test]
+        public void TheGuideHasAPageOfWholeJobs([Values] bool russian)
+        {
+            var book = Book(russian ? GuideLanguage.Russian : GuideLanguage.English);
+            var jobs = book.Pages.FindAll(page => page.IsJob);
+            Assert.IsNotEmpty(jobs, "A page marked job=yes: the Start tab's cards under Whole jobs");
+            foreach (var job in jobs)
+                Assert.IsNull(job.Tab, job.Id + ": a whole job goes over several tabs");
+        }
+
+        // Every tab the window names, but Start, whose page is the window's.
+        [Test]
+        public void EveryTabHasItsPage([Values] bool russian)
+        {
+            var book = Book(russian ? GuideLanguage.Russian : GuideLanguage.English);
+            var without = HubTabGroups.All.SelectMany(group => group.Tabs).Select(tab => tab.ToolId)
+                .Where(id => id != HubTabGroups.StartId && book.OfTab(id) == null).ToList();
+            Assert.IsEmpty(without, "Tabs with no page in Documentation~/Guide: " + string.Join(", ", without));
+        }
+
         [Test]
         public void ALinkLeadsToAPageOfTheGuide([Values] bool russian)
         {

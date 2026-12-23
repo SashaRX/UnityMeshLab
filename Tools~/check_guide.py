@@ -8,7 +8,8 @@ words on it. A label renamed in code would leave both pointing at nothing, silen
   - the pages and the lessons are the same files in both languages, with the same marks
     (tab, order, a step's target, whether a done step stays) and the same controls in
     their tables;
-  - a page is of a tab there is, has a title and a first paragraph (its card);
+  - a page is of a tab there is, has a title and a first paragraph (its card), and its
+    mark says only what the window reads; every tab but Start has its page;
   - a control named in bold in a table, and every part of a lesson's target, stands in
     Editor code as a string;
   - a link leads to a file, and each folder's README.md lists every page.
@@ -31,6 +32,10 @@ LINK = re.compile(r'(?<!!)\[[^\]]+\]\(([^)\s]+)\)')
 DONE = {'next', 'model', 'tab', 'press', 'finish', 'visible'}
 # What a step's mark may say (Editor/Guide/GuideLesson.cs).
 STEP = {'tab', 'target', 'done', 'stay'}
+# What a page's or a lesson's mark may say (GuidePage.Take in Editor/Guide/GuideLibrary.cs).
+HEAD = {'tab', 'order', 'job', 'minutes'}
+# The tab whose page is the window's (GuidePane.WindowPage).
+START = 'start'
 # A comment, or a string: verbatim, plain. An interpolated one is a string whose holes are read as a number.
 TOKENS = re.compile(r'/\*[\s\S]*?\*/|//[^\r\n]*|(\$@|@\$)"((?:""|[^"])*)"|@"((?:""|[^"])*)"|(\$?)"((?:\\.|[^"\\\n])*)"|\'(?:\\.|[^\'\\])+\'')
 TAB_ID = re.compile(r'new HubTabInfo\(\s*(?:"([^"]+)"|StartId)')
@@ -194,6 +199,10 @@ def check(root):
                 say(page, 1, f'{language}/README.md does not list it')
             if page.kind is None:
                 say(page, 1, 'no <!-- page … --> or <!-- lesson … --> mark')
+            for name in sorted(set(page.head) - HEAD):
+                say(page, 1, f'a {page.kind} has no "{name}": it takes {", ".join(sorted(HEAD))}')
+            if page.head.get('job') not in (None, 'yes'):
+                say(page, 1, f'job={page.head["job"]}: a page is a whole job with job=yes, or has no job')
             if not page.title or not page.summary:
                 say(page, 1, 'no "# " title with a first paragraph under it: its card has no words')
             for tab in [page.head.get('tab')] + [step['mark'].get('tab') for step in page.steps]:
@@ -218,6 +227,11 @@ def check(root):
                 for part in step['mark'].get('target', '').split('>'):
                     if part.strip() and not drawn(part.strip()):
                         say(page, step['line'], f'no string of Editor code is the label "{part.strip()}"')
+
+    for language in LANGUAGES:
+        paged = {page.head.get('tab') for page in books[language].values() if page.kind == 'page'}
+        for tab in sorted(tabs - paged - {START}):
+            problems.append((f'Documentation~/Guide/{language}', 1, f'the tab {tab} has no page (<!-- page tab={tab} … -->)'))
 
     first, other = books['en'], books['ru']
     for name in sorted(set(first) ^ set(other)):
@@ -262,6 +276,12 @@ def self_test():
             write(base + 'lessons/first.md', lesson)
         assert check(root) == [], check(root)
         for language in LANGUAGES:
+            write(f'Documentation~/Guide/{language}/cleanup.md', page.replace('order=1', 'order=1 job=yes'))
+            write(f'Documentation~/Guide/{language}/lessons/first.md', lesson.replace('order=1', 'order=1 minutes=5'))
+        assert check(root) == [], check(root)
+        for language in LANGUAGES:
+            write(f'Documentation~/Guide/{language}/cleanup.md', page)
+        for language in LANGUAGES:
             write(f'Documentation~/Guide/{language}/lessons/first.md', lesson.replace('done=press', 'done=press stay=yes'))
         assert check(root) == [], check(root)
         for language in LANGUAGES:
@@ -270,6 +290,10 @@ def self_test():
         for path, text, words in [
                 ('ru/cleanup.md', page.replace('Check All', 'Check Everything'), 'no string of Editor code'),
                 ('ru/cleanup.md', page.replace('tab=cleanup', 'tab=clean'), 'no tab has the id'),
+                ('ru/cleanup.md', page.replace('tab=cleanup', 'tab=clean'), 'the tab cleanup has no page'),
+                ('ru/cleanup.md', page.replace('order=1', 'order=1 jobs=yes'), 'a page has no "jobs"'),
+                ('ru/cleanup.md', page.replace('order=1', 'order=1 job=no'), 'a whole job with job=yes'),
+                ('ru/lessons/first.md', lesson.replace('order=1', 'order=1 minute=5'), 'a lesson has no "minute"'),
                 ('ru/cleanup.md', page + '\n[gone](gone.md)\n', 'leads to no file'),
                 ('ru/lessons/first.md', lesson.replace('Mesh Data > ', ''), 'its steps'),
                 ('ru/lessons/first.md', lesson.replace('done=press', 'done=pres'), 'is none of'),

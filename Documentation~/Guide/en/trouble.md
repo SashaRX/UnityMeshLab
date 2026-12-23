@@ -21,7 +21,7 @@ Look at these three places first. Most answers are there:
 
 - Look in the other groups of the first row: **Model**, **Surface**, **Level**. **Start** lists every job with its tab.
 - The project has it turned off: press **Settings** and look at **Tabs Shown**. "Not shown:" with a reason under a ticked tab means that a library it needs is off.
-- The tab Diagnostics is for the work on Mesh Lab itself. It shows with **Show Debug UI** on.
+- The tab [Diagnostics](diagnostics.md) is for the work on Mesh Lab itself. It shows with **Show Debug UI** on.
 
 ## The save buttons are off, or a save writes nothing
 
