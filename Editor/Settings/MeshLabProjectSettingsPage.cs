@@ -317,8 +317,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.BeginChangeCheck();
                 settings.showDebugUI = UiFields.Check("Show Debug UI",
                     "Shows what is made for the work on Mesh Lab itself: the Diagnostics tab (sweeps, benchmarks, log filters, FBX metrics) and the Debug folds of the other tabs. "
-                    + "It also turns on a few menu items: Export FBX Metrics, Hierarchical Containment Probe and Hierarchical UV2 to Selected LODGroup under Tools ▸ Mesh Lab ▸ Diagnostics, "
-                    + "and Sweep Test Suite under Assets ▸ Create ▸ Mesh Lab. The other items there need no setting.", settings.showDebugUI);
+                    + "It also turns on the menu Tools ▸ Mesh Lab ▸ Diagnostics, and Sweep Test Suite under Assets ▸ Create ▸ Mesh Lab. Without it these items are grey.", settings.showDebugUI);
                 if (EditorGUI.EndChangeCheck()) MeshLabProjectSettings.SaveAndTell();
 
                 UvtLog.Current = UiFields.Choice("Log Level",
@@ -356,9 +355,10 @@ namespace SashaRX.UnityMeshLab
                         + "It counts them and asks first. No Undo.", UiRole.Danger))
                     UiLater.Run(UvToolHub.NukeAllSidecarsStatic);
                 if (UiActions.Button("Reset to Defaults",
-                        "Puts every setting on this page back to what a new project starts with, the recipes too. The models, their sidecars and the scenes stay as they are.", UiRole.Danger)
+                        "Puts the settings on this page back to what a new project starts with, the recipes too: all but Log Level and Fast Ray Queries, which are yours alone and not the project's. "
+                        + "The models, their sidecars and the scenes stay as they are.", UiRole.Danger)
                     && UiDialogs.Ask("Reset Mesh Lab Settings",
-                        "Put every Mesh Lab setting of this project back to its default?\n\nThe recipes of Prepare, the scene rules and the hidden tabs are reset too. There is no Undo.",
+                        "Put every Mesh Lab setting of this project back to its default?\n\nThe recipes of Prepare, the scene rules and the hidden tabs are reset too. Log Level and Fast Ray Queries stay as they are: they are yours alone, on this computer. There is no Undo.",
                         "Reset", "Cancel"))
                     MeshLabProjectSettings.ResetToDefaults();
                 GUILayout.FlexibleSpace();
