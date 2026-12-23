@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -326,6 +328,32 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertFresh();
             Assert.IsTrue(ctx.HasRepack);
             Assert.IsNotNull(ctx.MeshEntries[0].repackedMesh);
+        }
+
+        [UnityTest]
+        public IEnumerator ARunKeepsTheNewUv2OfALodThatIsNotTicked()
+        {
+            var near = ctx.MeshEntries[0];
+            near.meshGroupKey = "Part";
+            var lod1 = new GameObject("Part_LOD1");
+            lod1.transform.SetParent(root.transform, false);
+            var filter = lod1.AddComponent<MeshFilter>(); filter.sharedMesh = near.fbxMesh;
+            var made = Object.Instantiate(near.fbxMesh);
+            var far = new MeshEntry
+            {
+                lodIndex = 1, meshGroupKey = "Part", fbxMesh = near.fbxMesh, originalMesh = near.fbxMesh, meshFilter = filter,
+                renderer = lod1.AddComponent<MeshRenderer>(), transferredMesh = made, include = false,
+            };
+            ctx.MeshEntries.Add(far);
+            ctx.AtlasResolution = 128;
+            var run = (Task)typeof(UvTransferWorkflow).GetMethod("ExecRunPipelineAsync", Private).Invoke(workflow, null);
+            while (!run.IsCompleted) yield return null;
+            run.GetAwaiter().GetResult();
+            Assert.IsTrue(near.repackedMesh, "the ticked LOD is made anew");
+            Assert.IsTrue(made, "the one not ticked keeps the UV2 it has");
+            Assert.AreSame(made, far.transferredMesh);
+            Assert.IsTrue(ctx.HasTransfer, "and it is still there to save");
+            Assert.IsFalse(far.include);
         }
 
         [Test]
