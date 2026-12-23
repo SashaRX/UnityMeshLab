@@ -23,10 +23,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current.type == EventType.Layout)
             {
+                ReadPipelineOnFocus();
                 ReadHeader();
                 ReadNext();
             }
             GUILayout.Space(UiTheme.RowGap);
+            DrawPipelineWarning();
             bool error = headerState == UiState.Error;
             using (new EditorGUILayout.HorizontalScope())
             {

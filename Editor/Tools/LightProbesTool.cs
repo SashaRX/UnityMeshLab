@@ -326,6 +326,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             MeshLabProjectSettings.Changed += ForgetZones;
             SceneChanges(OnSceneChanged, true);
+            ReadPipeline();
             ForgetZones();
             ActivateDraft();
         }

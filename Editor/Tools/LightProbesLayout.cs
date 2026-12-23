@@ -250,6 +250,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Open ground density", DrawDensity, "Sparse: fewer probes, small shadows (a car, a skip) blur on whoever walks by. Dense: "
                 + "more probes, sharper small shadows. Sets the places allowed to fail and how close new pairs may stand (Fine-tuning)");
             UiSection.Gap();
+            UiStatus.Message(UiState.Warning, TerrainWords(Terrains()));
             int fromGroup = DraftFromGroup();
             if (fromGroup > 0)
                 UiStatus.Line(UiState.Warning, $"The draft holds {MeshValidation.Plural(fromGroup, Probe, Probes)} opened from a group.",

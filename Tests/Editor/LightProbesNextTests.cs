@@ -39,6 +39,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var facts = new LightProbesNext.Facts { hasResult = true, taken = true, draftProbes = 40 };
             Assert.AreEqual(LightProbesNext.Kind.Bake, Of(facts), "nothing baked");
+            facts.probeVolumes = true;
+            Assert.AreEqual(LightProbesNext.Kind.None, Of(facts), "with Adaptive Probe Volumes no bake lights the group");
+            facts.probeVolumes = false;
             facts.baked = 40;
             facts.writtenAfterBake = true;
             Assert.AreEqual(LightProbesNext.Kind.Bake, Of(facts), "the bake is older than the group");

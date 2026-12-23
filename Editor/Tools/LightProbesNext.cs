@@ -29,6 +29,8 @@ namespace SashaRX.UnityMeshLab
             public int baked;
             public bool darkLooked, interpolationMeasured;
             public int findings;
+            // The project lights with Adaptive Probe Volumes: no bake lights the probes of a group.
+            public bool probeVolumes;
         }
 
         internal static Kind Of(Facts facts)
@@ -41,6 +43,8 @@ namespace SashaRX.UnityMeshLab
                 return !facts.hasResult || facts.stale ? Kind.Calculate : Kind.None;
             if (facts.unwritten)
                 return Kind.Write;
+            if (facts.probeVolumes)
+                return Kind.None;
             if (facts.writtenAfterBake || facts.baked == 0)
                 return Kind.Bake;
             if (!facts.darkLooked || !facts.interpolationMeasured)
@@ -197,6 +201,7 @@ namespace SashaRX.UnityMeshLab
                 darkLooked = dark != null,
                 interpolationMeasured = prediction != null,
                 findings = RefinementFindings(),
+                probeVolumes = probeVolumes,
             };
             next = LightProbesNext.Of(facts);
             nextWords = LightProbesNext.Words(next, facts);

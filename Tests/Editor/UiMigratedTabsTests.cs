@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesOverlay.cs",
             "Editor/Tools/LightProbesStructure.cs",
             "Editor/Tools/LightProbesSight.cs",
+            "Editor/Tools/LightProbesShown.cs",
+            "Editor/Tools/LightProbesPipeline.cs",
             // Prepare, every file of the tab, and the Project Settings page with its recipes.
             "Editor/Tools/PrepareTool.cs",
             "Editor/Tools/PrepareTool.Results.cs",

@@ -979,7 +979,8 @@ namespace SashaRX.UnityMeshLab
         // What the moving objects' probes are: at the centres of their renderers that are not baked, or at the sides of their
         // leaves that take part in the bake.
         private static string SkippedCollidersNote(int skipped)
-            => $"Colliders of a kind that is not read (terrain, wheel): {skipped}. Ground made of them is missing here.";
+            => $"Colliders of a kind that is not read (Unity Terrain, wheel): {skipped}. The ground of a Terrain is not read yet and has no probes: add a mesh or box "
+                + "collider over it, or place those probes by hand.";
 
         internal static string MovingNote(List<ProbeMovingCentre> centres, string kept)
         {
@@ -1005,7 +1006,8 @@ namespace SashaRX.UnityMeshLab
             var snapshot = ProbeSceneCapture.Capture(_scene, CaptureRegion(scope.Region, settings), _rules);
             var colliders = ProbeColliderCapture.Capture(_scene, scope.Region, _rules);
             if (colliders.Triangles.Length == 0)
-                throw new InvalidOperationException("The colliders of the region are of a kind that is not read (terrain, wheel): there is no ground to stand on.");
+                throw new InvalidOperationException("The ground here is a Unity Terrain, or another kind of collider that is not read yet. Add a mesh or box "
+                    + "collider over it, or place these probes by hand.");
             var regionBox = new ProbeBox(scope.Region.min, scope.Region.max);
             var navMesh = level.Count > 0 ? level.Where(triangle => triangle.Bounds.Intersects(regionBox)).ToList() : ProbeNavMeshCapture.Capture(scope.Region);
             bool built = false;
