@@ -80,15 +80,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The document's scene with the paths of its maps set to where <see cref="Externalize"/> put them.</summary>
         internal static FbxScene Prepare(FbxSourceDocument document, string scratch, string targetPath, IReadOnlyList<EmbeddedMap> maps, List<string> referenced)
         {
+            // Made after the maps were put beside the file: it does not see what is made on disk later.
+            var lookup = new PathLookup();
             var paths = new Dictionary<string, string>(PathComparer);
             foreach (var map in maps)
             {
-                string output = CanonicalPath(map.output);
+                string output = lookup.Canonical(map.output);
                 if (!referenced.Contains(output, PathComparer)) referenced.Add(output);
-                paths[CanonicalPath(map.file)] = output;
+                paths[lookup.Canonical(map.file)] = output;
             }
-            string staged = Path.Combine(scratch, "external.fbx");
-            return RewriteAndImport(document, staged, scratch, Path.GetFullPath(targetPath), paths, false, referenced);
+            return RewriteAndImport(document, scratch, Path.GetFullPath(targetPath), paths, false, referenced, lookup);
         }
 
         internal static FbxScene ResolveExternal(FbxSourceDocument document, string scratch, string target, bool requireMedia, List<string> referenced)
@@ -96,8 +97,7 @@ namespace SashaRX.UnityMeshLab
             // Documents without media need no filename staging. Preserve their
             // untouched layer values exactly, including binary double precision.
             if (document.MediaReferences.Count == 0) return document.Scene;
-            string staged = Path.Combine(scratch, "resolved.fbx");
-            return RewriteAndImport(document, staged, scratch, Path.GetFullPath(target), new Dictionary<string, string>(PathComparer), requireMedia, referenced);
+            return RewriteAndImport(document, scratch, Path.GetFullPath(target), new Dictionary<string, string>(PathComparer), requireMedia, referenced, new PathLookup());
         }
 
         static string MediaOutputPath(string destination, string hash, string filename)
@@ -119,20 +119,21 @@ namespace SashaRX.UnityMeshLab
             document.ExportScene(document.Scene, staged, new FbxWriteSettings(true, false).WriterFormat(document.Manager), io);
         }
 
-        static FbxScene RewriteAndImport(FbxSourceDocument document, string staged, string scratch, string target, IReadOnlyDictionary<string, string> extractedPaths, bool requireMedia, List<string> referenced)
+        static FbxScene RewriteAndImport(FbxSourceDocument document, string scratch, string target, IReadOnlyDictionary<string, string> extractedPaths, bool requireMedia, List<string> referenced, PathLookup lookup)
         {
+            string staged = Path.Combine(scratch, "external.fbx");
             Stage(document, staged);
             string rewritten = Path.Combine(scratch, "media-paths.fbx");
-            var originalPaths = SourcePaths(document.MediaReferences, document.SourceDirectory);
+            var originalPaths = SourcePaths(document.MediaReferences, document.SourceDirectory, lookup);
             var mediaPaths = FbxUvSetNames.ReadMediaReferences(staged)
-                .Select(reference => ResolveBinaryPaths(reference, scratch, document.SourceDirectory, extractedPaths, originalPaths, requireMedia)).ToArray();
+                .Select(reference => ResolveBinaryPaths(reference, scratch, document.SourceDirectory, extractedPaths, originalPaths, requireMedia, lookup)).ToArray();
             // Authored external maps can exist on disk without an AssetDatabase
             // entry. Import them before the model, without taking deletion ownership.
             referenced.AddRange(mediaPaths.SelectMany(paths => paths.Values).Where(MediaExists).Distinct(PathComparer)
                 .Where(file => !referenced.Contains(file, PathComparer)));
             using (var reader = File.OpenRead(staged))
             using (var writer = File.Create(rewritten))
-                RewriteBinary(reader, writer, mediaPaths, scratch, target);
+                RewriteBinary(reader, writer, mediaPaths, scratch, target, lookup);
             var scene = FbxScene.Create(document.Manager, "MeshLabExternalMedia");
             using var importer = FbxImporter.Create(document.Manager, "MeshLabExternalMediaImport");
             if (!importer.Initialize(rewritten, -1, document.Manager.GetIOSettings()) || !importer.Import(scene))
@@ -143,23 +144,23 @@ namespace SashaRX.UnityMeshLab
             return scene;
         }
 
-        static IReadOnlyDictionary<string, string> ResolveBinaryPaths((string filename, string relative) reference, string scratch, string source,
-            IReadOnlyDictionary<string, string> extracted, IReadOnlyDictionary<string, string> original, bool requireMedia)
+        internal static IReadOnlyDictionary<string, string> ResolveBinaryPaths((string filename, string relative) reference, string scratch, string source,
+            IReadOnlyDictionary<string, string> extracted, IReadOnlyDictionary<string, string> original, bool requireMedia, PathLookup lookup)
         {
             var names = new[] { reference.filename, reference.relative }.Where(name => !string.IsNullOrEmpty(name)).ToArray();
-            var mapped = names.Select(name => extracted.TryGetValue(MediaPath(name, scratch), out string path) ? path : name).ToList();
-            var resolved = ResolveBlockPaths(mapped, scratch, source, original, requireMedia);
+            var mapped = names.Select(name => extracted.TryGetValue(lookup.Media(name, scratch), out string path) ? path : name).ToList();
+            var resolved = ResolveBlockPaths(mapped, scratch, source, original, requireMedia, lookup);
             string output = resolved.Values.FirstOrDefault();
             var paths = new Dictionary<string, string>(PathComparer);
-            if (output != null) foreach (string name in names) paths[MediaPath(name, scratch)] = output;
+            if (output != null) foreach (string name in names) paths[lookup.Media(name, scratch)] = output;
             return paths;
         }
 
         // Only media string properties change. Copy all other property payloads,
         // including compressed geometry arrays, with a bounded buffer. Recompute
         // absolute node offsets because filename strings can change length.
-        internal static void RewriteBinary(Stream input, Stream output, IReadOnlyList<IReadOnlyDictionary<string, string>> mediaPaths, string scratch, string target)
-            => new BinaryMediaRewrite(input, output, mediaPaths, scratch, target).Run();
+        internal static void RewriteBinary(Stream input, Stream output, IReadOnlyList<IReadOnlyDictionary<string, string>> mediaPaths, string scratch, string target, PathLookup lookup)
+            => new BinaryMediaRewrite(input, output, mediaPaths, scratch, target, lookup).Run();
 
         sealed class BinaryMediaRewrite
         {
@@ -167,15 +168,16 @@ namespace SashaRX.UnityMeshLab
             readonly BinaryWriter writer;
             readonly IReadOnlyList<IReadOnlyDictionary<string, string>> mediaPaths;
             readonly string scratch, target;
+            readonly PathLookup lookup;
             readonly byte[] buffer = new byte[4096];
             bool wide;
             int mediaIndex;
 
-            internal BinaryMediaRewrite(Stream input, Stream output, IReadOnlyList<IReadOnlyDictionary<string, string>> mediaPaths, string scratch, string target)
+            internal BinaryMediaRewrite(Stream input, Stream output, IReadOnlyList<IReadOnlyDictionary<string, string>> mediaPaths, string scratch, string target, PathLookup lookup)
             {
                 reader = new BinaryReader(input, Encoding.UTF8, true);
                 writer = new BinaryWriter(output, Encoding.UTF8, true);
-                this.mediaPaths = mediaPaths; this.scratch = scratch; this.target = target;
+                this.mediaPaths = mediaPaths; this.scratch = scratch; this.target = target; this.lookup = lookup;
             }
 
             internal void Run()
@@ -252,7 +254,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 long tail = reader.BaseStream.Position;
                 string replaced = value;
-                if (paths.TryGetValue(MediaPath(value, scratch), out string output))
+                if (paths.TryGetValue(lookup.Media(value, scratch), out string output))
                     replaced = MediaFilename(output, relative, target);
                 reader.BaseStream.Position = start; Copy(valueStart - start);
                 byte[] encoded = Encoding.UTF8.GetBytes(replaced);
@@ -291,14 +293,14 @@ namespace SashaRX.UnityMeshLab
         // SDK ASCII texture/video objects contain paired absolute and relative
         // filename records. Resolve each object independently to avoid mixing maps
         // with identical basenames in different source folders.
-        static Dictionary<string, string> SourcePaths(IReadOnlyList<(string filename, string relative)> references, string source)
+        internal static Dictionary<string, string> SourcePaths(IReadOnlyList<(string filename, string relative)> references, string source, PathLookup lookup)
         {
             var paths = new Dictionary<string, string>(PathComparer);
             var ambiguous = new HashSet<string>(PathComparer);
             foreach (var reference in references)
             {
-                string absolute = string.IsNullOrEmpty(reference.filename) ? null : MediaPath(reference.filename, source);
-                string relative = string.IsNullOrEmpty(reference.relative) ? null : MediaPath(reference.relative, source);
+                string absolute = string.IsNullOrEmpty(reference.filename) ? null : lookup.Media(reference.filename, source);
+                string relative = string.IsNullOrEmpty(reference.relative) ? null : lookup.Media(reference.relative, source);
                 string resolved;
                 if (MediaExists(absolute)) resolved = absolute;
                 else if (MediaExists(relative)) resolved = relative;
@@ -317,14 +319,14 @@ namespace SashaRX.UnityMeshLab
         }
 
         static Dictionary<string, string> ResolveBlockPaths(List<string> names, string scratch, string source,
-            IReadOnlyDictionary<string, string> originalPaths, bool requireMedia)
+            IReadOnlyDictionary<string, string> originalPaths, bool requireMedia, PathLookup lookup)
         {
             var paths = new Dictionary<string, string>(PathComparer);
-            var mapped = names.Select(name => originalPaths.TryGetValue(MediaPath(name, source), out string path) ? path : null).Where(path => path != null).ToArray();
-            string resolved = names.Select(name => MediaPath(name, scratch)).FirstOrDefault(MediaExists)
+            var mapped = names.Select(name => originalPaths.TryGetValue(lookup.Media(name, source), out string path) ? path : null).Where(path => path != null).ToArray();
+            string resolved = names.Select(name => lookup.Media(name, scratch)).FirstOrDefault(MediaExists)
                 ?? mapped.FirstOrDefault(MediaExists)
                 ?? names.Where(name => !IsForeignAbsolute(name) && !Path.IsPathRooted(name.Replace('\\', Path.DirectorySeparatorChar)))
-                    .Select(name => MediaPath(name, source)).FirstOrDefault(MediaExists)
+                    .Select(name => lookup.Media(name, source)).FirstOrDefault(MediaExists)
                 ?? mapped.FirstOrDefault();
             if (requireMedia && names.Count > 0 && !MediaExists(resolved))
                 throw new IOException("Cannot embed missing FBX media: " + names[0]);
@@ -332,17 +334,55 @@ namespace SashaRX.UnityMeshLab
             {
                 return paths;
             }
-            foreach (string name in names) paths[MediaPath(name, scratch)] = resolved;
+            foreach (string name in names) paths[lookup.Media(name, scratch)] = resolved;
             return paths;
         }
 
-        static string MediaPath(string name, string directory)
+        /// <summary>
+        /// File names as their directories hold them, for one run of lookups: a directory is listed once and a path looked up
+        /// once, however many records name it (a scratch file's way leads through the system's temp folder, which may hold
+        /// thousands of entries). What is made on disk after a lookup is not seen, so one is made for a run and never kept.
+        /// </summary>
+        internal sealed class PathLookup
         {
-            // FBX metadata may come from another host. Foreign roots are stable
-            // lookup keys, never paths relative to this source or scratch folder.
-            if (IsForeignAbsolute(name)) return name.Replace('\\', '/');
-            string stored = name.Replace('\\', Path.DirectorySeparatorChar);
-            return CanonicalPath(Path.IsPathRooted(stored) ? stored : Path.Combine(directory, stored));
+            readonly Dictionary<string, string> known = new Dictionary<string, string>(PathComparer);
+            readonly Dictionary<string, HashSet<string>> listed = new Dictionary<string, HashSet<string>>(PathComparer);
+
+            /// <summary>The full path of a name of the FBX, one relative to <paramref name="directory"/> or an absolute one.</summary>
+            internal string Media(string name, string directory)
+            {
+                // FBX metadata may come from another host. Foreign roots are stable
+                // lookup keys, never paths relative to this source or scratch folder.
+                if (IsForeignAbsolute(name)) return name.Replace('\\', '/');
+                string stored = name.Replace('\\', Path.DirectorySeparatorChar);
+                return Canonical(Path.IsPathRooted(stored) ? stored : Path.Combine(directory, stored));
+            }
+
+            /// <summary><paramref name="path"/> in full, each part of it that exists spelled as its directory has it.</summary>
+            internal string Canonical(string path)
+            {
+                string full = Path.GetFullPath(path), root = Path.GetPathRoot(full);
+                string current = root.Length == 3 && root[1] == ':' ? root.ToUpperInvariant() : root;
+                foreach (string component in full.Substring(root.Length).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string candidate = Path.Combine(current, component);
+                    if (!known.TryGetValue(candidate, out string entry)) known[candidate] = entry = Entry(current, component, candidate);
+                    current = entry;
+                }
+                return current;
+            }
+
+            string Entry(string directory, string component, string candidate)
+            {
+                if (!Directory.Exists(directory) || (!File.Exists(candidate) && !Directory.Exists(candidate))) return candidate;
+                if (!listed.TryGetValue(directory, out var names))
+                    listed[directory] = names = new HashSet<string>(Directory.GetFileSystemEntries(directory).Select(entry => Path.GetFileName(entry)), PathComparer);
+                // Prefer the exact entry even if another entry differs only in case.
+                if (names.Contains(component)) return candidate;
+                string[] aliases = names.Where(name => string.Equals(name, component, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (aliases.Length > 1) throw new IOException("Ambiguous FBX media path: " + candidate);
+                return aliases.Length == 1 ? Path.Combine(directory, aliases[0]) : candidate;
+            }
         }
 
         static bool IsForeignAbsolute(string name)
@@ -386,7 +426,8 @@ namespace SashaRX.UnityMeshLab
 
         internal static void ImportMedia(IEnumerable<string> files)
         {
-            var assets = files.Select(AssetPath).Where(path => path != null).Distinct().ToArray();
+            var folders = new AssetFolders();
+            var assets = files.Select(folders.AssetPath).Where(path => path != null).Distinct().ToArray();
             if (assets.Length == 0) return;
             UnityEditor.AssetDatabase.StartAssetEditing();
             try
@@ -397,41 +438,39 @@ namespace SashaRX.UnityMeshLab
             finally { UnityEditor.AssetDatabase.StopAssetEditing(); }
         }
 
-        internal static string AssetPath(string file)
-        {
-            string full = CanonicalPath(file);
-            string assets = CanonicalPath(UnityEngine.Application.dataPath) + Path.DirectorySeparatorChar;
-            if (full.StartsWith(assets, StringComparison.Ordinal)) return "Assets/" + full.Substring(assets.Length).Replace('\\', '/');
-            string packages = CanonicalPath(Path.Combine(UnityEngine.Application.dataPath, "../Packages")) + Path.DirectorySeparatorChar;
-            if (full.StartsWith(packages, StringComparison.Ordinal)) return "Packages/" + full.Substring(packages.Length).Replace('\\', '/');
-            foreach (var package in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages())
-            {
-                string root = CanonicalPath(package.resolvedPath) + Path.DirectorySeparatorChar;
-                if (full.StartsWith(root, StringComparison.Ordinal)) return package.assetPath + "/" + full.Substring(root.Length).Replace('\\', '/');
-            }
-            return null;
-        }
+        internal static string AssetPath(string file) => new AssetFolders().AssetPath(file);
 
-        static string CanonicalPath(string path)
+        // The folders the project's assets lie in and the asset path of each, read once for the files of one run; the
+        // packages only when a file lies in neither Assets nor Packages.
+        sealed class AssetFolders
         {
-            string full = Path.GetFullPath(path), root = Path.GetPathRoot(full);
-            string current = root.Length == 3 && root[1] == ':' ? root.ToUpperInvariant() : root;
-            foreach (string component in full.Substring(root.Length).Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar }, StringSplitOptions.RemoveEmptyEntries))
+            readonly PathLookup lookup = new PathLookup();
+            readonly List<(string folder, string asset)> folders = new List<(string, string)>();
+            bool packagesRead;
+
+            internal string AssetPath(string file)
             {
-                string candidate = Path.Combine(current, component);
-                if (Directory.Exists(current) && (File.Exists(candidate) || Directory.Exists(candidate)))
+                string full = lookup.Canonical(file);
+                if (folders.Count == 0)
                 {
-                    string[] entries = Directory.GetFileSystemEntries(current);
-                    // Prefer the exact entry even if another entry differs only in case.
-                    string exact = entries.FirstOrDefault(entry => Path.GetFileName(entry) == component);
-                    string[] aliases = exact == null ? entries.Where(entry => string.Equals(Path.GetFileName(entry), component, StringComparison.OrdinalIgnoreCase)).ToArray() : Array.Empty<string>();
-                    if (exact != null) candidate = exact;
-                    else if (aliases.Length == 1) candidate = aliases[0];
-                    else if (aliases.Length > 1) throw new IOException("Ambiguous FBX media path: " + candidate);
+                    Add(UnityEngine.Application.dataPath, "Assets");
+                    Add(Path.Combine(UnityEngine.Application.dataPath, "../Packages"), "Packages");
                 }
-                current = candidate;
+                string asset = Under(full);
+                if (asset != null || packagesRead) return asset;
+                packagesRead = true;
+                foreach (var package in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages()) Add(package.resolvedPath, package.assetPath);
+                return Under(full);
             }
-            return current;
+
+            void Add(string folder, string asset) => folders.Add((lookup.Canonical(folder) + Path.DirectorySeparatorChar, asset));
+
+            string Under(string full)
+            {
+                foreach (var (folder, asset) in folders)
+                    if (full.StartsWith(folder, StringComparison.Ordinal)) return asset + "/" + full.Substring(folder.Length).Replace('\\', '/');
+                return null;
+            }
         }
 
         static void CreateFolder(string path, List<string> created)

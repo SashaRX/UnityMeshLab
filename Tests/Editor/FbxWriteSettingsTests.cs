@@ -298,19 +298,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Directory.CreateDirectory(source); Directory.CreateDirectory(scratch);
             string[] foreign = Path.DirectorySeparatorChar == '/' ? new[] { @"C:\maps\albedo.png", "D:/maps/albedo.png", @"\\server\share\albedo.png", "//server/share/albedo.png" }
                 : new[] { "/Volumes/maps/albedo.png", "/home/author/maps/albedo.png" };
-            var originalMethod = typeof(FbxExternalMedia).GetMethod("SourcePaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-            var resolveMethod = typeof(FbxExternalMedia).GetMethod("ResolveBinaryPaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            var lookup = new FbxExternalMedia.PathLookup();
+            var none = new Dictionary<string, string>();
             foreach (string authored in foreign)
             foreach (var pair in new[] { (authored, (string)null), ((string)null, authored) })
             {
                 var references = new List<(string, string)> { pair };
-                var original = (Dictionary<string, string>)originalMethod.Invoke(null, new object[] { references, source });
-                var resolved = (IReadOnlyDictionary<string, string>)resolveMethod.Invoke(null,
-                    new object[] { pair, scratch, source, new Dictionary<string, string>(), original, false });
+                var original = FbxExternalMedia.SourcePaths(references, source, lookup);
+                var resolved = FbxExternalMedia.ResolveBinaryPaths(pair, scratch, source, none, original, false, lookup);
                 CollectionAssert.AreEqual(new[] { authored }, resolved.Values);
-                var exception = Assert.Throws<System.Reflection.TargetInvocationException>(() => resolveMethod.Invoke(null,
-                    new object[] { pair, scratch, source, new Dictionary<string, string>(), original, true }));
-                Assert.IsInstanceOf<IOException>(exception.InnerException);
+                Assert.Throws<IOException>(() => FbxExternalMedia.ResolveBinaryPaths(pair, scratch, source, none, original, true, lookup));
             }
         }
 
@@ -327,7 +324,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     [Path.Combine(folder, "authoring", name + ".png")] = foreign,
                     [Path.Combine(folder, "maps", name + ".png")] = foreign });
             using (var source = File.OpenRead(input))
-            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output);
+            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output, new FbxExternalMedia.PathLookup());
             foreach (var reference in FbxUvSetNames.ReadMediaReferences(output))
             {
                 Assert.AreEqual(foreign, reference.filename);
@@ -378,7 +375,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 expected.Add((destination.Replace('\\', '/'), Path.GetRelativePath(folder, destination).Replace('\\', '/')));
             }
             using (var source = new BoundedReadStream(File.OpenRead(input)))
-            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output);
+            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output, new FbxExternalMedia.PathLookup());
             CollectionAssert.AreEqual(expected, FbxUvSetNames.ReadMediaReferences(output));
             CollectionAssert.AreEqual(PayloadHash(input, geometryStart, payload), PayloadHash(output, geometryStart, payload));
         }
@@ -1152,16 +1149,31 @@ namespace SashaRX.UnityMeshLab.Tests
             File.WriteAllText(Path.Combine(scratch, "input.fbx"), "Objects: {\n" +
                 "\tTexture: 1, \"Texture::A\", \"\" {\n\t\tFileName: \"" + staleFirst.Replace('\\', '/') + "\"\n\t\tRelativeFilename: \"A.png\"\n\t}\n" +
                 "\tTexture: 2, \"Texture::a\", \"\" {\n\t\tFileName: \"" + staleSecond.Replace('\\', '/') + "\"\n\t\tRelativeFilename: \"a.png\"\n\t}\n}\n");
-            var method = typeof(FbxExternalMedia).GetMethod("SourcePaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             var references = FbxUvSetNames.ReadMediaReferences(Path.Combine(scratch, "input.fbx"));
-            var paths = (Dictionary<string, string>)method.Invoke(null, new object[] { references, document.SourceDirectory });
+            var paths = FbxExternalMedia.SourcePaths(references, document.SourceDirectory, new FbxExternalMedia.PathLookup());
             Assert.AreEqual(2, paths.Count);
             Assert.AreEqual(first, paths[staleFirst]); Assert.AreEqual(second, paths[staleSecond]);
         }
 
-        static string MediaPath(string name, string directory) => (string)typeof(FbxExternalMedia)
-            .GetMethod("MediaPath", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-            .Invoke(null, new object[] { name, directory });
+        static string MediaPath(string name, string directory) => new FbxExternalMedia.PathLookup().Media(name, directory);
+
+        // One lookup for all the records of a file answers as a new one for each record does.
+        [Test]
+        public void OneLookupForManyMediaPathsAnswersAsOneForEach()
+        {
+            string maps = Path.Combine(folder, "Maps");
+            Directory.CreateDirectory(maps);
+            File.WriteAllBytes(Path.Combine(maps, "Albedo.png"), new byte[] { 1 });
+            File.WriteAllBytes(Path.Combine(maps, "Normal.png"), new byte[] { 2 });
+            var lookup = new FbxExternalMedia.PathLookup();
+            foreach (string name in new[]
+            {
+                "Maps/Albedo.png", @"Maps\Normal.png", "maps/ALBEDO.PNG", "Maps/Missing.png", "Gone/Albedo.png", "Maps", "Maps/../Maps/Albedo.png",
+                Path.Combine(maps, "Albedo.png"), Path.Combine(folder.ToUpperInvariant(), "MAPS", "normal.png"), "Maps/Albedo.png",
+            })
+                Assert.AreEqual(MediaPath(name, folder), lookup.Media(name, folder), name);
+            Assert.AreEqual(Path.Combine(maps, "Normal.png"), lookup.Media(@"Maps\Normal.png", folder));
+        }
 
         [Test]
         public void AMediaPathTakesTheNameTheFilesystemHasForItsCaseAlias()
