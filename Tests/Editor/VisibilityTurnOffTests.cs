@@ -160,6 +160,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TurningOffAnObjectThePlayerSeesPutsTheResultOutOfDate()
+        {
+            Toggle(false);
+            Assert.IsFalse(Get<bool>("stale"), "One nobody saw stood before nothing.");
+            Toggle(true);
+
+            result.state = VisibilityState.Visible;
+            result.seen = 20;
+            Toggle(false);
+            AssertEnabled(false);
+            Assert.IsTrue(Get<bool>("stale"), "What stood behind it can be in view now.");
+            Toggle(true);
+            Assert.IsTrue(Get<bool>("stale"));
+
+            Set("useStale", true);
+            Toggle(false);
+            AssertEnabled(false);
+            Assert.IsTrue(Get<bool>("useStale"), "Asked about once, not for every object.");
+        }
+
+        [Test]
         public void AResultWhoseObjectsAreGoneIsNotWrittenOverTheKeptOne()
         {
             const string scenes = "Assets/__MeshLabNoSuchLevel.unity";

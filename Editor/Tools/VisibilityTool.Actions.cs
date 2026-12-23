@@ -27,6 +27,9 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<int, ShadowCastingMode> formerShadows = new Dictionary<int, ShadowCastingMode>();
 
         const string ShadowsGo = "They also stop casting shadows: check roofs and outer walls.";
+        // What turning off an object the player sees does to the result, as what changed (staleWhy) and as a sentence.
+        const string SeenTurnedOff = "objects the player sees were turned off here";
+        const string SeenMeans = "What stands behind an object the player sees can come into view without it, so the result goes out of date.";
         const string NeverSeenMeans = "Never seen: the player saw no part of it from any place that was tried. A very small gap can be missed.";
 
         // What a turned off object does with its shadow, for a row's tooltip.
@@ -57,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 bool mostly = alsoMostly;
                 UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
                     () => alsoMostly = UiFields.Check("Mostly hidden too", "On: Turn Off also takes the listed Mostly hidden objects, though the player does see a small part of them. " +
-                        "Off again with every new result.", alsoMostly),
+                        SeenMeans + " Off again with every new result.", alsoMostly),
                     () => state.keepShadows = UiFields.Check("Keep their shadows", "On: an object turned off goes on casting its shadow (Cast Shadows is set to Shadows Only), " +
                         "so a roof keeps the sun out of the rooms. Off: its shadow goes with it, and nothing of it is drawn.", state.keepShadows));
                 if (mostly != alsoMostly) CountTurnable();
@@ -143,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         {
             int mostly = going.FindAll(r => !r.NeverSeen).Count;
             var words = new List<string> { $"Turn off {going.Count:N0} object(s), {renderers:N0} mesh(es) with their LODs?", NeverSeenMeans };
-            if (mostly > 0) words.Add($"{mostly:N0} of them are Mostly hidden: the player does see a small part of them.");
+            if (mostly > 0) words.Add($"{mostly:N0} of them are Mostly hidden: the player does see a small part of them. " + SeenMeans);
             words.Add(MoveWords(going));
             words.Add(state.keepShadows ? "Their shadows stay." : ShadowsGo + " Keep their shadows, over the button, leaves them their shadows.");
             if (stale) words.Add(ChangeWords());
@@ -268,6 +271,10 @@ namespace SashaRX.UnityMeshLab
             Switch(renderers, on, undoName, FormerShadow);
             UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
             RecordToggle(changed, on);
+            // One nobody saw stood before nothing anybody saw. Taken as it is after that once, the result is not asked about
+            // again for the next one.
+            if (!on && changed.Exists(c => c.renderers.Count > 0 && !c.result.NeverSeen) && !(useStale && staleWhy == SeenTurnedOff))
+                MarkStale(SeenTurnedOff);
             SceneView.RepaintAll();
             Repaint();
         }

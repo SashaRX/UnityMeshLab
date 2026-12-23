@@ -1173,7 +1173,8 @@ namespace SashaRX.UnityMeshLab
                     Frame(r);
                 }
                 // Turning back on is always allowed; turning off only by a result that still describes the scene.
-                string tooltip = off ? "Turns the object's meshes back on." : "Turns the object's meshes off in this scene, whatever its state. Its colliders stay. " + ShadowWords;
+                string tooltip = off ? "Turns the object's meshes back on." : "Turns the object's meshes off in this scene, whatever its state. Its colliders stay. " + ShadowWords +
+                    (r.NeverSeen ? "" : " " + SeenMeans);
                 if (UiActions.Row(off ? "On" : "Off", tooltip, UiTheme.RowButtonWidth, UiRole.Neutral, gone ?? (off ? null : TurnOffBlockedBy())))
                     SetRenderers(new[] { r }, off, off ? "Turn objects on" : "Turn hidden objects off");
             }
