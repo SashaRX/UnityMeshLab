@@ -33,12 +33,24 @@ namespace SashaRX.UnityMeshLab
                 Later(RefineFromBake);
             UiStatus.Note("Moves or removes the dark probes of the draft, takes out the unneeded ones and adds the missing ones. The scene changes when you write the "
                 + "draft (step 3).");
+            // Read on Layout: the pane beside may drop a room no longer listed between two events of a frame.
+            if (Event.current.type == EventType.Layout)
+                refinesRoom = gapRoom?.label;
+            if (refinesRoom != null)
+                UiStatus.Line(UiState.Warning, RefinesOneRoomWords(refinesRoom));
             UiStatus.Note(refined);
             if (refinedBefore != null && refinedAfter != null)
                 UiStatus.Line(ProbeResultSummary.QualityNotWorse(refinedBefore, refinedAfter) ? UiState.Ok : UiState.Warning,
                     ProbeResultSummary.QualityChange(refinedBefore, refinedAfter),
                     "The draft against the places of the player, the objects and the walls of the last Calculate, with the probes joined as Unity will.");
         }
+
+        // The room the refinement is limited to, in words; null: the whole draft.
+        string refinesRoom;
+
+        // The room chosen for the list limits the refinement too: said where its button is, or a whole draft seems refined.
+        internal static string RefinesOneRoomWords(string room) =>
+            $"Only this room is refined: {room}. It is chosen under Room, over the list of missing probes; choose Every room there to refine the whole draft.";
 
         string RefineBlockedBy
         {

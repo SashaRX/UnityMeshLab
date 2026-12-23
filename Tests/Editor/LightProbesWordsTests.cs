@@ -30,6 +30,15 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Show in Scene is off", Shown(drawn: false));
         }
 
+        // The room chosen for the list of missing probes limits the refinement: its button says which one, and how to refine all.
+        [Test]
+        public void ARefinementOfOneRoomNamesIt()
+        {
+            string words = LightProbesTool.RefinesOneRoomWords("Kitchen");
+            StringAssert.Contains("Kitchen", words);
+            StringAssert.Contains("Every room", words);
+        }
+
         // How many a wall hides is not counted: the number is the most there can be, and the walls are named.
         [Test]
         public void WithThroughWallsOffTheWallsAreNamed()
