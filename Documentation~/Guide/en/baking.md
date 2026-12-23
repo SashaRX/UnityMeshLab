@@ -52,7 +52,7 @@ Soft shadows in the vertex colours of one model:
 
 ## Get the shading right
 
-Judge it in Unity's Scene view: the preview stands there, not in the view inside the window. It steps aside while another tab is open or the scene is saved, and comes back by itself. After **Hide** or **Apply (Not Saved)** it is off until you bake again or turn **Show on Model** on.
+Judge it on the canvas of the window or in Unity's Scene view: the preview stands in both. **Wire** and **Borders** under the canvas take the lines off. The preview steps aside while another tab is open or the scene is saved, and comes back by itself. After **Hide** or **Apply (Not Saved)** it is off until you bake again or turn **Show on Model** on.
 
 - Everything is grey: **Radius** is too large. Every wall reaches every other.
 - Only the tightest corners are dark: **Radius** is too small. It follows the size of the model until you set it; **Auto** gives that back.
@@ -178,7 +178,7 @@ These settings stand under AO, in Vertices and in Textures. Where the default di
 |---|---|
 | **Bake Type** | Vertices only. Ambient Occlusion: white in the open, black in a crevice. Thickness: white where the model is thin. |
 | **Target** | Vertices only. The channel that takes the result; the others stay. RGB writes one value into all three. UV0 and UV1 hold the layout of the textures and of the lightmap: do not write there while the model needs them. |
-| **Radius** | How far away a surface can still darken another. Larger: softer and wider shadows, up to all grey. Vertices: in metres, a fifth of the model's size at first, for Thickness its shortest side. Textures: a part of the model's size, 0.2. |
+| **Radius** | How far away a surface can still darken another. Larger: softer and wider shadows, up to all grey. Vertices: in metres, a fifth of the model's diagonal at first, for Thickness its shortest side. Textures: a part of the model's size, 0.2. |
 | **Auto** | Lets the radius follow the size of the model again. |
 | **Rays** | How many directions are looked in from each point. More: smoother and slower. Vertices 256, Textures 64. |
 | **Ground Plane** | The model stands on a ground that darkens it from below. Off for what hangs. On in Vertices, off in Textures. |
@@ -226,7 +226,7 @@ The smoothing settings also stand under the Blur folds of the layers. The finer 
 
 | Control | What it does |
 |---|---|
-| **Show on Model** | Shows the result in the Scene view instead of the materials. Nothing is written. |
+| **Show on Model** | Shows the result on the model instead of its materials, on the canvas and in the Scene view. Nothing is written. |
 | **Only a Part of the Model** | Limits Apply and Overwrite FBX to a part. Closed, it says to what. |
 | **Selected Object Only** | Only the object selected in the Hierarchy is written. |
 | **One Submesh Only** | Only the part of it under one material is written. The mesh goes on counting as not saved. |

@@ -33,7 +33,7 @@ The package FBX Exporter comes with Mesh Lab. If it was removed, the steps that 
 2. Open **Model > Prepare**. The box **Selected** lists the models. On the right of each row stands its recipe.
 3. If a row says "no recipe", press **Add a Recipe for This Folder…**. Look through the recipe in Project Settings and come back.
 4. Press **Preview**. Nothing is changed. The right side shows what each step would do.
-5. Read the lines marked **!** and ✗. Under each stands why it matters and how to mend it. ✗ stops Apply, **!** does not.
+5. Read the lines marked **!** and ✗. Under them stands why it matters and how to mend it. ✗ stops Apply, **!** does not.
 6. Press **Apply**. If FBX files are to be replaced, it asks once and lists them: press **Save All**.
 7. Look beside the FBX in the **Project** window: there is a prefab now. Place this prefab in your levels, not the FBX.
 
@@ -165,7 +165,7 @@ The box stands here only after a new export took LODs or collision away.
 
 ### Steps
 
-They run from top to bottom. A tick means the step runs. Unticked and grey: the recipe has it off.
+They run from top to bottom. A tick means the step is on. Unticked and grey: the recipe has it off.
 
 | Control | What it does |
 |---|---|
@@ -184,7 +184,7 @@ They run from top to bottom. A tick means the step runs. Unticked and grey: the 
 
 ### Under the steps
 
-The line over the buttons says what Apply would write: "Writes 3 FBX files, the import settings of 2 models and 3 prefabs. No Undo."
+The line over the buttons says what Apply would write: "Writes 3 FBX files, 3 prefabs and the import settings of 2 models. No Undo."
 
 | Control | What it does |
 |---|---|

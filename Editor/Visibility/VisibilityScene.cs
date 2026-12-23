@@ -493,7 +493,7 @@ namespace SashaRX.UnityMeshLab
                 scene.floor = layout.floor;
                 scene.floorSpacing = layout.edgeSpacing;
                 if (layout.widened)
-                    scene.warnings.Add($"The level is too large for the Place limit ({settings.maxViewpoints:N0}): the places stand further apart, " +
+                    scene.warnings.Add($"The level is too large for the Place limit ({UiNumber.Count(settings.maxViewpoints)}): the places stand further apart, " +
                         $"{PlaceSpacing(layout)}, and an object seen only through a small gap can be missed. Raise Place limit under Fine-tuning for a closer look.");
                 scene.ground = layout.places;
                 placed = scene.ground != null;
@@ -1559,7 +1559,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static string PlaceSpacing(VisibilityPlaces.Layout layout) =>
-            layout.edgeSpacing < layout.spacing - 1e-4f ? $"{layout.edgeSpacing:0.##} m at the edges, {layout.spacing:0.##} m in the open" : $"{layout.spacing:0.##} m";
+            layout.edgeSpacing < layout.spacing - 1e-4f ? $"{UiNumber.Of(layout.edgeSpacing, "0.##")} m at the edges, {UiNumber.Of(layout.spacing, "0.##")} m in the open" : $"{UiNumber.Of(layout.spacing, "0.##")} m";
 
         internal static Vector3[] GridOnTriangles(Vector3[] vertices, int[] indices, float spacing, int limit)
         {

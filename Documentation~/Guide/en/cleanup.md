@@ -109,7 +109,7 @@ To replace a material on the whole model:
 ## Repair the meshes
 
 1. Press **Check Model**, or open **Mesh Data** and press **Check All** there for the meshes alone. The strip at the bottom shows the progress.
-2. Under a row with a finding stand its meshes. Press **Show** beside one: the 3D and the UV view turn to its level and draw the faults, lines in red and points in yellow. The Scene view does not show them. If the two views had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
+2. Under a row with a finding stand its meshes. Press **Show** beside one: the 3D and the UV view turn to its level and draw the faults, lines in red and points in yellow. Orange lines that are there without **Show** are the edges of the UV islands: **Borders** under the canvas turns them off. The Scene view does not show the faults. If the two views had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
 3. Press **Fix** where it is offered. The row checks itself again. Rows that the fix may have changed say "(out of date)".
 4. Look at the model. Ctrl+Z takes the last fix back; the rows then have to be checked again.
 5. Press **Overwrite FBX**.
@@ -186,7 +186,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | Control | What it does |
 |---|---|
 | **Hierarchy** | Checks of the levels, the names and the colliders. |
-| **Fix Scene** to | Where the fixes of **Scene** are written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Fix Scene → Instance". |
+| **Fix Scene** to | Where the fixes of **Scene** are written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Fix Scene → Instance", or "Fix Scene → Scene object" for an object that is no copy of a file. |
 | **Fix All** | Fixes the ticked lines of **Scene** and **Colliders**. |
 | **Scene** | Objects in no level, levels that differ from the names, a mesh on the root, a missing collider, bad names. |
 | **Colliders** | Collision meshes that are drawn, that no collider uses, that stand twice in one place, or that carry what physics does not read. |
@@ -295,7 +295,6 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 
 ## Good to know
 
-- No button checks all four folds at once.
 - Collision meshes are found by the end of their names: `_COL`, `_COL_Hull0`, `_Collider`, `_Collision`.
 - Names are checked on the root and on the objects right under it, not deeper.
 - Without a LODGroup the row **Scene** checks only names and colliders.

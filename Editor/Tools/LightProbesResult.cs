@@ -29,7 +29,9 @@ namespace SashaRX.UnityMeshLab
             bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"Result: {MeshValidation.Plural(classCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                string count = $"Result: {MeshValidation.Plural(classCounts.Sum(), Probe, Probes)}";
+                GUILayout.Label(count, EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                UiLandmarks.TextLast(count, EditorStyles.boldLabel);
                 if (oneLine)
                 {
                     GUILayout.Space(UiTheme.SectionGap);
@@ -225,6 +227,11 @@ namespace SashaRX.UnityMeshLab
                 + "lists the places room by room and the objects.");
         }
 
+        // The marks of the problem places in the scene. They are squares, small ones: the balls beside them are probes, and
+        // those of the corners are orange too.
+        const string ProblemPointsKey = "Small orange squares in the scene are outside the probes (an object there is lit worse), "
+            + "red ones have light from behind a wall mixed in.";
+
         // Problem places by room: a line per room and one button that walks the camera through its places.
         void DrawProblems()
         {
@@ -239,16 +246,20 @@ namespace SashaRX.UnityMeshLab
             }
             if (!UiSection.Fold(ProblemsFold, "Places to look at", true, ProblemsSummary()))
                 return;
-            UiStatus.Note("Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in.");
-            foreach (var (room, note) in roomNotes)
-                UiStatus.Line(UiState.Warning, OnScreen($"{room}: {note}"), OnScreen(note));
+            UiStatus.Note(ProblemPointsKey);
+            foreach (var (room, note, at) in roomNotes)
+            {
+                string words = OnScreen($"{room}: {note}");
+                if (at.HasValue) StepRow("remark/" + words, words, new[] { at.Value }, state: UiState.Warning);
+                else UiStatus.Line(UiState.Warning, words, OnScreen(note));
+            }
             foreach (var room in problems)
             {
                 var parts = new List<string>();
                 if (room.Outside > 0)
                     parts.Add($"outside the probes {room.Outside}");
                 if (room.Leaking > 0)
-                    parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
+                    parts.Add($"light from behind a wall {room.Leaking} (up to {UiNumber.Of(room.MaxLeak, "0.00")})");
                 StepRow("problem/" + room.Room, $"{OnScreen(room.Room)}: {string.Join(", ", parts)}", room.Places);
             }
         }
@@ -296,12 +307,14 @@ namespace SashaRX.UnityMeshLab
             }, "The probe clicked in the Scene view");
         }
 
-        // One line and one button that walks through the places: each press shows the next one.
-        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null)
+        // The words and one button that walks through the places: each press shows the next one. The words take as many lines
+        // as they need: what to do about the places stands at their end. A line with a state has its icon before them.
+        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null, UiState? state = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(new GUIContent(text, text), EditorStyles.miniLabel);
+                if (state.HasValue) UiStatus.Line(state.Value, text, text);
+                else UiStatus.Note(text, text);
                 cursor.TryGetValue(key, out int at);
                 if (UiActions.Row("Show ›", places.Count > 1 ? $"Next place: {at % places.Count + 1} of {places.Count}" : "Frame it in the Scene view",
                         UiTheme.RowButtonWidth))

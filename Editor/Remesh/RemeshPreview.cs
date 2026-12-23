@@ -35,6 +35,8 @@ namespace SashaRX.UnityMeshLab
             public string closureSelectionWarning, closureLoopRanges;
             public bool closureReady, closureStale;
             public int sourceVertices, sourceTriangles;
+            /// <summary>An original is chosen, read for its preview or not.</summary>
+            public bool hasSource;
             public Matrix4x4 spaceToWorld = Matrix4x4.identity;
             /// <summary>The holes' preview holds every part in one mesh: its place, whichever part is looked at.</summary>
             public Matrix4x4 closureSpace = Matrix4x4.identity;
@@ -139,6 +141,7 @@ namespace SashaRX.UnityMeshLab
 
         public void Show(Stage value) { stage = value; }
         internal bool IsSource => stage == Stage.Source;
+        internal bool ShowsTextures => view == View.Maps;
         /// <summary>A part's shape at the stage shown; null where the stage has none of its own (the source and the holes are one mesh of every part).</summary>
         internal Mesh Shape(RemeshPipeline.Node node) =>
             stage == Stage.Remesh ? node.voxelMesh : stage == Stage.Simplified ? node.simplifiedMesh : stage == Stage.Result ? node.mesh : null;
@@ -146,7 +149,11 @@ namespace SashaRX.UnityMeshLab
 
         public void Draw(Data data)
         {
-            view = (View)UiActions.Segments((int)view, ViewNames);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                view = (View)UiActions.Segments((int)view, ViewNames);
+                GUILayout.FlexibleSpace();
+            }
             EditorGUILayout.Space(UiTheme.RowGap);
             if (view == View.Mesh) DrawMesh(data); else DrawMaps(data);
         }
@@ -157,7 +164,7 @@ namespace SashaRX.UnityMeshLab
             if (data.partNames == null || data.partNames.Length < 2) return;
             int picked = UiFields.Popup("Part",
                 "Keep hierarchy made every mesh a part of its own. The 3D view shows them all; the textures, the UVs and the numbers are of the part picked here.",
-                data.part, data.partNames);
+                data.part, data.partNames, labelWidth: UiTheme.RowLabelWidth);
             if (picked != data.part) PickPart?.Invoke(picked);
         }
 
@@ -226,9 +233,10 @@ namespace SashaRX.UnityMeshLab
             else if (cagePending != cageWork.IsPending) RequestRepaint?.Invoke();
             if (cageView && cage && cagePending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];
-            string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices, {Triangles(mesh):N0} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : "Not made yet.";
+            // Of a stage with nothing to count its tile says so.
+            string meshSummary = mesh ? $"{UiNumber.Count(mesh.vertexCount)} vertices, {UiNumber.Count(Triangles(mesh))} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : null;
             if (stage == Stage.Source && data.sourceVertices > 0)
-                meshSummary = $"{data.sourceVertices:N0} vertices, {data.sourceTriangles:N0} triangles";
+                meshSummary = $"{UiNumber.Count(data.sourceVertices)} vertices, {UiNumber.Count(data.sourceTriangles)} triangles";
             UiStatus.Note(meshSummary);
             if (ShowTrimMask(data)) UiStatus.Note("Green stays; red, the back of a sheet, and orange, its rim, are removed.");
             if (ShowsSyntheticFaces && data.syntheticMask)
@@ -239,10 +247,11 @@ namespace SashaRX.UnityMeshLab
             if (result && data.otherParts.Count > 0 && textured) UiStatus.Note("Textures are shown on the picked part; the others are plain.");
             if (result && data.twoSided && resultSurface && !resultSurface.HasProperty("_Cull"))
                 UiStatus.Message(UiState.Warning, "The original shows both sides of its sheets, but the result's shader draws only the front, also after the save. Give the saved material a two-sided shader.");
-            var g = data.geometry;
+            // The islands are the result's: the stages before it have no layout, and the original one of its own.
+            var g = result ? data.geometry : null;
             if (g != null) {
-                string coverage = data.maps != null ? $", {100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size):0.#}% of the texture used" : "";
-                UiStatus.Note($"{g.chartCount:N0} UV islands{coverage}");
+                string coverage = data.maps != null ? $", {UiNumber.Of(100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size), "0.#")}% of the texture used" : "";
+                UiStatus.Note($"{UiNumber.Count(g.chartCount)} UV islands{coverage}");
             }
             if (GUI.changed) RequestRepaint?.Invoke();
         }
@@ -250,7 +259,7 @@ namespace SashaRX.UnityMeshLab
         void DrawClosure(Data data)
         {
             closureSurface = (ClosureSurface)UiFields.Popup("Faces shown", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
-                (int)closureSurface, ClosureSurfaceNames);
+                (int)closureSurface, ClosureSurfaceNames, labelWidth: UiTheme.RowLabelWidth);
             if (closureSelectionMesh != data.meshes[(int)Stage.Closure]) { closureSelectionMesh = data.meshes[(int)Stage.Closure]; closureContour = 0; }
             DrawClosureSearch(data);
             UiStatus.Note("Grey: original. Orange and purple: lids. Cyan: the edge of a hole. Red: a hole that could not be closed.");
@@ -320,21 +329,26 @@ namespace SashaRX.UnityMeshLab
                     EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2, r.width, 2), border);
                 }
                 string state = working ? (data.runningStage == RemeshPipeline.Stage.Unwrap ? "Unwrapping…" : data.runningStage == RemeshPipeline.Stage.Bake ? "Baking…" : "Working…") :
-                    stale[i] ? "Out of date" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UVs made" : "Ready") : "Not made yet";
+                    stale[i] ? "Out of date" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UVs made" : "Ready") : NotThereWords(value, data.hasSource);
                 if (working && data.progress >= 0) state += $" {data.progress * 100:0}%";
                 titleStyle.normal.textColor = ready[i] || working ? Color.white : new Color(.75f, .75f, .75f);
                 stateStyle.normal.textColor = new Color(.8f, .8f, .8f);
                 GUI.Label(new Rect(r.x + 4, r.y + 5, Mathf.Max(0, r.width - 8), 17), labels[i], titleStyle);
                 GUI.Label(new Rect(r.x + 4, r.y + 23, Mathf.Max(0, r.width - 8), 15), state, stateStyle);
                 string tip = tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown.";
-                UiLandmarks.Mark(labels[i], tip, r);
-                using (new EditorGUI.DisabledScope(!ready[i]))
+                using (new EditorGUI.DisabledScope(!ready[i])) {
+                    // Marked as off while there is nothing to show: the guide does not say to press it then.
+                    UiLandmarks.Mark(labels[i], tip, r);
                     if (GUI.Button(r, new GUIContent("", tip), GUIStyle.none)) {
                         stage = value; RequestRepaint?.Invoke();
                         UiLandmarks.Pressed(labels[i]);
                     }
+                }
             }
         }
+
+        /// <summary>What a tile with nothing to show says. The original is the user's own: it is chosen and read, never made.</summary>
+        internal static string NotThereWords(Stage stage, bool hasSource) => stage != Stage.Source ? "Not made yet" : hasSource ? "Not read yet" : "No model";
 
         bool ShowTrimMask(Data data) => trimMaskView && stage == Stage.Remesh && data.trimMask;
 
@@ -396,7 +410,7 @@ namespace SashaRX.UnityMeshLab
         void DrawClosureSearch(Data data)
         {
             if (data.closureContourNames == null || data.closureContourNames.Length <= 1) return;
-            closureSearch = UiFields.Text("Find hole", "Shows only the holes with these letters: a mesh's name, or a hole's number.", closureSearch) ?? "";
+            closureSearch = UiFields.Text("Find hole", "Shows only the holes with these letters: a mesh's name, or a hole's number.", closureSearch, UiTheme.RowLabelWidth) ?? "";
             onlyRefusedContours = UiFields.Check("Only holes not closed", "Lists only the holes no lid could be made for. Pick one to read why.", onlyRefusedContours);
             var choices = new List<int> { 0 }; var names = new List<string> { data.closureContourNames[0] };
             for (int i = 1; i < data.closureContourNames.Length; ++i) {
@@ -406,9 +420,9 @@ namespace SashaRX.UnityMeshLab
                 // "Mesh / hole 3": the popup opens a mesh's holes as a submenu under its name.
                 choices.Add(i); names.Add(name);
             }
-            int current = UiFields.Popup("Hole", "The hole to mark in the canvas.", Mathf.Max(0, choices.IndexOf(closureContour)), names.ToArray());
+            int current = UiFields.Popup("Hole", "The hole to mark in the canvas.", Mathf.Max(0, choices.IndexOf(closureContour)), names.ToArray(), labelWidth: UiTheme.RowLabelWidth);
             using (new EditorGUILayout.HorizontalScope()) {
-                UiStatus.Note(choices.Count == 2 ? "1 hole listed. X-ray shows the hidden ones." : $"{choices.Count - 1:N0} holes listed. X-ray shows the hidden ones.");
+                UiStatus.Note(choices.Count == 2 ? "1 hole listed. X-ray shows the hidden ones." : $"{UiNumber.Count(choices.Count - 1)} holes listed. X-ray shows the hidden ones.");
                 string none = choices.Count <= 1 ? "No hole is listed." : null;
                 if (UiActions.Row("<", "The hole before.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current <= 1 ? choices.Count - 1 : current - 1;
                 if (UiActions.Row(">", "The next hole.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current >= choices.Count - 1 ? 1 : current + 1;
@@ -686,7 +700,7 @@ namespace SashaRX.UnityMeshLab
         void DrawMaps(Data data)
         {
             DrawPart(data);
-            channel = (Channel)UiFields.Popup("Texture", "The baked texture shown here. Magenta in the base colour: the bake found no original there.", (int)channel, MapNames);
+            channel = (Channel)UiFields.Popup("Texture", "The baked texture shown here. Magenta in the base colour: the bake found no original there.", (int)channel, MapNames, labelWidth: UiTheme.RowLabelWidth);
             Rect rect = GUILayoutUtility.GetAspectRect(1);
             if (data.maps == null) { UiStatus.Note("No textures yet: press Run All Stages."); return; }
             UiStatus.Note($"{data.maps.size} × {data.maps.size} px");

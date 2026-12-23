@@ -231,7 +231,31 @@ namespace SashaRX.UnityMeshLab
             // Measured at the end of the open space on the probes of both halves.
             joined.Quality = openSpace.Quality;
             joined.QualityCheck = openSpace.QualityCheck;
+            if (openSpace.Quality != null)
+            {
+                joined.Layout.Points = InWholeSet(Layout.Points, openSpace.Quality).Concat(openSpace.Layout.Points).ToList();
+                joined.Layout.CountPoints(new ProbeLayoutSettings().LeakThreshold);
+            }
             return joined;
+        }
+
+        // The rooms' places as the whole set's measure found them. They were measured with the rooms' probes alone, before the open
+        // space's stood beside them: a place at a doorway outside those is inside by now, and is nothing to look at. The measure
+        // takes in every place of the player in the rooms, so one it names no fault at stands inside with no leak; an object's point
+        // is measured otherwise there and stays. Copies: the rooms' own half keeps its points as they came out.
+        private static IEnumerable<ProbeUsePoint> InWholeSet(IEnumerable<ProbeUsePoint> places, ProbeQualityReport quality)
+        {
+            // Two rooms may have a place at one point: each keeps its own.
+            var faults = quality.Problems.Where(problem => !problem.receiver.IsObject).ToLookup(problem => problem.receiver.position, ExactVector3Comparer.Instance);
+            return places.Select(place =>
+            {
+                if (place.name != null)
+                    return place;
+                var measured = new ProbeUsePoint { position = place.position, zone = place.zone, inside = true };
+                foreach (var problem in faults[place.position].Where(problem => problem.receiver.zone == place.zone))
+                    (measured.inside, measured.leak) = (problem.inside, problem.leak);
+                return measured;
+            });
         }
     }
 
@@ -527,15 +551,17 @@ namespace SashaRX.UnityMeshLab
 
         // How far into one calculation a stage is: the stages run in this order, the space analysis and the layout's passes
         // taking most of the time. Each table: the stage's first words and its share.
-        private const string TrianglesStage = "triangles", ReadingStage = "reading";
+        // The first entry that fits counts: the triangles' stage begins with the word every read does, and stands before them.
+        internal const string TrianglesStage = "reading the triangles";
+        private const string ReadingStage = "reading";
         private static readonly (string stage, float share)[] RoomStages =
         {
-            (ReadingStage, .02f), (TrianglesStage, .05f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
+            (TrianglesStage, .05f), (ReadingStage, .02f), ("the room's triangles", .05f), ("space", .15f), ("the room's space", .15f),
             ("candidates", .45f), ("Use points", .5f), ("coverage and leaks", .6f), ("Final check", .95f),
         };
         private static readonly (string stage, float share)[] OpenSpaceStages =
         {
-            (ReadingStage, .02f), ("a NavMesh", .1f), (TrianglesStage, .25f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("the kinds", .65f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
+            (TrianglesStage, .25f), (ReadingStage, .02f), ("a NavMesh", .1f), ("the ground", .35f), ("what is overhead", .55f), ("the sun's shadow", .6f), ("the kinds", .65f), ("probes where", .7f), ("measuring the light", .75f), ("laying the shell", .76f), ("checking", .78f), ("adding probes", .82f), ("taking out", .88f), ("links", .9f),
         };
 
         internal static float StageShare(string stage, bool openSpace)
@@ -734,9 +760,9 @@ namespace SashaRX.UnityMeshLab
         internal static string StageNote(string of, IReadOnlyDictionary<string, double> seconds)
         {
             var order = seconds.OrderByDescending(stage => stage.Value).ThenBy(stage => stage.Key, StringComparer.Ordinal).ToList();
-            string rest = order.Count > StagesNamed ? $", the other {order.Count - StagesNamed} stages {order.Skip(StagesNamed).Sum(stage => stage.Value):0.0} s" : "";
+            string rest = order.Count > StagesNamed ? $", the other {order.Count - StagesNamed} stages {UiNumber.Of(order.Skip(StagesNamed).Sum(stage => stage.Value), "0.0")} s" : "";
             return $"Time by stage, {of} (a worker's wait is the stage's it works at): "
-                + string.Join(", ", order.Take(StagesNamed).Select(stage => $"{stage.Key} {stage.Value:0.0} s")) + rest + ".";
+                + string.Join(", ", order.Take(StagesNamed).Select(stage => $"{stage.Key} {UiNumber.Of(stage.Value, "0.0")} s")) + rest + ".";
         }
 
         public void Dispose()
@@ -1113,7 +1139,7 @@ namespace SashaRX.UnityMeshLab
                 // A cancel after the worker ended: no read is handed over, no search for rooms follows it.
                 token.ThrowIfCancellationRequested();
                 var read = new ProbeLayoutReport();
-                read.Notes.Add($"Player space: the open space of the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m, read for its rooms. No probe placed.");
+                read.Notes.Add($"Player space: the open space of the box around {scope.From}, {UiNumber.Of(scope.Region.size.x, "0")} × {UiNumber.Of(scope.Region.size.z, "0")} m, read for its rooms. No probe placed.");
                 read.Notes.AddRange(found.surface.Notes);
                 if (colliders.Skipped > 0)
                     read.Notes.Add(SkippedCollidersNote(colliders.Skipped));
@@ -1140,15 +1166,15 @@ namespace SashaRX.UnityMeshLab
             yield return "links between the probes";
             token.ThrowIfCancellationRequested();
             var layout = new ProbeLayoutReport();
-            layout.Notes.Add($"Open space: the region is the box around {scope.From}, {scope.Region.size.x:0} × {scope.Region.size.z:0} m. "
+            layout.Notes.Add($"Open space: the region is the box around {scope.From}, {UiNumber.Of(scope.Region.size.x, "0")} × {UiNumber.Of(scope.Region.size.z, "0")} m. "
                 + (settings.StructurePlacement ? "Probes at the vertices of the air's volumes of one light and of its outline, chosen by weight, the large volumes' support, the last pass."
                     : "No lattice: probes where the light changes, along the rim of the ground and sparse between, then where the check finds a place outside them or lit from behind a wall."));
             if (scope.InteriorNames.Count > 0)
                 layout.Notes.Add($"Rooms left to the interior calculation, no probes in their boxes: {scope.InteriorNames.Count}.");
             if (built)
                 layout.Notes.Add($"No baked NavMesh in the region: one was built from the colliders that stop the player ({walkableTriangles} triangles, the player "
-                    + $"{settings.AgentRadius:0.##} m wide by radius, {settings.PoseHeight:0.##} m tall, steps up to {settings.StepHeight:0.##} m) and dropped again"
-                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {settings.GroundShare:P0} of the largest or more than {settings.MaxRaisedFloor:0.#} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
+                    + $"{UiNumber.Of(settings.AgentRadius, "0.##")} m wide by radius, {UiNumber.Of(settings.PoseHeight, "0.##")} m tall, steps up to {UiNumber.Of(settings.StepHeight, "0.##")} m) and dropped again"
+                    + (droppedPieces > 0 ? $"; {droppedPieces} pieces of it left out: smaller than {UiNumber.Of(settings.GroundShare, "P0")} of the largest or more than {UiNumber.Of(settings.MaxRaisedFloor, "0.#")} m over the ground around them (roofs, ledges, wall tops, invisible bounds)." : "."));
             layout.Notes.AddRange(found.surface.Notes);
             layout.Notes.Add(sun);
             if (!settings.StructurePlacement)
@@ -1167,7 +1193,7 @@ namespace SashaRX.UnityMeshLab
                     : scope.Interiors.Count > 0 ? "Every place found lies in a room's box or cannot be reached. A room selected in the Hierarchy is taken as open space."
                     : "No place of the region can be reached from the NavMesh.");
             if (accepted.Length > 0 && accepted.Length < 4)
-                layout.Notes.Add($"Only {accepted.Length} probes: the open ground is smaller than {settings.MaxSpacing:0.#} m across, and fewer than four "
+                layout.Notes.Add($"Only {accepted.Length} probes: the open ground is smaller than {UiNumber.Of(settings.MaxSpacing, "0.#")} m across, and fewer than four "
                     + "probes have no light blended between them, so no links are drawn. The probes of the rooms around join them in the scene.");
             var edges = new List<(Vector3 a, Vector3 b)>();
             if (accepted.Length >= 4)
@@ -1206,7 +1232,7 @@ namespace SashaRX.UnityMeshLab
             {
                 settings.SunDirection = bakeryDirection;
                 settings.SunAngle = bakeryAngle;
-                return $"Bakery sun: {bakeryName}, approximate shadow angle {bakeryAngle:0.##} degrees.";
+                return $"Bakery sun: {bakeryName}, approximate shadow angle {UiNumber.Of(bakeryAngle, "0.##")} degrees.";
             }
             var light = RenderSettings.sun;
             if (light == null || light.type != LightType.Directional || !light.isActiveAndEnabled || light.gameObject.scene != scene)
@@ -1222,7 +1248,7 @@ namespace SashaRX.UnityMeshLab
             settings.SunDirection = -light.transform.forward;
             // Hard shadows keep the angle the light had for soft ones, but bake none of it.
             settings.SunAngle = light.shadows == LightShadows.Soft ? light.shadowAngle : 0f;
-            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {settings.SunAngle:0.##}° wide): probes on both sides of its edge, "
+            return $"The sun's shadow from {light.name} ({light.lightmapBakeType}, {UiNumber.Of(settings.SunAngle, "0.##")}° wide): probes on both sides of its edge, "
                 + (settings.SunAngle > .01f ? "through the middle of the penumbra." : "a hard edge (hard shadows or Baked Shadow Angle 0).");
         }
 
@@ -1253,18 +1279,18 @@ namespace SashaRX.UnityMeshLab
         private static string LightsChangesNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings)
         {
             if (settings.EdgeSpacing > 0f)
-                return $"Probes where the light changes, about {settings.EdgeSpacing:0.#} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
+                return $"Probes where the light changes, about {UiNumber.Of(settings.EdgeSpacing, "0.#")} m apart on each side: {placed.CoverEdges} at the edge of what is overhead, "
                     + $"{placed.SunEdges} at the edge of the sun's shadow, {placed.Entrances} by the ways into rooms. ";
             return settings.CoverEdgeSpacing > 0f
-                ? $"Under what is overhead, along its edge, about {settings.CoverEdgeSpacing:0.#} m apart: {placed.CoverEdges}. The light's other changes are left to the check. "
+                ? $"Under what is overhead, along its edge, about {UiNumber.Of(settings.CoverEdgeSpacing, "0.#")} m apart: {placed.CoverEdges}. The light's other changes are left to the check. "
                 : "The light's changes not looked for. ";
         }
 
         internal static string PlacedNote(ProbeOutdoorPlacement.Counts placed, ProbeOutdoorSettings settings) =>
             LightsChangesNote(placed, settings)
-            + (settings.ShadowEdgeSpacing > 0f && placed.SunEdges > 0 ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {settings.ShadowCornerSpacing:0.#} m "
-                + $"apart, straight runs {settings.ShadowEdgeSpacing:0.#} m. " : "")
-            + $"At most {settings.MaxSpacing:0.#} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
+            + (settings.ShadowEdgeSpacing > 0f && placed.SunEdges > 0 ? $"Along the sun's shadow, on both sides of its edge at the probes' two heights: corners {UiNumber.Of(settings.ShadowCornerSpacing, "0.#")} m "
+                + $"apart, straight runs {UiNumber.Of(settings.ShadowEdgeSpacing, "0.#")} m. " : "")
+            + $"At most {UiNumber.Of(settings.MaxSpacing, "0.#")} m apart: {placed.Rims} along the rim of the ground, {placed.Fill} on the open ground between."
             + (placed.Repaired > 0 ? $" Added by the check: {placed.Repaired}." : "");
 
         // A worker's task that is over, its failure or its cancel thrown here as it was there.
@@ -1290,10 +1316,7 @@ namespace SashaRX.UnityMeshLab
                 var fault = faults.TryGetValue(place.position, out var found) ? found : (inside: true, leak: 0f);
                 return new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = fault.inside, leak = fault.leak };
             }).ToList();
-            report.Outside = report.Points.Count(point => !point.inside);
-            report.Leaking = report.Points.Count(point => point.inside && point.leak > 0f);
-            report.MaxLeak = report.Points.Count > 0 ? report.Points.Max(point => point.leak) : 0f;
-            report.MeanLeak = report.Points.Count > 0 ? report.Points.Average(point => point.leak) : 0f;
+            report.CountPoints(0f);
         }
 
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
@@ -1395,21 +1418,21 @@ namespace SashaRX.UnityMeshLab
                     + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes around them: "
                         + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (last.StreetCapsules > 0)
-                report.Notes.Add($"The ground's player places within {settings.StreetGuardReach:0.#} m of a room's wall kept from light through a wall by every step of the "
+                report.Notes.Add($"The ground's player places within {UiNumber.Of(settings.StreetGuardReach, "0.#")} m of a room's wall kept from light through a wall by every step of the "
                     + $"open space: {last.StreetCapsules}; at the end outside the probes {last.StreetCapsulesOutside}, with a room's light from "
                     + $"behind a wall {last.StreetCapsulesLeaking}"
                     + (optimizer.StreetCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes around them: "
                         + string.Join(", ", optimizer.StreetCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (optimizer.SunGapsAdded > 0 || optimizer.SunGapsLeftToTheEdge > 0)
                 report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses a line "
-                    + $"between two probes at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
-                    + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
+                    + $"between two probes at least {UiNumber.Of(settings.SunGapLength, "0.#")} m long over the ground the player reaches."
+                    + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {UiNumber.Of(ProbeOutdoorOptimizer.SunGapByAnEdgeProbe, "0.#")} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
             if (optimizer.PlacesLeftToTheBlend > 0)
-                report.Notes.Add($"Wrong by less than {settings.RepairFrom:0.#} times the tolerance: left to the blend of the probes that stand, "
+                report.Notes.Add($"Wrong by less than {UiNumber.Of(settings.RepairFrom, "0.#")} times the tolerance: left to the blend of the probes that stand, "
                     + $"asked {optimizer.PlacesLeftToTheBlend} times over the rounds.");
             if (optimizer.SupportsLeftToANeighbour > 0)
-                report.Notes.Add($"Light from behind a wall, under {settings.HeavyLeak:0.##} of a place's light: left to a support standing within "
-                    + $"{settings.SupportSpacing:0.#} m on the place's side, asked {optimizer.SupportsLeftToANeighbour} times over the rounds.");
+                report.Notes.Add($"Light from behind a wall, under {UiNumber.Of(settings.HeavyLeak, "0.##")} of a place's light: left to a support standing within "
+                    + $"{UiNumber.Of(settings.SupportSpacing, "0.#")} m on the place's side, asked {optimizer.SupportsLeftToANeighbour} times over the rounds.");
             string kinds = KindsNote(optimizer);
             if (kinds != null)
                 report.Notes.Add(kinds);
@@ -1742,20 +1765,20 @@ namespace SashaRX.UnityMeshLab
         {
             var first = optimizer.Curve[0];
             var last = optimizer.Curve[optimizer.Curve.Count - 1];
-            string curve = string.Join(", ", optimizer.Curve.Select(point => $"{point.Probes} → {point.BadShare:P0}"));
-            return $"Checked at {last.Places} places {settings.MeasureHeight:0.#} m over the ground every {settings.MeasureStep:0.#} m, with {rooms} probes of the "
-                + $"rooms around. A place fails when its probes' blend is off by more than {settings.SunTolerance:0.##} in the sun it sees or {settings.SkyTolerance:0.##} "
-                + $"in the sky, when probes behind a wall weigh over {settings.LeakTolerance:0.##}, or when it is outside the probes. "
+            string curve = string.Join(", ", optimizer.Curve.Select(point => $"{point.Probes} → {UiNumber.Of(point.BadShare, "P0")}"));
+            return $"Checked at {last.Places} places {UiNumber.Of(settings.MeasureHeight, "0.#")} m over the ground every {UiNumber.Of(settings.MeasureStep, "0.#")} m, with {rooms} probes of the "
+                + $"rooms around. A place fails when its probes' blend is off by more than {UiNumber.Of(settings.SunTolerance, "0.##")} in the sun it sees or {UiNumber.Of(settings.SkyTolerance, "0.##")} "
+                + $"in the sky, when probes behind a wall weigh over {UiNumber.Of(settings.LeakTolerance, "0.##")}, or when it is outside the probes. "
                 + (settings.Optimize ? $"Probes against failing places: {curve}. " : "")
-                + $"Now {last.Probes} probes: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
+                + $"Now {last.Probes} probes: failing {last.Bad} of {last.Places} ({UiNumber.Of(last.BadShare, "P1")}); the sun off {last.SunBad}, the sky off "
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
-                + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
+                + $"{UiNumber.Of(last.SunMean, "0.000")}, of the sky {UiNumber.Of(last.SkyMean, "0.000")}."
                 + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
                 + (optimizer.RoomPointsBadFirst >= 0 ? $" The whole set at the end: {optimizer.RoomPoints.Count} points round the rooms' probes, {optimizer.RoomPointsBadFirst} failing, {last.RoomPointsBad} after {optimizer.Supports} supports in the rooms against light through their walls ({optimizer.SupportsTakenBack} taken back)." : "")
                 + (optimizer.Removed > 0 ? $" Taken out as no place needed them: {optimizer.Removed}." : "")
-                + (optimizer.Merged > 0 ? $" Merged with a probe closer than {settings.MergeDistance:0.##} m into one between them: {optimizer.Merged}." : "")
-                + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {settings.EnvelopeSpacing:0} m apart over the player's places and up to {settings.EnvelopeFarSpacing:0} m away from them, low at its sides and {settings.EnvelopeMargin:0.#} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
-                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded} (of them {optimizer.UsersSupported} on an object's side of a wall it took light from behind); their sun and sky are not checked, and probes behind a wall weigh over {settings.LeakTolerance:0.##} at {optimizer.UsersLeaking} of them at the end." : "")
+                + (optimizer.Merged > 0 ? $" Merged with a probe closer than {UiNumber.Of(settings.MergeDistance, "0.##")} m into one between them: {optimizer.Merged}." : "")
+                + (optimizer.EnvelopeProbes > 0 ? $" A shell over the level's outer bounds, {UiNumber.Of(settings.EnvelopeSpacing, "0")} m apart over the player's places and up to {UiNumber.Of(settings.EnvelopeFarSpacing, "0")} m away from them, low at its sides and {UiNumber.Of(settings.EnvelopeMargin, "0.#")} m over the highest place: {optimizer.EnvelopeProbes} probes." : "")
+                + (optimizer.Users > 0 ? $" Objects lit by the probes checked: {optimizer.Users} points, outside the probes {Math.Max(0, optimizer.UsersOutsideFirst)} → {optimizer.UsersOutside}, probes added by them {optimizer.UsersAdded} (of them {optimizer.UsersSupported} on an object's side of a wall it took light from behind); their sun and sky are not checked, and probes behind a wall weigh over {UiNumber.Of(settings.LeakTolerance, "0.##")} at {optimizer.UsersLeaking} of them at the end." : "")
                 + (optimizer.UsersLeftOut.Count > 0 ? $" Left out as far under or over the level's places: {optimizer.UsersLeftOut.Count} ({string.Join(", ", optimizer.UsersLeftOut.Take(5))}{(optimizer.UsersLeftOut.Count > 5 ? ", …" : "")})." : "")
                 + (optimizer.Duplicates > 0 ? $" Duplicates taken out: {optimizer.Duplicates}." : "")
                 + (optimizer.KeptOverBudget > 0 ? $" Over the budget of {settings.MaxProbes} by {optimizer.KeptOverBudget}: what is left to take out stands at a corner, by a way into a room, supports a repair or is the shell; kept rather than taken out unchecked." : "")

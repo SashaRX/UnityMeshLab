@@ -47,7 +47,7 @@ This is the step most often missed. When you select a plant, the tab ticks by it
 
 ## Choose the shape
 
-- **Wrapped Around the Leaves** (at first): a closed surface that follows the crown. For trees and for anything with separate branches.
+- **Around the Leaves** (at first): a closed surface that follows the crown. For trees and for anything with separate branches.
 - **Sphere**: for a round bush. Made at once, always even.
 - **Hemisphere**: a dome that stands on the ground. For grass, flowers and low bushes. No leaf faces down, so the lower ones do not go dark as they do with a sphere.
 
@@ -92,7 +92,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 | **Leaves are** | How you name the leaves. The Whole Model takes all, These Materials goes by the list of materials, These Submeshes by the material slots of the mesh. A new plant starts at These Materials with its likely leaves ticked, or at The Whole Model if they cannot be told apart. These Submeshes, once chosen, stays for the next plant. Unticking a material turns The Whole Model to These Materials by itself. |
 | **Likely Leaves Only** | Ticks the materials that look like leaves by their names (leaf, foliage, needle, grass…) and by their cut-out cards. Look over what it chose. The button is there while something else is ticked and only some of the materials look like leaves. |
 | **Show Leaves** | Paints the leaves in the 3D view. While they are painted, the key of the colours stands in its place. |
-| **Crown shape** | What the leaves take their direction from: Wrapped Around the Leaves (at first), Sphere or Hemisphere. The finer settings are in the stage Shape below. |
+| **Crown shape** | What the leaves take their direction from: Around the Leaves (at first), Sphere or Hemisphere. The finer settings are in the stage Shape below. |
 | **Detail** | How closely the wrapped shape follows the crown, 4 to 256. At first 64. Raise it to see separate branches; the run takes longer. Lower it for one soft lump. |
 | **Softness** | How far the wrapped shape is smoothed, 0 to 100. At first 5. Raise it when the light is spotty. |
 
@@ -248,7 +248,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - "The spheres need too much memory.": lower **Sphere count**, or set **Sphere roundness** to 0.
 - "No closed shape came out.": raise **Sphere size**, or change **Detail**.
 - "Smoothing changed the shape too much.": lower **Softness** or **Strength**.
-- "Evening out moved the shape too far.": lower **Triangle size** or **Slide**, or turn the stage off.
+- **Even Out the Shape** says "left as smoothed": the evened shape came out too far from the smoothed one, so it was not taken. The normals are made from the smoothed shape and can be used as they are. Open the stage to read why. To have it evened out, lower **Triangle size** or **Slide** there and press **Make Leaf Normals** again.
 - A red message that begins with the name of the plant you had before, such as "'Oak': No leaves found.": its run stopped after you had selected this one. Select the first plant again and follow the message.
 - "No leaves found.": tick the material of the leaves. If **Choose objects** is on, tick an object too.
 - "The leaves ticked in 'Oak_LOD0' cannot be found in 'Oak_LOD1'": the leaves need a material of their own, the same one in every LOD.

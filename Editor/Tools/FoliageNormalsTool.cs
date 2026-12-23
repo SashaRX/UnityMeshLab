@@ -574,7 +574,7 @@ namespace SashaRX.UnityMeshLab
         const string PressAgain = "The plant changed: press " + FoliageNormalsWords.MakeNormals + " again.";
         const string SettingsMoved = "Settings changed: press " + FoliageNormalsWords.MakeNormals + " first.";
 
-        public string SaveNote => "Writes the new normals of the leaves, and their tangents, into the model's FBX, for every scene and prefab that uses it. Apply to Scene is not needed for it.";
+        public string SaveNote => "Overwrite FBX writes the new normals of the leaves, and their tangents, into the model's FBX, for every scene and prefab that uses it. Export New FBX writes a new file. Neither needs Apply to Scene.";
 
         public string SaveBlockedBy
         {
@@ -710,7 +710,7 @@ namespace SashaRX.UnityMeshLab
         static string Listed(IReadOnlyList<string> names)
         {
             const int shown = 3;
-            return names.Count <= shown ? string.Join(", ", names) : string.Join(", ", names.Take(shown)) + $" and {names.Count - shown:N0} more";
+            return names.Count <= shown ? string.Join(", ", names) : string.Join(", ", names.Take(shown)) + $" and {UiNumber.Count(names.Count - shown)} more";
         }
 
         bool CombinedPreview => preview == Preview.ProxyAndMesh || preview == Preview.PrimitiveSamples;
@@ -869,18 +869,14 @@ namespace SashaRX.UnityMeshLab
             view.DrawPoints(subset, Matrix4x4.identity, FoliagePalette.Samples, 4);
         }
 
-        public override void OnDrawStatusBar() => GUILayout.Label(StatusBarText());
+        // As small as the window's own words beside it, which it does not push out of the bar.
+        public override void OnDrawStatusBar() => GUILayout.Label(StatusBarText(), EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
 
-        string StatusBarText()
+        // What the run made stands in the rows of Stages.
+        internal string StatusBarText()
         {
             string text = pipeline.RunningStage is FoliageNormalsPipeline.Stage stage ? StageTitle(stage) : ToolName;
-            if (pipeline.ElapsedSeconds > 0) text += $" · {pipeline.ElapsedSeconds:F1} s";
-            if (pipeline.Primitives?.Length > 0) text += $" · {pipeline.Primitives.Length:N0} spheres";
-            var shape = pipeline.Remeshed ?? pipeline.Smoothed ?? pipeline.Envelope;
-            if (shape != null) text += $" · shape of {shape.TriangleCount:N0} triangles";
-            var result = pipeline.TransferDiagnostics;
-            if (result != null) text += $" · {result.transferred:N0} leaf vertices";
-            return text;
+            return pipeline.ElapsedSeconds > 0 ? text + $" · {UiNumber.Of(pipeline.ElapsedSeconds, "0.0")} s" : text;
         }
     }
 }

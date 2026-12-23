@@ -102,12 +102,12 @@ namespace SashaRX.UnityMeshLab
             Range(lambda, .001f, .6f, nameof(lambda)); Range(mu, -.65f, -.001f, nameof(mu));
             if (-mu < lambda) throw new ArgumentException("Taubin compensation must be at least lambda in magnitude.");
             if (!automaticProxyTriangleBudget && (maximumProxyTriangles < 4 || maximumProxyTriangles > HardProxyTriangleCap))
-                throw new ArgumentException($"{FoliageNormalsWords.TriangleLimit} must be between 4 and {HardProxyTriangleCap:N0}.");
+                throw new ArgumentException($"{FoliageNormalsWords.TriangleLimit} must be between 4 and {UiNumber.Count(HardProxyTriangleCap)}.");
             if (remeshProxy) ValidateRemesh();
             if (!sampleByCount && (minimumSamplesPerIsland < 1 || minimumSamplesPerIsland > 100))
                 throw new ArgumentException($"Minimum samples per island must be 1–100; got {minimumSamplesPerIsland}.");
             if (maximumPrimitiveCount < 1 || maximumPrimitiveCount > HardPrimitiveCap)
-                throw new ArgumentException($"Primitive count must be 1–{HardPrimitiveCap:N0}; got {maximumPrimitiveCount}.");
+                throw new ArgumentException($"Primitive count must be 1–{UiNumber.Count(HardPrimitiveCap)}; got {maximumPrimitiveCount}.");
             if (primitiveSubdivision < 0 || primitiveSubdivision > 1 || voxelResolution < 4 || voxelResolution > 256 || smoothingIterations < 0 || smoothingIterations > 100)
                 throw new ArgumentException("Subdivision must be 0–1, voxel resolution 4–256, smoothing iterations 0–100.");
         }
@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
         static void Range(float value, float min, float max, string name)
         {
             if (float.IsNaN(value) || float.IsInfinity(value) || value < min || value > max)
-                throw new ArgumentException($"{name} must be finite and between {min} and {max}.");
+                throw new ArgumentException(FormattableString.Invariant($"{name} must be finite and between {min} and {max}."));
         }
 
         internal FoliageNormalsSettings Snapshot() => new FoliageNormalsSettings {

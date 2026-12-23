@@ -2,6 +2,7 @@
 // that need a look grouped by room, and the rooms with a remark. Pure data in and out.
 
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEngine;
 
@@ -112,8 +113,9 @@ namespace SashaRX.UnityMeshLab
         // What a result leaves unchecked, in a line, or null.
         public static string Unchecked(ProbeRunResult result) => result.Outdoor == null ? (result.OpenSpace != null ? Unchecked(result.OpenSpace) : null)
             : result.Layout.Points.Count == 0 ? "Open space: not checked, there was no place to measure (nothing seen in the region but colliders, or no ground)."
-            : $"Open space: checked only at {result.Outdoor.Settings.MeasureHeight:0.#} m over the ground every {result.Outdoor.Settings.MeasureStep:0.#} m, with the rooms' "
-              + "probes (those calculated with it, else the draft's); probes of other groups in the scene are not taken in, and how bright the light is is not compared.";
+            : $"Open space: checked only at {UiNumber.Of(result.Outdoor.Settings.MeasureHeight, "0.#")} m over the ground every "
+              + $"{UiNumber.Of(result.Outdoor.Settings.MeasureStep, "0.#")} m, with the rooms' "
+              + "probes (those calculated with it, else the draft's); probes of other groups in the scene are not taken in, and the brightness of the light is not compared.";
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
 
@@ -122,11 +124,37 @@ namespace SashaRX.UnityMeshLab
         public const string DraftSet = "The draft as Unity will blend it";
         public const string CalculatedSet = "The calculation's own set, measured the same way";
 
-        public static string Quality(ProbeQualityReport quality, string subject = WholeSet) =>
-            $"{subject}, {quality.Probes} probes: of {quality.Players} places of the player {quality.PlayersOutside} outside the probes and "
-            + $"{quality.PlayersLeaking} with light from behind a wall; of {quality.Objects} objects lit by the probes {quality.ObjectsOutside} outside the probes and "
-            + $"{quality.ObjectsLeaking} with light from behind a wall; {quality.ProbesInColliders} probes in colliders{MovingObjects(quality)}; {quality.ClosePairs} pairs of probes closer than "
-            + $"{ProbeQualityReport.PairDistance:0.#} m{OpeningPairs(quality)}.";
+        // Only what was found is said: a row of zeros hides the one number that is not. A set with nothing found says what it was
+        // measured against, also where probes put so on purpose are named after it.
+        public static string Quality(ProbeQualityReport quality, string subject = WholeSet)
+        {
+            string players = Counted(quality.Players, "place of the player", "places of the player");
+            string objects = Counted(quality.Objects, "object lit by the probes", "objects lit by the probes");
+            string moving = MovingObjects(quality), openings = OpeningPairs(quality);
+            var found = new List<string>();
+            if (quality.PlayersOutside > 0 || quality.PlayersLeaking > 0)
+                found.Add($"of {players} {OutsideOrLeaking(quality.PlayersOutside, quality.PlayersLeaking)}");
+            if (quality.ObjectsOutside > 0 || quality.ObjectsLeaking > 0)
+                found.Add($"of {objects} {OutsideOrLeaking(quality.ObjectsOutside, quality.ObjectsLeaking)}");
+            if (quality.ProbesInColliders > 0 || moving.Length > 0)
+                found.Add($"{Counted(quality.ProbesInColliders, "probe", "probes")} in colliders{moving}");
+            if (quality.ClosePairs > 0 || openings.Length > 0)
+                found.Add($"{Counted(quality.ClosePairs, "pair", "pairs")} of probes closer than {UiNumber.Of(ProbeQualityReport.PairDistance, "0.#")} m{openings}");
+            if (QualityClean(quality) && quality.ClosePairs == 0)
+                found.Insert(0, $"nothing to mend at {players} and {objects}");
+            return $"{subject}, {Counted(quality.Probes, "probe", "probes")}: {string.Join("; ", found)}.";
+        }
+
+        private static string OutsideOrLeaking(int outside, int leaking)
+        {
+            string leaks = $"{UiNumber.Count(leaking)} with light from behind a wall";
+            if (outside == 0)
+                return leaks;
+            string beyond = $"{UiNumber.Count(outside)} outside the probes";
+            return leaking == 0 ? beyond : beyond + " and " + leaks;
+        }
+
+        private static string Counted(int count, string one, string many) => $"{UiNumber.Count(count)} {(count == 1 ? one : many)}";
 
         // The close pairs at openings, said beside the pairs they are not counted with.
         internal static string OpeningPairs(ProbeQualityReport quality) => quality.OpeningPairs == 0 ? ""
@@ -141,7 +169,7 @@ namespace SashaRX.UnityMeshLab
             $"By the common measure, before and after: probes {before.Probes} and {after.Probes}; places of the player outside the probes "
             + $"{before.PlayersOutside} and {after.PlayersOutside}, with light from behind a wall {before.PlayersLeaking} and {after.PlayersLeaking}; objects outside the "
             + $"probes {before.ObjectsOutside} and {after.ObjectsOutside}, with light from behind a wall {before.ObjectsLeaking} and {after.ObjectsLeaking}; probes in "
-            + $"colliders {before.ProbesInColliders} and {after.ProbesInColliders}; pairs closer than {ProbeQualityReport.PairDistance:0.#} m {before.ClosePairs} and "
+            + $"colliders {before.ProbesInColliders} and {after.ProbesInColliders}; pairs closer than {UiNumber.Of(ProbeQualityReport.PairDistance, "0.#")} m {before.ClosePairs} and "
             + $"{after.ClosePairs}{OpeningPairsChange(before, after)}.";
 
         private static string OpeningPairsChange(ProbeQualityReport before, ProbeQualityReport after) => before.OpeningPairs == 0 && after.OpeningPairs == 0 ? ""
@@ -178,23 +206,30 @@ namespace SashaRX.UnityMeshLab
             return rooms.OrderByDescending(room => room.Places.Count).ThenBy(room => room.Room, System.StringComparer.Ordinal).ToList();
         }
 
+        // Why the calculation could not start in a room, and what to do: a floor that is not there is no floor without a collider.
+        private static string NowhereToStart(ProbeSpaceZone zone) => zone.hasFreeSeed
+            ? "no place for the player to stand was found in it. Fine for a closed-off space; if the player gets in there, its floor needs a collider."
+            : "no drawn floor with a ceiling over it was found in it. One of the two may be switched off, or the floor counted to another room.";
+
         // Rooms with a remark and maybe no problem point: an opening into floor filed under no room; of a room-by-room run,
-        // not calculated or nearly empty.
-        public static List<(string room, string note)> RoomNotes(ProbeRunResult result)
+        // not calculated or nearly empty. `at`: the place the remark is about, null where the run keeps none.
+        public static List<(string room, string note, Vector3? at)> RoomNotes(ProbeRunResult result)
         {
-            var notes = new List<(string room, string note)>();
+            var notes = new List<(string room, string note, Vector3? at)>();
             var space = result.Analysis;
             if (space != null && result.Rooms == null)
             {
                 foreach (var exit in space.Exits)
-                    notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center:F1} into floor filed under no room: probes on this side only; "
-                        + "take the part behind it as a room (its name in Scene Rules, or a Rooms area) to calculate it"));
+                    notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center.ToString("F1", CultureInfo.InvariantCulture)} into floor filed under no room: probes on this side only; "
+                        + "take the part behind it as a room (its name in Scene Rules, or a Rooms area) to calculate it", exit.bounds.center));
                 foreach (var zone in space.Zones.Where(zone => zone.selected))
                 {
-                    if (result.Accepted.Count(candidate => candidate.zone == zone.name) >= FewProbes)
+                    int own = result.Accepted.Count(candidate => candidate.zone == zone.name);
+                    if (own >= FewProbes)
                         continue;
-                    string start = zone.hasFreeSeed && zone.hasReachSeed ? "" : " (no place to start from inside its box: no floor with room over it)";
-                    notes.Add((zone.name, "fewer than four probes: the room cannot be entered or its probes fall outside its box" + start));
+                    notes.Add((zone.name, zone.hasFreeSeed && zone.hasReachSeed
+                        ? "fewer than four probes: the room cannot be entered or its probes fall outside its box"
+                        : (own == 0 ? "no probes" : own == 1 ? "1 probe" : own + " probes") + ": " + NowhereToStart(zone), zone.bounds.center));
                 }
             }
             if (result.Rooms == null)
@@ -202,9 +237,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var room in result.Rooms)
             {
                 if (room.Error != null)
-                    notes.Add((room.Zone, "not calculated: " + room.Error));
+                    notes.Add((room.Zone, "not calculated: " + room.Error, null));
                 else if (result.Accepted.Count(candidate => candidate.zone == room.Zone) < FewProbes)
-                    notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off"));
+                    notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off", null));
             }
             return notes;
         }

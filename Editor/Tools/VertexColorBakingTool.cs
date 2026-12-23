@@ -857,7 +857,8 @@ namespace SashaRX.UnityMeshLab
                           (radiusAuto ? " The radius follows its size." : ""));
         }
 
-        static string Metres(float value) => value >= 10f ? value.ToString("0") : value >= 1f ? value.ToString("0.0") : value.ToString("0.00");
+        /// <summary>A length as the fields beside it write one: 0.31, 1.6, 12.</summary>
+        internal static string Metres(float value) => UiNumber.Of(value, value >= 10f ? "0" : value >= 1f ? "0.0" : "0.00");
 
         void DrawBakeTuning()
         {
@@ -1239,18 +1240,18 @@ namespace SashaRX.UnityMeshLab
             DrawOutcome(bakeOutcome);
         }
 
-        static string Meshes(int count) => count == 1 ? "1 mesh" : $"{count:N0} meshes";
+        static string Meshes(int count) => count == 1 ? "1 mesh" : $"{UiNumber.Count(count)} meshes";
 
         void DrawResults() => UiSection.Draw("Result", () =>
         {
-            string size = $"{bakedVertexCount:N0} vertices of {Meshes(bakedRawAO?.Count ?? 0)}";
+            string size = $"{UiNumber.Count(bakedVertexCount)} vertices of {Meshes(bakedRawAO?.Count ?? 0)}";
             if (aoOrigin?.readFrom != null)
                 UiStatus.Line(UiState.Ok, $"Read from {aoOrigin.readFrom}: {size}.");
             else if (aoOrigin != null)
             {
                 var by = aoOrigin.settings;
                 bool stale = !by.Equals(TraceSettings);
-                UiStatus.Line(stale ? UiState.Stale : UiState.Ok, $"{size}, {by.rays} rays, radius {Metres(by.radius)} m, {bakeTimeSeconds:F1} s.");
+                UiStatus.Line(stale ? UiState.Stale : UiState.Ok, $"{size}, {by.rays} rays, radius {Metres(by.radius)} m, {UiNumber.Of(bakeTimeSeconds, "0.0")} s.");
                 if (stale) UiStatus.Note("The settings changed since this bake: bake again to use them.");
                 if (aoOrigin.mixed) UiStatus.Note("Some meshes were baked again by other settings than the rest.");
                 if (aoOrigin.nearby + aoOrigin.colliders > 0)
@@ -1349,7 +1350,7 @@ namespace SashaRX.UnityMeshLab
         // The preview, Apply, Clear and, in Hierarchy mode, which FBX files Overwrite FBX writes.
         void DrawApplyAndExportRow() => UiSection.Draw("Show and Apply", () =>
         {
-            bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model in the Scene view, in grey instead of its materials. Nothing is written.", previewActive);
+            bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model, in the Scene view and in the 3D view here, in grey instead of its materials. Nothing is written.", previewActive);
             if (show != previewActive) Later(() => ShowAoPreview(show));
             DrawApplyFilters();
             using (new EditorGUILayout.HorizontalScope())
@@ -1639,7 +1640,7 @@ namespace SashaRX.UnityMeshLab
 
                 if (totalTargetVertices > MaxTargetVerticesPerBake)
                 {
-                    error = $"More than {MaxTargetVerticesPerBake:N0} vertices to bake at once ({totalTargetVertices:N0} with {batch.Label}). " +
+                    error = $"More than {UiNumber.Count(MaxTargetVerticesPerBake)} vertices to bake at once ({UiNumber.Count(totalTargetVertices)} with {batch.Label}). " +
                             "Leave some meshes out, or simplify them.";
                     return false;
                 }
@@ -1655,8 +1656,8 @@ namespace SashaRX.UnityMeshLab
             int meshCount = batch.targetMeshes.Count + batch.occluderMeshes.Count;
             if (meshCount > MaxMeshesPerLodBatch)
             {
-                error = $"{batch.Label} takes {meshCount:N0} meshes ({batch.targetMeshes.Count:N0} to bake, " +
-                        $"{batch.occluderMeshes.Count:N0} nearby); the most is {MaxMeshesPerLodBatch:N0}. " +
+                error = $"{batch.Label} takes {UiNumber.Count(meshCount)} meshes ({UiNumber.Count(batch.targetMeshes.Count)} to bake, " +
+                        $"{UiNumber.Count(batch.occluderMeshes.Count)} nearby); the most is {UiNumber.Count(MaxMeshesPerLodBatch)}. " +
                         "Lower Radius or, under Fine-tuning, Nearby Within.";
                 return false;
             }
@@ -1671,7 +1672,7 @@ namespace SashaRX.UnityMeshLab
                 indices += VertexAOOccluders.IndexCount(mesh);
                 if (vertices > MaxVerticesPerLodBatch || indices > (ulong)MaxIndicesPerLodBatch)
                 {
-                    error = $"{batch.Label} takes more than {MaxVerticesPerLodBatch:N0} vertices or {MaxIndicesPerLodBatch / 3:N0} triangles " +
+                    error = $"{batch.Label} takes more than {UiNumber.Count(MaxVerticesPerLodBatch)} vertices or {UiNumber.Count(MaxIndicesPerLodBatch / 3)} triangles " +
                             "with the meshes nearby. " +
                             (batch.targetMeshes.Count == 1
                                 ? $"'{batch.targetMeshes[0].mesh?.name}' is too large: leave it out, or simplify it."
@@ -2723,6 +2724,13 @@ namespace SashaRX.UnityMeshLab
             ActivateAoPreview();
         }
 
+        // A preview went on the model or off it: the Scene view and the window's own canvas both show the model as it stands.
+        void RepaintViews()
+        {
+            SceneView.RepaintAll();
+            Repaint();
+        }
+
         // The unlit material the previews show vertex colours with, made once.
         Material PreviewMaterial()
         {
@@ -2778,7 +2786,7 @@ namespace SashaRX.UnityMeshLab
             if (previewBackups.Count == 0) return;
             previewActive = true;
             PreviewMeshSwaps.Register(aoPreviewOwner, RestoreAoPreviewFor, CollectAoMaterialLayers);
-            SceneView.RepaintAll();
+            RepaintViews();
         }
 
         // While its clones stand in the MeshFilters the AO preview is listed in PreviewMeshSwaps, under a key of its own
@@ -2835,7 +2843,7 @@ namespace SashaRX.UnityMeshLab
             aoPreviewOwnMeshes.Clear();
             previewActive = false;
             PreviewMeshSwaps.Unregister(aoPreviewOwner);
-            SceneView.RepaintAll();
+            RepaintViews();
         }
 
     }

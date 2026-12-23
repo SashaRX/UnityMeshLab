@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
         internal static string StatusText(UiCheck check)
         {
             if (check.Run == UiCheckRun.NotChecked) return NotCheckedWords;
-            string text = check.Found == 0 ? check.NothingRead ?? OkWords : check.Status ?? check.Found.ToString("N0");
+            string text = check.Found == 0 ? check.NothingRead ?? OkWords : check.Status ?? UiNumber.Count(check.Found);
             return check.Run == UiCheckRun.Stale ? text + StaleWords : text;
         }
 
@@ -138,9 +138,8 @@ namespace SashaRX.UnityMeshLab
             {
                 bool fix = OffersFix(check);
                 string label = ButtonLabel(check);
-                float width = Mathf.Max(UiTheme.RowButtonWidth, EditorStyles.miniButton.CalcSize(UiContent.Temp(label, null)).x);
                 var role = !fix ? UiRole.Check : check.FixOverwrites ? UiRole.Overwrite : UiRole.Apply;
-                if (UiActions.Row(label, fix ? check.FixTooltip : check.CheckTooltip ?? CheckTooltip, width, role, blockedBy))
+                if (UiActions.Row(label, fix ? check.FixTooltip : check.CheckTooltip ?? CheckTooltip, UiTheme.RowButtonWidth, role, blockedBy))
                     press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
             }
             EditorGUILayout.EndHorizontal();

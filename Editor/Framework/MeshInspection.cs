@@ -11,6 +11,7 @@ namespace SashaRX.UnityMeshLab
     // Shared, read-only inspection of the actual displayed mesh. UVs are optional.
     internal sealed class MeshInspection : IDisposable
     {
+        const string RangeFormat = "0.###";
         readonly Dictionary<int, Mesh> copies = new Dictionary<int, Mesh>();
         readonly Dictionary<int, string> reports = new Dictionary<int, string>();
         readonly Dictionary<int, int> supportedModes = new Dictionary<int, int>();
@@ -152,16 +153,16 @@ namespace SashaRX.UnityMeshLab
             int id = mesh.GetInstanceID();
             if (reports.TryGetValue(id, out var report)) return report;
             var text = new StringBuilder();
-            text.AppendLine($"{mesh.vertexCount:N0} vertices · {TriangleCount(mesh):N0} triangles · {mesh.subMeshCount} submesh{(mesh.subMeshCount == 1 ? "" : "es")} · {mesh.indexFormat}");
+            text.AppendLine($"{UiNumber.Count(mesh.vertexCount)} vertices · {UiNumber.Count(TriangleCount(mesh))} triangles · {mesh.subMeshCount} submesh{(mesh.subMeshCount == 1 ? "" : "es")} · {mesh.indexFormat}");
             text.AppendLine($"Size {mesh.bounds.size:F3} · center {mesh.bounds.center:F3}");
             foreach (var attribute in mesh.GetVertexAttributes())
                 text.AppendLine(ChannelLine(mesh, attribute));
             if (mesh.subMeshCount > 1 || !HasOnlyTriangles(mesh))
                 for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                    text.AppendLine($"Submesh {sub}: {mesh.GetTopology(sub)} · {mesh.GetIndexCount(sub):N0} indices · base vertex {mesh.GetBaseVertex(sub)}");
+                    text.AppendLine($"Submesh {sub}: {mesh.GetTopology(sub)} · {UiNumber.Count(mesh.GetIndexCount(sub))} indices · base vertex {mesh.GetBaseVertex(sub)}");
             using (var weights = mesh.GetAllBoneWeights())
                 if (weights.Length > 0)
-                    text.AppendLine($"Skinning: {weights.Length:N0} influences · {mesh.bindposes.Length:N0} bind poses");
+                    text.AppendLine($"Skinning: {UiNumber.Count(weights.Length)} influences · {UiNumber.Count(mesh.bindposes.Length)} bind poses");
             if (mesh.blendShapeCount > 0) {
                 text.AppendLine($"Blend shapes: {mesh.blendShapeCount}");
                 for (int shape = 0; shape < mesh.blendShapeCount; ++shape)
@@ -195,8 +196,8 @@ namespace SashaRX.UnityMeshLab
                         minU = Mathf.Min(minU, value.x); maxU = Mathf.Max(maxU, value.x);
                         minV = Mathf.Min(minV, value.y); maxV = Mathf.Max(maxV, value.y);
                     }
-                    text.Append($" · U {minU:0.###}…{maxU:0.###}");
-                    if (attribute.dimension >= 2) text.Append($" · V {minV:0.###}…{maxV:0.###}");
+                    text.Append($" · U {UiNumber.Of(minU, RangeFormat)}…{UiNumber.Of(maxU, RangeFormat)}");
+                    if (attribute.dimension >= 2) text.Append($" · V {UiNumber.Of(minV, RangeFormat)}…{UiNumber.Of(maxV, RangeFormat)}");
                 }
             }
             return text.ToString();

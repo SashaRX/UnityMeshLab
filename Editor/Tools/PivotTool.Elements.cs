@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 if (canvasInUv) DrawShow3D("The canvas shows the UV layout: the pieces to click are on the model.");
-                UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {l.elements} piece(s)")),
+                UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {MeshValidation.Plural(l.elements, "piece", "pieces")}")),
                     "How many pieces each LOD has. A piece of a lower LOD takes the colour of the nearest one of the first.");
                 using (new EditorGUILayout.HorizontalScope())
                 {

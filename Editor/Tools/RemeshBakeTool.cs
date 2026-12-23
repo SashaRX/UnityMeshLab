@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class RemeshBakeTool : MeshLabTab, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences,
-        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved, IUvToolWorkRoot
+        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved, IUvToolWorkRoot, IUvToolOwnModel
     {
         public override string ToolName => "Remesh & Bake";
         public override string ToolId => "remesh_bake";
@@ -46,6 +46,8 @@ namespace SashaRX.UnityMeshLab
         bool sourcePreviewQueued;
         string sourcePreviewError;
         internal GameObject Source => source;
+        // A root of several meshes without a LODGroup is no model of the window's, and the tab works on it all the same.
+        GameObject IUvToolOwnModel.Model => source;
         readonly PreviewWork<TriangleBvh> syntheticPickWork = new PreviewWork<TriangleBvh>("[Remesh] Cap picking");
         RemeshNative.IndexedMesh syntheticPickInput;
         float maximumClosureArea;
@@ -405,7 +407,6 @@ namespace SashaRX.UnityMeshLab
             if (!previews.IsSource && MeshUvState.IsDraft(previews.DisplayMesh(previewData)))
                 GUILayout.Label(new GUIContent("Temporary UVs", "This stage has no real UVs yet: the ones shown are a flat projection. The stage Normals & UV makes the real ones."), EditorStyles.miniLabel);
         }
-        public override void OnDrawStatusBar() { GUILayout.Label(saveError ?? savedAs ?? pipeline.Status, EditorStyles.miniLabel); }
         // The canvas's UV mode shows the selected stage, including the source before
         // any stages run, and the result's atlas once Normals & UV ran: the same
         // islands, wire, border and spot picking as any mesh, over the baked base color
@@ -545,7 +546,8 @@ namespace SashaRX.UnityMeshLab
             }
             previews.Draw(previewData);
             DrawSyntheticFaceSelection();
-            if (!highlightFilterPreview || !previews.IsSource) return;
+            // The key to the parts left out stands under the stages: under a texture it would read as the key to that.
+            if (!highlightFilterPreview || !previews.IsSource || previews.ShowsTextures) return;
             EnsureHighlight();
             DrawLeftOutKey();
         }
@@ -601,6 +603,7 @@ namespace SashaRX.UnityMeshLab
             SyncParts();
             previewData.canvasShowsUv = rightShowsUvHint;
             previewData.showIn3D = Context?.ShowModelIn3D;
+            previewData.hasSource = source || pipeline.CapturedSource;
             previewData.meshes[(int)RemeshPreview.Stage.Source] = pipeline.SourceMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Remesh] = pipeline.VoxelMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Simplified] = pipeline.SimplifiedMesh;
@@ -691,7 +694,7 @@ namespace SashaRX.UnityMeshLab
                 if (node.syntheticFaces[f] > 0) ++synthetic;
                 else if (node.syntheticFaces[f] < 0) ++mixed;
             }
-            UiStatus.Note($"{synthetic:N0} lid faces, {mixed:N0} partly lid, {selected:N0} picked");
+            UiStatus.Note($"{UiNumber.Count(synthetic)} lid faces, {UiNumber.Count(mixed)} partly lid, {UiNumber.Count(selected)} picked");
             // The save job reads the nodes' meshes and maps: nothing here changes them while it runs.
             string blocked = pipeline.IsRunning || Busy ? RunningBlock : null;
             maximumClosureArea = Mathf.Max(0, UiFields.Float("Largest lid (m²)",

@@ -270,12 +270,10 @@ namespace SashaRX.UnityMeshLab
             public bool sceneChanged;
         }
         List<ProbeRoomProblems> problems;
-        List<(string room, string note)> roomNotes;
+        List<(string room, string note, Vector3? at)> roomNotes;
         int[] classCounts;
         string status = "";
         bool statusIsError;
-        // The status is the calculation's own line about the result shown: only there does "Not kept yet" speak of that result.
-        bool statusIsOfResult;
         int selected = -1;
         double lastRepaint;
         Vector2 scroll;
@@ -485,7 +483,9 @@ namespace SashaRX.UnityMeshLab
             if (spaceRead != null && ProbeSceneChanges.Affects(ref stream, spaceReadScene))
             {
                 ForgetSpaceRead();
-                SetStatus("The scene changed: the rooms found in it before are dropped. Look for them again.", false);
+                // With a result on screen the header says that the scene changed and what to do (StatusText): one order, not two.
+                if (result == null)
+                    SetStatus("The scene changed: the rooms found in it before are dropped. Look for them again.", false);
                 RequestRepaint?.Invoke();
                 SceneView.RepaintAll();
             }
@@ -1155,7 +1155,7 @@ namespace SashaRX.UnityMeshLab
             if (error != null)
                 SetStatus("Error: " + (gaveBack ? error.TrimEnd('.', ' ') + ". The result from before stands." : error), true);
             else if (gaveBack)
-                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false, true);
+                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false);
             else if (result == null)
                 SetStatus(cancelled ? "Cancelled." : "The run gave no result.", false);
             else
@@ -1165,7 +1165,7 @@ namespace SashaRX.UnityMeshLab
                 string found = foundNow <= 0 ? ""
                     : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
                     : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
-                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false, true);
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {UiNumber.Of(seconds, "0.0")} s.{found}{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -1177,11 +1177,10 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void SetStatus(string text, bool error, bool ofResult = false)
+        void SetStatus(string text, bool error)
         {
             status = text;
             statusIsError = error;
-            statusIsOfResult = ofResult;
         }
 
         void SetResult(ProbeRunResult value)
@@ -1909,9 +1908,9 @@ namespace SashaRX.UnityMeshLab
             catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
             {
                 if (unsaved.Count == 0)
-                    UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {SaveRetrySeconds:0} s.");
+                    UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {UiNumber.Of(SaveRetrySeconds, "0")} s.");
                 foreach (var tab in activeDraftTabs)
-                    tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {SaveRetrySeconds:0} s.", true);
+                    tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {UiNumber.Of(SaveRetrySeconds, "0")} s.", true);
                 if (!unsaved.Contains(changed))
                     unsaved.Add(changed);
                 retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;

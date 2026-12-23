@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
                 if (JobBlockedBy != null) return JobBlockedBy;
                 if (ReadingBlockedBy != null) return ReadingBlockedBy;
                 if (draft != null && draft.Changed)
-                    return $"{draft.ChangeCount} edit(s) of the tree wait: write them first (Apply Names & Hierarchy) or press Revert, both in {TreePart}";
+                    return $"{Edits(draft.ChangeCount)} of the tree {(draft.ChangeCount == 1 ? "waits: write it" : "wait: write them")} first (Apply Names & Hierarchy) or press Revert, both in {TreePart}";
                 return EditBlockedBy;
 #else
                 return NoExporter;
@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab
             if (item == null || SplitProblem(item) != null || WriteNowBlockedBy(source) != null) return;
             string modelPath = target.fbxPath, path = FilePath(source), name = target.nodes[source].name;
             RunMeshWrite(Place.Meshes, $"Splitting '{name}' into its pieces", () => FbxNodeRename.SplitElements(modelPath, path),
-                $"'{name}' was not split", outcome => $"'{name}' is split into {outcome.renamed} piece(s)", $"'{name}' split");
+                $"'{name}' was not split", outcome => $"'{name}' is split into {MeshValidation.Plural(outcome.renamed, "piece", "pieces")}", $"'{name}' split");
 #endif
         }
 
@@ -202,8 +202,8 @@ namespace SashaRX.UnityMeshLab
                 || WriteNowBlockedBy(others.Append(kept).ToArray()) != null) return;
             string modelPath = target.fbxPath, name = target.nodes[kept].name, keptPath = FilePath(kept);
             var otherPaths = others.Select(FilePath).ToList();
-            RunMeshWrite(Place.Meshes, $"Merging {otherPaths.Count} mesh(es) into '{name}'", () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths),
-                $"Nothing merged into '{name}'", _ => $"{otherPaths.Count} mesh(es) merged into '{name}'", $"meshes merged into '{name}'");
+            RunMeshWrite(Place.Meshes, $"Merging {MeshValidation.Plural(otherPaths.Count, "mesh", "meshes")} into '{name}'", () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths),
+                $"Nothing merged into '{name}'", _ => $"{MeshValidation.Plural(otherPaths.Count, "mesh", "meshes")} merged into '{name}'", $"meshes merged into '{name}'");
 #endif
         }
 
@@ -227,7 +227,8 @@ namespace SashaRX.UnityMeshLab
         static bool IsOne(Vector3 scale) => Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1);
 
         static string ScaleWords(Vector3 scale)
-            => Mathf.Approximately(scale.x, scale.y) && Mathf.Approximately(scale.y, scale.z) ? $"{scale.x:0.###}" : $"({scale.x:0.###}, {scale.y:0.###}, {scale.z:0.###})";
+            => Mathf.Approximately(scale.x, scale.y) && Mathf.Approximately(scale.y, scale.z) ? UiNumber.Of(scale.x, "0.###")
+                : $"({PivotMove.Axes(scale, "0.###", ", ")})";
 
         string BakeScaleProblem(PivotHierarchyDraft.Item item)
         {

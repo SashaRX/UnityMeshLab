@@ -6,6 +6,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.IMGUI.Controls;
@@ -800,7 +801,8 @@ namespace SashaRX.UnityMeshLab
                     else
                         EditBox(-1, -1);
                 }
-                GUILayout.Label(box.Box.Turned ? $"{box.center:F1}, size {box.size:F1}, turned {box.yaw:0.#}°" : $"{box.center:F1}, size {box.size:F1}");
+                string placed = $"{box.center.ToString("F1", CultureInfo.InvariantCulture)}, size {box.size.ToString("F1", CultureInfo.InvariantCulture)}";
+                GUILayout.Label(box.Box.Turned ? placed + $", turned {UiNumber.Of(box.yaw, "0.#")}°" : placed);
             }
             return false;
         }

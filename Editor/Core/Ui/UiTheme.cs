@@ -94,6 +94,13 @@ namespace SashaRX.UnityMeshLab
         /// ("Ambient Occlusion") with its arrow.
         /// </summary>
         internal const float SidebarWidth = 330f;
+        /// <summary>
+        /// The canvas keeps this much beside a tab's right column, which gives way down to its least first: less is left to
+        /// the canvas only by a divider the user drags.
+        /// </summary>
+        internal const float CanvasMinWidth = 420f;
+        /// <summary>A tab's right column at its least: a label and a list beside it.</summary>
+        internal const float RightColumnMinWidth = 220f;
 
         // ── The settings column of a full-window tab ──
         // A label and a field (150 + 180), a section's box and margins around them, and
@@ -307,6 +314,11 @@ namespace SashaRX.UnityMeshLab
             UiState.Error => ErrorColor,
             _ => MutedColor,
         };
+
+        /// <summary>
+        /// A state's words on the blue of a picked row or of a pressed chip: its own colour is too dark to be read there.
+        /// </summary>
+        internal static Color StateColorOnPicked(UiState state) => Color.Lerp(StateColor(state), Color.white, .75f);
 
         internal static string Glyph(UiState state) => state switch
         {

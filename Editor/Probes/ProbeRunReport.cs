@@ -103,6 +103,8 @@ namespace SashaRX.UnityMeshLab
             if (result.RoomsHalf != null && result.OpenSpace != null)
             {
                 var both = LinesWith(result.RoomsHalf, settings, near, stale, alive);
+                if (result.Quality != null)
+                    both.Insert(1, "the rooms, as measured with their own probes alone: the open space's probes may close in a problem place named here");
                 both.Add("");
                 both.Add("── the open space, calculated after the rooms ──");
                 both.AddRange(Lines(result.OpenSpace, null, near, stale, false, alive));

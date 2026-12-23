@@ -20,37 +20,80 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     /// <summary>A control as it was drawn at the last repaint.</summary>
-    internal readonly struct UiLandmark
+    internal struct UiLandmark
     {
-        /// <summary>The words on it, without what changes (<see cref="UiLandmarks.Key"/>).</summary>
-        internal readonly string Key;
+        /// <summary>The words on it, without what changes (<see cref="UiLandmarks.Key"/>), or the name the guide knows it by.</summary>
+        internal string Key { get; private set; }
         /// <summary>The words as drawn.</summary>
-        internal readonly string Label;
-        internal readonly string Tooltip;
+        internal string Label { get; private set; }
+        internal string Tooltip { get; private set; }
         /// <summary>Its place in the window: the part inside its column.</summary>
-        internal readonly Rect Rect;
+        internal Rect Rect { get; private set; }
         /// <summary>It is in view: not scrolled out of its column.</summary>
-        internal readonly bool OnScreen;
+        internal bool OnScreen { get; private set; }
         /// <summary>The window drew it (the rows of tabs, the canvas's bars, the save buttons), not the tab.</summary>
-        internal readonly bool OfWindow;
+        internal bool OfWindow { get; private set; }
+        /// <summary>It answered the user when it was drawn; false for a control that is off.</summary>
+        internal bool Enabled { get; private set; }
+        /// <summary>The column of the window it stands in. The controls of one column are its neighbours.</summary>
+        internal Rect Column { get; private set; }
         /// <summary>
         /// Of a title: the place in the list past the last control inside it, one past its own while it is closed. 0 while
         /// it is not known: what stands inside is then somewhere after it.
         /// </summary>
-        internal readonly int End;
+        internal int End { get; private set; }
+        /// <summary>Of a title: what stands in it is not drawn until the user opens it.</summary>
+        internal bool Closed { get; private set; }
+        /// <summary>Of an open title: the end of what stands in it is out of view.</summary>
+        internal bool CutOff { get; private set; }
+        /// <summary>The layout placed it, so the layout also knows where what follows it ends.</summary>
+        internal bool LaidOut { get; private set; }
 
-        internal UiLandmark(string label, string tooltip, Rect rect, bool onScreen = true, bool ofWindow = false, int end = 0)
+        internal UiLandmark(string label, string tooltip, Rect rect, bool onScreen = true, bool ofWindow = false,
+            bool enabled = true, Rect column = default, bool laidOut = false, string drawn = null) : this()
         {
             Key = UiLandmarks.Key(label);
-            Label = label;
+            Label = drawn ?? label;
             Tooltip = tooltip;
             Rect = rect;
             OnScreen = onScreen;
             OfWindow = ofWindow;
-            End = end;
+            Enabled = enabled;
+            Column = column;
+            LaidOut = laidOut;
         }
 
-        internal UiLandmark Ending(int end) => new UiLandmark(Label, Tooltip, Rect, OnScreen, OfWindow, end);
+        internal UiLandmark Ending(int end, bool closed = false, bool cutOff = false)
+        {
+            var title = this;
+            title.End = end;
+            title.Closed = closed;
+            title.CutOff = cutOff;
+            return title;
+        }
+
+        internal UiLandmark At(Rect rect, bool onScreen)
+        {
+            var moved = this;
+            moved.Rect = rect;
+            moved.OnScreen = onScreen;
+            return moved;
+        }
+    }
+
+    /// <summary>Where words to read stood at the last repaint: nothing to point at, only to be kept clear of.</summary>
+    internal readonly struct UiTextPlace
+    {
+        /// <summary>Its place in the window: the part inside its column.</summary>
+        internal Rect Rect { get; }
+        /// <summary>The column of the window it stands in, as a control's (<see cref="UiLandmark.Column"/>).</summary>
+        internal Rect Column { get; }
+
+        internal UiTextPlace(Rect rect, Rect column)
+        {
+            Rect = rect;
+            Column = column;
+        }
     }
 
     internal static class UiLandmarks
@@ -58,18 +101,26 @@ namespace SashaRX.UnityMeshLab
         // The marks of the repaint in progress and of the last one finished.
         static List<UiLandmark> drawing = new List<UiLandmark>();
         static List<UiLandmark> shown = new List<UiLandmark>();
+        static List<UiTextPlace> drawingTexts = new List<UiTextPlace>();
+        static List<UiTextPlace> shownTexts = new List<UiTextPlace>();
         static Vector2 origin;
         static Rect column;
         static bool ofWindow;
         // The control to scroll into view: its name, and how many of that name stand before it.
         static string reveal;
         static int revealAfter, revealSeen;
+        // The title just scrolled in, until its box ends: its place in the list, and its rect in the group it stands in.
+        static int revealing = -1;
+        static Rect revealingAt;
 
         /// <summary>Marks are kept: the guide points at a control or tells about the one under the pointer.</summary>
         internal static bool Recording { get; private set; }
 
         /// <summary>The controls of the last repaint, in the order they were drawn.</summary>
         internal static IReadOnlyList<UiLandmark> Shown => shown;
+
+        /// <summary>The words to read of the last repaint (<see cref="TextLast"/>).</summary>
+        internal static IReadOnlyList<UiTextPlace> Texts => shownTexts;
 
         /// <summary>
         /// A button was pressed: its label's <see cref="Key"/> and where the pointer was, in the window; null for a press by
@@ -79,24 +130,29 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Starts the window's pass: whether marks are kept in it. Called at the top of the window's OnGUI, outside
-        /// every area, whose origin is then the window's. What is drawn first is the window's own (<see cref="DrawnByWindow"/>).
+        /// every area, whose origin is then the window's. What is drawn first is the window's own (<see cref="DrawnByWindow"/>)
+        /// and stands in <paramref name="first"/>, the rows of tabs.
         /// </summary>
-        internal static void Begin(bool recording, Rect window)
+        internal static void Begin(bool recording, Rect first)
         {
             Recording = recording;
             ofWindow = true;
             if (!recording)
             {
                 if (shown.Count > 0) shown.Clear();
+                shownTexts.Clear();
                 drawing.Clear();
+                drawingTexts.Clear();
                 reveal = null;
                 return;
             }
             origin = GUIUtility.GUIToScreenPoint(Vector2.zero);
             if (Event.current.type != EventType.Repaint) return;
             drawing.Clear();
+            drawingTexts.Clear();
             revealSeen = 0;
-            column = window;
+            revealing = -1;
+            column = first;
         }
 
         /// <summary>Whether what is drawn next is the window's own, or the tab's.</summary>
@@ -106,6 +162,35 @@ namespace SashaRX.UnityMeshLab
         internal static void Column(Rect rect)
         {
             if (Recording) column = rect;
+        }
+
+        /// <summary>
+        /// A column of the group being drawn, inside the one told before, until the scope ends: what a settings column
+        /// scrolls stands over its foot, never under it.
+        /// </summary>
+        internal static ColumnScope ColumnOf(Rect rect)
+        {
+            if (!Recording || Event.current.type != EventType.Repaint) return default;
+            var scope = new ColumnScope(column);
+            column = Intersection(ToWindow(rect), column);
+            return scope;
+        }
+
+        internal readonly struct ColumnScope : IDisposable
+        {
+            readonly Rect outer;
+            readonly bool told;
+
+            internal ColumnScope(Rect outer)
+            {
+                this.outer = outer;
+                told = true;
+            }
+
+            public void Dispose()
+            {
+                if (told) Column(outer);
+            }
         }
 
         /// <summary>Nothing drawn inside is marked: the guide's own buttons are no part of the tab it explains.</summary>
@@ -130,40 +215,102 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void End()
         {
-            if (Recording && Event.current.type == EventType.Repaint) (shown, drawing) = (drawing, shown);
+            if (Recording && Event.current.type == EventType.Repaint)
+            {
+                (shown, drawing) = (drawing, shown);
+                (shownTexts, drawingTexts) = (drawingTexts, shownTexts);
+            }
             Recording = false;
         }
 
         /// <summary>
-        /// Marks the control the layout placed last; <paramref name="more"/> px of what follows it are its own. Returns its
-        /// place in the list, for <see cref="Ends"/>; -1 when nothing is marked.
+        /// What the layout placed last is words to read, <paramref name="words"/> in this style: a step may ask to read them,
+        /// so what the guide draws over the tab keeps off them. <paramref name="before"/> px stand before the words, an icon.
+        /// No control: never pointed at, never explained.
         /// </summary>
-        internal static int MarkLast(string label, string tooltip = null, float more = 0f)
+        internal static void TextLast(string words, GUIStyle style, float before = 0f)
+        {
+            if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(words)) return;
+            Rect rect = GUILayoutUtility.GetLastRect();
+            // A label is as wide as its row: the empty rest of it is no words.
+            rect.width = Mathf.Min(rect.width, before + style.CalcSize(UiContent.Temp(words, null)).x);
+            Rect inside = InWindow(rect, out _);
+            if (inside.width >= 1f && inside.height >= 1f) drawingTexts.Add(new UiTextPlace(inside, column));
+        }
+
+        /// <summary>
+        /// Marks the control the layout placed last; <paramref name="more"/> px of what follows it are its own. Returns its
+        /// place in the list, for <see cref="Ends"/>; -1 when nothing is marked. <paramref name="drawn"/>: the words on it
+        /// where the guide knows it by another name.
+        /// </summary>
+        internal static int MarkLast(string label, string tooltip = null, float more = 0f, string drawn = null)
         {
             if (!Recording || Event.current.type != EventType.Repaint) return -1;
             Rect rect = GUILayoutUtility.GetLastRect();
             rect.width += more;
-            return Mark(label, tooltip, rect);
+            return Mark(label, tooltip, rect, true, drawn);
         }
 
-        /// <summary>Everything inside the title at <paramref name="mark"/> is drawn, or nothing is: it is closed.</summary>
-        internal static void Ends(int mark)
+        /// <summary>
+        /// Everything inside the title at <paramref name="mark"/> is drawn, or nothing is: it is <paramref name="closed"/>.
+        /// Not said, it is told from the marks: a title with no control under it is closed, and so is one marked by hand (a
+        /// group of tabs, a step of a list), which ends here only while another one is chosen.
+        /// </summary>
+        internal static void Ends(int mark, bool? closed = null)
         {
-            if (mark >= 0 && mark < drawing.Count) drawing[mark] = drawing[mark].Ending(drawing.Count);
+            if (mark < 0 || mark >= drawing.Count) return;
+            bool shut = closed ?? (!drawing[mark].LaidOut || NothingUnder(drawing, mark)), cutOff = false;
+            if (!shut && drawing[mark].LaidOut)
+            {
+                Rect end = LastLine();
+                InWindow(end, out bool seen);
+                cutOff = !seen;
+                if (mark == revealing)
+                {
+                    // The end of the box first, then its title: a box taller than its column is read from its top.
+                    GUI.ScrollTo(end);
+                    GUI.ScrollTo(revealingAt);
+                    revealing = -1;
+                }
+            }
+            drawing[mark] = drawing[mark].Ending(drawing.Count, shut, cutOff);
         }
 
-        /// <summary>Marks a control at <paramref name="rect"/> of the group being drawn; its place in the list, or -1.</summary>
-        internal static int Mark(string label, string tooltip, Rect rect)
+        /// <summary>No mark after a title stands under it: a button on the title's own row (Defaults) is there closed or open.</summary>
+        internal static bool NothingUnder(IReadOnlyList<UiLandmark> marks, int title)
+        {
+            for (int i = title + 1; i < marks.Count; i++)
+                if (marks[i].Rect.yMin >= marks[title].Rect.yMax - 1f) return false;
+            return true;
+        }
+
+        // The lowest line of what the layout placed last: that may be a group taller than the column.
+        static Rect LastLine()
+        {
+            Rect last = GUILayoutUtility.GetLastRect();
+            float line = Mathf.Clamp(last.height, 1f, EditorGUIUtility.singleLineHeight);
+            return new Rect(last.x, last.yMax - line, last.width, line);
+        }
+
+        /// <summary>
+        /// Marks a control at <paramref name="rect"/> of the group being drawn; its place in the list, or -1. Marked where
+        /// its button is off (inside its DisabledScope), it is known to be off.
+        /// </summary>
+        internal static int Mark(string label, string tooltip, Rect rect) => Mark(label, tooltip, rect, false);
+
+        static int Mark(string label, string tooltip, Rect rect, bool laidOut, string drawn = null)
         {
             if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(label)) return -1;
             Rect inside = InWindow(rect, out bool onScreen);
-            var mark = new UiLandmark(label, tooltip, inside, onScreen, ofWindow);
+            var mark = new UiLandmark(label, tooltip, inside, onScreen, ofWindow, GUI.enabled, column, laidOut, drawn);
             if (mark.Key.Length == 0) return -1;
             if (reveal != null && reveal == mark.Key && revealSeen++ == revealAfter)
             {
                 // The scroll view takes the new place on the window's next pass.
                 GUI.ScrollTo(rect);
                 reveal = null;
+                revealing = drawing.Count;
+                revealingAt = rect;
             }
             drawing.Add(mark);
             return drawing.Count - 1;
@@ -176,16 +323,19 @@ namespace SashaRX.UnityMeshLab
         internal static void EndsRow(int mark)
         {
             if (mark < 0 || mark >= drawing.Count) return;
-            var name = drawing[mark];
             Rect row = InWindow(GUILayoutUtility.GetLastRect(), out bool onScreen);
-            drawing[mark] = new UiLandmark(name.Label, name.Tooltip, row, onScreen, name.OfWindow, drawing.Count);
+            drawing[mark] = drawing[mark].At(row, onScreen).Ending(drawing.Count);
         }
 
         // A rect of the group being drawn as the part of it in its column, in the window.
-        static Rect InWindow(Rect rect, out bool onScreen)
+        static Rect InWindow(Rect rect, out bool onScreen) => InColumn(ToWindow(rect), column, out onScreen);
+
+        static Rect ToWindow(Rect rect) => new Rect(GUIUtility.GUIToScreenPoint(rect.position) - origin, rect.size);
+
+        /// <summary>The part of a control in its column, and whether that is enough of it to be in view.</summary>
+        internal static Rect InColumn(Rect rect, Rect column, out bool onScreen)
         {
-            Vector2 at = GUIUtility.GUIToScreenPoint(rect.position) - origin;
-            Rect inside = Intersection(new Rect(at, rect.size), column);
+            Rect inside = Intersection(rect, column);
             // Half of it hidden is not in view: a button cut by the column's edge is scrolled in.
             onScreen = inside.width >= rect.width * .5f && inside.height >= rect.height * .5f && inside.height >= 1f;
             return inside;
@@ -212,7 +362,10 @@ namespace SashaRX.UnityMeshLab
             return found >= 0 && reached && marks[found].Key == key && (at == null || marks[found].Rect.Contains(at.Value));
         }
 
-        /// <summary>Scrolls the control at <paramref name="mark"/> of <see cref="Shown"/> into view when it is drawn next: the caller repaints the window.</summary>
+        /// <summary>
+        /// Scrolls the control at <paramref name="mark"/> of <see cref="Shown"/> into view when it is drawn next, a title
+        /// with the box under it: the caller repaints the window.
+        /// </summary>
         internal static void Reveal(int mark)
         {
             if (mark < 0 || mark >= shown.Count) return;

@@ -13,7 +13,7 @@ using Object = UnityEngine.Object;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave
+    public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave, IUvToolPreviewLod
     {
         UvToolContext ctx;
         System.Action requestRepaint;
@@ -145,7 +145,8 @@ namespace SashaRX.UnityMeshLab
         void DrawPreviewModeToolbar()
         {
             int current = System.Array.FindIndex(PreviewModes, m => m.mode == previewMode);
-            int chosen = UiFields.Popup("Show on Model", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back.",
+            int chosen = UiFields.Popup("Show on Model", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. " +
+                "The edges are those of the level chosen over the canvas (LOD0, LOD1). Off puts the materials back.",
                 Mathf.Max(0, current), PreviewLabels);
             if (chosen != current && chosen >= 0) SetPreview(PreviewModes[chosen].mode);
         }
@@ -255,7 +256,7 @@ namespace SashaRX.UnityMeshLab
                 if (colGo == null) continue;
                 var mf = colGo.GetComponent<MeshFilter>();
                 Mesh mesh = mf != null ? mf.sharedMesh : null;
-                DrawEditableName(colGo, mesh != null ? $"Collision, {MeshHygieneUtility.GetTriangleCount(mesh):N0} tris" : "Collision", 1);
+                DrawEditableName(colGo, mesh != null ? $"Collision, {UiNumber.Count(MeshHygieneUtility.GetTriangleCount(mesh))} tris" : "Collision", 1);
             }
 
             UiSection.Gap();
@@ -305,7 +306,7 @@ namespace SashaRX.UnityMeshLab
         static string SizeWords(string name, Mesh mesh)
         {
             int level = MeshNaming.LodIndex(name);
-            return (level >= 0 ? $"LOD{level}, " : "") + $"{MeshHygieneUtility.GetTriangleCount(mesh):N0} tris";
+            return (level >= 0 ? $"LOD{level}, " : "") + $"{UiNumber.Count(MeshHygieneUtility.GetTriangleCount(mesh))} tris";
         }
 
         // The name fields have no words of their own on screen: the guide knows them by these.
@@ -820,7 +821,7 @@ namespace SashaRX.UnityMeshLab
         {
             (BuildValidator.IssueGroup.NullRefs, "Meshes", "Objects of the LODGroup without a mesh, or whose mesh is gone."),
             (BuildValidator.IssueGroup.Materials, "Materials", "Empty material slots and materials without a shader."),
-            (BuildValidator.IssueGroup.Uv2Readable, "Lightmap UVs", "Meshes without lightmap UVs (UV1): baked light needs them."),
+            (BuildValidator.IssueGroup.Uv2Readable, "Lightmap UVs", "Meshes without lightmap UVs: baked light needs them."),
             (BuildValidator.IssueGroup.Topology, "Mesh faults", "Degenerate tris, unused vertices and false seams, counted as Cleanup counts them."),
         };
 
@@ -867,19 +868,25 @@ namespace SashaRX.UnityMeshLab
                 if (check.group == BuildValidator.IssueGroup.Topology) DrawOpenCleanup(RepairMeshes, "Mesh Data");
                 else if (check.group == BuildValidator.IssueGroup.Materials)
                     DrawOpenCleanup("Pick the materials in the Inspector, or give a level LOD0's in Cleanup > Materials.", "Materials");
+                else if (check.group == BuildValidator.IssueGroup.Uv2Readable)
+                    DrawOpen("Only baked light needs them: make them in UV2 Transfer.", "UV2 Transfer",
+                        "Open the tab UV2 Transfer with this model, to make its lightmap UVs.", "uv2_transfer");
             }
         }
 
         const string RepairMeshes = "Repair these in Cleanup > Mesh Data.";
 
+        static void DrawOpenCleanup(string words, string fold) =>
+            DrawOpen(words, "Open Cleanup", $"Open the tab Cleanup with this model. The repairs are in its fold {fold}.", "cleanup");
+
         // This tab finds a mesh's problems and repairs none: where the repair is, and the way there.
-        static void DrawOpenCleanup(string words, string fold)
+        static void DrawOpen(string words, string label, string tooltip, string tab)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Note(words);
-                if (UiActions.Row("Open Cleanup", $"Open the tab Cleanup with this model. The repairs are in its fold {fold}.", UiTheme.RowLabelWidth))
-                    AfterThisEvent(() => UvToolHub.OpenWithTool("cleanup"));
+                if (UiActions.Row(label, tooltip, UiTheme.RowLabelWidth))
+                    AfterThisEvent(() => UvToolHub.OpenWithTool(tab));
             }
         }
 
@@ -979,8 +986,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField($"LOD{li}", EditorStyles.boldLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
-                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Meshes(meshes)}, {triangles:N0} tris",
-                        $"{Meshes(meshes)}, {vertices:N0} vertices, {triangles:N0} triangles in this level."),
+                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Meshes(meshes)}, {UiNumber.Count(triangles)} tris",
+                        $"{Meshes(meshes)}, {UiNumber.Count(vertices)} vertices, {UiNumber.Count(triangles)} triangles in this level."),
                     EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
 
                 // LOD0 is what the others are made from.
@@ -1024,7 +1031,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                UiStatus.Note($"Replaces the meshes of LOD{li} with new ones made from LOD0, with at most {RemakeShare(li):P0} of its triangles. " +
+                UiStatus.Note($"Replaces the meshes of LOD{li} with new ones made from LOD0, with at most {UiNumber.Of(RemakeShare(li) * 100, "0.#")} % of its triangles. " +
                               "The objects stay. A level made by hand is lost.");
                 buildPixelError = UiFields.Slider("Pixel error", "How far the new meshes may move the surface, in pixels of a 1080-pixel screen, " +
                     "at the height the level starts to show. Larger: lighter meshes, more visible change.", buildPixelError, .25f, 8);
@@ -1071,7 +1078,7 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        static string Count(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
+        static string Count(int n, string one, string many) => n == 1 ? "1 " + one : $"{UiNumber.Count(n)} {many}";
         static string Meshes(int n) => Count(n, "mesh", "meshes");
 
         // The prefab on its own: a change made there has Undo, unlike one saved into the prefab from the scene.
@@ -1179,7 +1186,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
-                    UvtLog.Info($"[LOD] Remade LOD{lodIndex}: {replaced} mesh(es), ceiling {ratio:P0}.");
+                    UvtLog.Info($"[LOD] Remade LOD{lodIndex}: {replaced} mesh(es), ceiling {UiNumber.Of(ratio * 100, "0.#")} %.");
                     // Only the group the tab still shows is refreshed: another one may be in the context now.
                     if (ctx != null && ctx.LodGroup == group) { buildIssues = null; ctx.Refresh(group); }
                 }
@@ -1226,7 +1233,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Mesh colMesh = rootCollider.sharedMesh;
                 string meshInfo = colMesh != null
-                    ? $"{colMesh.name} ({colMesh.vertexCount:N0}v, {MeshHygieneUtility.GetTriangleCount(colMesh):N0}t)"
+                    ? $"{colMesh.name} ({UiNumber.Count(colMesh.vertexCount)}v, {UiNumber.Count(MeshHygieneUtility.GetTriangleCount(colMesh))}t)"
                     : "(none)";
                 UiStatus.Line(colMesh != null ? UiState.Ok : UiState.Warning, $"Root MeshCollider: {meshInfo}");
 
@@ -1305,7 +1312,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField(colGo.name, EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.FieldMinWidth));
 
                 if (mesh != null)
-                    EditorGUILayout.LabelField($"{mesh.vertexCount:N0}v", EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
+                    EditorGUILayout.LabelField($"{UiNumber.Count(mesh.vertexCount)}v", EditorStyles.miniLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
 
                 // Toggle renderer visibility
                 if (mr != null)
@@ -1462,7 +1469,7 @@ namespace SashaRX.UnityMeshLab
                     totalTris += MeshHygieneUtility.GetTriangleCount(m);
                 }
 
-                UiStatus.Note($"LOD{li}: {Meshes(entries.Count)}, {totalVerts:N0} vertices, {totalTris:N0} triangles");
+                UiStatus.Note($"LOD{li}: {Meshes(entries.Count)}, {UiNumber.Count(totalVerts)} vertices, {UiNumber.Count(totalTris)} triangles");
             }
         }
 
@@ -1519,15 +1526,15 @@ namespace SashaRX.UnityMeshLab
             {
                 var r = er.report;
                 var parts = new List<string>();
-                if (r.borderEdges > 0) parts.Add($"{r.borderEdges:N0} open");
-                if (r.uvSeamEdges > 0) parts.Add($"{r.uvSeamEdges:N0} UV seam");
-                if (r.hardEdges > 0) parts.Add($"{r.hardEdges:N0} hard");
-                if (r.nonManifoldEdges > 0) parts.Add($"{r.nonManifoldEdges:N0} non-manifold");
-                if (r.uvFoldoverEdges > 0) parts.Add($"{r.uvFoldoverEdges:N0} UV foldover");
+                if (r.borderEdges > 0) parts.Add($"{UiNumber.Count(r.borderEdges)} open");
+                if (r.uvSeamEdges > 0) parts.Add($"{UiNumber.Count(r.uvSeamEdges)} UV seam");
+                if (r.hardEdges > 0) parts.Add($"{UiNumber.Count(r.hardEdges)} hard");
+                if (r.nonManifoldEdges > 0) parts.Add($"{UiNumber.Count(r.nonManifoldEdges)} non-manifold");
+                if (r.uvFoldoverEdges > 0) parts.Add($"{UiNumber.Count(r.uvFoldoverEdges)} UV foldover");
 
                 var state = r.nonManifoldEdges > 0 || r.uvFoldoverEdges > 0 ? UiState.Warning : UiState.Ok;
                 string info = parts.Count > 0 ? ": " + string.Join(", ", parts) : ", all inside the surface";
-                UiStatus.Line(state, $"{er.meshName}: {r.totalEdges:N0} edges{info}");
+                UiStatus.Line(state, $"{er.meshName}: {UiNumber.Count(r.totalEdges)} edges{info}");
             }
             DrawUnreadMeshes();
         }
@@ -1623,8 +1630,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 DrawLegendItem(PrefabBuilderPalette.Degenerate, "Degenerate tri");
-                DrawLegendItem(PrefabBuilderPreview.ColorSmallFace, $"Tiny face (≤ {MaxFaceArea:G3} m²)");
-                DrawLegendItem(PrefabBuilderPreview.ColorShortEdge, $"Short edge (≤ {MaxEdgeLength:G3} m)");
+                DrawLegendItem(PrefabBuilderPreview.ColorSmallFace, $"Tiny face (≤ {UiNumber.Of(MaxFaceArea, "G3")} m²)");
+                DrawLegendItem(PrefabBuilderPreview.ColorShortEdge, $"Short edge (≤ {UiNumber.Of(MaxEdgeLength, "G3")} m)");
                 DrawLegendItem(PrefabBuilderPalette.Weld, "False seam");
                 DrawLegendItem(PrefabBuilderPalette.UnusedVertex, "Unused vertex (dot)");
                 DrawLegendItem(PrefabBuilderPalette.Healthy, "No problem");
@@ -1681,6 +1688,12 @@ namespace SashaRX.UnityMeshLab
             if (preview == null) return;
             if (previewMode == PreviewMode.EdgeWireframe && preview.HasEdgeOverlays) preview.DrawEdgeWireframe(view);
             if (previewMode == PreviewMode.ProblemAreas && preview.HasUnusedVertOverlays) preview.DrawUnusedVertexDots(view);
+        }
+
+        // The edges and the dots are the shown level's: another level over the canvas, and the Scene view draws them again.
+        void IUvToolPreviewLod.OnPreviewLodPicked(int lod)
+        {
+            if (previewMode != PreviewMode.None) SceneView.RepaintAll();
         }
 
         // ── Unused interface methods ──

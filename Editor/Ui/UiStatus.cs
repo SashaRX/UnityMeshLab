@@ -79,9 +79,11 @@ namespace SashaRX.UnityMeshLab
         /// A few words of small text that say what a pane or a group is for, or what a choice
         /// comes to: no state, nothing to act on.
         /// </summary>
-        internal static void Note(string text)
+        internal static void Note(string text, string tooltip = null)
         {
-            if (!string.IsNullOrEmpty(text)) GUILayout.Label(text, LineStyle);
+            if (string.IsNullOrEmpty(text)) return;
+            GUILayout.Label(UiContent.Temp(text, tooltip), LineStyle);
+            UiLandmarks.TextLast(text, LineStyle);
         }
 
         /// <summary>
@@ -112,17 +114,24 @@ namespace SashaRX.UnityMeshLab
             {
                 Icon(state, tooltip);
                 GUILayout.Label(UiContent.Temp(text, tooltip), IconLineStyle);
+                UiLandmarks.TextLast(text, IconLineStyle);
             }
         }
 
-        /// <summary>A row's state in words, in the state's colour: the State column of a list.</summary>
-        internal static void Text(UiState state, string text, float width, string tooltip = null)
+        /// <summary>
+        /// A row's state in words, in the state's colour: the State column of a list. Of the <paramref name="picked"/> row it
+        /// stands on the selection band, in a lighter colour.
+        /// </summary>
+        internal static void Text(UiState state, string text, float width, string tooltip = null, bool picked = false)
         {
             var previous = GUI.contentColor;
-            GUI.contentColor = UiTheme.StateColor(state);
+            GUI.contentColor = picked ? UiTheme.StateColorOnPicked(state) : UiTheme.StateColor(state);
             GUILayout.Label(UiContent.Temp(text, tooltip), GUILayout.Width(width));
             GUI.contentColor = previous;
         }
+
+        // Unity's icon at the head of a message box.
+        const float MessageIcon = 32f;
 
         /// <summary>
         /// A message box, for what the user has to act on. An explanation of a field is
@@ -132,6 +141,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(text)) return;
             EditorGUILayout.HelpBox(text, Box(state));
+            UiLandmarks.TextLast(text, EditorStyles.helpBox, MessageIcon);
         }
 
         internal static MessageType Box(UiState state) => state switch

@@ -1433,7 +1433,7 @@ namespace SashaRX.UnityMeshLab
 
                 UvProgress.Report(
                     (float)ci / separationConfigs.Length,
-                    $"Try {ci + 1} of {separationConfigs.Length}: mirrored halves {sepThresh:P0} of an island apart");
+                    $"Try {ci + 1} of {separationConfigs.Length}: mirrored halves {UiNumber.Of(100.0 * sepThresh, "0")} % of an island apart");
                 if (UvProgress.CancelRequested)
                 {
                     UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
@@ -1945,8 +1945,8 @@ namespace SashaRX.UnityMeshLab
                 ++outside; overshoot = Mathf.Max(overshoot, distance);
             }
             if (!XatlasRepack.ClampSquashes(overshoot, (uint)Math.Max(1, atlasSide))) return;
-            throw new InvalidOperationException($"{label}: its own UV2 lies outside the lightmap's square, [0,1] (U {min.x:F3}..{max.x:F3}, V {min.y:F3}..{max.y:F3}; "
-                + $"{outside} vertices, up to {overshoot * atlasSide:F1} px at {atlasSide} px). The other LODs would be pressed flat against its edge. "
+            throw new InvalidOperationException($"{label}: its own UV2 lies outside the lightmap's square, [0,1] (U {UiNumber.Of(min.x, "F3")}..{UiNumber.Of(max.x, "F3")}, V {UiNumber.Of(min.y, "F3")}..{UiNumber.Of(max.y, "F3")}; "
+                + $"{outside} vertices, up to {UiNumber.Of(overshoot * atlasSide, "F1")} px at {atlasSide} px). The other LODs would be pressed flat against its edge. "
                 + "Switch Repack Islands on in Fine-tuning to lay the lightmap UV out inside it.");
         }
 
