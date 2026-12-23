@@ -79,6 +79,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Uv/UvTransferWorkflow.Settings.cs",
             // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).
             "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
+            // Remove Saved UV2: the one question of the tab's button and the canvas's.
+            "Editor/Uv/SavedUv2Removal.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
             "Editor/Tools/CleanupTool.FbxFile.cs",

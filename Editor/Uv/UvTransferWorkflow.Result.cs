@@ -391,9 +391,7 @@ namespace SashaRX.UnityMeshLab
                 GUIUtility.ExitGUI();
             }
             EditorGUILayout.Space(UiTheme.RowGap);
-            if (UiActions.Button("Remove Saved UV2",
-                    "Take the lightmap UVs made here off the model: the UV2 of its FBX comes back. Asks first. "
-                    + "Saved collision and settings stay.",
+            if (UiActions.Button(SavedUv2Removal.Title, SavedUv2Removal.Tooltip,
                     UiRole.Danger, PipelineBusy ?? (savedUv2Fbx != null || triedOnModel ? null
                         : "No UV2 made here is saved beside the FBX. One written into the FBX is part of that file.")))
             {
@@ -419,15 +417,34 @@ namespace SashaRX.UnityMeshLab
         void RemoveSavedUv2()
         {
             if (!HasModel) return;
-            string name = Path.GetFileNameWithoutExtension(savedUv2Fbx ?? ctx.SourceFbxPath);
-            string unsaved = HoldsResult ? " The new UV2 that is not saved goes too." : "";
-            if (!UiDialogs.Ask("Remove Saved UV2", "Remove the UV2 made here for '" + name + "'? The model goes back to the UV2 in its FBX."
-                    + unsaved + " Saved collision and settings stay. Undo does not bring it back.", "Remove", CancelButton)) return;
+            var files = SavedUv2Removal.Files(fbxFiles);
+            if (files.Count == 0)
+            {
+                // Taken away meanwhile, by a pull: the tab only has not heard of it.
+                ReadUv2Place();
+                return;
+            }
+            if (!SavedUv2Removal.Ask(ctx, files, UnsavedOver(null)) || SavedUv2Removal.Start(ctx, files)) return;
             ForgetRunProblems();
-            ReimportModel("Remove saved UV2", fbxFiles,
-                // Taken out in the import's own step: a Cancel before it leaves every file whole.
-                fbx => SidecarStore.ClearUv2Entries(new[] { fbx }));
+            runProblem = SavedUv2Removal.NotStarted;
         }
+
+        /// <summary>
+        /// The saved UV2 of the model went, by this tab's button or the one over the canvas (<see cref="SavedUv2Removal"/>),
+        /// and the model was read again.
+        /// </summary>
+        internal void AfterSavedUv2Removed() => ModelReadAgain();
+
+        // The model was imported and read again at the user's word: what was held went with it, and is not lost unawares.
+        void ModelReadAgain()
+        {
+            ForgetRunProblems();
+            OnRefresh();
+            RequestRepaint?.Invoke();
+        }
+
+        // What another model in the place of this one, or this one read again, would lose: every tab's work, not this one's alone.
+        string UnsavedOver(GameObject next) => ctx.UnsavedWork(next) ?? (HoldsResult ? UnsavedWords : null);
 
         // The model's FBX files reimported together in one pass (ModelReimport), each after its own step.
         void ReimportModel(string title, IReadOnlyList<string> fbxPaths, Action<string> each)

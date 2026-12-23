@@ -179,13 +179,6 @@ namespace SashaRX.UnityMeshLab
             return words == null ? null : $"Not saved yet: {words}. Save it, or drop it in its tab: this reads the model again, and it would be lost.";
         }
 
-        // For the question of an action that reads the model again: what goes with it.
-        string WhatReadingAgainDrops()
-        {
-            string words = HeldWords(tools);
-            return words == null ? "" : $"\n\nThe model is read again, and what is not saved goes too: {words}.";
-        }
-
         // Whether the step just undone was a tab's own settings. Every tab is asked: each takes back what is its own.
         internal static bool TabTookUndo(IReadOnlyList<IUvTool> tools)
         {

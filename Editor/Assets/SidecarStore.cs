@@ -186,9 +186,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Drops the UV2 entries of every sidecar behind <paramref name="fbxPaths"/>.
-        /// Collision, its plan and tool settings are kept; a sidecar left with nothing is deleted.
-        /// Returns the number of sidecars that had UV2 entries.
+        /// Drops the UV2 entries of every sidecar behind <paramref name="fbxPaths"/>. Everything else a sidecar
+        /// holds stays: saved collision, its plan, the nodes placed at the root and the tool settings; one left
+        /// with nothing is deleted. Returns the number of sidecars that had UV2 entries.
         /// </summary>
         internal static int ClearUv2Entries(IEnumerable<string> fbxPaths)
         {
@@ -249,14 +249,6 @@ namespace SashaRX.UnityMeshLab
             if (IsEmpty(data)) AssetDatabase.DeleteAsset(PathFor(fbxPath));
             else Save(data);
         }
-
-        /// <summary>
-        /// The reset of a UV2 as the hub's button asks for it: the UV2 entries go
-        /// (<see cref="ClearUv2Entries"/>) and everything else the sidecar holds stays: saved
-        /// collision, its plan, the nodes placed at the root and the tool settings. Returns how
-        /// many sidecars had a UV2.
-        /// </summary>
-        internal static int DeleteKeepingCollisionPlacement(IEnumerable<string> fbxPaths) => ClearUv2Entries(fbxPaths);
 
         /// <summary>Deletes the sidecars behind <paramref name="fbxPaths"/>. Returns how many existed.</summary>
         internal static int Delete(IEnumerable<string> fbxPaths)

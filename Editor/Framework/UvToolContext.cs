@@ -100,6 +100,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: every tab lets go of its own.</summary>
         internal void DropUnsavedWork(GameObject next) => DropsUnsaved?.Invoke(next);
 
+        /// <summary>The saved UV2 of FBX files went (<see cref="SavedUv2Removal"/>); true: the model shown is made of them, and was read again.</summary>
+        internal Action<bool> SavedUv2Removed;
+
         // Set by the window, which knows the tabs; null where a context has none (batch, tests).
         internal Func<GameObject, string> NamesUnsaved;
         internal Action<GameObject> DropsUnsaved;
