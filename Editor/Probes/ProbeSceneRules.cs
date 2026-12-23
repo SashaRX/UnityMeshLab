@@ -148,12 +148,21 @@ namespace SashaRX.UnityMeshLab
         // root). A container may hold its mesh itself: a garage's shell as one object of the zone (SM_GarageRoom_A_1_2).
         // A container is one the rules name, or one the scene's structure read as holding the rooms' walls and floors
         // (ProbeAreaScope.ShellObjects, with a Rooms area that reads the structure).
-        public bool IsArchitecture(Transform transform, Transform stop = null)
+        // A model the structure read as a room's shell by itself (ProbeAreaScope.ShellPieces) is architecture as well.
+        public bool IsArchitecture(Transform transform, Transform stop = null) => Shell(transform, stop, true);
+
+        // Whether an object stands under a container of a room's shell, which bounds the room (ProbeSceneCapture's zone box):
+        // not a piece read as the shell among the room's props, which is its architecture and no bound of it.
+        public bool BoundsRoom(Transform transform, Transform stop = null) => Shell(transform, stop, false);
+
+        private bool Shell(Transform transform, Transform stop, bool pieces)
         {
             var shells = _areas?.ShellObjects;
+            var shellPieces = pieces ? _areas?.ShellPieces : null;
             for (var current = transform; current != null && current != stop; current = current.parent)
             {
-                if (Named(architectureContainers, current.name) || shells != null && shells.Contains(current))
+                if (Named(architectureContainers, current.name) || shells != null && shells.Contains(current)
+                    || shellPieces != null && shellPieces.Contains(current))
                     return true;
             }
             return false;

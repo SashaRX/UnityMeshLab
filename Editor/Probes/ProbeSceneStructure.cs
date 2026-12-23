@@ -199,6 +199,9 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeStructureContainer> Containers = new List<ProbeStructureContainer>();
         // Actual layer identities, not the possibly shared names used in the summary.
         public List<int> ShellNodes = new List<int>();
+        // The models read as the shell one by one, of found rooms whose walls are filed with their props (ShellPieces): their
+        // architecture, never what bounds the room, which stays the box round all it holds.
+        public List<int> ShellPieces = new List<int>();
         public List<ProbeStructureProblem> Problems = new List<ProbeStructureProblem>();
 
         public int Named => Rooms.Count(room => room.reason == ProbeStructureReason.Named);
@@ -691,7 +694,7 @@ namespace SashaRX.UnityMeshLab
                 report.Rooms.Add(new ProbeStructureRoom { node = pair.Key, reason = pair.Value, bounds = totals[pair.Key].hasBounds ? totals[pair.Key].RoomBox : default });
             report.Strays.AddRange(strays.OrderBy(index => index));
             report.Prefix = PrefixOf(report.Rooms, nodes);
-            report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes, settings);
+            report.Containers = Containers(report.Rooms, children, nodes, totals, report.ShellNodes, report.ShellPieces, settings);
             Problems(report, nodes, totals, children, nested, empty, settings);
             Dropped(report, nodes, small, dropped, settings);
             Closed(report, nodes, closed, settings);
@@ -862,6 +865,31 @@ namespace SashaRX.UnityMeshLab
             return around.hasBounds && Footprint(around.bounds) >= settings.FloorShare * Footprint(totals[room].bounds) ? layers : new List<int>();
         }
 
+        // The models under a room that are pieces of a shell themselves (a wall, a slab, a shell cast as one mesh, by their shape),
+        // a room inside it left to itself. Not its box: one counter as large as a wall does not bound a room (ShellLayers).
+        private static List<int> ShellPieces(int room, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes, Total[] totals)
+        {
+            var pieces = new List<int>();
+            var stack = new Stack<int>(Enumerable.Reverse(children[room] ?? new List<int>()));
+            while (stack.Count > 0)
+            {
+                int node = stack.Pop();
+                if (nodes[node].room)
+                    continue;
+                if (nodes[node].model)
+                {
+                    // Baked into the lighting, every part of it: a piece that is not moves in play (a door's leaf), and a
+                    // leaf read as a wall would never open for the light.
+                    if (IsShellLayer(totals[node]) && totals[node].baked == totals[node].renderers)
+                        pieces.Add(node);
+                    continue;
+                }
+                Push(stack, children[node]);
+            }
+            pieces.Sort();
+            return pieces;
+        }
+
         // The box a room, named or found, is judged by: its shell's, the containers read as the shell by their
         // contents with those the rules name, so the found rooms are the same before and after the structure is taken.
         private static Bounds JudgedBox(int room, Total[] totals, List<int>[] children, ProbeStructureSettings settings)
@@ -945,7 +973,7 @@ namespace SashaRX.UnityMeshLab
 
         // The names the rooms' folders repeat, each by what it mostly holds.
         private static List<ProbeStructureContainer> Containers(List<ProbeStructureRoom> rooms, List<int>[] children, IReadOnlyList<ProbeStructureNode> nodes,
-            Total[] totals, List<int> shellNodes, ProbeStructureSettings settings)
+            Total[] totals, List<int> shellNodes, List<int> shellPieces, ProbeStructureSettings settings)
         {
             var found = new Dictionary<string, (int rooms, int renderers, int pieces, int baked)>(StringComparer.Ordinal);
             foreach (var room in rooms)
@@ -954,7 +982,14 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var layers = children[room.node].Where(child => !nodes[child].model && totals[child].renderers > 0).GroupBy(child => Plain(nodes[child].name),
                     StringComparer.Ordinal);
-                shellNodes.AddRange(ShellLayers(room.node, totals, children, settings));
+                var shell = ShellLayers(room.node, totals, children, settings);
+                shellNodes.AddRange(shell);
+                // A found room whose walls are filed with its props (Level_Plan's FairStall: four stalls' walls, floors and roofs
+                // among their crates in one StaticProps, 43 pieces of 89): no layer is its shell, its pieces are. With none the
+                // calculation reads the room as all furniture, no wall to bound its air. They are its architecture only: its
+                // box stays the one round all it holds, as it is judged.
+                if (shell.Count == 0 && room.reason != ProbeStructureReason.Named && totals[room.node].shellNamed == 0)
+                    shellPieces.AddRange(ShellPieces(room.node, children, nodes, totals));
                 foreach (var layer in layers)
                 {
                     found.TryGetValue(layer.Key, out var sum);
@@ -1077,9 +1112,12 @@ namespace SashaRX.UnityMeshLab
             // As a room is known by its contents: a shelf as tall as a wall among a room's props is no shell of it.
             bool HoldsShell(int room) => totals[room].ownWhole > 0 || totals[room].ownPieces >= settings.MinShellPieces;
             var unfiled = report.Rooms.Select(room => room.node).Where(room => HoldsShell(room) && totals[room].shellNamed == 0).ToList();
+            // Read too: a found room whose shell is its pieces filed with its props (ShellPieces).
+            var pieces = new HashSet<int>(report.ShellPieces);
+            bool Read(int room) => totals[room].ownShells > 0 || pieces.Any(piece => Under(piece, room, nodes));
             foreach (bool read in new[] { false, true })
             {
-                var of = unfiled.Where(room => totals[room].ownShells > 0 == read).ToList();
+                var of = unfiled.Where(room => Read(room) == read).ToList();
                 if (of.Count == 0)
                     continue;
                 // Where these rooms' own walls and floors are, never what the other rooms keep theirs under.
@@ -1095,7 +1133,7 @@ namespace SashaRX.UnityMeshLab
                     kind = ProbeStructureProblemKind.ShellContainer, nodes = of,
                     severity = read ? ProbeStructureSeverity.Note : ProbeStructureSeverity.Warning,
                     text = $"{Plural(of.Count, "room has", "rooms have")} no shell container of the project's rules: {rooms}.{seen} "
-                        + (read ? "The large baked ones of each room are read as its walls and floors."
+                        + (read ? "The large baked ones of each room, or those of its pieces shaped as walls and floors where they are filed with its props, are read as its walls and floors."
                             : "None is baked, opaque and large enough to be read as a wall or a floor by itself, so corners and openings may not be found. "
                                 + "Name the container in the project's rules, or take the rooms by structure: what holds walls and floors is then read as the shell."),
                 });

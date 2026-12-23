@@ -701,6 +701,70 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
         }
 
+        // Level_Plan's FairStall found by its contents (2026-12-22): four stalls' walls, floors and roofs among their crates in one
+        // StaticProps, 43 pieces of 89, so no layer is the shell. Its pieces are, the crates not: before, the calculation read
+        // every wall as furniture and found no room to stand in.
+        [Test]
+        public void AFoundRoomWhoseWallsAreFiledWithItsPropsHasThosePiecesAsItsShell()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int stall = Folder(nodes, "FairStall");
+            int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "StaticProps");
+            var crates = new List<int>();
+            // Seven crates: with the leaf below, the pieces shaped as walls and floors stay under half of the container.
+            for (int i = 0; i < 7; i++)
+                crates.Add(Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f));
+            // A door's leaf, as large as a wall and not baked into the lighting: it moves, so it is no piece of the shell.
+            int leaf = Model(nodes, "Door", props, new Vector3(0f, 1.5f, 3.9f), new Vector3(3f, 3f, .1f), baked: false);
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+
+            Assert.AreEqual(ProbeStructureReason.Contents, report.Rooms.Single().reason);
+            CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellPieces, "The floor and the four walls");
+            CollectionAssert.DoesNotContain(report.ShellPieces, leaf, "A leaf that is not baked is no wall");
+            CollectionAssert.IsEmpty(report.ShellPieces.Intersect(crates));
+            CollectionAssert.IsEmpty(report.ShellNodes, "No container bounds it: its box is the one round all it holds");
+            Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
+            Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer
+                && problem.severity == ProbeStructureSeverity.Warning), "Its walls are read: noted, not warned of");
+
+            // Taken (ProbeAreas: ShellObjects of the containers alone), the same room and the same pieces.
+            foreach (int node in report.ShellNodes)
+                nodes[node].shellContainer = true;
+            var taken = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { stall }, taken.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(report.ShellPieces, taken.ShellPieces);
+        }
+
+        // A piece read as the shell among a room's props is its architecture, never what bounds it: a counter as large as a
+        // wall beside a shell cast with its decor in one model leaves the room its whole box.
+        [Test]
+        public void AShellPieceIsArchitectureButBoundsNoRoom()
+        {
+            var stall = Track(new GameObject("Stall_ShellPieceTest"));
+            stall.transform.position = new Vector3(7200f, 0f, 7000f);
+            var props = new GameObject("StaticProps");
+            props.transform.SetParent(stall.transform, false);
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.transform.SetParent(props.transform, false);
+            body.transform.localScale = new Vector3(4f, 3f, 4f);
+            var counter = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            counter.transform.SetParent(props.transform, false);
+            counter.transform.localPosition = new Vector3(1f, 1f, 1f);
+            counter.transform.localScale = new Vector3(1.5f, 1f, .4f);
+            var scope = new ProbeAreaScope();
+            scope.Rooms.Add(stall.transform);
+            scope.ShellPieces.Add(counter.transform);
+            var rules = new ProbeSceneRules().WithAreas(scope);
+
+            Assert.IsTrue(rules.IsArchitecture(counter.transform));
+            Assert.IsFalse(rules.BoundsRoom(counter.transform));
+            Assert.IsFalse(rules.IsArchitecture(body.transform));
+            CollectionAssert.Contains(scope.Copy().ShellPieces, counter.transform);
+            var box = ProbeSceneCapture.ZoneBoxes(stall.scene, rules, withinVolume: false).Single(zone => zone.zone == stall.transform).bounds;
+            Assert.AreEqual(4f, box.size.x, 1e-3f, "The room's box is round all it holds, not round the counter");
+        }
+
         // Level_Plan's SM_Univer_Facade_G: one mesh is the building, a dozen parts of its windows are as large as walls.
         [Test]
         public void AShellCastAsOneMeshIsTheShellBesideManyWindowParts()
