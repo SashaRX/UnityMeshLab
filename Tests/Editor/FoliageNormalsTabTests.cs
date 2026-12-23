@@ -146,6 +146,61 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator ARunAfterApplyToSceneReadsTheModelsOwnNormals()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var filter = leaf.root.GetComponent<MeshFilter>();
+            var own = leaf.mesh.normals;
+            var applied = new List<Mesh>();
+            try
+            {
+                tool.SetRoot(leaf.root);
+                var task = tool.Run(Stage.Transfer);
+                yield return FoliageNormalsToolTests.Await(task);
+                tool.ApplyToScene();
+                Undo.FlushUndoRecordObjects();
+                applied.Add(filter.sharedMesh);
+                Assert.IsFalse(leaf.mesh == filter.sharedMesh, tool.pipeline.Status);
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(filter.sharedMesh) == leaf.mesh);
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(leaf.mesh) == leaf.mesh);
+
+                // The second part turns out to be wood: it has the leaf normals on the copy in the scene.
+                tool.settings.selection = FoliageFaceSelection.SelectedSubmeshIndices;
+                tool.settings.submeshes = new[] { 0 };
+                tool.SettingsChanged();
+                Assert.AreEqual(Stage.Capture, tool.StaleStage);
+                task = tool.Run(Stage.Transfer);
+                yield return FoliageNormalsToolTests.Await(task);
+                Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+                var target = tool.pipeline.Targets.Single();
+                Assert.IsTrue(target.source == leaf.mesh, "The model's mesh, which a save writes into.");
+                CollectionAssert.AreEqual(own, target.localNormals);
+
+                tool.ApplyToScene();
+                Undo.FlushUndoRecordObjects();
+                applied.Add(filter.sharedMesh);
+                var normals = filter.sharedMesh.normals;
+                foreach (int vertex in filter.sharedMesh.GetIndices(1)) Assert.AreEqual(own[vertex], normals[vertex], "The wood has its own normals back.");
+                Undo.PerformUndo();
+                Assert.IsTrue(filter.sharedMesh == applied[0]);
+                Assert.IsTrue(tool.pipeline.CanApply, "The copy before stands for the same mesh: the result still fits the plant.");
+
+                applied[0].colors = new Color[applied[0].vertexCount];
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(applied[0]) == applied[0], "A copy edited since is a mesh of its own.");
+                Assert.IsFalse(tool.pipeline.CanApply);
+                Assert.That(FoliageFbxExport.Problem(applied[0], false), Does.Contain("put the model's own mesh back"));
+            }
+            finally
+            {
+                filter.sharedMesh = leaf.mesh;
+                Undo.ClearAll();
+                foreach (var mesh in applied) if (mesh) Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ASavePromisedNowhereIsSaidBeforeTheRunAndTheSceneIsTheLastPlace()
         {
             using var leaf = new FoliageNormalTransferTests.Fixture();

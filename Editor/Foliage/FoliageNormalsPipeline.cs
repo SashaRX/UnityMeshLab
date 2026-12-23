@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
             List<FoliageLodSelection.Target> current;
             try
             {
-                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None, MeshForSelection);
+                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None);
             }
             catch (InvalidOperationException) { return false; }
             if (current.Count != targets.Count)
@@ -166,13 +166,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             return targets.Count > 0;
-        }
-
-        Mesh MeshForSelection(MeshRenderer renderer)
-        {
-            var mesh = FoliageLodSelection.SharedMesh(renderer);
-            var snapshot = targets.FirstOrDefault(t => t.renderer == renderer);
-            return snapshot != null && mesh == snapshot.applied ? snapshot.source : mesh;
         }
 
         internal static string Key(Stage stage, FoliageNormalsSettings s, GameObject root)

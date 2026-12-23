@@ -30,7 +30,10 @@ namespace SashaRX.UnityMeshLab
         {
             string path = AssetDatabase.GetAssetPath(mesh);
             if (string.IsNullOrEmpty(path))
-                return $"'{mesh.name}' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX.";
+                return $"'{mesh.name}' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX." +
+                    // Apply to Scene made it in an earlier session: which mesh it was made from is no longer known.
+                    (mesh.name.EndsWith(FoliageTargetSnapshot.ResultSuffix, StringComparison.Ordinal)
+                        ? " An earlier Apply to Scene made it: put the model's own mesh back into the Mesh Filter first." : "");
             string file = Path.GetFileName(path);
             if (!SidecarStore.IsFbxPath(path) || !(AssetImporter.GetAtPath(path) is ModelImporter importer))
                 return $"'{mesh.name}' comes from {file}, which is no FBX, so its normals cannot be saved into one.";

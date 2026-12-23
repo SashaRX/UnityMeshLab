@@ -534,7 +534,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (pipeline.Has(FoliageNormalsPipeline.Stage.Capture) && StaleStage != FoliageNormalsPipeline.Stage.Capture)
                 return pipeline.Targets.Select(t => t.source);
-            return availableRenderers.Where(HasLeaves).Select(FoliageLodSelection.SharedMesh);
+            return availableRenderers.Where(HasLeaves).Select(FoliageLodSelection.ModelMesh);
         }
 
         bool HasLeaves(MeshRenderer renderer)
