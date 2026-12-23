@@ -37,6 +37,8 @@ namespace SashaRX.UnityMeshLab.Tests
             string words = LightProbesTool.RefinesOneRoomWords("Kitchen");
             StringAssert.Contains("Kitchen", words);
             StringAssert.Contains("Every room", words);
+            StringAssert.StartsWith("Only the probes in no room are refined.", LightProbesTool.RefinesOneRoomWords(BakedProbeCheck.Room.Outside.label),
+                "The list's entry for the probes outside every room is no room's name");
         }
 
         // How many a wall hides is not counted: the number is the most there can be, and the walls are named.

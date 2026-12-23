@@ -50,7 +50,8 @@ namespace SashaRX.UnityMeshLab
 
         // The room chosen for the list limits the refinement too: said where its button is, or a whole draft seems refined.
         internal static string RefinesOneRoomWords(string room) =>
-            $"Only this room is refined: {room}. It is chosen under Room, over the list of missing probes; choose Every room there to refine the whole draft.";
+            (room == BakedProbeCheck.Room.Outside.label ? "Only the probes in no room are refined. They are" : $"Only this room is refined: {room}. It is")
+            + " chosen under Room, over the list of missing probes; choose Every room there to refine the whole draft.";
 
         string RefineBlockedBy
         {
