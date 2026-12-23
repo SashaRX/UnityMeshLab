@@ -268,6 +268,7 @@ namespace SashaRX.UnityMeshLab
             public ProbeRunSettings settings;
             public Scene scene;
             public bool sceneChanged;
+            public string line;
         }
         List<ProbeRoomProblems> problems;
         List<(string room, string note, Vector3? at)> roomNotes;
@@ -501,10 +502,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A calculation starts: the result on screen is put aside, not thrown away, and the run's own takes its place.
-        void PutResultAside(Scene scene, ProbeRunSettings settings)
+        internal void PutResultAside(Scene scene, ProbeRunSettings settings)
         {
             if (result != null)
-                before = new ResultBefore { result = result, settings = runSettings, scene = runScene, sceneChanged = sceneChanged };
+                before = new ResultBefore { result = result, settings = runSettings, scene = runScene, sceneChanged = sceneChanged, line = resultLine };
             SetResult(null);
             SetStatus("", false);
             runScene = scene;
@@ -523,6 +524,7 @@ namespace SashaRX.UnityMeshLab
             runSettings = kept.settings;
             sceneChanged = kept.sceneChanged;
             SetResult(kept.result);
+            resultLine = kept.line;
             return true;
         }
 

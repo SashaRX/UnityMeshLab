@@ -238,8 +238,11 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.SetRunOutcome(SceneManager.GetActiveScene(), shown, 1, false, null);
             string line = tool.StatusText;
             Assert.IsNotEmpty(line);
-            // Said after the result: nothing of it is true once the start is refused.
-            tool.SetStatus("Now the rooms the list does not have are looked for.", false);
+            // A run over it was cancelled: the result stands again with its line, and what the header says of that run is not true
+            // any more once the next start is refused.
+            tool.PutResultAside(SceneManager.GetActiveScene(), null);
+            tool.SetRunOutcome(SceneManager.GetActiveScene(), null, 1, true, null);
+            Assert.That(tool.StatusText, Does.Contain("the result from before stands"));
 
             for (int press = 0; press < 2; press++)
             {
