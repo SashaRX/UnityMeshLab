@@ -601,10 +601,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 tool.CheckLayerTargetsNow();
                 Call(tool, "KeepLayerStack");
 
-                var kept = VertexColorStackStore.LoadColours(folder, VertexColorStackStore.KeyOf(painted, null));
-                string shownBy = "in:" + GlobalObjectId.GetGlobalObjectIdSlow(entry.renderer);
-                Assert.AreEqual(VertexColorsBefore.Held.Result, kept.Start(new[] { shownBy }, entry.originalMesh.colors, out var start, out _));
-                Assert.AreEqual(.8f, start[0].r, ByteStep);
+                AssertKeptFor(entry, VertexColorStackStore.KeyOf(painted, null));
             }
             finally
             {
@@ -612,6 +609,45 @@ namespace SashaRX.UnityMeshLab.Tests
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 AssetDatabase.DeleteAsset("Assets/" + name);
             }
+        }
+
+        // An object made since its scene was saved last has no lasting name either, until the next save. The tab looks for it as it
+        // is left too: the scene may have been saved just before.
+        [Test]
+        public void TheColoursBeforeOfANewObjectAreKeptWithTheNextSaveOfItsScene()
+        {
+            string name = "MeshLabBakingScene_" + Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            AssetDatabase.CreateFolder("Assets", name);
+            VertexColorBakingTool tool = null;
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, "Assets/" + name + "/Painted.unity"));
+                tool = Halving(out var entry);
+                // A model of an FBX file: its stack is kept by the file, whatever its scene is.
+                Set(tool, "stackKey", "crate");
+                ReadAgain(tool);
+                Call(tool, "ApplyLayers");
+                EditorSceneManager.MarkSceneDirty(scene);
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                Call(tool, "LeaveLayerStack");
+                AssertKeptFor(entry, "crate");
+            }
+            finally
+            {
+                if (tool != null) Call(tool, "ForgetLayers");
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset("Assets/" + name);
+            }
+        }
+
+        // The next session finds the colours before by the name the saved scene gives the object.
+        void AssertKeptFor(MeshEntry entry, string stackKey)
+        {
+            var kept = VertexColorStackStore.LoadColours(folder, stackKey);
+            string shownBy = "in:" + GlobalObjectId.GetGlobalObjectIdSlow(entry.renderer);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, kept.Start(new[] { shownBy }, entry.originalMesh.colors, out var start, out _));
+            Assert.AreEqual(.8f, start[0].r, ByteStep);
         }
 
         // UV2 Transfer shows the model through copies of its meshes: a copy of a painted one carries the result and has no

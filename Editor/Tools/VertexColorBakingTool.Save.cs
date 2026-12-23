@@ -110,6 +110,8 @@ namespace SashaRX.UnityMeshLab
                 new List<(string, List<string>, Color[], Color[])>();
             internal VertexColorsBefore coloursBefore;
             internal string stackKey;
+            // The unsaved edits in the scene that take them too, each with the object showing it.
+            internal readonly List<(Mesh mesh, Renderer shownBy)> edits = new List<(Mesh, Renderer)>();
         }
 
         AskedSave AskSave(IEnumerable<MeshEntry> entries, bool overwriteSource)

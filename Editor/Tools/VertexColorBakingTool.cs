@@ -250,7 +250,7 @@ namespace SashaRX.UnityMeshLab
         {
             shown = false;
             SaveWindowPreferences();
-            KeepLayerStack();
+            LeaveLayerStack();
             textureAo.Deactivate();
             textureLight.Deactivate();
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
@@ -304,7 +304,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             shown = false;
-            KeepLayerStack();
+            LeaveLayerStack();
             textureAo.Clear();
             textureLight.Clear();
             RestorePreview();
@@ -343,7 +343,7 @@ namespace SashaRX.UnityMeshLab
             }
             // What the last press came to was said of the model before.
             if (clicked) bakeOutcome = applyOutcome = variantOutcome = null;
-            KeepLayerStack();
+            LeaveLayerStack();
             ForgetLayers();
             textureAo.Stop();
             textureLight.Stop();
@@ -772,7 +772,7 @@ namespace SashaRX.UnityMeshLab
                         "Switch and Lose It", "Cancel")) return;
                 DropUnsaved();
             }
-            KeepLayerStack();
+            LeaveLayerStack();
             hierarchyMode = mode;
             ScheduleHierarchyRefresh();
             AskLayerCheckIfShown();
