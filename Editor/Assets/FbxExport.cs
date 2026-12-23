@@ -1593,7 +1593,8 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="renameMap"/> (optional), and renames scene nodes that the export
         /// renamed. A name several meshes of the file share binds nothing, and a renderer whose
         /// mesh cannot be named stays Missing and is reported: a guess would bind it to a
-        /// neighbour's mesh. Records Undo for every change.
+        /// neighbour's mesh. A mesh of another model file under the group (a file per LOD, each with a mesh of one
+        /// name) stays as it is. Records Undo for every change.
         /// </summary>
         internal static void RelinkSceneMeshReferences(string fbxPath, Dictionary<string, string> renameMap, LODGroup lodGroup)
         {
@@ -1627,6 +1628,8 @@ namespace SashaRX.UnityMeshLab
                 if (SceneEditRegistry.KeepsRenderer(mf, mf.sharedMesh)) continue;
                 if (mf.sharedMesh != null)
                 {
+                    // A working copy is of the file its import is of.
+                    if (OfAnotherModel(SceneEditRegistry.TryGetImported(mf, mf.sharedMesh, out var imported) ? imported : mf.sharedMesh, fbxPath)) continue;
                     string meshName = mf.sharedMesh.name;
                     if (renameMap != null && renameMap.TryGetValue(meshName, out string newName)) meshName = newName;
                     if (meshByName.TryGetValue(meshName, out var freshMesh) && mf.sharedMesh != freshMesh)
@@ -1667,6 +1670,7 @@ namespace SashaRX.UnityMeshLab
                 if (mc == null) continue;
                 if (mc.sharedMesh != null)
                 {
+                    if (OfAnotherModel(mc.sharedMesh, fbxPath)) continue;
                     string meshName = mc.sharedMesh.name;
                     if (renameMap != null && renameMap.TryGetValue(meshName, out string newName)) meshName = newName;
                     if (meshByName.TryGetValue(meshName, out var freshMesh) && mc.sharedMesh != freshMesh)
@@ -1701,6 +1705,14 @@ namespace SashaRX.UnityMeshLab
 
             if (relinked > 0)
                 UvtLog.Info($"[FBX Export] Relinked {relinked} mesh reference(s) after reimport.");
+        }
+
+        // Whether a mesh is of a model file that is not the one at fbxPath. One of no model file (a working copy, a
+        // generated .asset) is not: its name alone tells what it stands for.
+        static bool OfAnotherModel(Mesh mesh, string fbxPath)
+        {
+            string file = AssetDatabase.GetAssetPath(mesh);
+            return SidecarStore.IsFbxPath(file) && !string.Equals(file, fbxPath, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

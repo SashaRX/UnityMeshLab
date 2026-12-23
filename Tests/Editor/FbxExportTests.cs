@@ -577,6 +577,50 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARelinkLeavesTheMeshOfAnotherFileUnderTheGroupThoughItsNameIsTheSame()
+        {
+            // A file per LOD, both exported with the object named Rock: each level shows its own file's mesh.
+            string folderName = "MeshLabFbxTwoFiles_" + System.Guid.NewGuid().ToString("N");
+            string folder = "Assets/" + folderName;
+            AssetDatabase.CreateFolder("Assets", folderName);
+            try
+            {
+                Mesh Imported(string path)
+                {
+                    FbxExport.Write(path, Node("Rock", null, Quad("Rock"), renderer: true));
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                    return AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Rock");
+                }
+                string[] files = { folder + "/Rock_LOD0.fbx", folder + "/Rock_LOD1.fbx" };
+                var meshes = files.Select(Imported).ToArray();
+                var root = Node("Rock", null);
+                var group = root.AddComponent<LODGroup>();
+                var levels = meshes.Select((mesh, i) => Node("Rock_LOD" + i, root.transform, mesh, renderer: true)).ToArray();
+                foreach (var level in levels) level.AddComponent<MeshCollider>().sharedMesh = level.GetComponent<MeshFilter>().sharedMesh;
+                // A working copy the pipeline made of the second file's mesh is that file's too.
+                var copy = Object.Instantiate(meshes[1]);
+                copy.name = meshes[1].name;
+                scratch.Add(copy);
+                var edited = levels[1].GetComponent<MeshFilter>();
+                SceneEditRegistry.Register(edited, meshes[1], copy, workingCopy: true);
+                edited.sharedMesh = copy;
+
+                FbxExport.RelinkSceneMeshReferences(files[0], null, group);
+                Assert.AreSame(meshes[0], levels[0].GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(copy, edited.sharedMesh, "the save of the first file leaves the second's working copy");
+                Assert.AreSame(meshes[1], levels[1].GetComponent<MeshCollider>().sharedMesh);
+
+                FbxExport.RelinkSceneMeshReferences(files[1], null, group);
+                for (int i = 0; i < levels.Length; i++)
+                {
+                    Assert.AreSame(meshes[i], levels[i].GetComponent<MeshFilter>().sharedMesh, files[i]);
+                    Assert.AreSame(meshes[i], levels[i].GetComponent<MeshCollider>().sharedMesh, files[i]);
+                }
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
+        }
+
+        [Test]
         public void BindingsRelinkByTheNameTheExportGaveTheMesh()
         {
             // A renderer noted before the write showed "Chair"; the normalisation wrote that mesh
