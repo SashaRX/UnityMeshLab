@@ -823,7 +823,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
             else if (removing)
-                UiStatus.Line(UiState.Running, "Saving prefabs: the progress and Cancel are in the strip at the bottom of the window.");
+                UiStatus.Line(UiState.Running, removingWords + ": the progress and Cancel are in the strip at the bottom of the window.");
             else
             {
                 UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");

@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
     {
         // The tab's job looks at the prefabs of the never seen meshes or saves the new ones: not a read of the open scenes.
         bool removing;
+        // Which of the two, in words.
+        string removingWords;
         // The mostly hidden objects go with the never seen: asked for anew with each result, never kept.
         bool alsoMostly;
         // The listed objects Turn Off takes that are still on, those of them that are mostly hidden, and the listed never seen
@@ -172,13 +174,14 @@ namespace SashaRX.UnityMeshLab
             var plan = new HiddenMeshVariants.Plan();
             var look = new UiJob(ToolName).InSlices("Looking at the prefabs", () => HiddenMeshVariants.Look(hidden, plan))
                 .Then((outcome, error) => PrefabsSeen(plan, never, outcome, error));
-            StartRemoving(look, "Looking at the prefabs of the never seen objects…");
+            StartRemoving(look, "Looking at the prefabs of the never seen objects");
         }
 
         void StartRemoving(UiJob job, string words)
         {
             removing = true;
-            if (Run(job)) SetStatus(words, false);
+            removingWords = words;
+            if (Run(job)) SetStatus(words + "…", false);
             else
             {
                 removing = false;
@@ -205,25 +208,28 @@ namespace SashaRX.UnityMeshLab
 
         void AskAndSave(HiddenMeshVariants.Plan plan, List<VisibilityResult> never)
         {
-            // Asked after the look, which ran while the editor was live.
-            if (!IsActive || TurnOffBlockedBy() != null) return;
-            if (!UiDialogs.Ask("Make prefabs without never seen objects", PrefabQuestion(plan, never), "Save Prefabs", "Cancel")) return;
+            // Asked after the look, which ran while the editor was live: a question is no answer to another tab, or to a scene
+            // that changed meanwhile.
+            if (!IsActive)
+            {
+                SetStatus("The prefabs were looked at while another tab was shown, and none was saved: press Make Prefabs Without Them again.", false);
+                return;
+            }
+            string blocked = TurnOffBlockedBy();
+            if (blocked != null)
+            {
+                SetStatus("The prefabs were looked at, none was saved. " + blocked, false);
+                return;
+            }
+            if (!UiDialogs.Ask("Make prefabs without never seen objects", PrefabQuestion(plan, never), plan.New > 0 ? "Save Prefabs" : "Use Prefabs", "Cancel")) return;
             var job = new UiJob(ToolName).InSlices("Saving prefabs", () => HiddenMeshVariants.Save(plan))
                 .Then((outcome, error) => Removed(plan.report, outcome, error));
-            StartRemoving(job, "Saving prefabs…");
+            StartRemoving(job, plan.New > 0 ? "Saving prefabs" : "Putting the prefabs in place");
         }
 
         string PrefabQuestion(HiddenMeshVariants.Plan plan, List<VisibilityResult> never)
         {
-            int instances = 0;
-            foreach (var item in plan.items) instances += item.instances.Count;
-            var words = new List<string>
-            {
-                $"Save {plan.items.Count:N0} new prefab(s) without the meshes of the never seen objects, and use them for {instances:N0} object(s) of the open scenes?",
-                "Each is a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " beside its prefab. The prefabs themselves do not change. " +
-                    "Undo puts the old prefabs back into the scene; the new files stay in the project.",
-                plan.LeftWords(), NeverSeenMeans, MoveWords(never), ShadowsGo,
-            };
+            var words = new List<string> { plan.Question(), plan.LeftWords(), NeverSeenMeans, MoveWords(never), ShadowsGo };
             if (stale) words.Add(ChangeWords());
             return string.Join("\n\n", words.FindAll(line => !string.IsNullOrEmpty(line)));
         }
@@ -234,7 +240,12 @@ namespace SashaRX.UnityMeshLab
             // The instances swapped lost their hidden objects: the rows of those are gone with them.
             byObject = null;
             listDirty = true;
-            if (report.instances > 0) MarkStale("new prefabs took the place of " + report.instances.ToString("N0") + " object(s)");
+            if (report.instances > 0)
+            {
+                // Named for what it was, not for the first of the imports and replaced objects it was made of.
+                stale = false;
+                MarkStale("new prefabs took the place of " + report.instances.ToString("N0") + " object(s)");
+            }
             string words = report.Words();
             if (outcome == UiJobOutcome.Cancelled) words = "Cancelled. " + words;
             else if (outcome == UiJobOutcome.Failed) words = (error?.Message ?? "The prefabs could not be saved.") + " " + words;
