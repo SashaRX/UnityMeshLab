@@ -878,7 +878,9 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (nodes[node].model)
                 {
-                    if (IsShellLayer(totals[node]))
+                    // Baked into the lighting, every part of it: a piece that is not moves in play (a door's leaf), and a
+                    // leaf read as a wall would never open for the light.
+                    if (IsShellLayer(totals[node]) && totals[node].baked == totals[node].renderers)
                         pieces.Add(node);
                     continue;
                 }

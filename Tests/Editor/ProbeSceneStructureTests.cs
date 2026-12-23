@@ -713,11 +713,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var crates = new List<int>();
             for (int i = 0; i < 6; i++)
                 crates.Add(Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f));
+            // A door's leaf, as large as a wall and not baked into the lighting: it moves, so it is no piece of the shell.
+            int leaf = Model(nodes, "Door", props, new Vector3(0f, 1.5f, 3.9f), new Vector3(3f, 3f, .1f), baked: false);
 
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
             Assert.AreEqual(ProbeStructureReason.Contents, report.Rooms.Single().reason);
             CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellPieces, "The floor and the four walls");
+            CollectionAssert.DoesNotContain(report.ShellPieces, leaf, "A leaf that is not baked is no wall");
             CollectionAssert.IsEmpty(report.ShellPieces.Intersect(crates));
             CollectionAssert.IsEmpty(report.ShellNodes, "No container bounds it: its box is the one round all it holds");
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);

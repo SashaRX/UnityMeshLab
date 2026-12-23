@@ -59,11 +59,17 @@ namespace SashaRX.UnityMeshLab
         public Vector3[] Floors;
         // The side of a column of the read: the floor one point stands for is Spacing × Spacing.
         public float Spacing;
+        // The pose the read walked with. A room analysed with a lower or a thinner pose (prone, under a pipe the read's pose
+        // does not pass) holds places that read never reached: its walk then starts as without the read (Tells).
+        public float PoseHeight, PoseRadius;
+
+        // Whether the read says where a pose of this size gets to: it walked with one no taller and no wider.
+        public bool Tells(ProbeSpaceSettings settings) => PoseHeight <= settings.PoseHeight + .001f && PoseRadius <= settings.PoseRadius + .001f;
 
         // None where the read had no floor to start from and took every floor as reached: it says nothing then.
-        public static ProbeEnteredFloors Of(ProbeOutdoorSurface surface)
+        public static ProbeEnteredFloors Of(ProbeOutdoorSurface surface, ProbeOutdoorSettings settings)
         {
-            if (surface == null || !surface.Seeded || surface.Spans == null)
+            if (surface == null || settings == null || !surface.Seeded || surface.Spans == null)
                 return null;
             var floors = new List<Vector3>();
             for (int column = 0; column + 1 < surface.Start.Length; column++)
@@ -73,7 +79,7 @@ namespace SashaRX.UnityMeshLab
                     if (surface.Spans[i].reachable)
                         floors.Add(new Vector3(foot.x, surface.Spans[i].floor, foot.z));
             }
-            return new ProbeEnteredFloors { Floors = floors.ToArray(), Spacing = surface.ColumnSize };
+            return new ProbeEnteredFloors { Floors = floors.ToArray(), Spacing = surface.ColumnSize, PoseHeight = settings.PoseHeight, PoseRadius = settings.AgentRadius };
         }
     }
 
@@ -964,7 +970,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 // Where the scene's player space was read, the walk starts in every part of the room the player gets to, and
                 // in none he does not: a row of stalls is walked in the open ones, a facade's ledge and a shut garage in none.
-                var seeds = _entered != null ? EnteredSeeds(zone, step) : null;
+                var seeds = _entered != null && _entered.Tells(settings) ? EnteredSeeds(zone, step) : null;
                 if (seeds == null)
                 {
                     seeds = new List<int>();
