@@ -560,6 +560,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACheckRowsButtonSaysWhatItsFixDoes()
+        {
+            var row = new UiCheck { Found = 2, Fixable = true, Run = UiCheckRun.NotChecked };
+            Assert.AreEqual("Check", UiCheckRow.ButtonLabel(row), "Nothing found yet: nothing to fix");
+            row.Run = UiCheckRun.Checked;
+            Assert.AreEqual("Fix", UiCheckRow.ButtonLabel(row));
+            row.FixLabel = "Fix in FBX\u2026";
+            Assert.AreEqual("Fix in FBX\u2026", UiCheckRow.ButtonLabel(row), "A fix that writes a file says so on the button");
+            row.Fixable = false;
+            Assert.AreEqual("Check", UiCheckRow.ButtonLabel(row), "No fix exists: the button checks again");
+        }
+
+        [Test]
+        public void AnEditThatSavesAPrefabNeverPromisesUndo()
+        {
+            var instance = new EditTargetLink(EditLevel.Instance, null, null) { PrefabInstance = true };
+            var prefab = new EditTargetLink(EditLevel.Prefab, null, "Assets/Props/Barrier.prefab");
+            var open = new EditTargetLink(EditLevel.Prefab, null, "Assets/Props/Barrier.prefab") { OpenInPrefabMode = true };
+            StringAssert.Contains("Undo", UiEditTarget.UndoWords(instance));
+            StringAssert.Contains("Undo", UiEditTarget.UndoWords(open), "Prefab Mode edits its contents with Undo");
+            StringAssert.Contains("Barrier.prefab", UiEditTarget.UndoWords(prefab));
+            StringAssert.DoesNotContain("Undo", UiEditTarget.UndoWords(prefab));
+            Assert.IsTrue(UiEditTarget.SavesPrefab(prefab));
+            Assert.IsFalse(UiEditTarget.SavesPrefab(open));
+            Assert.IsFalse(UiEditTarget.SavesPrefab(null));
+        }
+
+        [Test]
         public void AGroupOfCheckRowsCountsItsRowsByLevel()
         {
             var error = new UiCheck { Run = UiCheckRun.Checked, Found = 4, Level = UiState.Error };
