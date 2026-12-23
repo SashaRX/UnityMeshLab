@@ -87,7 +87,12 @@ namespace SashaRX.UnityMeshLab
         internal readonly Manifest Data;
         readonly UvToolContext context;
         bool failed;
-        internal static string LastManifest => EditorPrefs.GetString(LastPathKey, "");
+        /// <summary>The manifest of the last capture made in this project, "" for none; Replay Last Capture opens it. A test puts back the one it found.</summary>
+        internal static string LastManifest
+        {
+            get => EditorPrefs.GetString(LastPathKey, "");
+            set => EditorPrefs.SetString(LastPathKey, value);
+        }
 
         TransferCaseCapture(UvToolContext ctx, string run)
         {
@@ -103,7 +108,7 @@ namespace SashaRX.UnityMeshLab
                 packageVersion = provenance.pkgVersion, gitSha = provenance.gitSha, gitBranch = provenance.gitBranch,
                 gitDirty = provenance.gitDirty, packagePath = info?.resolvedPath ?? "" };
             Save();
-            EditorPrefs.SetString(LastPathKey, Path.Combine(Folder, "manifest.json"));
+            LastManifest = Path.Combine(Folder, "manifest.json");
         }
 
         internal static TransferCaseCapture Begin(UvToolContext ctx, object workflow, string run)

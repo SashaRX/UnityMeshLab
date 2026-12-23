@@ -157,11 +157,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal string CurrentPreviewKey()
         {
-            var opts = BuildGenerationOptions(baselineStartLod);
+            var settings = new List<float>();
+            AddSettings(settings, BuildGenerationOptions(baselineStartLod));
             var key = new StringBuilder();
-            key.Append(groupVersion).Append('|').Append(baselineStartLod).Append('|').Append(opts.count);
-            for (int i = 0; i < opts.count; i++) AppendLevel(key, opts, i);
-            AppendShared(key, opts);
+            key.Append(groupVersion).Append('|').Append(baselineStartLod);
+            foreach (float setting in settings) key.Append('|').Append(setting.ToString("R", CultureInfo.InvariantCulture));
             // The group's transition heights: a level's error is set at the height it starts to show, and Commit
             // refuses a run planned for other heights, so a height changed in the Inspector makes another run.
             var group = Context?.LodGroup;

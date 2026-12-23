@@ -13,6 +13,11 @@ namespace SashaRX.UnityMeshLab.Tests
 {
     public class TransferCaptureTests
     {
+        // Replay Last Capture keeps to the capture of whoever runs the tests.
+        string lastCapture;
+        [SetUp] public void KeepTheLastCapture() => lastCapture = TransferCaseCapture.LastManifest;
+        [TearDown] public void PutTheLastCaptureBack() => TransferCaseCapture.LastManifest = lastCapture;
+
         [Serializable] sealed class DetailPayload
         {
             public float[] values;

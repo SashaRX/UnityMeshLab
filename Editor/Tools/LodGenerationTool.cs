@@ -13,9 +13,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -90,8 +88,8 @@ namespace SashaRX.UnityMeshLab
         float[] groupHeights, plannedHeights;
         /// <summary>The group holds levels this tab made; it stands in a prefab, whose save would lose their meshes; its source level is a reduced one.</summary>
         bool holdsGenerated, inPrefab, sourceReduced;
-        /// <summary>One Generate: the settings its levels were made with, as text.</summary>
-        sealed class MadeRun { internal string settings; }
+        /// <summary>One Generate: the settings its levels were made with (<see cref="AddSettings"/>).</summary>
+        sealed class MadeRun { internal float[] settings; }
         /// <summary>
         /// The run that made each level in the scene, by the level's object: an Undo or another model shown in between
         /// neither loses nor mixes them.
@@ -994,7 +992,7 @@ namespace SashaRX.UnityMeshLab
         internal void ReadMadeWithOthers()
         {
             MadeWithOthers = holdsGenerated && lastRun != null && baselineStartLod >= lastRunAfter && baselineStartLod <= lastRunStart
-                && lastRun.settings != RunSettings(baselineStartLod);
+                && !SettingsNow(baselineStartLod).SequenceEqual(lastRun.settings);
         }
 
         // The last run whose levels the group still holds, and where it stands now: a slot emptied before its levels, or a
@@ -1037,7 +1035,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The run's settings as they are when it starts: they can be changed while it goes on.
-        void NoteRunning(int startLod) => running = new MadeRun { settings = RunSettings(startLod) };
+        void NoteRunning(int startLod) => running = new MadeRun { settings = SettingsNow(startLod).ToArray() };
 
         void NoteMade(LodPipelineOps.Result result)
         {
@@ -1046,32 +1044,36 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The settings of the levels a run from there makes, as the tab shows them: the limits as shares of the level the run
-        // starts after, so an edit of the model's own meshes changes nothing here.
-        string RunSettings(int startLod)
+        // starts after, so an edit of the model's own meshes changes nothing here. One list, filled anew by each call.
+        List<float> SettingsNow(int startLod)
         {
-            var options = RunOptions(startLod, generateLodRatios);
-            var key = new StringBuilder().Append(options.count);
-            for (int i = 0; i < options.count; i++) AppendLevel(key, options, i);
-            AppendShared(key, options);
-            return key.ToString();
+            settingsNow.Clear();
+            AddSettings(settingsNow, RunOptions(startLod, generateLodRatios));
+            return settingsNow;
         }
+        readonly List<float> settingsNow = new List<float>();
 
-        static void AppendLevel(StringBuilder key, LodPipelineOps.Options options, int level)
+        /// <summary>What a run's levels are made with, as numbers: two runs with equal ones make the same levels of the same source.</summary>
+        static void AddSettings(List<float> to, LodPipelineOps.Options options)
         {
-            if (level >= options.count || level >= options.ratios.Length) return;
-            float error = options.pixelErrors != null && level < options.pixelErrors.Length ? options.pixelErrors[level] : options.core.pixelError;
-            key.Append('|').Append(options.ratios[level].ToString("R", CultureInfo.InvariantCulture)).Append('/').Append(error.ToString("R", CultureInfo.InvariantCulture));
-        }
-
-        static void AppendShared(StringBuilder key, LodPipelineOps.Options options)
-        {
+            to.Add(options.count);
+            for (int i = 0; i < options.count && i < options.ratios.Length; i++)
+            {
+                to.Add(options.ratios[i]);
+                to.Add(options.pixelErrors != null && i < options.pixelErrors.Length ? options.pixelErrors[i] : options.core.pixelError);
+            }
             var c = options.core;
-            key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
-               .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom).Append('|').Append(c.reachRatio);
-            if (options.reduceSource)
-                key.Append("|source ").Append(options.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
-                   .Append('/').Append(options.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
+            to.Add(c.shapeAngle);
+            to.Add(c.screenHeight);
+            to.Add(c.diagonalError);
+            to.Add(c.allowance);
+            to.Add((int)c.uv2Seams);
+            to.Add(c.freeShapeEdgesFrom);
+            to.Add(c.reachRatio ? 1 : 0);
+            to.Add(options.reduceSource ? 1 : 0);
+            if (!options.reduceSource) return;
+            to.Add(options.sourceRatio);
+            to.Add(options.sourcePixelError);
         }
 
         void Finish(UiJobOutcome outcome, LodPipelineOps.Result result, Exception failed)

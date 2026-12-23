@@ -347,20 +347,25 @@ namespace SashaRX.UnityMeshLab.Tests
             ctx.MeshEntries.Add(far);
             ctx.AtlasResolution = 128;
             string before = TransferCaseCapture.LastManifest;
-            var run = (Task)typeof(UvTransferWorkflow).GetMethod(captured ? "ExecCapturedRunAsync" : "ExecRunPipelineAsync", Private).Invoke(workflow, null);
-            while (!run.IsCompleted) yield return null;
-            run.GetAwaiter().GetResult();
-            if (captured)
+            try
             {
-                Assert.AreNotEqual(before, TransferCaseCapture.LastManifest, "the run wrote a capture");
-                string captureFolder = Path.GetDirectoryName(TransferCaseCapture.LastManifest);
-                try
+                var run = (Task)typeof(UvTransferWorkflow).GetMethod(captured ? "ExecCapturedRunAsync" : "ExecRunPipelineAsync", Private).Invoke(workflow, null);
+                while (!run.IsCompleted) yield return null;
+                run.GetAwaiter().GetResult();
+                if (captured)
                 {
+                    Assert.AreNotEqual(before, TransferCaseCapture.LastManifest, "the run wrote a capture");
                     var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(TransferCaseCapture.LastManifest));
-                    var stage = TransferCaseCapture.ReadDetails<TransferCaseCapture.Stage>(captureFolder, manifest.stages[0].details);
+                    var stage = TransferCaseCapture.ReadDetails<TransferCaseCapture.Stage>(Path.GetDirectoryName(TransferCaseCapture.LastManifest), manifest.stages[0].details);
                     CollectionAssert.AreEqual(new[] { 0 }, stage.meshes.Select(m => m.lod), "of the ticked LOD alone");
                 }
-                finally { Directory.Delete(captureFolder, true); }
+            }
+            finally
+            {
+                // The capture of whoever runs the tests stays the last one.
+                string mine = TransferCaseCapture.LastManifest;
+                TransferCaseCapture.LastManifest = before;
+                if (mine != before) Directory.Delete(Path.GetDirectoryName(mine), true);
             }
             Assert.IsFalse(ctx.CaptureNextTransfer);
             Assert.IsTrue(near.repackedMesh, "the ticked LOD is made anew");
