@@ -252,6 +252,73 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheLastLevelsMadeOneRunAfterAnotherAreMadeAgainFromWhereTheLastRunStarted()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(3);
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            tool.ReadGroup();
+            tool.StartAt(2);
+            Generate(tool, 2);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            var first = context.LodGroup.GetLODs()[1].renderers[0];
+
+            Assert.IsFalse(MadeWithOthers(tool), "nothing was changed");
+            Assert.That(tool.StartLod, Is.EqualTo(2), "no level is the model's any more, and LOD1 still stays");
+            tool.StartAt(1);
+            Assert.That(tool.StartLod, Is.EqualTo(1), "it can be made again when asked");
+            Assert.IsFalse(MadeWithOthers(tool), "another run than the last one");
+            tool.StartAt(2);
+            Assert.That(tool.StartLod, Is.EqualTo(2));
+
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+            Generate(tool, tool.StartLod);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(3), "LOD2 is replaced, not taken out");
+            Assert.That(lods[1].renderers[0], Is.SameAs(first));
+            Assert.IsFalse(MadeWithOthers(tool));
+        }
+
+        [Test]
+        public void LevelsMovedUpOverAnEmptyOneAreKnownByTheirRun()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(3);
+            var lods = context.LodGroup.GetLODs();
+            Object.DestroyImmediate(lods[1].renderers[0].gameObject);
+            lods[1].renderers = new Renderer[0];
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            SetField(tool, "generateLodCount", 2);
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(3));
+
+            Generate(tool, 3);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(4), "no empty level is left");
+            Assert.IsFalse(MadeWithOthers(tool), "nothing was changed");
+            Assert.That(tool.StartLod, Is.EqualTo(2));
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+        }
+
+        [Test]
+        public void ALevelLeftOutOfUv2TransferIsStillTheModels()
+        {
+            var (tool, context) = CreateToolWithAuthoredLevels(2);
+            foreach (var entry in context.ForLod(1)) entry.include = false;
+
+            tool.ReadGroup();
+
+            Assert.That(tool.StartLod, Is.EqualTo(2), "it is not made again unasked");
+        }
+
+        [Test]
         public void Regenerate_KeepsEditedWorkingSourceAndItsBindings()
         {
             var (tool, context) = CreateToolWithSource();

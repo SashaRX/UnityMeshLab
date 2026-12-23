@@ -349,7 +349,7 @@ namespace SashaRX.UnityMeshLab
             previewRunKey = null;
             previewRequestedKey = null;
             DestroyPreviewMeshes();
-            NoteRunning(run.StartLod, BuildGenerationOptions(run.StartLod));
+            NoteRunning(run.StartLod);
             return LodPipelineOps.JobFromRun(run, Finish, out _);
         }
     }
