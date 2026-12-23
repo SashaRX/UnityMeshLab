@@ -711,7 +711,8 @@ namespace SashaRX.UnityMeshLab.Tests
             int stall = Folder(nodes, "FairStall");
             int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "StaticProps");
             var crates = new List<int>();
-            for (int i = 0; i < 6; i++)
+            // Seven crates: with the leaf below, the pieces shaped as walls and floors stay under half of the container.
+            for (int i = 0; i < 7; i++)
                 crates.Add(Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f));
             // A door's leaf, as large as a wall and not baked into the lighting: it moves, so it is no piece of the shell.
             int leaf = Model(nodes, "Door", props, new Vector3(0f, 1.5f, 3.9f), new Vector3(3f, 3f, .1f), baked: false);
