@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
     internal static class UiSection
     {
         internal const string TuningTitle = "Fine-tuning";
-        const string TuningHelp = "Settings that are right for most models as they stand. The title says (changed) while one of them is not at its default.";
+        const string TuningHelp = "Settings that are right in most cases as they stand. The title says (changed) while one of them is not at its default.";
         const string DefaultsLabel = "Defaults";
         const string DefaultsHelp = "Put every value of this section back to its default.";
         internal const string DebugTitle = "Debug";
@@ -125,15 +125,17 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 bool open = UiFolds.Get(key, openByDefault), now;
+                int mark;
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     now = EditorGUILayout.Foldout(open, HeaderText(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open),
                         true, BoxTitleStyle);
-                    UiLandmarks.MarkLast(title);
+                    mark = UiLandmarks.MarkLast(title);
                     DefaultsButton(isDefault, reset);
                 }
                 UiFolds.Set(key, now);
                 if (now) body();
+                UiLandmarks.Ends(mark);
                 return now;
             }
         }
@@ -141,15 +143,18 @@ namespace SashaRX.UnityMeshLab
         // Always there, off while nothing differs: a control that came and went would move the keyboard's field while a value is typed.
         static void DefaultsButton(bool isDefault, Action reset)
         {
+            string help = isDefault ? "Every value of this section is at its default." : DefaultsHelp;
             using (new EditorGUI.DisabledScope(isDefault))
-                if (GUILayout.Button(new GUIContent("Defaults", isDefault ? "Every value of this section is at its default."
-                        : "Put every value of this section back to its default."), EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth)))
-                {
-                    // The field being typed in would write its text back over the default.
-                    GUIUtility.keyboardControl = 0;
-                    reset();
-                    GUI.changed = true;
-                }
+            {
+                bool pressed = GUILayout.Button(new GUIContent(DefaultsLabel, help), EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth));
+                UiLandmarks.MarkLast(DefaultsLabel, help);
+                if (!pressed) return;
+                UiLandmarks.Pressed(DefaultsLabel);
+                // The field being typed in would write its text back over the default.
+                GUIUtility.keyboardControl = 0;
+                reset();
+                GUI.changed = true;
+            }
         }
 
         /// <summary>A box's title, with "(changed)" while it is closed over a value that is not its default.</summary>
@@ -167,17 +172,7 @@ namespace SashaRX.UnityMeshLab
                 int title = UiLandmarks.MarkLast(TuningTitle, TuningHelp);
                 if (!open) UiLandmarks.Ends(title);
                 GUILayout.FlexibleSpace();
-                using (new EditorGUI.DisabledScope(isDefault))
-                {
-                    bool pressed = GUILayout.Button(new GUIContent(DefaultsLabel, DefaultsHelp), EditorStyles.miniButton,
-                        GUILayout.Width(UiTheme.DefaultsWidth));
-                    UiLandmarks.MarkLast(DefaultsLabel, DefaultsHelp);
-                    if (pressed)
-                    {
-                        UiLandmarks.Pressed(DefaultsLabel);
-                        reset();
-                    }
-                }
+                DefaultsButton(isDefault, reset);
             }
             return open;
         }
