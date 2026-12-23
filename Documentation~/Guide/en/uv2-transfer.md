@@ -76,7 +76,7 @@ What the tab shows depends on what you selected:
 The canvas shows the lightmap UVs. **Fill** under it chooses the colours:
 
 - Islands: a colour for each island. It is the same colour on every LOD. Problems that were found are drawn on top.
-- Status: each island by how many of its faces are faulty. Bad means about a third of them or more.
+- Status: each island by how many of its faces are faulty. Small faults means up to 30 % of them, Bad means more. No place means that the island fitted nowhere and has no lightmap UVs.
 - Island Match: one colour stands for one island of LOD0, so you see what each island of LOD1 was matched with.
 - Validation: a colour for each kind of problem.
 - None: only the lines.
@@ -114,7 +114,7 @@ With two meshes or more a list stands at the right of the canvas. As it comes, a
 - To give each mesh a layout over the whole square, tick **Atlas per mesh** and make the UVs again. It takes a lightmap for each mesh, and one mesh can be made again without the others. Good for a building of large pieces.
 - To leave a mesh as it is, take its tick off: it keeps the UVs it has. Do this with **Atlas per mesh** on. In a shared layout the ticked meshes would be packed over the one left out.
 
-The ticks say what a run works on, not what is saved. A save takes every mesh that has new UVs, ticked or not.
+The ticks say what a run works on, not what is saved. A save takes every mesh that has new UVs, ticked or not. When one mesh of the FBX stands in the model several times, the file keeps one layout for all its copies: the one made last.
 
 ## Keep the lightmap UVs of LOD0
 
@@ -164,7 +164,7 @@ The next import of the model takes the tried UVs away. They are only on your com
 |---|---|
 | **New UV2 Without LODGroup** | Takes all active meshes under the selected object as one model. Changes nothing in the scene. |
 | **Repeat the last LOD of parts that have fewer** | For **Create LODGroup** below it, when some parts have fewer levels than others. On: such a part shows its last level where it has no other. Off (default): it stays out of the LODGroup and is always drawn. |
-| **Create LODGroup** | Makes a LODGroup from the names: `_LOD1` goes to level 1, meshes without such an ending to LOD0. LODGroups below it are replaced. Off while a tab holds unsaved work on the model. Ctrl+Z undoes it. |
+| **Create LODGroup** | Makes a LODGroup from the names: `_LOD1` goes to level 1, a mesh of the same name without an ending to LOD0. If no name has a level in it, all meshes become LOD0. LODGroups below the selected object are replaced by the new one. Their meshes count as parts with the levels they have there, and the switch above decides about a part that has fewer than the others. Off while a tab holds unsaved work on the model. Ctrl+Z undoes it. |
 | **LOD objects without a LODGroup** | Box with the objects found by their names and the level each one goes to. |
 | **Without LODGroup** | Box that says how many meshes were taken as one model, or why the selected one cannot take lightmap UVs. |
 | **All N Meshes Under 'X'** | There when you selected one mesh of a larger object. Takes all active meshes of that object as one model. If work on the model shown is not saved, it asks first. |
@@ -275,9 +275,12 @@ The list at the right of the canvas, for a model of two meshes or more. Up and D
 | **None** | Takes every tick off, so you can tick only what you need. |
 | **LOD0** | Ticks or unticks this level of every mesh. A button for each level. |
 | **All meshes** | Shows the whole model again after you looked at one mesh. |
+| **Show its LODs** | The arrow before a mesh. It opens the levels of the mesh, each with a tick of its own. |
+| **Work on this mesh** | The tick before a mesh. With it a run works on this mesh and its LODs. Without it the mesh keeps the UVs it has. A dash means that only some of its LODs are ticked: a click ticks them all. |
+| **Work on this LOD** | The tick before one level of a mesh. Without it this level keeps the UVs it has. |
 | **↻** | Makes this mesh again. While all share one layout, it asks: a mesh packed alone would lie over the others. |
 
-A click on a name shows that mesh alone. The arrow before it opens its levels.
+A click on a name shows that mesh alone.
 
 With Show Debug UI on in Project Settings > Mesh Lab the tab shows a few more controls, for reporting a fault: UV0 Analysis & Fix, Separate on every LOD and Advanced (debug).
 
@@ -300,8 +303,8 @@ If you select another model, the window keeps this one until you decide, see [Wi
 - "No mesh is ticked in the list at the right." or "LOD0 is not ticked, and the layout is made from it.": press **All** in the list. For a model of one mesh the ticks are in Fine-tuning, **LODs to work on**.
 - "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
 - "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
-- "Not run. The model must first be reimported …": only some meshes are ticked, and the reimport would drop the UVs of the others. Press **All** and run once.
-- "Wait for … to finish, or cancel it.": other work of Mesh Lab runs, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.
+- "Not run. The model must first be reimported …": some meshes or some of their LODs are not ticked, and the reimport would drop their UVs. Press **All** in the list and run once. For a model of one mesh, tick every level in **LODs to work on** instead. After that you can make single meshes again.
+- "Wait for … to finish, or cancel it": a run of this tab or other work of Mesh Lab is not over, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.
 - "The new UV2 was dropped before it was saved.": you used Undo, or the model changed. Run again and save.
 - "Not saved yet: …" in the tooltip of **Create LODGroup**, and the button is off: a tab holds work on this model that no file has. Save it, or drop it in that tab.
 - "Not saved: 'X' does not come from a model file.": its mesh was made in Unity, so no FBX can take its UVs. Take its tick off, then save again. The other meshes are saved, its new UVs are not kept.

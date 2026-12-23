@@ -233,7 +233,7 @@ The same runs as in the tab [Prepare](prepare.md), over the selection, with all 
 | Item | What it does |
 |---|---|
 | **Preview** | Says what would change. Changes nothing. |
-| **Apply** | Makes the changes. It looks at the models first. If FBX files are to be replaced, it lists them and asks once: an unticked file leaves its model out, **Cancel** writes nothing. If a model or a recipe changed meanwhile, nothing is applied and the Console says so. |
+| **Apply** | Makes the changes. It looks at the models first. If FBX files are to be replaced, it lists them and asks once. With several files, **Save Selected** leaves out the models of the unticked ones. **Cancel** writes nothing. If a model or a recipe changed meanwhile, nothing is applied and the Console says so. |
 
 ### Collision
 

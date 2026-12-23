@@ -79,7 +79,7 @@ Then drag a character or a ball that is not Static through the level. Its light 
 2. Press **Refine the Draft from the Bake**. It finds probes that came out dark, that are missing or that are not needed, and mends the draft.
 3. Read what it says. If it changed something, go to **3 Draft**, write once more, save and bake.
 
-Stay on the tab until it is done.
+You may open another tab meanwhile, but do not close the scene.
 
 Is the button grey? The reason stands under it. Most often the scene has not been baked since the write.
 

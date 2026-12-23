@@ -32,9 +32,10 @@ What the tab says until then:
 - "Nothing selected": select a model in the **Hierarchy**.
 - "'Crate' is a file of the project": you selected the file. Drag it into the scene and select it there.
 - "No meshes under 'Crate'": the object holds nothing that can be shown. Select another one.
+- "'Crate' has only skinned meshes": its meshes move with bones, as a character's do. **Add LODGroup** in this tab takes only meshes without bones. **Create LODGroup** in [LOD Gen](lod-gen.md) takes these too.
 - "'Crate' has no LODGroup": press **Add LODGroup to 'Crate'**, or go to [LOD Gen](lod-gen.md), which makes the lighter meshes too.
 
-> **Add LODGroup** reads the names: a mesh named `_LOD1` goes to LOD1, a mesh of the same name without an ending to LOD0. If no name has a level in it, all meshes become one level, LOD0. A part with fewer levels than the others goes where the switch below the button says.
+> **Add LODGroup** reads the names: a mesh named `_LOD1` goes to LOD1, a mesh of the same name without an ending to LOD0. LODs of theirs that are switched off go in too and are switched on. If no name has a level in it, all meshes become one level, LOD0. A part with fewer levels than the others goes where the switch below the button says.
 
 ## The short way
 
@@ -65,8 +66,8 @@ It is right when you move away in the Scene view and do not see the moment of th
 ## Move objects, add and remove levels
 
 - **▲** and **▼** beside an object move it to the level before or after. The object itself does not change, only its place in the LODGroup.
-- **+ Add LOD Level** adds an empty level at the end, where the model used to disappear. Move an object into it, or nothing is seen at that distance. Then set the numbers of the last two levels.
-- **Remove** takes a level out, but not its objects: they go to the level before (LOD0's go to the next) and are drawn together with what stands there. If you do not need them, delete them in the **Hierarchy**. When you remove the last level, the model disappears where that level used to begin: lower **Hidden below (%)** then.
+- **+ Add LOD Level** adds an empty level after the last one. Move an object into it, or nothing is seen at that distance. The level before it may switch earlier to make room, and the model is never hidden sooner than before. Then set the numbers of the last two levels.
+- **Remove** takes a level out, but not its objects: they go to the level before (LOD0's go to the next) and are drawn together with what stands there. If you do not need them, delete them in the **Hierarchy**. The model is hidden at the same distance as before.
 
 ## Make one level lighter
 
@@ -88,12 +89,12 @@ To bring the whole model to one form, press **Normalize**. It does this in one U
 
 - the root loses an ending like `_LOD0`; spaces and other signs in the names become `_`;
 - a mesh on the root moves into a child of its own, named `_LOD0`;
-- children without an ending like `_LOD0` get one. If some have it, the others get the level they stand in, or `_LOD0`. If none has it, all are named after the root by the number of triangles: the heaviest becomes `_LOD0`, the next `_LOD1`;
+- children without an ending like `_LOD0` get one. If a mesh of the levels has it, the others get the level they stand in. One that stands in no level keeps its name and is drawn at every distance, except a `Wall` beside a `Wall_LOD1`: it becomes `Wall_LOD0`. If none has it, all are named after the root by the number of triangles: the heaviest becomes `_LOD0`, the next `_LOD1`;
 - position, rotation and scale go into the meshes and their mesh colliders, and every scale becomes 1;
 - the levels of one part come under one object;
 - the LODGroup is filled by the names.
 
-Look at the model and at the distances after it. If the number of levels changed, the distances are new: 50, 25, 12.5 % and so on.
+Look at the model and at the distances after it. If the number of levels changed, the distances are new: 50, 25, 12.5 % and so on, and the model is hidden below 1 %.
 
 > A model of several parts whose names have no `_LOD0`: name the parts first. **Normalize** would take a door, a wall and a roof for three levels of one thing.
 
@@ -146,7 +147,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 
 | Control | What it does |
 |---|---|
-| **Add LODGroup to 'X'** | Adds a LODGroup to the object and sorts the meshes below it into levels by their names. With no `_LOD1` in any name there is one level, and it is hidden only below 1 % of the screen. Several levels get 50, 25, 12.5 % and so on. Collision meshes and the meshes of another LODGroup below stay as they are. One Undo step. |
+| **Add LODGroup to 'X'** | Adds a LODGroup to the object and sorts the meshes below it into levels by their names. Their LODs that are switched off go in too and are switched on. With no `_LOD1` in any name there is one level. Several levels switch at 50, 25, 12.5 % and so on. The model is hidden only below 1 % of the screen. Collision meshes and the meshes of another LODGroup below stay as they are. One Undo step. |
 | **Repeat the last LOD of parts that have fewer** | There when the object holds more than one mesh. On: a part with fewer levels than the others shows its last one where it has no other. Off (at first): it stays out of the LODGroup and is always drawn. The same switch as in LOD Gen, Cleanup and UV2 Transfer. |
 
 ### Show on Model
@@ -170,12 +171,12 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | **Open Prefab** | Opens the prefab on its own in Unity's Prefab Mode, with this tab on it. Every change there has Undo. Only for a copy of a prefab. |
 | **Back to Scene** | Leaves the prefab and returns to the scene. Unity asks to save the prefab if it has to. |
 | **Remake…** | Opens the box in which this level's meshes are made anew from LOD0. LOD0 itself has no such button. |
-| **Remove** | Takes the level out of the LODGroup. Its objects stay and go to the level before (LOD0's to the next). Not there while the model has one level. |
+| **Remove** | Takes the level out of the LODGroup. Its objects stay and go to the level before (LOD0's to the next). The model is hidden at the same distance as before. Not there while the model has one level. |
 | **Switches below (%)** | The height of the model on the screen, in percent, under which the next level is shown. Larger: the lighter level comes sooner. |
 | **Hidden below (%)** | The same for the last level: under this height the model is not drawn. Smaller: it is seen from farther away. |
 | **▲** | Moves this object to the level before. Off in LOD0. |
 | **▼** | Moves this object to the level after. Off in the last level: add one first. |
-| **+ Add LOD Level** | Adds an empty level at the end. It takes over at the height where the model used to disappear, and the model now disappears at half of it. A LODGroup holds eight at most. |
+| **+ Add LOD Level** | Adds an empty level after the last one. Until you move objects into it, the model is not drawn where that level is shown. The level before it may switch earlier to make room, and the model is never hidden sooner than before. A LODGroup holds eight at most. |
 
 ### The box of Remake
 
@@ -201,7 +202,8 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 |---|---|
 | **Collision** | The collision meshes of the model and the collider on its root. Changes here are made on the object in the scene. Only the buttons that move the collision to the origin of the model reach further: they change the FBX, or how it is imported. |
 | **Convex** | Physics uses the mesh wrapped in film, without its hollows. Needed on an object that moves; on a building it closes doors and windows. A mesh named `_COL_Hull0` gets it by itself when you assign it. |
-| **Collision Meshes** | The meshes found by their names (`_COL`, `_COL_Hull0`, `_Collider`, `_Collision`). The tick shows a mesh in the scene; it is for physics, so normally off. |
+| **Collision Meshes** | The meshes found by their names (`_COL`, `_COL_Hull0`, `_Collider`, `_Collision`). |
+| **Show collision mesh** | The tick beside a mesh of this list. It shows the mesh in the scene. The mesh is for physics only, so the tick is normally off. One Undo step. |
 | **Assign** | Puts this mesh on the collider of the root. If the root has none, it gets one. |
 | **Add MeshCollider to Root** | Adds a collider with the first mesh of the list. Only while the root has none. |
 | **Use LOD0 as Collider** | Adds a collider with the full mesh. Only while the model has no collision mesh. Slow for physics on a heavy model. |
@@ -241,7 +243,7 @@ Keys in the list **Collision Meshes**: Up and Down choose a mesh, Space shows or
 
 ## If something is off
 
-- The model disappears when you move away a little: **Hidden below (%)** is too large. When **Add LODGroup** or **Normalize** made several levels, the last one ends at half of the one before: with two levels at 25. Set it to 1 or 2.
+- The model disappears when you move away a little: **Hidden below (%)** is too large. Set it to 1 or 2.
 - The model is not seen at one distance and seen at others: a level is empty. Move an object into it or remove the level.
 - Two versions of the model are drawn at once: the objects of a removed level went to its neighbour. Delete them, or move them to a level of their own.
 - An object is drawn at every distance: it stands in no level. **Add LODGroup** leaves out a part with fewer levels than the others. Press Ctrl+Z, tick **Repeat the last LOD of parts that have fewer** and add the LODGroup again. Any other such object: check it in [Cleanup](cleanup.md), row **Scene**.
@@ -251,6 +253,7 @@ Keys in the list **Collision Meshes**: Up and Down choose a mesh, Space shows or
 - **Normalize** is off, "'Lamp' stands under 'Wall' and would move when that object's placement goes into its mesh": drag Lamp directly under the root in the **Hierarchy**.
 - **Normalize** is off, "The root's scale cannot go into 'Lights'": set the scale of the root to 1 in the Inspector first.
 - **Normalize** is off, "'Crate' has a Box Collider, which would move or change its size": take the collider off, press **Normalize**, add the collider again.
+- **Normalize** is off, "'Crate' has a Light, which would move: a placement goes only into meshes.": make an empty object right under the root and put the Light on it. The same is said of a Reflection Probe, an Audio Source, a Particle System or a second LODGroup.
 - **Normalize** is off, "'Crate' has a mesh change that is not in the FBX yet": press **Overwrite FBX** first.
 - **Add LODGroup**, **Apply Names**, **Normalize**, **Open Prefab** or the buttons of the levels are off, and the tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
 - "Crate_COL sits away from the model's origin": on the root's collider the mesh would land in another place. Let Cleanup give that object a collider of its own, or press the button under the message.

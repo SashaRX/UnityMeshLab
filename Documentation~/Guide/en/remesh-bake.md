@@ -26,7 +26,7 @@ Do not use it for glass, leaf cards and other see-through surfaces: the result i
 
 - **The model in the open scene.** Select its root in the **Hierarchy**: the object all its parts stand under. If you select one part, only that part is rebuilt. In a model with a LODGroup any part will do: the tab takes the whole model and reads LOD0.
 - **Texture UVs (UV0) on every mesh and a material in every slot.** Meshes without them are left out, and after a run the tab names them. Meshes that are switched off, lower LODs and collision meshes are not read either.
-- **The Built-in pipeline or URP.** In HDRP the result cannot be saved.
+- **The Built-in pipeline or URP.** In HDRP, or with another render pipeline, the buttons that run and save are off.
 - **The package FBX Exporter**, to get an FBX. Without it the mesh is saved as a Unity asset, and the original's FBX cannot be replaced.
 
 With nothing selected the tab says "No model selected", and its buttons are off: "Select a model in the Hierarchy first."
@@ -84,6 +84,8 @@ Use it when walls have no thickness or the bottom is open, and the new surface c
 4. While a hole is open, **Remesh** stops with an error. Try another **Method**, or turn **Close holes** off.
 5. Press **Bake** to run the rest.
 
+The lids take their colour from the original next to them. A lid with nothing of it within the search distance comes out magenta: raise **Search distance** in **4 Bake**.
+
 A lid nobody sees, such as the bottom of a house, only costs triangles. Click the tile **Simplified**, Shift-click the lid in the 3D view, press **Remove Picked Lids**, then **Bake**.
 
 ## Keep the parts separate
@@ -124,13 +126,14 @@ The textures, the material and a prefab go into the folder `remesh`, as with a n
 | **Stop at triangles** | Simplify stops as soon as the mesh is down to this many triangles. 0 (default): it goes on until Maximum error stops it. So a number here never gives fewer triangles than 0 does: for fewer, raise Maximum error. With Keep hierarchy it counts for each part. |
 | **Texture size** | Width and height of each new texture, 2048 by default. Larger is sharper and takes more memory in the game. |
 | **Bake mode** | Materials (default): colour, normals, metallic, occlusion and emission, lit by the game. Lit look: the model as the scene lights it now, in one texture with an unlit material. |
-| **Defaults** | At the end of Main settings: puts every setting of the tab back, the four stages' too. It asks first. Use it when the last model needed unusual settings: the same ones serve every model. Beside a Fine-tuning: puts back only what is in that fold, at once. |
+| **Reset All Settings** | Puts every setting of the tab back, the four stages' too. It asks first. Use it when the last model needed unusual settings: the same ones serve every model. |
 
 ### Run and result
 
 | Control | What it does |
 |---|---|
-| **Run All Stages** | Reads the model again and makes everything from it: surface, fewer triangles, UVs, textures. The box Result with the buttons below appears after it. |
+| **Run All Stages** | Reads the model again and makes everything from it: surface, fewer triangles, UVs, textures. The box with the result and the buttons below appears after it. |
+| **Result of 'House'** | The new model as the last run made it, under the name of your model: triangles, vertices, size of the textures. (not saved) stands in the title until you save it. |
 | **Normalize transform** | On (default): the saved model has position 0, rotation 0, scale 1 and the size it has in the scene now. Off: its root keeps the original's rotation and scale, as it always does with Keep hierarchy. |
 | **Save as New Model** | Writes the result into a new folder. The original stays as it is. While a finished result is not saved, this is the main button of the tab. |
 | **Replace Source FBX…** | Writes the result over the original's own FBX and removes everything else from that file. It asks first. Off when the original does not come from one FBX. |
@@ -158,7 +161,8 @@ Each stage is a closed fold. Its title says what it holds ("2,340 tris") or will
 | **Method** | How a hole is closed. Flat lids. Curved lids: for round and saddle-shaped openings. Join two holes: a tunnel between them, needs exactly two hole numbers. Automatic: chooses for each hole; begin with it when there are many. |
 | **All holes** | On (default): closes every hole. Off: only the ones you list. |
 | **Hole numbers** | The holes to close, with commas: 0,1. The numbers stand in the list Hole after Read Model. |
-| **Fine-tuning** | Settings that few models need; the rows down to Flatness tolerance are in it. Every stage has such a fold. (changed) in its title: something in it is not at its default. Defaults beside it puts this group back. |
+| **Fine-tuning** | Settings that few models need; the rows down to Flatness tolerance are in it. Every stage has such a fold. (changed) in its title: something in it is not at its default. |
+| **Defaults** | Beside a Fine-tuning: puts back only what is in that fold, at once. |
 | **Fit to original** | On (default): moves the new surface onto the original's. Off: it keeps the steps of the voxels; faster and seldom wanted. |
 | **Two-sided shell** | Gives open sheets a thin body of their own instead of treating the model as solid. For models that are mostly open sheets: cloth, single walls. |
 | **Trim to original** | On (default): removes the back and the rim the remesh gives an open sheet. Turn it off to keep the thin body. |
@@ -265,7 +269,7 @@ The rows from **Adapt search distance** to **Use the GPU** stand in **Fine-tunin
 | **Only holes not closed** | Lists only the holes no lid could be made for. |
 | **Hole** | The hole to mark in the canvas. The two arrow buttons under it go to the hole before and the next one. |
 | **Show lids** | On the tile Simplified, after Close holes: purple is a lid, orange is part lid and part original, yellow is picked. |
-| **Largest lid (m²)** | The area up to which Pick Lids by Area takes lids. At 0 it takes none. |
+| **Largest lid (m²)** | The area up to which Pick Lids by Area takes lids, in square metres of the scene, at the size the model had when it was read. At 0 it takes none. |
 | **Pick Lids by Area** | Picks every lid up to that area. One lid: Shift-click it in the 3D view. |
 | **Pick All Lids** | Picks every face that is wholly lid. |
 | **Clear Pick** | Picks nothing. |
@@ -296,13 +300,15 @@ With **Keep hierarchy** every part has its own material and textures, with its n
 - **"3 of 14 meshes were left out: Roof (no UV0), Door (empty material slot)."** Press **Show Left-Out Meshes**. Put a material into the empty slot, or give the mesh UVs in a 3D editor, and run again. "over 512 MiB of textures": rebuild the model in smaller groups.
 - **"The model has no mesh to remesh: every one is switched off, a lower LOD or a collision mesh."** Switch the objects on. If the names end in _LOD1 and are no LODs, turn off **Ignore LOD1 and lower**.
 - **"Every part is under the size limits, so nothing is left to remesh."** Lower **Skip parts under** and **Skip rods under (voxels)**. The same helps with "The remesh came out empty.", or raise **Voxel resolution**.
-- **"intermediate mesh exceeds five million triangles; reduce voxel resolution"**. Lower **Voxel resolution**.
-- **"UV unwrap needs multiple atlases; reduce padding or increase texture resolution"**. Lower **Space between islands** or raise **Texture size**.
+- **"The new surface needs more than five million triangles. Lower 'Voxel resolution'."** The cubes are too small for this model. With **Shape** at Rough hull the message names **Hull resolution**.
+- **"The new surface came out empty. Raise 'Voxel resolution'."** The cubes are too large for this model, and nothing of it was left. With **Shape** at Rough hull the message names **Hull resolution**.
+- **"The islands do not fit into one texture. Lower 'Space between islands' in Normals & UV, or take a larger 'Texture size'."** Do one of the two and press **Bake**.
 - **"12% of the texture has nothing of the original behind it and takes the colour beside it."** Usual for a box or a hull: a corner of the box has nothing behind it. If a whole side is smeared, raise **Search depth** and press **Bake**.
 - **"House.fbx is replaced by the new model already, but the save did not finish: …"** The result is still in memory. Press **Save as New Model**. The old file comes back only from version control.
 - **"2 notes on meshes and materials: see the Console."** Something of a material could not be baked as it is: transparency, detail maps, a shader of your own. Compare the colours before you save.
 - **"The original model is no longer in the scene, and a lit bake reads the light around it."** Lit look needs the original where it stands. Select it and press **Run All Stages**.
-- **"Remesh requires rebuilt native plugins."** The library of the package for your system is missing or old. Update the package and restart Unity.
+- **"Mesh Lab's library for this system is missing or does not fit this version of the package."** Update the package and restart Unity. If the message also names 'Unwrap method', only Dense is affected: set **Unwrap method** to Standard and go on.
+- **"Remesh & Bake makes materials for the Built-in Render Pipeline and URP only."** The project uses another render pipeline, so the buttons that run and save are off.
 
 ## Good to know
 

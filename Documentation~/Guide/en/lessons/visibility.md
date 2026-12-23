@@ -37,7 +37,7 @@ Press **Calculate**.
 
 The progress is in the strip at the bottom of the window, with **Cancel**. A large level takes a while. You can look around in the Scene view meanwhile, but do not move anything and open no other scene: the result would be out of date at once.
 
-The lesson goes on when the calculation is over, also when it stopped early. If you see a red box and no list then, go back a step, do what the box says and press **Calculate** again.
+The lesson goes on when the calculation is over. If you cancelled it, or an error stopped it, this step stays. If there is a red box, do what it says. Then press **Calculate** again, or go on without a result with **Next**.
 
 ## Read the four states
 <!-- step tab=visibility target="Never seen" done=next -->

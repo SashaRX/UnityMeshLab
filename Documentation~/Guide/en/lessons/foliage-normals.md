@@ -13,9 +13,9 @@ When the tab has taken the plant, the box **Plant** fills up and the button **Ma
 ## Say what the leaves are
 <!-- step tab=foliage_normals target="Plant > Leaves are" done=next -->
 
-The 3D view paints what is taken as leaves green. The rest is grey.
+The 3D view paints what is taken as leaves green. The rest is grey. The tab ticks by itself the materials that look like leaves.
 
-If the trunk is green too, untick its material in the list, or press **Likely Leaves Only**. A trunk that is taken along gets the light of the crown and loses its own.
+If the trunk is green too, untick its material in the list. A trunk that is taken along gets the light of the crown and loses its own.
 
 ## Make the normals
 <!-- step tab=foliage_normals target="Make Leaf Normals" done=finish -->
@@ -36,7 +36,7 @@ On the left every card has a brightness of its own. On the right the crown is br
 
 Raise **Softness** to 20 and press **Make Leaf Normals** again: the light turns more gently.
 
-Then try **Detail**: at 30 the crown is one lump, at 120 each branch has a light and a dark side. If you do not see these sliders, set **Crown shape** to Wrapped Around the Leaves.
+Then try **Detail** and press the button again: at 30 the crown is one lump, at 120 each branch has a light and a dark side. If you do not see these sliders, set **Crown shape** to Wrapped Around the Leaves.
 
 ## Try it in your scene
 <!-- step tab=foliage_normals target="Keep the Result > Apply to Scene" done=next -->

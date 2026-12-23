@@ -42,10 +42,11 @@ Every row is one check:
 - ✗ should be fixed
 - · not checked yet
 - ↻ something changed since: check again
+- ⏭ nothing was read, with the reason beside it: for example, the checks leave out meshes that move with bones
 
 Where Mesh Lab can repair what it found, the button of the row turns from **Check** into **Fix**. The other rows only tell you. **Show**, where a row has it, marks the places in the canvas.
 
-Ctrl+Z undoes a fix made in the scene. A fix of the model's file cannot be undone: that is **FBX geometry** here, and **FBX importers** in Import Settings.
+Ctrl+Z undoes a fix made in the scene. A fix of the model's file cannot be undone: that is **FBX geometry** here, and **FBX importers** in Import Settings. Both ask before they change anything.
 
 ## Look at the model
 <!-- step tab=cleanup target="3D" done=next -->
@@ -67,6 +68,6 @@ With nothing to save, a press writes no file and says so in the Console. In a ta
 ## Where to go next
 <!-- step target="Guide" done=next -->
 
-This pane is the guide. Open any tab and it says what that tab is for. **Under the pointer** at its foot explains the control you point at.
+This pane is the guide. Open any tab and it says what that tab is for. **Start the lesson** at the top of the page begins the lesson of that tab. **Under the pointer** at its foot explains the control you point at.
 
 The **Start** tab lists every job Mesh Lab does. When you do not know which tab you need, begin there.

@@ -29,14 +29,15 @@ What the tab says until then:
 
 - "Nothing selected": select a model or a mesh in the **Hierarchy**.
 - "'Crate' is a file of the project": you selected the file. Drag it into the scene and select it there.
-- "No meshes under 'Crate'": the object holds no mesh that can be seen. Collision meshes and the meshes of a LODGroup below it do not count. Neither does a character with bones: this tab does not read a Skinned Mesh Renderer.
+- "No meshes under 'Crate'": the object holds no mesh that can be seen. Collision meshes and the meshes of a LODGroup below it do not count.
+- "'Crate' has only skinned meshes": its meshes move with bones, as a character's do. Without a LODGroup this tab takes only meshes without bones. **Tools > Mesh Lab > Validate Models** checks the meshes of a model with bones too.
 - "'Crate' has no LODGroup": the model has no LOD levels. That is no fault. Press **Check These 5 Meshes**: nothing changes, the tab only takes the meshes in. **Add LODGroup to 'Crate'** is for a model that has levels or is to get them.
 
 ## The short way
 
 1. Select the model in the **Hierarchy** and open **Model > Cleanup**. Without LOD levels, press **Check These N Meshes**.
 2. Open **Hierarchy** and press **Check All**. Read the lines: each says what is wrong and what the fix does.
-3. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it." or "Fix moves the mesh to a child": the first removes an object, the second renames its neighbours.
+3. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it.": the fix removes an object.
 4. Look at **Fix Scene to**, then press **Fix All**.
 5. In **Materials** press **Check** in the row **Material slots**, then **Fix** if the button offers it.
 6. Open **Mesh Data** and press **Check All**. Press **Fix** in each row that offers it.
@@ -52,6 +53,7 @@ It worked when the rows say OK and the yellow line at the top ("not saved yet") 
 - **!** An observation: worth a look, often meant so.
 - ✗ An error: it breaks the model in the game, in the bake or at the import.
 - ↻ "(out of date)": something changed after the check. The button of the row looks again first, also when it says **Fix**.
+- ⏭ "nothing read": the row has nothing to look at, because the meshes of the model have bones or its levels are empty. It does not mean OK.
 
 The button of a row says **Check** at first. After a check it turns into **Fix** if the tab can repair what it found. If something was found and the button still says **Check**, there is no safe repair: the fault goes back to the 3D program, or it is no fault at all.
 
@@ -63,19 +65,20 @@ The fold **Hierarchy** has two rows. **Scene** looks at the LODGroup and the nam
 
 Lines of **Scene** you will meet most often:
 
-- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it.": the object is left over. How to keep it is written below. A line of this kind without a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
-- "the LODGroup's levels are not what the _LOD names say": the fix sorts the objects by their names. "the distances stay" while the number of levels does, else the fix "sets new distances": 50, 25, 12.5 % and so on.
-- "the object with the LODGroup draws a mesh itself, which no level hides": the fix moves that mesh into an object of its own. Then it renames every object with a mesh right under the root to `_LOD0`, `_LOD1` and so on, the one with the most triangles first. Take the tick off if one level of your model has several parts: they would become levels.
+- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it.": the object is left over. How to keep it is written below. When the LODGroup has no mesh for that LOD of the part yet, the line starts without its tick: leave it so, and the fix of the line about the LODGroup's levels puts the object into its own. A line with no place for a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
+- "the LODGroup's levels are not what the _LOD names say": the fix sorts the objects by their names. "the distances stay" while the number of levels does, else the fix "sets new distances": 50, 25, 12.5 % and so on, and the model is hidden only below 1 % of the screen.
+- "the object with the LODGroup draws a mesh itself, which no level hides": the fix moves that mesh into a new object with `_LOD0` in its name, shows it at LOD0 alone and fills the levels by the names. The other objects keep their names. Take the tick off if this mesh is to be seen at every distance.
 - "has a collision mesh and no collider": the fix adds a MeshCollider.
 - "in LOD0 without _LOD0 in its name" and "the name has characters other than A–Z, a–z, 0–9 and _": the fix renames the object in the scene or in the prefab. In the FBX it keeps its name.
 
 To keep an object that stands in no level:
 
-1. Take the tick off its line.
-2. Give its name the ending of its level, for example `_LOD2`.
-3. Press **Check All**. The line about the LODGroup's levels appears: leave its tick on.
-4. On a copy of a prefab, set **Fix Scene to** to Instance: the new name is only in the scene.
-5. Press **Fix** in the row **Scene**. It fills the levels by the names, and the object is in.
+1. Give it the name of its part with the ending of its level, for example `Crate_LOD2` beside `Crate_LOD0`.
+2. On a copy of a prefab, set **Fix Scene to** to Instance: the new name is only in the scene.
+3. Press **Check All**. The line about the LODGroup's levels appears: leave its tick on. The object's own line has no tick: leave it so.
+4. Press **Fix** in the row **Scene**. It fills the levels by the names, and the object is in.
+
+If the object's own line still has a tick, its level already shows a mesh of that part. Take the tick off, and drag the object into a level of the LODGroup in the Inspector.
 
 Lines of **Colliders**:
 
@@ -106,7 +109,7 @@ To replace a material on the whole model:
 ## Repair the meshes
 
 1. Open **Mesh Data** and press **Check All**. The strip at the bottom shows the progress.
-2. Under a row with a finding stand its meshes. Press **Show** beside one: the 3D and the UV view turn to its level and draw the faults, lines in red and points in yellow. The Scene view does not show them. If it stays on one level afterwards, press **Auto** over the 3D view.
+2. Under a row with a finding stand its meshes. Press **Show** beside one: the 3D and the UV view turn to its level and draw the faults, lines in red and points in yellow. The Scene view does not show them. If the two views had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
 3. Press **Fix** where it is offered. The row checks itself again. Rows that the fix may have changed say "(out of date)".
 4. Look at the model. Ctrl+Z takes the last fix back; the rows then have to be checked again.
 5. Press **Overwrite FBX**.
@@ -119,7 +122,7 @@ For most of the other rows the repair is in the 3D program: open the model there
 
 The row **FBX geometry** looks into the file and finds what Unity hides at the import: doubled corners, polygons without area, polygons that stand there twice, points nothing uses.
 
-**Fix in FBX…** first asks which files it may write, then writes and imports them. Ctrl+Z does not bring the old file back. Everything else in the file stays: polygons, UVs, normals, smoothing, weights.
+**Fix in FBX…** first lists the files and asks, and of several you pick the ones to write. Then it writes and imports them. Ctrl+Z does not bring the old file back. Everything else in the file stays: polygons, UVs, normals, smoothing, weights.
 
 ## Fewer objects or fewer materials per object
 
@@ -142,7 +145,7 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 
 **Import Settings** matters only for a model whose lightmap UVs come from Mesh Lab. Four settings of Unity change them at the import: Generate Lightmap UVs, Weld Vertices, Mesh Compression, Optimize Mesh.
 
-- On a model with such UVs they are an error, a line for each. Press **Fix and Reimport**.
+- On a model with such UVs they are an error, a line for each. Press **Fix and Reimport…**: it names the files and asks before it changes them.
 - On any other model the row says OK. Point at the OK to read which of these settings are on. Unity turns two of them on by itself: leave them.
 
 ## Controls
@@ -154,7 +157,7 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 | **Check** | Reads the model for this row only. Changes nothing. |
 | **Fix** | Repairs what the row found, then checks it again. Of lines with a tick it takes only the ticked ones. One Undo step, except when it writes into a prefab or a file. |
 | **Check All** | In **Hierarchy** it checks **Scene** and **Colliders**, in **Mesh Data** every row, **Split / Merge** included. Changes nothing. **Materials** and **Import Settings** have one row each and its own **Check**. |
-| **Show** | Draws the faults in the canvas, on the model and in its UVs. In a row: of all its meshes. Beside a mesh: of that one, and points at it in the **Hierarchy**. Press it again in the row to hide them. |
+| **Show** | Draws the faults in the canvas, on the model and in its UVs. In a row: of all its meshes. Beside a mesh: of that one, and points at it in the **Hierarchy**. When the views turn to another level for it, the Scene view is held on that level until you press **Auto** over the 3D view. Press it again in the row to hide them. |
 | **Ping** | Points at the object in the **Hierarchy**, where a fault has no place to draw. |
 | **Show All N Meshes** | A row lists its first five meshes. This lists all of them. |
 | **Show Fewer** | Back to the first five. |
@@ -169,7 +172,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | **Check These N Meshes** | Takes the meshes below the object in as one model without levels. Changes nothing. |
 | **Check This Mesh** | The same for an object with one mesh. |
 | **All N Meshes Under 'X'** | There when you selected one mesh of a larger object. Takes in the whole object. |
-| **Add LODGroup to 'X'** | Adds a LODGroup, the component that switches LOD levels, and sorts the meshes into levels by their names. With no `_LOD1` in any name there is one level, and it is hidden only below 1 % of the screen. Several levels get 50, 25, 12.5 % and so on: look at the last number in LOD Setup, below it the model is not drawn. One Undo step. |
+| **Add LODGroup to 'X'** | Adds a LODGroup, the component that switches LOD levels, and sorts the meshes into levels by their names. Their LODs that are switched off go in too and are switched on. With no `_LOD1` in any name there is one level. Several levels switch at 50, 25, 12.5 % and so on. The model is hidden only below 1 % of the screen. A LODGroup further down stays with its meshes. One Undo step. |
 | **Repeat the last LOD of parts that have fewer** | On: a part with fewer levels than the others shows its last one where it has no other. Off (at first): it stays out of the LODGroup and is always drawn. The same switch as in LOD Gen, LOD Setup and UV2 Transfer. |
 
 ### Hierarchy
@@ -206,7 +209,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | **Duplicate faces** | The same triangle twice in one place: drawn twice for nothing, and the two share their spot in the lightmap. The fix removes the copies. |
 | **Unused vertices** | Points no triangle uses. The fix removes them. |
 | **FBX geometry** | The same kinds of faults in the FBX file, which Unity hides at the import. |
-| **Fix in FBX…** | Asks which files to write, cleans them and imports them again. No Undo. |
+| **Fix in FBX…** | Lists the files and asks first, then cleans them and imports them again. No Undo. |
 | **NaN / Inf** | Broken numbers in the mesh. The model may vanish or bake wrong. Export it again from the 3D program. |
 | **Normals, tangents** | Directions that are zero or of a wrong length: the light on the surface is wrong. The fix repairs them. Zero tangents stay: use **Recalculate Tangents**. |
 | **Open, non-manifold** | Edges shared by three or more faces: a fault, repaired in the 3D program. Open edges are counted too. They are no fault on a card or a plane; on a closed body they show a hole. |
@@ -222,8 +225,10 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | Control | What it does |
 |---|---|
 | **Multi-material** | Meshes with more than one material. No fault. Its **Check** looks for **Same material** too. |
+| **Tick to split** | The tick before a mesh in this list. With it **Split Selected** takes the mesh apart, without it the mesh stays whole. |
 | **Split Selected** | Makes an object of each material of the ticked meshes and removes the meshes. One Undo step. |
 | **Same material** | Objects of one level with one material. No fault. Its **Check** looks for **Multi-material** too. |
+| **Tick to merge** | The tick before a group in this list. With it **Merge Selected** makes one object of the group, without it its objects stay apart. |
 | **Merge Selected** | Makes one object of each ticked group and removes the others. One that has objects under it or one more component, such as a collider or a script, stays without its mesh. One Undo step. |
 
 ### Mesh Attributes
@@ -241,7 +246,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 
 | Control | What it does |
 |---|---|
-| **Recalculate / Optimize** | Four buttons that work on every mesh of the model, whatever the checks found. |
+| **Recalculate / Optimize** | Four buttons that work on every mesh of the model, whatever the checks found. They are off when its levels have only meshes with bones. |
 | **Recalculate Normals** | Makes the normals anew from the faces: hand-made normals are lost, and an edge with split points, at a UV seam too, becomes hard. One Undo step. |
 | **Recalculate Tangents** | Makes the tangents anew from the normals and UV0. Use it when a normal map looks wrong. One Undo step. |
 | **Recalculate Bounds** | Fits the box around each mesh to its points. Use it when a model vanishes at the edge of the screen. One Undo step. |
@@ -253,21 +258,21 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 |---|---|
 | **Import Settings** | The settings by which Unity reads the FBX. |
 | **FBX importers** | Settings that change the lightmap UVs made by Mesh Lab. OK on a model that has no such UVs. |
-| **Fix and Reimport** | Turns off Generate Lightmap UVs, Weld Vertices, Mesh Compression and Optimize Mesh, and imports the FBX again. It does not ask first. No Undo: turn them on in the Inspector if you want them back. |
+| **Fix and Reimport…** | Names the FBX files and asks first. Then it turns off Generate Lightmap UVs, Weld Vertices, Mesh Compression and Optimize Mesh and imports the files again. No Undo: turn them on in the Inspector if you want them back. |
 
 ## What is saved and where
 
 - Fixes of **Colliders**, **Material slots** and **Scene** (on Instance) stand on the objects in the scene. Save the scene. Written to a prefab, they are saved at once. **Overwrite FBX** writes changed materials into the FBX too.
 - Repaired, split and merged meshes, changed channels and normals are copies in the open scene. **Overwrite FBX** writes them into the model's file, **Export New FBX** into a new one. Saving the scene does not keep them: close Unity before the save, and they are lost.
-- **Fix in FBX…** and **Fix and Reimport** change the file or its import settings at once.
-- Ctrl+Z takes back every fix on the object in the scene, a step at a time. It does not take back a fix written into a prefab, **Fix in FBX…**, **Fix and Reimport** or **Overwrite FBX**. For those, keep the project in version control. In a git project **Get Version from main** puts the FBX as it is on the branch main beside this one.
+- **Fix in FBX…** and **Fix and Reimport…** change the file or its import settings at once.
+- Ctrl+Z takes back every fix on the object in the scene, a step at a time. It does not take back a fix written into a prefab, **Fix in FBX…**, **Fix and Reimport…** or **Overwrite FBX**. For those, keep the project in version control. In a git project **Get Version from main** puts the FBX as it is on the branch main beside this one.
 
 > The save writes what stands on the model's meshes, also from other tabs. A result that another tab still holds, such as new lightmap UVs, is saved in that tab.
 
 ## If something is off
 
 - "Nothing found to fix: press Check All first." and "No ticked line below has a fix.": why **Fix All** is off.
-- **Fix** of the row **Scene**, **Fix All**, **Fix and Reimport**, **Add LODGroup** or **Check These 5 Meshes** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
+- **Fix** of the row **Scene**, **Fix All**, **Fix and Reimport…**, **Add LODGroup** or **Check These 5 Meshes** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
 - "2 lines stay after the fix: it could not mend what the object has. The Console may say why.": repair these by hand.
 - "1 line stays after the fix: the copy in the scene has a value of its own over Crate.prefab's.": the prefab is repaired, this copy keeps its own value. Set **Fix Scene to** to Instance and press **Fix** again.
 - All copies of the prefab changed, and you wanted one: **Fix Scene to** stood on the prefab. Undo does not help. Take the file from version control.
@@ -288,5 +293,5 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 - Collision meshes are found by the end of their names: `_COL`, `_COL_Hull0`, `_Collider`, `_Collision`.
 - Names are checked on the root and on the objects right under it, not deeper.
 - Without a LODGroup the row **Scene** checks only names and colliders.
-- A character with bones is not read. When it has a LODGroup, the rows of **Materials** and **Mesh Data** still say OK: do not trust them there.
+- The meshes of a character with bones are not read by **Materials**, **Mesh Data** and **Import Settings**. When the levels hold no other meshes, the rows there say "nothing read: skinned meshes". When they do, a line over the folds counts the ones left out: "1 skinned mesh is not read". The checks of **Hierarchy** work on such a model too.
 - **Fix in FBX…** and the save need Unity's package FBX Exporter (`com.unity.formats.fbx`).

@@ -18,7 +18,7 @@ When another tab is the right one:
 - To split a mesh by its materials, use [Cleanup](cleanup.md). reStruct splits it by loose pieces.
 - To set up the LOD levels of an object, use [LOD Setup](lod-setup.md).
 
-Words like *node*, *pivot*, *element* and *instance* are explained in [Words](words.md).
+Words like *node*, *pivot*, *piece* and *instance* are explained in [Words](words.md).
 
 ## What you need first
 
@@ -96,14 +96,14 @@ You can select another model while edits wait. They are kept until Unity is clos
 
 ## Split a mesh, or take pieces out of it
 
-A piece that touches the rest nowhere is called an *element*: a bolt, a plank, a leaf.
+A piece is what touches the rest of the mesh nowhere: a bolt, a plank, a leaf.
 
-**Every piece becomes a part of its own:** press **Meshes**, click the mesh in the tree, press **Split Elements**. The new nodes stand under the old one and are named `Name_Part1`, `Name_Part2` and so on. It works on one LOD level. A mesh with more than 64 pieces is refused and nothing is written: take out only the pieces you need, as below.
+**Every piece becomes a part of its own:** press **Meshes**, click the mesh in the tree, press **Split into Pieces**. The new nodes stand under the old one and are named `Name_Part1`, `Name_Part2` and so on. It works on one LOD level. A mesh with more than 64 pieces is refused and nothing is written: take out only the pieces you need, as below.
 
 **Only some pieces**, on all LOD levels at once:
 
 1. Press **Meshes** and click the mesh in the tree.
-2. Press **Show Elements**. Each piece gets its own colour in the 3D view.
+2. Press **Show Pieces**. Each piece gets its own colour in the 3D view.
 3. Click the pieces you want: a picked piece turns yellow. Another click lets go of it.
 4. Press **Take Out Picked**. They become a new part beside the old one, with the same LOD levels.
 
@@ -164,7 +164,7 @@ The mouse in the tree:
 - Drag onto another row: puts the node under it, as the last one.
 - Double click, or F: shows the object close up in the Scene view.
 - The eye: hides the node with all below it, in the Scene view and in the 3D view. With Alt: the node alone. It hides, it does not delete.
-- Right click: a menu with all of this, and also **Show All**, **Create Empty Under It** and **Delete, Keep Children**. **Split Elements** and **Bake Scale** in that menu write the FBX at once.
+- Right click: a menu with all of this, and also **Show All**, **Create Empty Under It** and **Delete, Keep Children**. **Split into Pieces** and **Bake Scale** in that menu write the FBX at once.
 
 The keys, after a click in the tree: Up and Down move, Left and Right close and open a branch, F2 renames, Delete removes. While you type a name, Enter or a click elsewhere keeps it, Escape brings the old one back. You can also press **Apply Names & Hierarchy** at once: it takes the name you are typing. If the name cannot be used, nothing is written, and the reason stands under that button.
 
@@ -209,7 +209,7 @@ The colours on the model, named under the settings too:
 | **Rename** | Renames the picked node. A mesh that has the name of its node is renamed with it. Off for the top row. |
 | **Delete** | Takes the picked nodes out of the tree with all that is below them. A new empty node gives back the nodes you dragged into it. Off for the top row. |
 | **Restore** | Beside a deleted node: puts it back where it stood. |
-| **Undo Edit** | Takes back the last edit of the tree, up to 100 of them. It forgets them when you go to another model, close the window or scripts compile. The edits themselves stay, and then only **Revert** takes them back, all at once. |
+| **Undo Edit** | Takes back the last edit of the tree, up to 100 of them. It still can after you showed another model, closed the window or scripts compiled, until Unity is closed. In a model of more than 200 nodes fewer steps are left after that: 40 with 500 nodes, 10 with 2,000. Older edits are taken back only by **Revert**, all at once. |
 | **Revert** | Drops all edits that are not written. Undo Edit brings them back. |
 | **Apply Names & Hierarchy** | Writes all edits into the FBX and changes the scenes and prefabs that use the model to fit. It does not ask first, and it saves the open scenes that hold the model. |
 
@@ -220,7 +220,7 @@ The line under each button says what it does to the picked row, or why it cannot
 | Control | What it does |
 |---|---|
 | **Go to Names & Tree** | There only while edits of the tree wait. Leads to them: write them or drop them, and the buttons here are on again. |
-| **Split Elements** | Makes a node of each loose piece of the mesh. The old node stays and holds them. Refused for a mesh with more than 64 pieces. |
+| **Split into Pieces** | Makes a node of each loose piece of the mesh. The old node stays and holds them. Refused for a mesh with more than 64 pieces. |
 | **Open Import Settings** | There only when the mesh stands on the top node. Opens the settings where you turn on Preserve Hierarchy, which gives the mesh a node of its own. |
 | **Merge Meshes** | Puts the picked meshes into the one clicked last. Their own nodes leave the file. |
 | **Bake Scale** | Gives the node the scale 1. Its mesh takes the size, so nothing looks different. |
@@ -234,11 +234,11 @@ The line under each button says what it does to the picked row, or why it cannot
 | **Turn the Part** | Turns the part, with its children, until it is straight with the model. Off for a LOD level: it would part from the others. |
 | **Hide Box** | Puts the box away. |
 
-### Take elements out
+### Take pieces out
 
 | Control | What it does |
 |---|---|
-| **Show Elements** | Gives each loose piece its own colour in the 3D view and lets you pick pieces by a click. |
+| **Show Pieces** | Gives each loose piece its own colour in the 3D view and lets you pick pieces by a click. |
 | **LOD0** | Which LOD level the 3D view shows. A piece you pick is picked on every level. |
 | **Clear** | Lets go of all picked pieces. |
 | **Take Out Picked** | Makes a new part of the picked pieces, beside the old one, on every LOD level. |
@@ -254,7 +254,7 @@ Every write goes into the model's own FBX, at once, and is not undone by Ctrl+Z.
 What is only in memory:
 
 - A placed pivot is gone when you pick another row, select another model, press an orange button in Meshes, close the window or when scripts compile. **Apply Names & Hierarchy** keeps it where it can. Where it cannot, its message ends with "place it again".
-- Edits of the tree are kept until you close Unity.
+- Edits of the tree are kept until you close Unity, and so are the steps of **Undo Edit**.
 
 **The way back.** Before each write the tab copies every file it is going to change into `Library/MeshLab/Backups`. The newest 30 are kept. To take a write back:
 
@@ -276,13 +276,13 @@ When a button is off, hold the pointer over it: the reason comes first.
 - "'X' is skinned: its points follow its bones, not its node": a model with bones cannot be changed here. Change it in the 3D editor.
 - "'X' has changes from another tab that are not in the FBX yet": press **Overwrite FBX** at the bottom of the window, then try again. If there is no such button, click a row that has a mesh.
 - "Mesh Lab keeps UV2 of … beside the FBX": that UV2 was made for the mesh as it is now. Press **Overwrite FBX** first, then **Remove Saved UV2** in the bar over the canvas. Keep this order: a UV2 that is not in the file yet would be lost. When the message says that the model does not use that UV2, Sidecar UV2 Mode is off: remove the UV2, or do as the message says to keep it.
-- "Mesh Lab keeps collision of … beside the FBX": take it out with **Remove from FBX…** in the tab [Collision](collision.md). If that button is off, press **Overwrite FBX** first. Make the collision again after your change.
+- "Mesh Lab keeps collision of … beside the FBX": take it out with **Remove from FBX…** in the tab [Collision](collision.md). It also drops collision that is only kept beside the file. Make the collision again after your change.
 - "'X' shows a copy of its mesh kept in the scene, not the FBX's mesh": press **Use the Model's Meshes** over the tree.
 - "the scene 'X' holds the model and has unsaved changes; save it first": press Ctrl+S.
 - "the project does not save its assets as text": set Project Settings > Editor > Asset Serialization to Force Text. Without it the tab cannot change the scenes and prefabs.
 - "Scenes that are not open are not looked for: this project does not save them as text": a yellow line over the button that moves the pivot. The tab cannot tell you which closed scenes hold the model. Open them beside this one before you press it, or choose Force Text as above.
 - "The model is a single object, so its mesh stands on the root and nothing can stand beside it": press **Open Import Settings**, turn on Preserve Hierarchy on the tab Model and press Apply. Then look over the copies in your scenes: materials and components changed on them may have to be set again.
-- "'X' is one element: there is nothing to split": the pieces are joined. Separate them in the 3D editor.
+- "'X' is one piece: there is nothing to split": everything in this mesh is joined. Separate it in the 3D editor.
 - "… scene/prefab file(s) override …": a scene or a prefab sets something of this part itself, such as its place, material, mesh or a collider, or refers to it, and the change would lose that. Nothing is written. Open the files the message names, take those changes back (right click on the bold value, Revert) and try again.
 - "Nothing written: …" or "…; the FBX is left as it was": the model's file is not changed. The other words say what is in the way.
 - "… holds the moved pivot, but what followed failed": the file **is** changed. Do not press Move Pivot again. Look into the Console, then go back with **Show Backup** if you need to.

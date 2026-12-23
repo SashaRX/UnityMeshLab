@@ -245,7 +245,7 @@ The tick before a layer turns it on or off. A click on its name opens it in the 
 | **Start from Existing** | On: the layers lie over the colours the meshes have. Off: over the base colour. |
 | **Base Colour** | The colour under the first layer. |
 | **▲**, **▼** | Moves the layer up or down in the stack. |
-| **−** | Removes what stands in its row: a layer, a colour of the palette, a variant. The files of a variant stay. |
+| **−** | Removes what stands in its row: a layer, a colour of the palette, a variant. The files of a variant stay. Ctrl+Z does not bring back what was removed. |
 | **Add Layer** | A new layer on top, white at first. |
 | **Duplicate** | A copy of the chosen layer over it. |
 | **Blur the Result** | Smooths the colours after the last layer. |
@@ -263,7 +263,7 @@ The tick before a layer turns it on or off. A click on its name opens it in the 
 | **Fill** | What the layer lays on: Solid, Ramp, Palette, Existing or Lighting. |
 | **Colour** | The colour of a solid layer, or one of the palette. |
 | **Ramp** | The gradient: its left end is for 0, its right end for 1. |
-| **By** | What gets a palette colour of its own: each piece (Element), each submesh or each mesh. |
+| **By** | What gets a palette colour of its own: each piece of a mesh (Piece), each submesh or each mesh. |
 | **Seed** | Another number deals the random values anew. |
 | **Add Colour** | One more colour in the palette. |
 | **Light** | What the Lighting fill adds up. |
@@ -310,7 +310,7 @@ The fields:
 - Linear: across the model along a direction, 0 on one side, 1 on the other.
 - Radial, Spherical: the distance from an axis or from a point.
 - Noise: random spots.
-- Element: one random value for each piece that touches nothing else.
+- Piece: one random value for each piece of a mesh that touches nothing else, the same on every LOD.
 - Submesh: by the number of the material slot.
 - Channel: a colour or a UV the mesh already has.
 - Facing: 1 where the surface faces the direction, 0.5 where it stands along it (a wall, for the direction up), 0 where it faces away.
@@ -320,7 +320,7 @@ The fields:
 | Control | What it does |
 |---|---|
 | **Variants** | The same model in other colours. In a row: the name, the colour, the buttons. A name takes letters, digits and underscore. |
-| **Edit**, **Close** | Opens the variant in the stack above, and closes it. While it is open, the preview, **Apply (Not Saved)** and **Overwrite FBX** use its colours. |
+| **Edit**, **Close** | Opens the variant in the stack above, and closes it. While it is open, the preview, **Apply (Not Saved)** and **Overwrite FBX** use its colours, and a warning in the box Stack says so. |
 | **Add Stack as Variant** | Keeps a copy of the stack as a variant. |
 | **Add Colour Variant** | A variant of one plain colour. |
 | **Export Variants** | Writes each variant as an FBX beside the model's. Asks before it replaces an FBX or a prefab. |
@@ -336,7 +336,7 @@ The fields:
 | **Target UV** | The UVs the texture is laid out in: the ones the material reads it with. |
 | **Texture Size** | Width and height in pixels. 512 at first. |
 | **Bake From** | The model whose shading or lit look is taken. It must be visible in the scene and stand in the same place. Empty: the selected model, all of its LODGroup or prefab. For a mesh in neither of them, and in Hierarchy Mode: everything under its top object. |
-| **Bake Texture AO**, **Bake Texture Lighting** | Bakes the texture. Nothing is saved yet. When the bake is done, its textures take the place of the ones baked before: save those first. |
+| **Bake Texture AO**, **Bake Texture Lighting** | Bakes the texture. Nothing is saved yet. A texture baked before for the same object is replaced: save it first if you want to keep it. The textures of other objects and LODs stay in the list. |
 | **Texture** | Which of the baked textures is shown. (not saved) stands after its name until you save it. |
 | **Save AO TGA** | Saves the texture shown, set up as a mask. |
 | **Save Lit TGA** | Saves the texture shown, set up as a colour texture. |
@@ -383,6 +383,7 @@ The fields:
 - "Nothing is stored in Vertex Color R of these meshes." **Load from Mesh** read an empty channel. Choose the **Target** the values are in.
 - "Change the stack first: a save writes what the preview shows." The layers are not in use yet. Change one, or turn **Show on Model** on.
 - "The vertex colours were changed after this stack was last written into them. It starts from the colours there now." Another tool or a new file changed them. Look at the preview before you save: what the stack left in the meshes would be laid on twice.
+- "This is the variant's own stack. While it is open, Apply and Overwrite FBX put its colours into the model itself." A variant is open. To save the model in its own colours, press **Back to the Model's Stack** first.
 - "130 texels found no source: raise Projection under Fine-tuning." The detailed model stands too far from the surface at these places.
 - "'Crate' has no UV1. Choose another Target UV, or make lightmap UVs for it." Make them in [UV2 Transfer](uv2-transfer.md).
 - Dark patches in a texture where nothing is near. Two UV islands may lie on the same spot and share it. Choose a UV set without overlaps.

@@ -29,7 +29,7 @@ Not for this tab:
 ## The short way
 
 1. Select the plant and open **Surface > Foliage Normals**.
-2. Look at the 3D view: the parts taken as leaves are green. In the list of materials untick the trunk and the branches, or press **Likely Leaves Only**.
+2. Look at the 3D view: the parts taken as leaves are green. The tab ticks what looks like leaves by itself. If the trunk is green too, untick its material in the list.
 3. Press **Make Leaf Normals** and wait. The strip at the bottom of the window shows the progress.
 4. Press **Before**, **After** and **Side by Side** and compare the crown.
 5. Light still spotty: raise **Softness**. Too flat: raise **Detail**. Press **Make Leaf Normals** again.
@@ -39,7 +39,7 @@ Not for this tab:
 
 ## Say which parts are leaves
 
-This is the step most often missed. At first a model of several materials comes with all of them ticked, the trunk too. A trunk that is taken along gets the light of the crown and loses its own. Once you have unticked something, the tab ticks by itself what looks like leaves in the next plant: look over that too.
+This is the step most often missed. When you select a plant, the tab ticks by itself the materials that look like leaves by their names or by their cut-out cards. If it cannot tell them apart, all materials are ticked, the trunk too. A trunk that is taken along gets the light of the crown and loses its own, so look over the ticks.
 
 1. Untick what is not a leaf. Below the list the tab says "Leaves: X. The other materials keep their normals."
 2. Check the colours in the 3D view: green are the leaves, amber the leaves of the other LODs, grey is left as it is. **Show Leaves** brings the colours back after you looked at something else.
@@ -89,7 +89,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 | **Plant** | Which plant, which parts of it are leaves, and what shape they take their direction from. |
 | **Follow selection** | On at first: the tab works on the plant selected in the Hierarchy. Off: on the one in the field **Object**. |
 | **Object** | The plant. Another one put here drops a result that is not saved. |
-| **Leaves are** | How you name the leaves. The Whole Model takes all (at first), These Materials by the list of materials, These Submeshes by the material slots of the mesh. Unticking a material turns it to These Materials by itself. |
+| **Leaves are** | How you name the leaves. The Whole Model takes all, These Materials goes by the list of materials, These Submeshes by the material slots of the mesh. A new plant starts at These Materials with its likely leaves ticked, or at The Whole Model if they cannot be told apart. These Submeshes, once chosen, stays for the next plant. Unticking a material turns The Whole Model to These Materials by itself. |
 | **Likely Leaves Only** | Ticks the materials that look like leaves by their names (leaf, foliage, needle, grass…) and by their cut-out cards. Look over what it chose. The button is there while something else is ticked and only some of the materials look like leaves. |
 | **Show Leaves** | Paints the leaves in the 3D view. While they are painted, the key of the colours stands in its place. |
 | **Crown shape** | What the leaves take their direction from: Wrapped Around the Leaves (at first), Sphere or Hemisphere. The finer settings are in the stage Shape below. |
@@ -227,7 +227,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 
 - **Make Leaf Normals** keeps its result in memory. It is lost when Unity or the window closes, when scripts compile, when Play mode starts, when another scene is opened, and when the plant is moved or edited. Unity asks before the window closes with it.
 - **Apply to Scene** changes this object in the open scene. Undo takes it back. Save the scene to keep it.
-- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX. A plant made of several files is saved whole, not one file of it. Undo does not bring the old files back. The box Keep the Result then goes: the model has the new normals itself.
+- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX. A plant made of several files is saved whole, not one file of it: if one of them cannot be written, the others are put back as they were. Undo does not bring the old files back. The box Keep the Result then goes: the model has the new normals itself.
 - **Export New FBX** asks for a folder inside Assets and writes a copy that ends in `_FoliageNormals`; the next one gets a number. The scene still shows the old model: put the new file into it.
 - The settings of the sliders are kept for you, in all projects. The ticks of materials and objects are not.
 
@@ -240,6 +240,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - "Oak.fbx takes no normals from the file (Normals = Calculate), so new ones saved there would not be seen.": select the FBX in the Project window, set Normals to Import in the Inspector, and apply.
 - "Oak.fbx is imported without tangents (Tangents = None).": turn **Recalculate tangents** off, or choose another Tangents setting for the file.
 - "'Oak' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX.": work on the plant as it comes from its file. **Apply to Scene** works without it. If it goes on "An earlier Apply to Scene made it", the scene was saved with the new normals on it: put the model's own mesh back into the Mesh Filter in the Inspector.
+- "Oak.fbx could not be written or imported (the Console says why), so nothing is saved: every file is as it was before.": fix what the Console names and save again. If **Overwrite FBX** is off, press **Make Leaf Normals** first. If the message says that the save could not be taken back from a file, that file holds the new normals: reimport it once the cause is fixed.
 - "Settings changed since these normals were made: press Make Leaf Normals again.": or set the value back, and the result counts again.
 - "The plant changed, so its new normals no longer fit it and were dropped.": it was moved or edited. Make them again, and save before you move it.
 - "… more are too far from the shape and keep their normals": raise **Farthest distance**, or set it to 0.

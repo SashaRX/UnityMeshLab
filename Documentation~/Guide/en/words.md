@@ -10,7 +10,7 @@ What the words on the tabs mean, in a line or two each. Look here when a page or
 - **Vertex**: a point of a mesh. It holds a position, a normal, UVs and, if there are any, a colour.
 - **Triangle, polygon**: Unity shows triangles. An FBX can hold polygons with more corners; they are split into triangles at import.
 - **Node**: an object in the hierarchy of a model: the root, a part, an empty.
-- **Element**: a piece of a mesh that touches the rest nowhere, for example one bolt in a mesh of twenty bolts. The tab Collision calls it a piece.
+- **Piece**: a part of a mesh that touches the rest nowhere, for example one bolt in a mesh of twenty bolts.
 - **Pivot**: the point an object turns and scales around. It is where the move handle stands in the Scene view.
 - **Submesh, material slot**: the part of a mesh that wears one material. Each slot costs a draw call.
 - **Prefab**: an object saved as a file, to be placed many times. A **variant** is a prefab built on another one, or on a model. An **instance** is one placed copy.

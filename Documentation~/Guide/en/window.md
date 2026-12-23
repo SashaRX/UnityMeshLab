@@ -38,9 +38,9 @@ Where a tab can write to more than one of them, a setting beside its button asks
 | **Model** | The tabs that work on one model and its FBX. |
 | **Surface** | The tabs that bake or change what lies on a model's surface. |
 | **Level** | The tabs that work on a whole scene. |
-| **Settings** | Opens Project Settings > Mesh Lab: which tabs are shown, defaults, the recipes of Prepare, scene rules. |
+| **Settings** | Opens Project Settings > Mesh Lab: which tabs are shown, how files are saved, the values new work starts with, how a level is read, the recipes of Prepare. |
 | **Log** | How much Mesh Lab writes to the Console. Leave it as it is unless you report a problem. |
-| **Guide** | Opens or closes this guide beside the tab. |
+| **Guide** | Opens or closes this guide beside the tab. **Start the lesson** at the top of a tab's page takes you through its job step by step and points at each control. The name of the lesson stands under the button. |
 
 A tab whose work goes on in the background shows its progress on its own button. You can open other tabs meanwhile.
 
@@ -67,10 +67,12 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **UV quality** | A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Green starts at 80, yellow at 60. Press it for the parts of the mark: packing, stretch, density, defects, match with LOD0. |
 | **Recheck** | In the parts of the mark: measures again. Needed only after another program changed the mesh; any other change is measured by itself. |
 | **Pick** | Choose polygons, edges or vertices: the one under the pointer is lit and its numbers are told. |
-| **Holes** | Outlines the open borders of the surface and lists them. **Frame hole** brings one into view. |
+| **Holes** | Outlines the open borders of the surface and lists them. |
+| **Previous hole**, **Next hole** | The buttons `<` and `>` beside the list of holes: choose the hole before or after the chosen one. |
+| **Frame hole** | Beside the list of holes: brings the chosen one into view. Choose one first, in the list or with the arrows beside it. |
 | **X-ray** | Shows what is marked through the model. |
 | **Opacity** | Makes the surface see-through. **Solid** makes it opaque again. |
-| **Remove Saved UV2** | There only while a file beside the FBX holds lightmap UVs made in UV2 Transfer. Takes them off the model and out of that file, puts back the import settings turned off for them, and imports the FBX again. Asks first and names what goes, the unsaved work of every tab included. Collision and settings in the file stay. No Undo. |
+| **Remove Saved UV2** | There only while a file beside the FBX holds lightmap UVs made in UV2 Transfer. Takes them off the model and out of that file, puts back the import settings turned off for them, and imports the FBX again. Asks first and names what goes, with the work on these meshes that is not saved yet. Collision and settings in the file stay. No Undo. |
 
 ## In and under the canvas
 
@@ -99,9 +101,9 @@ Mouse and keys:
 
 | Control | What it does |
 |---|---|
-| **Overwrite FBX** | Writes the changes into the model's own FBX. It asks first and lists the files; **Save All** writes every one, **Save Selected** only the ticked ones. Undo does not bring the old file back. |
+| **Overwrite FBX** | Writes the changes into the model's own FBX. It asks first and lists the files; **Save All** writes every one. When there are several, **Save Selected** writes only the ticked ones. Foliage Normals has no such button: it saves its files together, all of them or none. Undo does not bring the old file back. |
 | **Export New FBX** | Writes the model with the changes into a new FBX. The old file stays as it is. |
-| **Get Version from main** | Only in a git project, and not in every tab: saves the FBX as it is on the branch main beside this one, with _main at the end of its name. A copy saved so before is replaced without a question. |
+| **Get Version from main** | Only in a git project, and not in every tab: saves the FBX as it is on the branch main beside this one, with _main at the end of its name. If such a copy is there already, it asks before it replaces it. Undo does not bring the old copy back. |
 
 What a tab makes stands in the open scene first. The line over the buttons says what a save from this tab writes. With nothing to save, a press writes no file and says so in the Console. While the buttons are off, the line under them says why.
 
@@ -113,6 +115,10 @@ Remesh & Bake, Prepare, Texture Packer and the tabs of the group **Level** save 
 
 ## Work in flight
 
-Long work runs while you go on using Unity. The strip at the bottom of the window shows what runs, how far it is and how long it took so far. **Cancel** stops it. When it is over, the strip keeps its name and how long it took: ✓ it went well, ✗ it failed or was cancelled.
+Long work runs while you go on using Unity. The strip at the bottom of the window shows what runs, how far it is and how long it took so far. When it is over, the strip keeps its name and how long it took: ✓ it went well, ✗ it failed or was cancelled.
+
+| Control | What it does |
+|---|---|
+| **Cancel** | Stops the work. It can take a moment to end. On Windows, when Unity does not answer and the button cannot be pressed, hold Escape down: it does the same. |
 
 One job runs at a time. The buttons that would start another are off meanwhile and say what to wait for, in a line under them or in their tooltip. A click on another object waits too: the window takes it when the work on the model shown is over.

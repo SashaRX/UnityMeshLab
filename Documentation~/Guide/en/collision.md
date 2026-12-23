@@ -63,7 +63,7 @@ A line's colour tells how the collider was made: light blue is Proxy, pink Wrap,
 After the save the FBX holds the collision meshes, but no component uses them yet. You may also see them drawn over the model. **Make Colliders** puts both right:
 
 - Every collision mesh gets a Mesh Collider, a convex one for a convex shape. A convex shape close to a box, a ball or a capsule gets that simple collider in its place.
-- The largest one goes on the model's root.
+- The largest one goes on the model's root. If the root has a working collider already, that one stays and nothing goes on the root. A Mesh Collider there that has lost its mesh is removed.
 - The collision meshes are no longer drawn.
 
 You know it worked by the line "All 3 collision meshes have their colliders, 14:32". If some are missing, the Console says why.
@@ -136,6 +136,7 @@ A line over **Generate** says what the save will do with a collision mesh made b
 - "The model has 'Wall_COL'. It stays in the file." **Automatic** keeps it. To make a new one in its place, press another kind of object or give the part a method.
 - To take away the collision of one part, set its **Method** to None, press **Generate** and save.
 - To take away all of it, press **Remove from FBX…**. Undo does not bring it back.
+- "The collision of 3 meshes is still kept beside the FBX (_uv2data.asset), though the FBX has none." This note stands in the box Already in the Model. **Remove from FBX…** drops that collision and does not change the FBX.
 
 What Mesh Lab made itself needs no care: the next save puts the new collision in place of the old.
 
@@ -156,7 +157,7 @@ What Mesh Lab made itself needs no care: the next save puts the new collision in
 | **Static Prop** | For furniture, a barrier, a machine. Each part becomes one mesh of its own pieces, at most about 2% of its size off (4 cm on 2 m). Pieces under 4% of the part's size are skipped. |
 | **Architecture** | For floors, stairs, walls, door frames. As Static Prop, but within 1% (2 cm on 2 m), and only pieces under 1% are skipped: a step, a sill and a handrail stay. About 1.6 times the triangles of Static Prop. |
 | **Rubble** | For rubble, rocks, ruins, pieces that pass through each other. A closed skin is wrapped round each part, and narrow gaps are closed. Slower than the others. |
-| **Ground / Shell** | For ground, a terrain piece or a building's shell. Each mesh becomes one simplified surface of about 256 triangles. Sets How to Make It to One Surface, which has no settings per part. |
+| **Ground / Shell** | For ground, a terrain piece or a building's shell. Each mesh becomes one simplified surface of about 256 triangles. Sets How to Make It to One Surface, which has no settings per part. Unlike the other kinds it is not kept with the model: the next model opens this way too, until you press another kind. |
 | **Dynamic Prop** | For a chair, a cart, a ladder that moves. At most 8 convex shapes for each part, made of whole pieces. |
 | **Dynamic Simple** | For a crate, a barrel, debris, or many objects that move at once. One convex shape for each part, a box where a box fits. The cheapest, and it closes what is hollow or bent. |
 | **The Object** | Stands Still (default): it has no Rigidbody, and a part may collide by a mesh of any form. Moves: it has a Rigidbody, so only convex shapes can be used. The kinds above set it for you. |
@@ -189,7 +190,7 @@ The box under the tree is titled by the row you picked. It shows only the settin
 | Control | What it does |
 |---|---|
 | **Model** | The settings of the whole model. Every part takes them unless it has its own. |
-| **Method** | How the collider of this row is made; the methods are listed above. As Above takes the method of the row above and names it in brackets. A piece says With Its Mesh instead. |
+| **Method** | How the collider of this row is made; the methods are listed above. As Above takes the method of the row above and names it in brackets. A piece says With Its Mesh instead, or As Its Mesh where the mesh's row makes each piece on its own. A piece has no Compound, LOD or Keep Existing. |
 | **Tolerance (%)** | How far the collider may stand from the part, in percent of the part's size (default 2: 4 cm on 2 m). It decides the triangles: lower follows the part closer and costs more. |
 | **Skip Parts (% of model)** | With Auto: a part smaller than this share of the model gets no collider (default 4). Small pieces inside each part are skipped by the same number. Raise it to lose bolts and wires, 0 keeps everything. |
 | **Skip Pieces (% of part)** | With Proxy, Wrap and Compound: pieces smaller than this share of the part are left out (default 4). Raise it for fewer triangles, 0 keeps everything. |
@@ -244,7 +245,7 @@ The settings of Cut into Convex Pieces. The first three buttons set all the othe
 | **Volume Error (%)** | With By Voxels: how much a hull's volume may differ from what it covers (default 85, for Detailed 1). Higher: fewer hulls, more detail closed. |
 | **Voxels** | How many small cubes the mesh is filled with (default 100,000). More is more exact and slower. |
 | **Inside Is** | How the inside is told from the outside. Flood Fill (default) for closed meshes, Surface Only for a hollow shell, Raycast Fill for meshes with holes. |
-| **Cuts in a Row** | How many times a piece may be cut again (default 10). More is finer, slower and takes more memory. |
+| **Cuts in a Row** | How many times a piece may be cut again, 1 to 10 (default 10, the most there is). Fewer is quicker and takes less memory, but the shapes are coarser. |
 | **Smallest Cut (voxels)** | A piece narrower than this is not cut again (default 2). Lower: more detail. |
 | **Shrink to the Surface** | Moves the hulls' corners back onto the model's surface. On by default; turn it off only if hulls come out spiky. |
 | **Search for the Best Cut** | Tries more places for each cut. Slower, sometimes a better fit. Off by default. |
@@ -272,14 +273,14 @@ The settings of Cut into Convex Pieces. The first three buttons set all the othe
 
 ### Already in the Model
 
-Shown only when the model has collision meshes.
+Shown when the model has collision meshes, and when collision is still kept beside its FBX.
 
 | Control | What it does |
 |---|---|
 | **Already in the Model** | The collision meshes the model has now, made here or by hand, and whether each has a collider. |
 | **Objects** | The list of them, each with its triangles and its collider. |
 | **Remove from Scene** | Deletes the collision objects under this model in the scene, also those made by hand. The FBX keeps them. Undo brings them back. |
-| **Remove from FBX…** | Takes every collision mesh out of the model's file, also those made by hand. It asks first. Undo does not bring them back. A Mesh Collider that uses one of them is left without a mesh. |
+| **Remove from FBX…** | Takes every collision mesh out of the model's file, also those made by hand, and drops the collision kept beside it in `_uv2data`. It asks first. Undo does not bring them back. The settings they were made by stay. A Mesh Collider that uses one of them is left without a mesh. |
 
 ### Over the 3D view
 
@@ -295,7 +296,7 @@ Shown only when the model has collision meshes.
 - **Export New FBX** asks where to save and writes a new file; for Crate.fbx it suggests the name Crate_collision.fbx. The old one stays as it is. The new collision is then in the new model only: put it into the scene to go on.
 - **Make Colliders** changes only the object in the scene. Save the scene to keep the colliders.
 - The kind, the methods and the settings of the parts are kept for each model by themselves, on this computer. With Sidecar UV2 Mode on in Project Settings, or when the model already has a `_uv2data` file, a save puts them there too, and your team gets them with the model. Once you have chosen something, a line under **What Is It?** says which of the two it is.
-- The settings of One Surface and Cut into Convex Pieces stay on this computer. They are the same for every model of the project. So is the choice in **How to Make It**: after **Ground / Shell** the next model starts as One Surface too, until you press its own kind.
+- The settings of One Surface and Cut into Convex Pieces stay on this computer. They are the same for every model of the project. So is the choice in **How to Make It**: after **Ground / Shell** the next model starts as One Surface too, until you press its own kind. The line under **What Is It?** says so.
 - Ctrl+Z goes back through kinds, methods and settings while the window is open, and through Make Colliders and Remove from Scene. It does not undo a written file.
 
 When the model is exported again from Blender, Maya or 3ds Max, the new file has no collision made here. Your settings are still there: select the model, press **Generate** and save.
@@ -303,11 +304,12 @@ When the model is exported again from Blender, Maya or 3ds Max, the new file has
 ## If something is off
 
 - **The object still has no collision in the game.** The meshes are in the file, the components are missing. Press **Make Colliders**. Each copy of the model in the scene needs its own.
-- **A Rigidbody falls through the floor or Unity complains about its Mesh Collider.** The collision was made for an object that stands still. Press **Dynamic Prop** or **Dynamic Simple**, generate and save. If the model's root has a Mesh Collider from before, delete it in the Inspector. Then press **Make Colliders**.
-- **"A mesh collider that is not convex does not collide on a body that moves…"** The Object is set to Moves, and the row's method is Proxy, Wrap or LOD. Choose Compound, Hull or Primitive.
+- **A Rigidbody falls through the floor or Unity complains about its Mesh Collider.** The collision was made for an object that stands still. Press **Dynamic Prop** or **Dynamic Simple**, generate and save. Then press **Make Colliders**: it removes a Mesh Collider on the model's root that lost its mesh in the save. A Mesh Collider there that still has a mesh, for example the drawn one, stays, so delete it in the Inspector before you press the button.
+- **"A mesh collider that is not convex does not collide on a body that moves…"** The Object is set to Moves, and the row's method is Proxy, Wrap or LOD. Choose Compound, Hull or Primitive, for a piece Hull or Primitive.
 - **You bump into the air under a table or in a doorway.** One convex shape closes what is hollow. For an object that stands still take **Static Prop**, for one that moves see "Cut a hollow or bent mesh that moves" above.
 - **"Auto gives it no collider: it is 3% of the model's size, and parts under 4% are skipped."** Lower **Skip Parts (% of model)**, or name a method for the part.
 - **Grey shapes cover the model in the scene after the save.** They are the collision meshes. **Make Colliders** stops them from being drawn.
+- **"1 mesh under Rock_COL is not named as collision, so it gets no collider…"** Make Colliders goes by the names of the objects. In Blender, Maya or 3ds Max give the object with this mesh a name that ends in _COL, and export the model again.
 - **The save buttons are off.** The line under them says why: "Nothing to save yet: press Generate", or "The settings changed: press Generate first".
 - **"Changed since Generate. Press Generate to keep this version for the save."** What you see is newer than what would be saved.
 - **"'X' comes from no FBX file: its collision can be made and looked at here, but not saved."** The mesh was made in Unity or came from a file of another kind. The save buttons are off for it. Export it as FBX first.

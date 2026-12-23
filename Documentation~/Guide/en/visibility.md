@@ -140,10 +140,10 @@ Ctrl+Z puts the old prefabs back into the scene. The new files stay in the proje
 
 ## After the level changes
 
-A yellow message over the list says what changed, for example "The scene changed since this result: 'Crate_03' moved." Something hidden may show now, so turning off waits.
+A yellow message over the list says what changed, for example "The scene changed since this result: 'Crate_03' moved." After an import it reads "A file changed since this result: 'Wall.fbx' was imported (whether this level uses it was not checked)." In both cases something hidden may show now, so turning off waits.
 
 - Press **Calculate** again. This is always right.
-- Press **Use It Anyway** only if the change opened no new view: a crate was moved, a street lamp added. Never after a wall or a door changed. It holds for what has changed so far: the next change is named, and turning off waits again.
+- Press **Use It Anyway** only if the change opened no new view: a crate was moved, a street lamp added, a file imported that this level does not use. Never after a wall, a door or the way the player walks changed. It holds for what has changed so far: the next change is named, and turning off waits again.
 
 These put a result out of date:
 
@@ -152,7 +152,7 @@ These put a result out of date:
 - A material became transparent, a cutout or two-sided, or stopped being so.
 - An object was renamed to a door word, like Door_01, or away from one. Name the doors first, then calculate.
 - Another scene was opened, closed or made: "other scenes are open".
-- A model, a prefab or a mesh file was imported or deleted: "'Wall.fbx' was imported". A save in Mesh Lab imports the file too. It counts even if your level does not use it.
+- A model, a prefab or a mesh file was imported or deleted. A save in Mesh Lab imports the file too. It counts even if your level does not use it.
 - You turned off something the player sees.
 
 These do not matter: light sources, colours of materials, all other names, empty objects, the numbers in scripts.
@@ -231,7 +231,7 @@ This box is closed at first. Its title names what the player looks through: "all
 | Control | What it does |
 |---|---|
 | **Result**, **Turned off (N)** | Switches between the last result and what you turned off. Appears once something was turned off. |
-| **Use It Anyway** | Lets you turn things off by a result though the scene changed. Holds until the next change that matters. |
+| **Use It Anyway** | Lets you turn things off by a result though the scene or a file changed. Holds until the next change that matters. |
 | **Never seen (N)** | On at first. Shows or hides the red ones in the list. |
 | **Mostly hidden (N)** | On at first. The orange ones. |
 | **Too far (N)** | On at first. The grey ones. There only if there are some. |
@@ -272,7 +272,7 @@ The list has four columns: State, Object, Seen, Tris. Click a title to sort by i
 | **Forget On or Gone (N)** | Takes out the rows of objects that are on again or deleted. |
 | **Forget** | The same for one row. The scene does not change. |
 
-Each row begins with a word: Off, On again (it leaves the list when you save the scene) or Gone (deleted). The column Found tells the state the object had when you turned it off. **Export**, **Frame** and **On** work as in the result.
+Each row begins with a word: Off, On again (it leaves the list when you save the scene) or Gone (deleted). The column Found tells the state the object had when you turned it off, the column Turned off the day, the month and the time. Click a title, Object, Scene, Found or Turned off, to sort by it. **Export**, **Frame** and **On** work as in the result. The up and down arrow keys go from row to row, and F shows the chosen object in the Scene view.
 
 ## What is saved and where
 
@@ -287,7 +287,7 @@ Each row begins with a word: Off, On again (it leaves the list when you save the
 - **"Nothing to judge: the open scenes have no object with a mesh, turned on, on the chosen Layers."** Set **Layers** to Everything.
 - **"Nothing to judge: Static only is on"**: nothing is marked Static. Turn **Static only** off.
 - **"The level is too large for the Place limit"**: the places stand further apart than you asked. Raise **Place limit** if you need more care.
-- **"The NavMesh is too large for the place limit even at a wide spacing."** Raise **Place limit** or **Spacing, m**.
+- **"What the player walks on is too large for the Place limit, even with the places far apart."** Raise **Place limit** under Fine-tuning, or **Spacing, m** under Places.
 - **"object(s) left out, their meshes cannot be read"**: turn on Read/Write in the import settings of their models.
 - **"their holes cannot be read"**: these fences or leaves were taken as open. No harm: a few more objects count as visible.
 - **"Whether the scene changed since this result is not known"**: Unity was restarted, or the scene was opened anew. Saving does not change that. Press **Calculate**, or **Use It Anyway** if you are sure.

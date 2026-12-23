@@ -58,7 +58,7 @@ On the right each step has a row with a sign:
 - ✗ an error: it stops Apply
 - ⏭ skipped, with the reason beside it
 
-Open the row **Prefab**: it says that a prefab would be made beside the FBX. At **Preset** it often says "skipped: the recipe names no preset". That is no fault, there is nothing for that step to do.
+Open the row **Prefab**: it says that a prefab would be made beside the FBX. At **Preset** it often says "skipped: no preset chosen in the recipe". That is no fault, there is nothing for that step to do.
 
 ## Look into a warning
 <!-- step tab=prepare done=next -->

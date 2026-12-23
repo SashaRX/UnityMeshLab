@@ -29,7 +29,7 @@ The two rows under it get a mark: ✓ nothing is wrong, **!** worth a look, ✗ 
 
 Each line says two things: what is wrong, and what **Fix** will do. For example: "Crate_LOD2: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
 
-The tick before a line means that **Fix** will take it. If you want to keep that object, take the tick off. A line without a tick has no repair here.
+The tick before a line means that **Fix** will take it. If you want to keep that object, take the tick off. A line that starts without its tick is about a LOD the LODGroup has no mesh for yet: leave it so. A line with no place for a tick has no repair here.
 
 No lines? Then this part of the model is in order.
 
@@ -60,7 +60,7 @@ Open **Mesh Data** and press **Check All**. A large model takes a while: the str
 ## See a fault on the model
 <!-- step tab=cleanup target="Mesh Data" done=next -->
 
-Under a row with a finding stand the names of its meshes. Press **Show** beside one. The 3D view turns to its level and draws the faults, lines in red and points in yellow. If the Scene view stays on that level, press **Auto** over the 3D view.
+Under a row with a finding stand the names of its meshes. Press **Show** beside one. The 3D view turns to its level and draws the faults, lines in red and points in yellow. If it had to turn to another level, the Scene view is held on it until you press **Auto** over the 3D view.
 
 Not every finding is a fault. **Open, non-manifold** counts open edges on every plane and leaf, and that is as it should be. Look first at the rows with ✗.
 

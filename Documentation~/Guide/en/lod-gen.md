@@ -28,8 +28,8 @@ The tab works on meshes that do not bend. A character with bones cannot be reduc
 
 What the tab says while there is no LODGroup:
 
-- "No LODGroup": the object has meshes. **Create LODGroup** puts the component on the object you selected. If no name has a level in it, all meshes become LOD0. If some have one, meshes named `_LOD1`, `_LOD2` go to their level, and a mesh of the same name without an ending to LOD0. A part with fewer levels than the others goes where the switch below the button says.
-- "LODs without a LODGroup": the objects right under the selected one, or the object and those beside it, are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level.
+- "No LODGroup": the object has meshes. **Create LODGroup** puts the component on the object you selected. If no name has a level in it, all meshes become LOD0. If some have one, meshes named `_LOD1`, `_LOD2` go to their level, and a mesh of the same name without an ending to LOD0. Meshes that are switched off go in too and are switched on. A part with fewer levels than the others goes where the switch below the button says.
+- "LODs without a LODGroup": the objects right under the selected one, or the object and those of its name beside it, are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level. Switch on every one of these objects first: at the level of one that is off nothing is drawn.
 - "Several models with LODs": levels of more than one model stand below the object. Select an object of one of them, or make one LODGroup for all.
 - "No model selected": nothing with a mesh is selected.
 
@@ -101,7 +101,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 
 | Control | What it does |
 |---|---|
-| **Create LODGroup** | Adds the component and sorts the objects into levels by their names. LODGroups below the selected object are replaced by the one, their levels kept. Undo takes it back. |
+| **Create LODGroup** | Adds the component and sorts the objects into levels by their names. LODGroups below the selected object are replaced by the new one. Their meshes count as parts with the levels they have there, and the switch below decides about a part that has fewer than the others. **Add LODGroup** in LOD Setup leaves such LODGroups as they are. The model is hidden only below 1 % of the screen. Undo takes it back. |
 | **Repeat the last LOD of parts that have fewer** | For a model of several parts, some with fewer levels. On: such a part shows its last level in the levels it misses. Off (at first): it stays out of the LODGroup, its first level is drawn at any distance and its other levels are switched off. |
 
 ### Levels
@@ -167,7 +167,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 - "LOD2 holds 'Body' (SkinnedMeshRenderer), which has no MeshFilter": this level cannot be made again here, and the run would destroy it. Make fewer levels, or take it out of the LODGroup.
 - "LOD1's object 'Crate_LOD1' cannot be replaced": something on this object or below it would be lost, for example a collider, a light or a script. The line names it. Remove it or move it out first, or start at a later level. "'Crate_LOD1', made here before, cannot be replaced" says the same of a level made here.
 - "Lightmap UVs changed: run UV2 Transfer for LOD2 before baking.": the level gave up its lightmap seams. Without that step the baked light on it is wrong.
-- "The xatlas-unity native plugin is not loaded.": reinstall the package and restart Unity.
+- "Mesh Lab's library for this system is missing or does not fit this version of the package.": update the Mesh Lab package, then restart Unity.
 - The levels in the 3D view are fine, but the scene shows none: the preview is not in the scene. Press **Generate**.
 - **Generate** offers LOD3 and LOD4, and you want LOD1 and LOD2 made again: the model already has those two. Set **Start at** to LOD1.
 - A part of the model is drawn at any distance: it had fewer levels than the rest and was left out of the LODGroup. Undo, tick **Repeat the last LOD of parts that have fewer** and create the LODGroup again.
@@ -177,7 +177,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 
 - One run makes four levels at most. A Unity LODGroup holds eight.
 - A new level appears at half the screen height of the one before it. A model that had only LOD0 gets LOD1 from 50 % and LOD2 from 25 %, and disappears below 1 %. Change it in [LOD Setup](lod-setup.md).
-- **Create LODGroup** on a model that has its levels already gives them 50, 25, 12.5 % and so on, and the last number is where the model disappears: with LOD0 and LOD1 below 25 %. Lower **Hidden below (%)** in [LOD Setup](lod-setup.md).
+- On a model that has its levels already, **Create LODGroup** makes them switch at 50, 25, 12.5 % and so on, and the model disappears below 1 %. Change it in [LOD Setup](lod-setup.md).
 - LOD0's object gets `_LOD0` at the end of its name when it has no level in it, unless the LODGroup is on that very object. What looks it up by the old name no longer finds it. The box **Result** says so ("Renamed").
 - A new level takes the materials, static marks, layer and tag of its source. It gets no collider.
 - In a prefab instance the levels are changes of that instance. A replaced level that comes from the prefab is switched off, not deleted.

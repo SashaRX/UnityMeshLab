@@ -6,7 +6,7 @@ The faults that can meet you in any tab, and what to do. What belongs to one tab
 Look at these three places first. Most answers are there:
 
 1. **The line under the button.** A button that is off says why, there or in its tooltip (hold the pointer over it).
-2. **The strip at the bottom of the window.** While work is shown there, the buttons that would start another wait.
+2. **The strip at the bottom of the window.** While work runs there, the buttons that would start another wait.
 3. **The Console.** The lines of Mesh Lab begin with `[MeshLab]`.
 
 ## The window shows no model, or not mine
@@ -15,7 +15,7 @@ Look at these three places first. Most answers are there:
 - **The old model stays.** A tab holds work on it that is not saved. The line under the tabs says what: press **Go Back** and save it, or **Work on** to drop it. While work on the old model is still running, the window waits for its end.
 - **Only a part of the model is shown.** You clicked the part. Click the root: the object all parts stand under.
 - **"… has no LODGroup", "No LODGroup".** The model has no LOD levels. That is no fault, but some tabs need the component. The button under the message adds it, or lets the tab take the meshes as they are.
-- **A model with bones is not taken.** Most tabs work on meshes that do not bend. The FBX of a character can still be checked: select the file and choose **Tools > Mesh Lab > Validate Models**.
+- **"… has only skinned meshes", or a model with bones is not taken.** Most tabs work on meshes that do not bend. [Cleanup](cleanup.md) leaves such meshes out of its checks of materials, mesh data and import settings. If the levels hold no other meshes, these checks say "nothing read: skinned meshes". The FBX of a character can still be checked: select the file and choose **Tools > Mesh Lab > Validate Models**.
 
 ## A tab is not there
 
@@ -56,6 +56,8 @@ What a tab makes is in memory until it is saved. It is lost:
 - when Unity closes, enters Play mode or compiles a script
 - after Ctrl+Z, when the step taken back changed the model. The window then says "Undo read the model again: work that was not saved is gone"
 
+Some work is kept longer: the edits of [reStruct](restruct.md) until Unity closes, the layers of [Baking](baking.md), and in a scene that was saved once the areas and the draft of [Light Probes](light-probes.md) and the last result of [Visibility](visibility.md).
+
 Save after each tab. Selecting another object loses nothing: the window keeps the model until you decide. When you close the window with work that is not saved, Unity asks: Save keeps it open at the tab with that work, Discard drops the work.
 
 A file that was written is not brought back by Ctrl+Z:
@@ -70,11 +72,11 @@ A file that was written is not brought back by Ctrl+Z:
 - One job runs at a time. "Wait for … to finish" on a button names the one that runs.
 - Unity itself does not answer: on Windows, with the Unity window in front, hold Escape for a few seconds. That does the same as **Cancel**. If Unity has not come back after some minutes, close it, and tell us what you did (see below).
 
-## "… native plugin …"
+## "Mesh Lab's library for this system is missing …"
 
-Some work is done by libraries that come with the package, in its folder `Plugins`.
+Some work is done by libraries that come with the package, in its folder `Plugins`. The message comes when one of them is not there or belongs to another version of the package. [Collision](collision.md) says it as "Collision native plugin unavailable".
 
-- After an update of the package restart Unity: a library that is loaded cannot be replaced.
+- Update Mesh Lab in the Package Manager, then restart Unity: a library that is loaded cannot be replaced.
 - Still the same: remove the package in the Package Manager and add it again.
 - On macOS the fast ray library is not there. Visibility, Light Probes and shading are then calculated the slower way, with the same result.
 

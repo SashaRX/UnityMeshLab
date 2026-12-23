@@ -22,7 +22,7 @@ The field **Source root** now shows the model, and the line under it counts what
 
 The new surface is built from small cubes called voxels. The line under the slider says how large one is on your model: "1 voxel = 6.4 cm: smaller details and gaps are lost."
 
-Leave it at 128. If the slider is not there, set **Shape** to **Model surface**. If somebody has changed the settings before you, press **Defaults** at the end of the box **Main settings**.
+Leave it at 128. If the slider is not there, set **Shape** to **Model surface**. If somebody has changed the settings before you, press **Reset All Settings** at the end of the box **Main settings**.
 
 ## Run it
 <!-- step tab=remesh_bake target="Run All Stages" done=finish -->
@@ -69,7 +69,7 @@ Until then the result is only in memory. Play mode or a script change drops it w
 ## Where to go next
 <!-- step tab=remesh_bake done=next -->
 
-After a save the box **Result** gets the buttons for what is still missing: **LOD Gen** makes lighter levels, **UV2 Transfer** the UVs for baked light, **Collision** the collider.
+After a save the box with the result, titled "Result of" and the name of your model, gets the buttons for what is still missing: **LOD Gen** makes lighter levels, **UV2 Transfer** the UVs for baked light, **Collision** the collider.
 
 To leave without saving, click another model and press **Work on** in the line under the tabs.
 
