@@ -44,6 +44,33 @@ namespace SashaRX.UnityMeshLab
         /// <summary>True when a sidecar exists next to <paramref name="fbxPath"/>.</summary>
         internal static bool Exists(string fbxPath) => Load(fbxPath) != null;
 
+        /// <summary>
+        /// What <paramref name="data"/> keeps for the meshes named (null: for every mesh), as the reason not to change their
+        /// points in the FBX, with the way out; null when it keeps nothing. The UV2 and the collision were made for the points
+        /// as they are, and a save into the FBX leaves them here: saving alone never ends it.
+        /// </summary>
+        internal static string KeptFor(Uv2DataAsset data, ICollection<string> meshes = null)
+        {
+            if (data == null) return null;
+            string uv2 = KeptNames(data.entries?.Where(e => e != null).Select(e => e.meshName), meshes);
+            string collision = KeptNames(data.collisionEntries?.Where(e => e != null).Select(e => e.sourceMeshName), meshes);
+            // The save first: the UV2 taken out before it is in the file is lost.
+            string uv2Out = "press Overwrite FBX, so that the file holds that UV2, then Remove Saved UV2 in the bar over the view";
+            string collisionOut = "take it out with Remove from FBX… in the Collision tab, and make it again after this change";
+            if (uv2 != null && collision != null)
+                return $"Mesh Lab keeps UV2 of {uv2} and collision of {collision} beside the FBX, made for the points as they are now. For the UV2, {uv2Out}. For the collision, {collisionOut}";
+            if (uv2 != null) return $"Mesh Lab keeps UV2 of {uv2} beside the FBX, made for the points as they are now: {uv2Out}";
+            return collision != null ? $"Mesh Lab keeps collision of {collision} beside the FBX, made for the points as they are now: {collisionOut}" : null;
+        }
+
+        // The meshes kept among those asked about: the one by its name, more by their number; null for none.
+        static string KeptNames(IEnumerable<string> kept, ICollection<string> meshes)
+        {
+            if (kept == null) return null;
+            var names = kept.Where(name => meshes == null || meshes.Contains(name)).Distinct(StringComparer.Ordinal).ToList();
+            return names.Count == 0 ? null : names.Count == 1 && !string.IsNullOrEmpty(names[0]) ? $"'{names[0]}'" : $"{names.Count} mesh(es)";
+        }
+
         /// <summary>Marks the sidecar dirty and writes every pending asset change.</summary>
         internal static void Save(Uv2DataAsset data)
         {

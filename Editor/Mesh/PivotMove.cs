@@ -185,7 +185,7 @@ namespace SashaRX.UnityMeshLab
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.swapped.AddRange(PivotConsumers.Swapped(instance, model));
-            target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
+            target.blockedBy ??= StageBlock() ?? SidecarStore.KeptFor(SidecarStore.Load(fbxPath)) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
         }
 
@@ -339,19 +339,6 @@ namespace SashaRX.UnityMeshLab
             for (int s = 0; s < mesh.subMeshCount; s++)
                 if (mesh.GetTopology(s) == MeshTopology.Triangles) count += mesh.GetIndexCount(s) / 3;
             return (int)Math.Min(int.MaxValue, count);
-        }
-
-        // The sidecar keeps positions of the model's meshes (the UV2 it replays, collision made from
-        // them): those would no longer match points that moved.
-        static string SidecarBlock(string fbxPath)
-        {
-            var data = SidecarStore.Load(fbxPath);
-            if (data == null) return null;
-            if (data.entries != null && data.entries.Count > 0)
-                return $"UV2 made in Mesh Lab for {data.entries.Count} mesh(es) is not in the FBX yet: press Overwrite FBX below, then move the pivot";
-            if (data.collisionEntries != null && data.collisionEntries.Count > 0)
-                return $"Collision made in Mesh Lab for {data.collisionEntries.Count} mesh(es) is not in the FBX yet: press Overwrite FBX below, then move the pivot";
-            return null;
         }
 
         // The selected instance must take the move as the model does: its meshes the model's, placed as

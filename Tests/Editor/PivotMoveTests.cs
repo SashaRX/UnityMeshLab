@@ -97,6 +97,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WhatTheSidecarKeeps_IsSaidWithTheWayOut()
+        {
+            Assert.IsNull(SidecarStore.KeptFor(null));
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
+                Assert.IsNull(SidecarStore.KeptFor(data), "a sidecar that holds only settings is in nobody's way");
+                data.entries.Add(new MeshUv2Entry { meshName = "Door" });
+                data.entries.Add(new MeshUv2Entry { meshName = "Frame" });
+                string all = SidecarStore.KeptFor(data);
+                StringAssert.Contains("UV2 of 2 mesh(es)", all);
+                Assert.Less(all.IndexOf("Overwrite FBX"), all.IndexOf("Remove Saved UV2"), "the file takes the UV2 before it is removed here");
+                StringAssert.Contains("UV2 of 'Door'", SidecarStore.KeptFor(data, new[] { "Door" }));
+                Assert.IsNull(SidecarStore.KeptFor(data, new[] { "Handle" }), "nothing is kept for that mesh");
+
+                data.collisionEntries.Add(new CollisionMeshEntry { sourceMeshName = "Door" });
+                StringAssert.Contains("Remove from FBX", SidecarStore.KeptFor(data, new[] { "Door" }));
+                data.entries.Clear();
+                string collision = SidecarStore.KeptFor(data);
+                StringAssert.Contains("collision of 'Door'", collision);
+                StringAssert.DoesNotContain("UV2", collision);
+            }
+            finally { Object.DestroyImmediate(data); }
+        }
+
+        [Test]
         public void MeshOffset_IsTheRootMoveInTheNodesSpace()
         {
             // A node turned 90° about Y and scaled 2 under the root, 5 m along X.
