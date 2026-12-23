@@ -100,7 +100,7 @@ namespace SashaRX.UnityMeshLab
         Material[] availableMaterials = Array.Empty<Material>(), likelyLeaves = Array.Empty<Material>();
         string[] submeshNames = Array.Empty<string>();
         bool plantInPrefab;
-        const string Prefs = "MeshLab.FoliageNormals.Settings";
+        const string Prefs = "MeshLab.LessonWalk.Foliage";
         const string Fold = "FoliageNormals.";
         const string RunningBlock = "Foliage Normals is running: wait, or Cancel it in the strip at the bottom.";
 

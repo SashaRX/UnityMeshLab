@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
 
         // Settings survive domain reloads and tab switches so a tuned pipeline
         // does not silently reset to defaults between runs.
-        const string SettingsKey = "MeshLab.RemeshBake.Settings";
+        const string SettingsKey = "MeshLab.LessonWalk.RemeshBake";
 
         GameObject source, lastSelection;
         readonly RemeshSettings settings = new RemeshSettings();
