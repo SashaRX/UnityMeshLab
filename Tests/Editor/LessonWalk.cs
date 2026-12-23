@@ -180,9 +180,11 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 errorsSeen.Clear();
                 where = "baking, a second time";
+                double pressed = EditorApplication.timeSinceStartup;
                 yield return Click(again);
                 yield return Wait(1);
                 yield return Until(() => !Working(), 120);
+                Say($"  a second bake, over after {EditorApplication.timeSinceStartup - pressed:F1} s");
             }
             // Nothing of a lesson may run on into the next one.
             yield return Until(() => !Working(), 120);
