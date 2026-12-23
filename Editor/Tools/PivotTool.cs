@@ -1669,7 +1669,7 @@ namespace SashaRX.UnityMeshLab
                 .InSlices("Finding the scenes' and prefabs' instances of the model", writing.Scanning)
                 // The FBX loaded and edited on a worker, the trial imports a step each; the instances follow the file in
                 // the step of its save and import: nothing may change between the two.
-                .InSlices($"Writing the pivot into {file} and keeping its instances in place", () => writing.Writing(sliced: true))
+                .InSlices($"Writing the pivot into {file} and keeping its instances in place", writing.Writing)
                 .Then((outcome, error) =>
                 {
                     bool committed = writing.Committed;

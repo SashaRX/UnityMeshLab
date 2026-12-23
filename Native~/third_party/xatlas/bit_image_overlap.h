@@ -2,9 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#if defined(MESHLAB_ISPC_PACKING)
-#include "ispc_masks.h"
-#endif
 
 // Mesh Lab: compare each source word once, without changing xatlas' clipped
 // word/tail semantics. Padding bits are deliberately not masked here: the
@@ -29,11 +26,6 @@ MESHLAB_BIT_INLINE bool canBlitWords(const uint64_t *atlas, uint32_t width, uint
     const uint32_t clippedWidth = std::min(imageWidth, width - offsetX);
     const uint32_t rows = std::min(imageHeight, height - offsetY);
     const uint32_t words = (clippedWidth + 63) >> 6;
-#if defined(MESHLAB_ISPC_PACKING)
-    // Tiny masks and immediate collisions stay on the inexpensive scalar path.
-    if (words >= 8 && uint64_t(words) * rows >= 128)
-        return ispc::meshLabCanBlitIspc(atlas,stride,image,imageStride,first,offsetY,shift,clippedWidth,rows);
-#endif
     if (shift == 0) {
         for (uint32_t y = 0; y < rows; ++y) {
             const uint64_t *destination = atlas + (y + offsetY) * stride + first;
@@ -72,12 +64,6 @@ inline void dilateWords(const uint64_t *source, uint64_t *destination,
     uint32_t width, uint32_t height, uint32_t stride)
 {
     if (stride == 0 || height == 0) return;
-#if defined(MESHLAB_ISPC_PACKING)
-    if (uint64_t(stride) * height >= 256) {
-        ispc::meshLabDilateIspc(source,destination,width,height,stride);
-        return;
-    }
-#endif
     const uint32_t tail = width & 63;
     const uint64_t tailMask = tail == 0 ? UINT64_MAX : (UINT64_C(1) << tail) - 1;
     for (uint32_t y = 0; y < height; ++y) {

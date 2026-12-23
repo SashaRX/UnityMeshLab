@@ -151,10 +151,10 @@ cancellation before publishing a classification.
 | Fixture | Headless | Gpu |
 |---|---:|---:|
 | `VisibilityAnalysisTests` | 28 | 28 |
-| `VisibilityGpuVerificationTests` | 15 | 15 |
-| `VisibilityTurnOffTests` | 5 | 5 |
+| `VisibilityGpuVerificationTests` | 18 | 18 |
+| `VisibilityTurnOffTests` | 6 | 6 |
 | `VisibilityRasterVerificationTests` | — | 3 |
-| **Required total** | **48** | **51** |
+| **Required total, at least** | **52** | **55** |
 
 The script creates a new temporary project, copies the package into it,
 pins Test Framework 1.6.0 and FBX Exporter 5.1.5, and enables package tests.
@@ -162,10 +162,9 @@ It does not open or modify the game project. Registry access or cached
 packages and an activated Unity installation are required.
 
 `-quit` is omitted so Test Runner can write its XML before exiting. Each run
-requires the exact expected test counts, a `Passed` result for every case,
+requires at least the listed number of cases in each fixture, a `Passed` result for every case,
 a zero Unity exit code and a log identifying Unity 6000.2.6f2. Missing XML,
-missing cases, skips, inconclusive results and unexpected test selections
-are errors.
+fewer cases than listed, skips and inconclusive results are errors.
 
 The GUID-named results directory retains:
 
