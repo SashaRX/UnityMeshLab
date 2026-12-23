@@ -79,6 +79,7 @@ Most tabs of **Model** and **Surface** work on the object you select in the **Hi
 ## Documentation
 
 - [Guide](Documentation~/Guide/en/README.md): a page and a lesson for each tab, [whole jobs from start to end](Documentation~/Guide/en/jobs.md), the settings, the words. The same pages open inside the window.
+- [The tools at a glance](https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Mesh-Lab-tools-RU-EN.pdf) (PDF, 31 pages, Russian and English side by side): every tab in short, what it is for, the short way through it and where the result is saved. Made from the guide of version 1.2.621.
 - [Engineering notes](https://github.com/SashaRX/UnityMeshLab/tree/main/Documentation~/Dev): how it works inside and what was measured. To change the code, begin with [DEVELOPMENT](https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Dev/DEVELOPMENT.md).
 - [Changelog](CHANGELOG.md)
 
