@@ -219,14 +219,16 @@ namespace SashaRX.UnityMeshLab
             settings.aoChannelType = Mathf.Clamp(settings.aoChannelType, 0, ChannelTypes.Length - 1);
             string[] components = settings.aoChannelType == 0 ? ColourComponents : UvComponents;
             if (settings.aoChannelComp < 0 || settings.aoChannelComp >= components.Length) settings.aoChannelComp = 0;
-            Part(Defaults, "Defaults", () => $"lightmap UV {settings.atlasResolution} px, occlusion in {ChannelTypes[settings.aoChannelType]} {components[settings.aoChannelComp]}", () =>
+            Part(Defaults, "Defaults", () => $"lightmap UV {settings.StartDensity:0.##} texels per meter, occlusion in {ChannelTypes[settings.aoChannelType]} {components[settings.aoChannelComp]}", () =>
             {
                 UiStatus.Note("What a tab starts with when the Mesh Lab window opens. A model with settings of its own keeps them.");
+                settings.lightmapDensity = UiFields.Slider("Texels per Meter",
+                    "UV2 Transfer: how fine the lightmap layout of a model with no settings of its own is. Set it to your scenes' Lightmap Resolution.", settings.StartDensity, .5f, 100f);
                 settings.atlasResolution = Mathf.Max(1, UiFields.Int("Atlas Resolution",
-                    "The size, in pixels, of the lightmap the islands of UV2 are packed for: the gaps between islands are counted in these pixels.", settings.atlasResolution));
-                settings.shellPaddingPx = UiFields.IntSlider("Island Padding",
+                    "UV2 Transfer: the side of the layout in pixels. Used only where the layout is sized by a fixed resolution in place of texels per meter.", settings.atlasResolution));
+                settings.shellPaddingPx = UiFields.IntSlider("Island Spacing",
                     "The gap between two UV islands, in pixels of the atlas. Too small a gap lets the light of one island bleed into the next.", settings.shellPaddingPx, 0, 16);
-                settings.borderPaddingPx = UiFields.IntSlider("Border Padding",
+                settings.borderPaddingPx = UiFields.IntSlider("Border Spacing",
                     "The gap between the islands and the edge of the atlas, in pixels.", settings.borderPaddingPx, 0, 16);
                 settings.repackPerMesh = UiFields.Check("Atlas per Mesh",
                     "On: each mesh of a model fills a lightmap layout of its own. Off: the meshes share one.", settings.repackPerMesh);

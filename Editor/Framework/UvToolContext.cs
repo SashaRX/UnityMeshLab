@@ -221,7 +221,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Target lightmap density in texels per meter. Used only when
         /// <see cref="RepackResolutionMode"/> is <see cref="ResolutionMode.AutoFromTexelDensity"/>.
-        /// Default 10 texels/m matches a typical Unity progressive lightmap baseline.
+        /// Default 10 texels/m (Project Settings > Mesh Lab) matches a typical Unity progressive lightmap baseline.
         /// </summary>
         public float LightmapDensity = 10f;
 
@@ -231,6 +231,7 @@ namespace SashaRX.UnityMeshLab
         {
             var ps = MeshLabProjectSettings.Instance;
             AtlasResolution = ps.atlasResolution;
+            LightmapDensity = ps.StartDensity;
             ShellPaddingPx  = ps.shellPaddingPx;
             BorderPaddingPx = ps.borderPaddingPx;
             RepackPerMesh   = ps.repackPerMesh;

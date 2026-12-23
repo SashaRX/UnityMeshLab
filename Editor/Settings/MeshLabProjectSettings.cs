@@ -14,6 +14,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Repack defaults ──
         public int atlasResolution = 256;
+        // Texels per meter of a new model's lightmap layout, where UV2 Transfer sizes it by density (its default).
+        public float lightmapDensity = 10f;
         public int shellPaddingPx  = 2;
         public int borderPaddingPx = 0;
         public bool repackPerMesh;
@@ -72,6 +74,9 @@ namespace SashaRX.UnityMeshLab
         internal static event Action ModulesChanged;
         // Raised when a setting is changed in Project Settings (the Prepare tab reads its recipes again).
         internal static event Action Changed;
+
+        // A settings file saved before the field existed, or one edited to nothing, gives the default.
+        internal float StartDensity => lightmapDensity > 0f ? lightmapDensity : 10f;
 
         static MeshLabProjectSettings s_Instance;
 
@@ -208,6 +213,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 inst.atlasResolution = fresh.atlasResolution;
+                inst.lightmapDensity = fresh.lightmapDensity;
                 inst.shellPaddingPx  = fresh.shellPaddingPx;
                 inst.borderPaddingPx = fresh.borderPaddingPx;
                 inst.repackPerMesh   = fresh.repackPerMesh;
