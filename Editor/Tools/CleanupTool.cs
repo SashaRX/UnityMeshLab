@@ -153,6 +153,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (ctx.LodGroup == null) DrawWithoutLodGroup();
             DrawUnsavedMeshes();
+            DrawSkinnedNote();
 
             DrawHierarchyGroup();
             DrawMaterialsGroup();
@@ -188,7 +189,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             var materials = MaterialsRow();
-            if (!UiSection.Fold(FoldKey + "Materials", "Materials", true, Summary(materialIssues != null, MaterialCounts()))) return;
+            if (!UiSection.Fold(FoldKey + "Materials", "Materials", true, Summary(materialIssues != null, MaterialCounts(), NothingRead))) return;
 
             DrawMaterialsSection(materials);
             DrawMaterialReplace();
@@ -198,7 +199,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             var rows = AllMeshChecks.Select(MeshRow).Append(SplitRow()).Append(MergeRow()).ToArray();
-            if (!UiSection.Fold(FoldKey + "MeshData", "Mesh Data", false, Summary(rows.Any(r => r.Run != UiCheckRun.NotChecked), MeshCounts()))) return;
+            if (!UiSection.Fold(FoldKey + "MeshData", "Mesh Data", false, Summary(rows.Any(r => r.Run != UiCheckRun.NotChecked), MeshCounts(), NothingRead))) return;
 
             if (UiActions.Button("Check All", "Check every row below on every mesh, Split / Merge included.", UiRole.Check, UiJob.BusyReason))
                 Later(() => { ScanSplitMerge(); StartScanMesh(); });
@@ -212,7 +213,8 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             var import = ImportRow(importIssues);
-            if (!UiSection.Fold(FoldKey + "ImportSettings", "Import Settings", false, Summary(importIssues != null, ImportCounts()))) return;
+            import.NothingRead = NothingRead;
+            if (!UiSection.Fold(FoldKey + "ImportSettings", "Import Settings", false, Summary(importIssues != null, ImportCounts(), NothingRead))) return;
 
             DrawImportSettingsSection(import);
         }
@@ -263,10 +265,15 @@ namespace SashaRX.UnityMeshLab
         // Section 1: Fix Materials
         // ═══════════════════════════════════════════════════════════════
 
-        UiCheck MaterialsRow() => IssueRow("Material slots",
-            "Empty slots, a preview material left on, LODs whose materials differ from LOD0, slots too many, one material in two slots, wrong material names in the FBX.",
-            materialIssues, LevelOf, CleanupFindings.AnyTaken(materialIssues),
-            "Fixes the ticked lines below on the object in the scene. One Undo step.");
+        UiCheck MaterialsRow()
+        {
+            var row = IssueRow("Material slots",
+                "Empty slots, a preview material left on, LODs whose materials differ from LOD0, slots too many, one material in two slots, wrong material names in the FBX.",
+                materialIssues, LevelOf, CleanupFindings.AnyTaken(materialIssues),
+                "Fixes the ticked lines below on the object in the scene. One Undo step.");
+            row.NothingRead = NothingRead;
+            return row;
+        }
 
         void DrawMaterialsSection(UiCheck row)
         {
@@ -442,7 +449,7 @@ namespace SashaRX.UnityMeshLab
             DrawWeldMode();
             DrawMeshCheckTable();
 
-            if (meshReport == null || meshReport.lods.Count == 0) return;
+            if (meshReport == null || meshReport.lods.Count == 0 || ReadsNoMesh) return;
 
             // Per-LOD summary
             var first = meshReport.lods[0];
@@ -467,7 +474,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Fold(FoldKey + "Recalculate", "Recalculate / Optimize", false)) return;
             UiStatus.Note("These run on every mesh of the model, whatever the checks above found.");
 
-            string busy = UiJob.BusyReason;
+            string busy = UiJob.BusyReason ?? NothingToChange;
             // Two and two: with their verb the four do not fit one row of the sidebar.
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -983,6 +990,7 @@ namespace SashaRX.UnityMeshLab
                 "where every object is to have one.",
             CheckTooltip = SplitMergeCheckTooltip,
             Run = splitCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            NothingRead = NothingRead,
             Found = splitCandidates?.Count ?? 0,
             Level = UiState.Ok, // an offer, no finding: a sound model of two materials is OK
             Status = splitCandidates != null && splitCandidates.Count > 0 ? Meshes(splitCandidates.Count) : null,
@@ -994,6 +1002,7 @@ namespace SashaRX.UnityMeshLab
             Tooltip = "Objects of one LOD with one material. That is no fault; Merge makes one object of them, which costs one draw call.",
             CheckTooltip = SplitMergeCheckTooltip,
             Run = mergeCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+            NothingRead = NothingRead,
             Found = mergeCandidates?.Count ?? 0,
             Level = UiState.Ok, // an offer, as above
             Status = mergeCandidates != null && mergeCandidates.Count > 0
@@ -1130,7 +1139,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Fold(FoldKey + "Attributes", "Mesh Attributes", false, read ? null : "after Check All")) return;
             if (!read)
             {
-                UiStatus.Note("Check All above reads each mesh's channels.");
+                UiStatus.Note(NothingToChange ?? "Check All above reads each mesh's channels.");
                 return;
             }
 

@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
                 Found = issues ? 1 : 0,
                 Level = level,
                 Status = issues ? StatusText(check) : null,
+                NothingRead = NothingRead,
                 StatusTooltip = issues ? LevelTip(level) + RowTooltip(check) : null,
                 Shows = Draws(check),
                 Shown = shownCheck == check,
