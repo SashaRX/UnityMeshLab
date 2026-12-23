@@ -28,7 +28,7 @@ jobs:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
-      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:BakingTabTests|BuildValidatorTests|CleanupFindingsTests|CleanupMeshDefectRowTests|CollisionReportTests|FoliageNormalsTabTests|GuideTests|HubWindowTests|LightProbesWordsTests|LodChainTests|LodGenerationToolTests|MeshViewport3DTests|PivotMoveTests|PivotToolTreeTests|PrefabBuilderPreviewTests|PrepareCuresTests|ProbeDraftSceneTests|ProbeResultSummaryTests|ProbeRunProgressTests|ProbeRunTests|ProbeSceneChangesTests|RemeshTabStateTests|RemeshTabWordsTests|TextureChannelPackerTabTests|UiLayerTests|UvTransferSaveAndQualityTests|ViewportElementsTests|VisibilitySceneChangesTests|UiMigratedTabsTests)\.'
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:VertexAO[A-Za-z]*|PrReviewRegressionTests|ComputeShaderImportTests|BakingTabTests|RemeshProjectionSurfaceTests|UiMigratedTabsTests)\.'
       MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
