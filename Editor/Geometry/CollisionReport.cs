@@ -1,8 +1,9 @@
 // CollisionReport.cs — what a generation made of each source node, as the Collision tab words it:
-// what was built, its triangles, how well it fits, a proxy's parts, the ones left out and the tolerance
+// what was built, its triangles, how well it fits, a proxy's pieces, the ones left out and the tolerance
 // raised for Max Triangles, one shape's kind and how far it stands from the model, a wrap's cells, a part
-// left with its hand-made mesh or with no collider, why Auto chose its method, the part groups joined for
-// Max Hulls, the opening left closed, or why nothing was built. Pure data; the tab draws the lines and copies the text.
+// left with the mesh it has or with no collider, why Auto chose its method, the groups joined for Max Hulls,
+// the opening left closed, or why nothing was built. A part is a row of the tab's tree; whatever is inside one
+// is a piece of it. Lengths are said in mm, cm or m. Pure data; the tab draws the lines and copies the text.
 
 using System.Collections.Generic;
 using System.Text;
@@ -19,7 +20,7 @@ namespace SashaRX.UnityMeshLab
             Wrap,
             /// <summary>One of the part's LOD meshes as it is.</summary>
             Lod,
-            /// <summary>Nothing made: the collision mesh made by hand stays.</summary>
+            /// <summary>Nothing made: the collision mesh that is in the model stays.</summary>
             Kept,
             /// <summary>Nothing made: the part has no collider.</summary>
             None,
@@ -85,6 +86,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>A convex shape kept in one mesh with the other colliders of its source mesh, which are not all convex.</summary>
             internal bool inOneMesh;
             internal CollisionFit.Fit fit = CollisionFit.None;
+            /// <summary>Metres in a unit of the node's own frame, which every length here is in: its scale in the scene.</summary>
+            internal float metres = 1;
 
             internal string Name => string.IsNullOrEmpty(path) ? mesh : path;
         }
@@ -92,7 +95,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Not built, or built with an opening closed that should stay open.</summary>
         internal static bool Failed(Node node) => node.built == Built.Failed;
 
-        /// <summary>Nothing was to be made: the hand-made mesh stays, or the part has no collider.</summary>
+        /// <summary>Nothing was to be made: the mesh the part has stays, or the part has no collider.</summary>
         internal static bool Empty(Node node) => node.built == Built.Kept || node.built == Built.None || node.built == Built.Apart;
         internal static bool HasWarning(Node node) =>
             node.built != Built.Failed && (node.closedOpening > 0 || Raised(node) || node.built == Built.Proxy && node.overLimit);
@@ -105,13 +108,27 @@ namespace SashaRX.UnityMeshLab
         internal static bool Joined(Node node) =>
             node.built == Built.Compound && node.tolerance > 0 && node.joinedAt > node.tolerance * 1.001f;
 
+        /// <summary>
+        /// A length in metres as a person reads it: millimetres under a centimetre, centimetres under a metre, else
+        /// metres; written the same in every locale.
+        /// </summary>
+        internal static string Length(float metres)
+        {
+            float size = System.Math.Abs(metres);
+            if (size > 0 && size < .00005f) return "under 0.1 mm";
+            if (size < .00995f) return Invariant($"{metres * 1000f:0.#} mm");
+            return size < .9995f ? Invariant($"{metres * 100f:0.#} cm") : Invariant($"{metres:0.##} m");
+        }
+
+        static string Length(Node node, float units) => Length(units * (node.metres > 0 ? node.metres : 1f));
+
         /// <summary>The node's one line: its name, what was built and its triangles.</summary>
         internal static string Headline(Node node)
         {
             if (node.built == Built.Failed) return $"{node.Name}: not built";
-            if (node.built == Built.Kept) return $"{node.Name}: the hand-made collision mesh is kept";
+            if (node.built == Built.Kept) return $"{node.Name}: the collision mesh already in the model is kept";
             if (node.built == Built.None) return $"{node.Name}: no collider";
-            if (node.built == Built.Apart) return $"{node.Name}: its {node.apart} elements are parts of their own";
+            if (node.built == Built.Apart) return $"{node.Name}: its {node.apart} pieces are parts of their own";
             string what = node.built == Built.Simplified ? "simplified mesh" : node.built == Built.Proxy ? Proxy(node)
                 : node.built == Built.Shape ? Shape(node) : node.built == Built.Wrap ? Wrap(node)
                 : node.built == Built.Compound ? Compound(node)
@@ -131,15 +148,15 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(node.why)) lines.Add("Auto: " + node.why);
             if (node.members > 1) lines.Add($"{node.members} meshes joined into it");
             if (node.apart > 0 && node.built != Built.Apart)
-                lines.Add($"{node.apart} of its elements are parts of their own: this is what the rest of it came to");
+                lines.Add($"{node.apart} of its pieces are parts of their own: this is what the rest of it came to");
             if (Empty(node)) return lines;
             if (node.inOneMesh) lines.Add("Kept in one mesh with the other colliders of its source mesh, which are not all convex");
             if (node.fit.Measured)
-                lines.Add(Invariant($"Fit: at most {node.fit.max:0.####} units ({node.fit.MaxOfDiagonal:0.##%} of the size), {node.fit.mean:0.####} on average") +
-                          (node.built == Built.Simplified ? Invariant($"; asked for {node.requestedError:0.####}")
-                              : node.built == Built.Proxy || node.built == Built.Wrap || node.built == Built.Compound ? Invariant($"; tolerance {node.tolerance:0.####}") : ""));
+                lines.Add($"Fit: at most {Length(node, node.fit.max)}" + Invariant($" ({node.fit.MaxOfDiagonal:0.##%} of the size)") + $", {Length(node, node.fit.mean)} on average" +
+                          (node.built == Built.Simplified ? $"; asked for {Length(node, node.requestedError)}"
+                              : node.built == Built.Proxy || node.built == Built.Wrap || node.built == Built.Compound ? $"; tolerance {Length(node, node.tolerance)}" : ""));
             if (node.built == Built.Wrap)
-                lines.Add(Invariant($"Cells of {node.cell:0.####} units: a gap narrower than a cell is closed, a part thinner than one is thickened or lost") +
+                lines.Add($"Cells of {Length(node, node.cell)}: a gap narrower than a cell is closed, what is thinner than one is thickened or lost" +
                           (node.leftOutParts > 0 ? $"; {Pieces(node.leftOutParts)} smaller than the detail left out" : ""));
             if (node.built == Built.Proxy)
             {
@@ -147,47 +164,48 @@ namespace SashaRX.UnityMeshLab
                     lines.Add((node.modelLimit > 0
                                   ? Invariant($"Tolerance raised to fit the model's limit of {node.modelLimit:N0} triangles")
                                   : Invariant($"Tolerance raised to fit Max Triangles of {node.triangleLimit:N0}")) +
-                              Invariant($": a part stands up to {node.raisedTo:0.####} units from the model, {node.raisedTo / node.tolerance:0.#}× the tolerance"));
+                              $": a piece stands up to {Length(node, node.raisedTo)} from the model, " + Invariant($"{node.raisedTo / node.tolerance:0.#}× the tolerance"));
                 if (node.overLimit)
-                    lines.Add(Invariant($"Still over Max Triangles of {node.triangleLimit:N0}: the model needs more, and a tolerance raised further would no longer follow it"));
+                    lines.Add(Invariant($"Still over Max Triangles of {node.triangleLimit:N0}: the part needs more, and a tolerance raised further would no longer follow it"));
                 if (node.leftOutParts > 0)
-                    lines.Add(Invariant($"{Parts(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left out"));
+                    lines.Add($"{Pieces(node.leftOutParts)} smaller than {Length(node, node.ignoredUnder)} left out");
                 if (node.hiddenParts > 0)
-                    lines.Add($"{Parts(node.hiddenParts)} inside another part's shape left out");
+                    lines.Add($"{Pieces(node.hiddenParts)} inside another piece's shape left out");
             }
             if (node.built == Built.Compound)
             {
                 if (Joined(node))
-                    lines.Add(Invariant($"Elements joined to fit Max Shapes of {node.shapeLimit}: a shape stands up to {node.joinedAt:0.####} units from the part, {node.joinedAt / node.tolerance:0.#}× the tolerance"));
+                    lines.Add($"Pieces joined to fit Max Shapes of {node.shapeLimit}: a shape stands up to {Length(node, node.joinedAt)} from the part, " +
+                              Invariant($"{node.joinedAt / node.tolerance:0.#}× the tolerance"));
                 if (node.leftOutParts > 0)
-                    lines.Add(Invariant($"{Elements(node.leftOutParts)} smaller than {node.ignoredUnder:0.####} units left out"));
+                    lines.Add($"{Pieces(node.leftOutParts)} smaller than {Length(node, node.ignoredUnder)} left out");
                 if (node.hiddenParts > 0)
-                    lines.Add($"{Elements(node.hiddenParts)} inside another's shape left to it");
-                lines.Add("Each shape is the hull of whole elements: what is hollow or bent in one element is closed");
+                    lines.Add($"{Pieces(node.hiddenParts)} inside another's shape left to it");
+                lines.Add("Each shape is the hull of whole pieces: what is hollow or bent in one piece is closed");
             }
             if (node.built == Built.Shape)
-                lines.Add(Invariant($"Stands up to {node.air:0.####} units from the model") +
+                lines.Add($"Stands up to {Length(node, node.air)} from the model" +
                           (node.size > 0 ? Invariant($" ({node.air / node.size:0.##%} of its size)") : "") +
                           ": one convex shape closes what is hollow or bent in it");
             if (node.mergedGroups > 0)
-                lines.Add($"{node.partGroups} part groups; {node.mergedGroups} joined to their nearest to fit Max Hulls");
+                lines.Add($"{node.partGroups} groups of pieces; {node.mergedGroups} joined to their nearest to fit Max Hulls");
             string repaired = Repaired(node);
             if (repaired != null) lines.Add(repaired);
             string engines = Engines(node);
             if (engines != null) lines.Add(engines);
             if (node.closedOpening > 0)
-                lines.Add(Invariant($"An opening of {node.closedOpening:0.###} units is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}"));
+                lines.Add($"An opening of {Length(node, node.closedOpening)} is closed: {CollisionOpeningGuard.ClosedCause(node.closedAtHullLimit)}");
             return lines;
         }
 
-        /// <summary>Which engine decomposed the parts, and why V-HACD took some when CoACD was asked.</summary>
+        /// <summary>Which engine cut the groups of pieces, and why V-HACD took some when CoACD was asked.</summary>
         internal static string Engines(Node node)
         {
-            if (node.coacdUnavailable) return "CoACD is not in this build of the native plugin: V-HACD decomposed every part";
+            if (node.coacdUnavailable) return "CoACD is not in this build of the native plugin: V-HACD cut every group of pieces";
             if (node.coacdParts == 0 && node.notClosedParts == 0 && node.overBudgetParts == 0) return null;
-            string line = $"CoACD: {Parts(node.coacdParts)}";
-            if (node.notClosedParts > 0) line += $"; V-HACD: {Parts(node.notClosedParts)} not closed (open edges or holes)";
-            if (node.overBudgetParts > 0) line += $"; V-HACD: {Parts(node.overBudgetParts)} of pieces apart, more than Max Hulls";
+            string line = $"CoACD: {Groups(node.coacdParts)}";
+            if (node.notClosedParts > 0) line += $"; V-HACD: {Groups(node.notClosedParts)} not closed (open edges or holes)";
+            if (node.overBudgetParts > 0) line += $"; V-HACD: {Groups(node.overBudgetParts)} of more separate pieces than Max Hulls";
             return line;
         }
 
@@ -198,7 +216,7 @@ namespace SashaRX.UnityMeshLab
             if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Pieces(node.cappedParts)}");
             if (node.remeshedParts > 0)
                 said.Add($"{Pieces(node.remeshedParts)} remeshed into a closed solid" +
-                         (node.remeshMoved > 0 ? Invariant($" (moved up to {node.remeshMoved:0.####} units, on top of the fit)") : ""));
+                         (node.remeshMoved > 0 ? $" (moved up to {Length(node, node.remeshMoved)}, on top of the fit)" : ""));
             if (node.sheetParts > 0) said.Add($"{Pieces(node.sheetParts)} without thickness kept as {(node.sheetParts == 1 ? "a sheet" : "sheets")}");
             if (node.openParts > 0)
                 said.Add($"{Pieces(node.openParts)} left open" + (string.IsNullOrEmpty(node.openReason) ? "" : $" ({node.openReason})"));
@@ -209,7 +227,8 @@ namespace SashaRX.UnityMeshLab
 
         static string Parts(int count) => count == 1 ? "1 part" : $"{count} parts";
 
-        static string Elements(int count) => count == 1 ? "1 element" : $"{count} elements";
+        // What the convex decomposition cuts at a time: pieces near each other, or the whole mesh.
+        static string Groups(int count) => count == 1 ? "1 group" : $"{count} groups";
 
         static string Pieces(int count) => count == 1 ? "1 piece" : $"{count} pieces";
 
@@ -234,7 +253,7 @@ namespace SashaRX.UnityMeshLab
             {
                 case CollisionPlan.Method.Inherit: return "As Above";
                 case CollisionPlan.Method.Lod: return "LOD";
-                case CollisionPlan.Method.Keep: return "Keep Hand-made";
+                case CollisionPlan.Method.Keep: return "Keep Existing";
                 default: return method.ToString();
             }
         }
@@ -250,17 +269,18 @@ namespace SashaRX.UnityMeshLab
 
         static string Proxy(Node node)
         {
-            int parts = node.boxes + node.hulls + node.surfaces;
+            int pieces = node.boxes + node.hulls + node.surfaces;
             var kinds = new List<string>();
             if (node.boxes > 0) kinds.Add(node.boxes == 1 ? "1 box" : $"{node.boxes} boxes");
             if (node.hulls > 0) kinds.Add(node.hulls == 1 ? "1 hull" : $"{node.hulls} hulls");
             if (node.surfaces > 0) kinds.Add(node.surfaces == 1 ? "1 surface" : $"{node.surfaces} surfaces");
-            return (parts == 1 ? "proxy of 1 part" : $"proxy of {parts} parts") + $" ({string.Join(", ", kinds)})";
+            return (pieces == 1 ? "proxy of 1 piece" : $"proxy of {pieces} pieces") + $" ({string.Join(", ", kinds)})";
         }
 
         /// <summary>
-        /// A collision mesh made by hand a part of which was given a method: the save takes it out of the file when
-        /// a collider was made for every part it is of, and else it stays, with the reason.
+        /// A collision mesh that was in the model before the generation, a part of which has a collider made now: the
+        /// save takes it out of the file when a collider was made for every part it is of, and else it stays, with the
+        /// reason. It is said as "already in the model": who made it, and by what, is not for the file to tell.
         /// </summary>
         internal sealed class HandMade
         {
@@ -273,19 +293,18 @@ namespace SashaRX.UnityMeshLab
             internal bool holdsCollision;
         }
 
-        /// <summary>What the save does with a collision mesh made by hand, as one line.</summary>
+        /// <summary>What the save does with a collision mesh that is already in the model, as one line.</summary>
         internal static string Line(HandMade made)
         {
             if (!made.stays)
-                return $"'{made.name}', made by hand, leaves the FBX with the save: the collision made here takes its place. " +
+                return $"'{made.name}', already in the model, leaves the FBX with the save: the collision made here takes its place. " +
                        "A collider that uses its mesh is left without one until it is made again (Prepare)";
             if (made.holds != null)
-                return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it holds '{made.holds}', " +
+                return $"'{made.name}', already in the model, stays in the FBX beside the collision made here: it holds '{made.holds}', " +
                        (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");
-            return $"'{made.name}', made by hand, stays in the FBX beside the collision made here: it is also the collision of {made.part}, which {made.why}";
+            return $"'{made.name}', already in the model, stays in the FBX beside the collision made here: it is also the collision of {made.part}, which {made.why}";
         }
 
-        /// <summary>The whole report as text, a node a block, then a line for each collision mesh made by hand.</summary>
         /// <summary>Whether the model's triangle limit has something to say: a part was loosened for it, or it is not met.</summary>
         internal static bool Says(CollisionBudget.Result budget) => budget != null && budget.limit > 0 && (budget.loosened > 0 || budget.Over);
 
@@ -301,6 +320,7 @@ namespace SashaRX.UnityMeshLab
             return Invariant($"The model's collider is {budget.after:N0} triangles, within its limit of {budget.limit:N0}");
         }
 
+        /// <summary>The whole report as text, a node a block, then a line for each collision mesh that was in the model.</summary>
         internal static string Text(IReadOnlyList<Node> nodes, IReadOnlyList<HandMade> handMade = null, CollisionBudget.Result budget = null)
         {
             var text = new StringBuilder();

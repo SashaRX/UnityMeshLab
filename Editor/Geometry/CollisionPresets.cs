@@ -12,7 +12,8 @@ namespace SashaRX.UnityMeshLab
     {
         internal sealed class Preset
         {
-            internal string name, tooltip;
+            /// <summary>Its name, what stands under the row of them once it is chosen, and all of it.</summary>
+            internal string name, says, tooltip;
             /// <summary>A preset of the plan of parts: whether the model moves, and what its row sets. Null for one of the Simplified mode.</summary>
             internal CollisionPlan.Choice row;
             internal CollisionPlan.Target target;
@@ -24,30 +25,35 @@ namespace SashaRX.UnityMeshLab
 
         internal static readonly Preset[] All =
         {
-            Plan("Static Prop", "A prop that stands still: furniture, a barrier, a machine, a crate bolted down. A proxy: one mesh collider of the model's own parts, none of them cut. A box or a convex shape where one follows a part, the part's simplified surface where none does, each within 2% of the part's size of it (4 cm on 2 m); pieces under 4% of the size left out.",
+            Plan("Static Prop", "Stands still: furniture, a barrier, a machine, a crate bolted down.",
+                "Each part becomes one collision mesh of its own pieces, none of them cut (the method Proxy): a box or a convex shape where one follows a piece, a simplified surface where none does, within 2% of the part's size (4 cm on 2 m). Pieces under 4% of the size are left out. For a model with no Rigidbody.",
                 CollisionPlan.Target.Static, new CollisionPlan.Choice
                 {
                     method = CollisionPlan.Method.Proxy, tolerance = CollisionProxy.Settings.Default.tolerance, minDetail = CollisionProxy.Settings.Default.minDetail,
                     maxVertices = CollisionProxy.Settings.Default.maxVertices, maxTriangles = 0,
                 }),
-            Plan("Architecture", "What the player walks on and along: a wall, a floor, stairs, a door frame, a railing. A proxy within 1% of the part's size (2 cm on 2 m) that leaves out only pieces under 1%, so a step, a sill and a handrail stay. About 1.6 times the triangles of Static Prop.",
+            Plan("Architecture", "What the player walks on and along: a wall, a floor, stairs, a door frame, a railing.",
+                "As Static Prop, but within 1% of the part's size (2 cm on 2 m), and only pieces under 1% are left out, so a step, a sill and a handrail stay. About 1.6 times the triangles of Static Prop. For a model with no Rigidbody.",
                 CollisionPlan.Target.Static, new CollisionPlan.Choice
                 {
                     method = CollisionPlan.Method.Proxy, tolerance = .01f, minDetail = .01f, maxVertices = CollisionProxy.Settings.Default.maxVertices, maxTriangles = 0,
                 }),
-            Plan("Rubble", "Geometry with no clean parts: rubble, a ruin, a rock, a heap, parts that pass through each other, faces left open. A wrap: a shell around the model on a grid of 64 cells along its longest side, simplified to within 2% of its size. One closed skin with nothing inside; a gap narrower than a cell is closed. Needs the Remesh library.",
+            Plan("Rubble", "A mesh with no clean pieces: rubble, a ruin, a rock, a heap, pieces that pass through each other.",
+                "A closed skin is wrapped around each part, with nothing inside (the method Wrap), on a grid of 64 cells along its longest side and within 2% of its size. A gap narrower than a cell is closed. Slower than the others, and needs the Remesh library. For a model with no Rigidbody.",
                 CollisionPlan.Target.Static, new CollisionPlan.Choice
                 {
                     method = CollisionPlan.Method.Wrap, tolerance = CollisionWrap.Settings.Default.tolerance, minDetail = CollisionWrap.Settings.Default.minDetail,
                     resolution = CollisionWrap.Settings.Default.resolution,
                 }),
-            Plan("Dynamic Prop", "A prop that moves and is more than one lump: a chair, a cart, a pallet truck, a ladder. A compound: at most 8 convex shapes of each part's own elements, none of them cut, a box where a box follows one. Physics collides a body that moves with convex shapes only.",
+            Plan("Dynamic Prop", "Moves, and is more than one lump: a chair, a cart, a pallet truck, a ladder.",
+                "At most 8 convex shapes for each part, made of its own pieces, none of them cut, a box where a box follows one (the method Compound). For a model with a Rigidbody: Unity collides what moves with convex shapes only.",
                 CollisionPlan.Target.Dynamic, new CollisionPlan.Choice
                 {
                     method = CollisionPlan.Method.Compound, tolerance = CollisionCompound.Settings.Default.tolerance, minDetail = CollisionCompound.Settings.Default.minDetail,
                     maxVertices = CollisionCompound.Settings.Default.maxVertices, maxShapes = CollisionCompound.Settings.Default.maxShapes,
                 }),
-            Plan("Dynamic Simple", "A prop that moves and is one lump, or many of them at once: a crate, a barrel, a can, debris. One convex shape per part: its hull on at most 16 corners, a box where a box stands within 2% of its size. The cheapest collider that still follows the shape; it closes what is hollow or bent.",
+            Plan("Dynamic Simple", "Moves, and is one lump, or many of them at once: a crate, a barrel, a can, debris.",
+                "One convex shape for each part, on at most 16 corners, a box where a box stands within 2% of its size (the method Hull). The cheapest collider that still follows the shape; it closes what is hollow or bent. For a model with a Rigidbody.",
                 CollisionPlan.Target.Dynamic, new CollisionPlan.Choice
                 {
                     method = CollisionPlan.Method.Hull, tolerance = CollisionConvex.Settings.Default.tolerance, maxVertices = CollisionConvex.Settings.Default.maxVertices,
@@ -55,12 +61,13 @@ namespace SashaRX.UnityMeshLab
             new Preset
             {
                 name = "Surface",
-                tooltip = "Ground, a terrain piece, a building's shell as one surface: one mesh collider that follows the model's surface, about 256 triangles, never more than 1% of the size off (2 cm on 2 m), edges turning by 20° kept. The Simplified mode: no parts, no plan.",
+                says = "One surface to walk on: ground, a terrain piece, a building's shell.",
+                tooltip = "One surface to walk on: ground, a terrain piece, a building's shell. Each mesh becomes one simplified surface of about 256 triangles, never more than 1% of its size off (2 cm on 2 m), edges that turn by 20° kept. It changes the method below to One Surface: the whole mesh at once, no settings per part.",
                 simplified = DefaultSimplified,
             },
         };
 
-        /// <summary>The tab's default: Static Prop.</summary>
+        /// <summary>The kind a recipe takes when it names none: Static Prop. The tab itself starts with none of them, on Auto.</summary>
         internal const int DefaultIndex = 0;
 
         /// <summary>The kinds of object a plan of parts can start from, by name: every preset but the Simplified mode's.</summary>
@@ -104,8 +111,8 @@ namespace SashaRX.UnityMeshLab
             targetTriangles = CollisionSimplifier.DefaultTriangles, maxError = CollisionSimplifier.BudgetMaxError, featureAngle = CollisionSimplifier.DefaultFeatureAngle,
         };
 
-        static Preset Plan(string name, string tooltip, CollisionPlan.Target target, CollisionPlan.Choice row) =>
-            new Preset { name = name, tooltip = tooltip, target = target, row = row, simplified = DefaultSimplified };
+        static Preset Plan(string name, string says, string how, CollisionPlan.Target target, CollisionPlan.Choice row) =>
+            new Preset { name = name, says = says, tooltip = says + " " + how, target = target, row = row, simplified = DefaultSimplified };
 
         /// <summary>
         /// A preset on a plan of parts: the model's row takes what the preset sets and nothing else, the model

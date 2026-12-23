@@ -597,7 +597,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
             Assert.AreEqual(1, tool.HandMadeReport.Count);
             Assert.IsFalse(tool.HandMadeReport[0].stays);
-            StringAssert.Contains("'Block0_COL', made by hand, leaves the FBX", CollisionReport.Text(Report, tool.HandMadeReport));
+            StringAssert.Contains("'Block0_COL', already in the model, leaves the FBX", CollisionReport.Text(Report, tool.HandMadeReport));
 
             // None: the part has no collision, the one made by hand neither.
             CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None;
@@ -891,7 +891,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             Assert.IsEmpty(Generated);
             Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
-            StringAssert.Contains("made by hand", Report[0].error);
+            StringAssert.Contains("no collision mesh for this part", Report[0].error);
         }
 
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);

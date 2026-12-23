@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab
             Primitive = 5,
             /// <summary>One of the part's LOD meshes as it is.</summary>
             Lod = 6,
-            /// <summary>The collision mesh made by hand stays.</summary>
+            /// <summary>The collision mesh that is in the model stays.</summary>
             Keep = 7,
             /// <summary>No collider.</summary>
             None = 8,
@@ -293,7 +293,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What is known of a part before its collider is made.</summary>
         internal struct Facts
         {
-            /// <summary>The model has a collision mesh made by hand for this part.</summary>
+            /// <summary>The model has a collision mesh for this part: one made by hand, or this tab's own where the row asks to keep it.</summary>
             internal bool handMade;
             /// <summary>The part's size (its bounds diagonal) as a fraction of the model's.</summary>
             internal float sizeShare;
@@ -330,25 +330,25 @@ namespace SashaRX.UnityMeshLab
         {
             if (row.method == Method.Auto)
             {
-                if (facts.handMade) return new Decision { method = Method.Keep, why = "a collision mesh made by hand is in the model" };
+                if (facts.handMade) return new Decision { method = Method.Keep, why = "the model already has a collision mesh for it" };
                 if (facts.sizeShare < row.minDetail)
                     return new Decision { method = Method.None, why = Invariant($"smaller than {row.minDetail:0.#%} of the model") };
                 if (facts.hullAir >= 0 && facts.hullAir <= row.tolerance)
                     return new Decision { method = Method.Hull, why = "a convex shape follows it" };
                 return target == Target.Dynamic
-                    ? new Decision { method = Method.Compound, why = "the model moves: convex shapes of its own elements" }
-                    : new Decision { method = Method.Proxy, why = "the model stands still: its own elements" };
+                    ? new Decision { method = Method.Compound, why = "the model moves: convex shapes of its own pieces" }
+                    : new Decision { method = Method.Proxy, why = "the model stands still: its own pieces" };
             }
             var decision = new Decision { method = row.method };
             if (facts.element && (row.method == Method.Lod || row.method == Method.Keep))
-                decision.blocked = row.method == Method.Lod ? "An element has no LOD of its own: set LOD on its mesh's row"
-                    : "An element has no collision mesh made by hand of its own: set Keep on its mesh's row";
+                decision.blocked = row.method == Method.Lod ? "A piece has no LOD of its own: set LOD on its mesh's row"
+                    : "A piece has no collision mesh of its own in the model: set Keep Existing on its mesh's row";
             else if (target == Target.Dynamic && IsMesh(row.method))
-                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Compound, Hull or Primitive, or set the model to Static";
+                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Compound, Hull or Primitive, or set The Object to Stands Still";
             else if (row.method == Method.Lod && row.lod >= facts.lods)
                 decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
             else if (row.method == Method.Keep && !facts.handMade)
-                decision.blocked = "The model has no collision mesh made by hand for this part";
+                decision.blocked = "The model has no collision mesh for this part to keep";
             return decision;
         }
 

@@ -256,7 +256,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void KeepWithNoMeshMadeByHand_IsRefused()
         {
             Assert.That(Named(CollisionPlan.Method.Keep, Part(handMade: true)).blocked, Is.Null);
-            Assert.That(Named(CollisionPlan.Method.Keep, Part()).blocked, Does.Contain("made by hand"));
+            Assert.That(Named(CollisionPlan.Method.Keep, Part()).blocked, Does.Contain("no collision mesh for this part"));
         }
 
         // ── The generators' settings ──
