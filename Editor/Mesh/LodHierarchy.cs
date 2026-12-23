@@ -202,7 +202,7 @@ namespace SashaRX.UnityMeshLab
                     lods[i].screenRelativeTransitionHeight = before[i].screenRelativeTransitionHeight;
                     lods[i].fadeTransitionWidth = before[i].fadeTransitionWidth;
                 }
-            foreach (var r in GoneUnlessShown(lodGroup, lods)) Show(r, lodGroup.transform, undoLabel);
+            ShowAll(GoneUnlessShown(lodGroup, lods), lodGroup.transform, undoLabel);
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
@@ -323,10 +323,8 @@ namespace SashaRX.UnityMeshLab
             if (replaceNested)
                 foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
                     if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
-            foreach (var list in byIndex.Values)
-                foreach (var r in list) Show(r, root.transform, CreateByNameUndo);
             // A short chain left out is drawn as its first level alone, at every distance, never twice.
-            foreach (var r in plan.leftOut) Show(r, root.transform, CreateByNameUndo);
+            ShowAll(byIndex.Values.SelectMany(list => list).Concat(plan.leftOut), root.transform, CreateByNameUndo);
             foreach (var r in plan.turnedOff) Hide(r);
 
             var lods = LodsFromNames(byIndex);
@@ -460,10 +458,10 @@ namespace SashaRX.UnityMeshLab
             r.transform != root.transform && MeshNaming.TryParseLod(r.gameObject.name, out _, out _);
 
         // A renderer of a short chain left out, past its first level: off, so the chain is never drawn twice.
-        static void Hide(Renderer renderer)
+        static void Hide(Renderer renderer, string undoLabel = CreateByNameUndo)
         {
             if (!renderer.enabled) return;
-            Undo.RecordObject(renderer, CreateByNameUndo);
+            Undo.RecordObject(renderer, undoLabel);
             renderer.enabled = false;
             RecordInstanceOverride(renderer);
         }
@@ -480,12 +478,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Drawn but for what is above the root: enabled, with every object from its own to below the root active.
-        static bool IsOn(Renderer renderer, Transform root)
-        {
-            for (var t = renderer.transform; t != null && t != root; t = t.parent)
-                if (!t.gameObject.activeSelf) return false;
-            return renderer.enabled;
-        }
+        static bool IsOn(Renderer renderer, Transform root) => renderer.enabled && ActiveBelow(renderer.transform, root);
 
         // A renderer going into the group, or the first level of a short chain left out of it,
         // is drawn: enabled, with its object and every object between it and the root active.
@@ -506,6 +499,41 @@ namespace SashaRX.UnityMeshLab
                 }
         }
 
+        // Show for all that goes into a group at once. A collision mesh that was not drawn is not drawn after: one filed under
+        // an object that was off, on by itself, would come into view with the level Show switches on, and is switched off.
+        static void ShowAll(IEnumerable<Renderer> renderers, Transform root, string undoLabel)
+        {
+            var shown = renderers.ToList();
+            List<Renderer> hidden = null;
+            // Only an object switched on brings what hangs under it into view.
+            if (shown.Any(r => !ActiveBelow(r.transform, root)))
+            {
+                var asked = new HashSet<Renderer>(shown);
+                hidden = root.GetComponentsInChildren<Renderer>(true)
+                    .Where(r => !asked.Contains(r) && IsCollisionBelow(r.transform, root) && !IsOn(r, root)).ToList();
+            }
+            foreach (var r in shown) Show(r, root, undoLabel);
+            if (hidden == null) return;
+            foreach (var r in hidden)
+                if (IsOn(r, root)) Hide(r, undoLabel);
+        }
+
+        // Every object from this one to below the root is active.
+        static bool ActiveBelow(Transform from, Transform root)
+        {
+            for (var t = from; t != null && t != root; t = t.parent)
+                if (!t.gameObject.activeSelf) return false;
+            return true;
+        }
+
+        // A collision object below the root, by its own name or by a collision node it hangs under ("Door_COL/Hull1").
+        static bool IsCollisionBelow(Transform node, Transform root)
+        {
+            for (var t = node; t != null && t != root; t = t.parent)
+                if (MeshNaming.IsCollision(t.name)) return true;
+            return false;
+        }
+
         /// <summary>
         /// Adds a LODGroup to the parent of detected LOD siblings (<c>Foo_LOD0</c>,
         /// <c>Foo_LOD2</c> …), one slot per sibling in list order (gaps close up), the
@@ -524,11 +552,7 @@ namespace SashaRX.UnityMeshLab
                 var sibling = siblings[i].go;
                 lods[i] = new LOD(Transition(i, siblings.Count), SiblingRenderers(sibling));
                 // A collision mesh under a level that was off was not drawn: with the level on it still is not.
-                var hidden = sibling.GetComponentsInChildren<Renderer>(true)
-                    .Where(r => UvToolContext.UnderCollisionNode(r.transform, sibling.transform) && !IsOn(r, lodRoot.transform)).ToList();
-                foreach (var r in lods[i].renderers) Show(r, lodRoot.transform, CreateByNameUndo);
-                foreach (var r in hidden)
-                    if (IsOn(r, lodRoot.transform)) Hide(r);
+                ShowAll(lods[i].renderers, lodRoot.transform, CreateByNameUndo);
             }
             var lodGroup = GroupOn(lodRoot);
             lodGroup.SetLODs(lods);

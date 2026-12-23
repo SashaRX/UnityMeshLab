@@ -849,6 +849,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(drawnHull.enabled && drawnHull.gameObject.activeInHierarchy, "nor is one drawn that only its level kept hidden");
         }
 
+        // The same by names: a level that was off is switched on, the collision mesh filed under it is not drawn with it.
+        [Test]
+        public void CreateByNameKeepsACollisionMeshHiddenUnderALevelItSwitchesOn()
+        {
+            var root = Node("Cabinet", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1Node = Node("Body_LOD1", root.transform, Tris(2));
+            var body1 = body1Node.GetComponent<Renderer>();
+            var hull = Node("Body_COL_Hull0", body1Node.transform, Tris(1)).GetComponent<Renderer>();
+            var shown = Node("Cabinet_COL", root.transform, Tris(1)).GetComponent<Renderer>();
+            body1Node.SetActive(false);
+
+            var lods = LodHierarchy.CreateByName(root, false, out int levels, out _, out _).GetLODs();
+
+            Assert.AreEqual(2, levels);
+            CollectionAssert.AreEqual(new[] { body0 }, lods[0].renderers);
+            CollectionAssert.AreEqual(new[] { body1 }, lods[1].renderers, "no collision mesh in a level");
+            Assert.IsTrue(body1Node.activeSelf && body1.enabled, "what goes in is drawn");
+            Assert.IsFalse(hull.enabled && hull.gameObject.activeInHierarchy, "a collision mesh that only its level kept hidden is not drawn now");
+            Assert.IsTrue(shown.enabled && shown.gameObject.activeInHierarchy, "one that was drawn stays as it is");
+        }
+
+        [Test]
+        public void ARebuildKeepsACollisionMeshHiddenUnderALevelItSwitchesOn()
+        {
+            var root = Node("Crate", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            Node("Lid_LOD0", root.transform, Tris(2));
+            var lid1Node = Node("Lid_LOD1", root.transform, Tris(1));
+            var lid1 = lid1Node.GetComponent<Renderer>();
+            var hull = Node("Lid_COL", lid1Node.transform, Tris(1)).GetComponent<Renderer>();
+            lid1.enabled = false;
+            lid1Node.SetActive(false);
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(2, LodHierarchy.RebuildFromNames(lg, false, keepDistances: true));
+
+            Assert.IsTrue(lid1.enabled && lid1Node.activeSelf, "the lid's level is switched on");
+            CollectionAssert.DoesNotContain(lg.GetLODs()[1].renderers, hull);
+            Assert.IsFalse(hull.enabled && hull.gameObject.activeInHierarchy, "its collision mesh was not drawn, and is not now");
+        }
+
         [Test]
         public void CompactDropsNullRenderersAndOptionallyEmptySlots()
         {
