@@ -137,6 +137,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnyDepth_TakesTheCollisionInsideGroupsToo_ByTheModelsNameAndParts()
+        {
+            var root = Root("SM_Fence_Wood");
+            Node(root, "Block0_COL", Box("Block0_COL", 2));
+            Node(root, "Gate_LOD0", Box("Gate", 1), default, RenderMaterial("M_Metal"));
+            var group = Hulls(Hulls(root, "Group"), "Inner");
+            var rail = Node(Hulls(group, "Rail_COL"), "Rail_COL_Hull0", Tetrahedron("Rail_COL_Hull0"), Vector3.right);
+            var gate = Node(group, "Gate_COL", Box("Gate_COL", 1), Vector3.right);
+            var binding = new RecordingBinding();
+
+            Apply(root, new ColliderStep(binding));
+            Assert.IsNull(rail.GetComponent<Collider>(), "Prepare's own step looks two levels down");
+            var result = Apply(root, new ColliderStep(binding) { AnyDepth = true });
+
+            Assert.IsNotNull(rail.GetComponent<MeshCollider>(), result.ToString());
+            Assert.IsNotNull(gate.GetComponent<MeshCollider>(), result.ToString());
+            Assert.AreEqual(1, root.GetComponents<Collider>().Length, "one main collider, and it is the model's");
+            Assert.AreEqual("Wood", binding.bound["Rail_COL_Hull0"], "no part names a surface: the model's name does");
+            Assert.AreEqual("Metal", binding.bound["Gate_COL"], "the part's render node stands outside the group");
+            Assert.IsFalse(Apply(root, new ColliderStep(binding) { AnyDepth = true }).Changes, "a second run changes nothing");
+        }
+
+        [Test]
         public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
         {
             var root = Root("Wall");

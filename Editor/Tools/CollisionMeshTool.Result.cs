@@ -449,8 +449,7 @@ namespace SashaRX.UnityMeshLab
             ReadExisting();
             if (bareMeshes == 0 || !model.gameObject.scene.IsValid()) return null;
             var chain = new PrepareChain(null, null, new IPrepareStep[] { CollidersStep(model.gameObject) });
-            var targets = ColliderRoots(model.transform).ConvertAll(root => (target: PrepareTarget.ForSceneObject(root), chain));
-            if (targets.Count == 0) return null;
+            var targets = new[] { (PrepareTarget.ForSceneObject(model.gameObject), chain) };
             LookAtResult();
             int bare = bareMeshes, version = resultVersion;
             // The colliders are no change of a result that is in the file: only one that stood stays so.
@@ -480,35 +479,16 @@ namespace SashaRX.UnityMeshLab
             return outcome == UiJobOutcome.Cancelled ? (UiState.NotRun, "No colliders were made: cancelled") : (UiState.Error, "No colliders were made. The Console says why");
         }
 
-        // The step as the recipe for the model sets it (which surface a collider gets), as it is where there is no such recipe.
+        // The step as the recipe for the model sets it (which surface a collider gets), as it is where there is no such
+        // recipe; for every collision mesh of the model, however deep it stands.
         static ColliderStep CollidersStep(GameObject model)
         {
             var target = PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(model));
             var recipe = target != null ? PrepareRecipes.Match(PrepareRecipes.Subjects(target), MeshLabProjectSettings.Instance.recipes).recipe : null;
-            return recipe?.Steps().OfType<ColliderStep>().FirstOrDefault() ?? new ColliderStep();
+            var step = recipe?.Steps().OfType<ColliderStep>().FirstOrDefault() ?? new ColliderStep();
+            step.AnyDepth = true;
+            return step;
         }
-
-        /// <summary>
-        /// The objects the step is run on, so that it comes to every collision mesh: it looks two levels below the one it
-        /// is given. The model first, then what holds the collision that stands deeper (the hulls of a mesh in a group).
-        /// </summary>
-        internal static List<GameObject> ColliderRoots(Transform model)
-        {
-            var roots = new List<GameObject>();
-            var seen = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(model));
-            if (seen.Any(node => HasMesh(node))) roots.Add(model.gameObject);
-            foreach (var collision in FindExistingCollisionObjects(model))
-            {
-                if (collision.GetComponentsInChildren<Transform>(true).All(node => seen.Contains(node.gameObject) || !MeshNaming.IsCollision(node.name) || !HasMesh(node.gameObject))) continue;
-                var holder = collision.transform.parent;
-                roots.Add(holder.gameObject);
-                seen.UnionWith(MeshHygieneUtility.FindCollisionObjects(holder));
-            }
-            return roots;
-        }
-
-        static bool HasMesh(GameObject node) => node.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null ||
-            node.GetComponents<MeshCollider>().Any(collider => collider.sharedMesh != null);
 
         static UiState ReportState(CollisionReport.Node node)
         {

@@ -355,8 +355,6 @@ namespace SashaRX.UnityMeshLab.Tests
             var hulls = Child(group, "Block1_COL").transform;
             CollisionNode(hulls, "Block1_COL_Hull0");
             CollisionNode(hulls, "Block1_COL_Hull1");
-            CollectionAssert.AreEqual(new[] { root.gameObject, group.gameObject }, CollisionMeshTool.ColliderRoots(root),
-                "the step looks two levels below the object it is given: the hulls stand deeper");
 
             CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
             Assert.AreEqual(3, root.GetComponentsInChildren<Collider>(true).Length, "one for every mesh, not for the first alone");
@@ -364,6 +362,10 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
                 Assert.IsFalse(MeshNaming.IsCollision(renderer.name), renderer.name + " is still drawn");
             Assert.IsNull(tool.MakeCollidersJob(), "none is left without a collider");
+
+            Undo.PerformUndo();
+            Assert.IsEmpty(root.GetComponentsInChildren<Collider>(true), "one press is one step of Undo, for the deep ones too");
+            Assert.IsNotNull(root.Find("Block0_COL"));
         }
 
         [Test]
@@ -384,8 +386,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Model(1);
             Child(ctx.LodGroup.transform, "Block0_COL");
-            Assert.IsEmpty(CollisionMeshTool.ColliderRoots(ctx.LodGroup.transform), "an empty object is no collision mesh");
-            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(tool.MakeCollidersJob(), "an empty object is no collision mesh");
             Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
         }
 

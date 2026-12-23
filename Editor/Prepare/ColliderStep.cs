@@ -1,6 +1,6 @@
 // ColliderStep.cs — the Colliders step. Every collision node (MeshNaming.IsCollision: _COL,
-// _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects) that
-// carries a mesh gets a collider over it. A hull (_COL_Hull{N}) is a convex MeshCollider, and
+// _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects, or at any
+// depth: AnyDepth) that carries a mesh gets a collider over it. A hull (_COL_Hull{N}) is a convex MeshCollider, and
 // a primitive when its mesh is one (CollisionHullShape): a BoxCollider for a box along its
 // node's axes, a SphereCollider for a mesh around a sphere, a CapsuleCollider for a mesh around
 // a capsule along one of the axes (the round ones only under a scale equal along the axes, which
@@ -58,6 +58,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The LOD level a model without collision nodes collides with; -1, or a level it lacks, for its coarsest.</summary>
         internal int FallbackLod { get; set; } = -1;
+
+        /// <summary>Whether collision nodes are looked for under the whole root, not in its two first levels alone.</summary>
+        internal bool AnyDepth { get; set; }
 
         public string Name => StepName;
 
@@ -442,10 +445,13 @@ namespace SashaRX.UnityMeshLab
         /// container of hulls has none); and each hull without one that collides as a box, a
         /// sphere or a capsule, as an earlier run left it.
         /// </summary>
-        static List<Source> CollisionSources(GameObject root)
+        List<Source> CollisionSources(GameObject root)
         {
             var sources = new List<Source>();
-            foreach (var node in MeshHygieneUtility.FindCollisionObjects(root.transform))
+            var nodes = AnyDepth
+                ? root.GetComponentsInChildren<Transform>(true).Where(t => t != root.transform && MeshNaming.IsCollision(t.name)).Select(t => t.gameObject).ToList()
+                : MeshHygieneUtility.FindCollisionObjects(root.transform);
+            foreach (var node in nodes)
             {
                 bool hull = IsHull(node.name);
                 var mesh = node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).FirstOrDefault(m => m != null);
