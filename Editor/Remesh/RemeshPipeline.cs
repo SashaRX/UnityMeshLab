@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static string Count(long count, string one, string many = null) => count == 1 ? "1 " + one : $"{count:N0} {many ?? one + "s"}";
+        internal static string Count(long count, string one, string many = null) => count == 1 ? "1 " + one : $"{count:N0} {many ?? one + "s"}";
 
         // The previews of one part: the weld itself, or the part of a hierarchy that is looked at (the largest until
         // another is picked, ShowPart). The shapes of the other parts stand on their nodes.

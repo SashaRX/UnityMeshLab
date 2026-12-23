@@ -28,7 +28,9 @@ namespace SashaRX.UnityMeshLab
         /// asset (a prefab/model instance, or any mesh asset under it), created if
         /// missing; null when the source is scene-only and a folder must be picked.
         /// </summary>
-        public static string ResolveDefaultFolder(GameObject source)
+        public static string ResolveDefaultFolder(GameObject source) => ResolveDefaultFolder(AssetPathOf(source));
+
+        static string AssetPathOf(GameObject source)
         {
             string assetPath = null;
             if (source) {
@@ -38,20 +40,36 @@ namespace SashaRX.UnityMeshLab
                     if (filter && filter.sharedMesh) assetPath = AssetDatabase.GetAssetPath(filter.sharedMesh);
                 }
             }
-            return ResolveDefaultFolder(assetPath);
+            return assetPath;
         }
 
         internal static string ResolveDefaultFolder(string assetPath)
+        {
+            string dir = FolderBeside(assetPath);
+            if (dir == null) return null;
+            string remesh = dir + "/remesh";
+            if (!AssetDatabase.IsValidFolder(remesh)) AssetDatabase.CreateFolder(dir, "remesh");
+            return AssetDatabase.IsValidFolder(remesh) ? remesh : null;
+        }
+
+        // The folder of an asset under Assets that a new folder can be made in; null for anything else.
+        static string FolderBeside(string assetPath)
         {
             if (string.IsNullOrEmpty(assetPath)) return null;
             string dir = Path.GetDirectoryName(assetPath);
             if (string.IsNullOrEmpty(dir)) return null;
             dir = dir.Replace('\\', '/');
-            if (!dir.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) || !AssetDatabase.IsValidFolder(dir))
-                return null;
-            string remesh = dir + "/remesh";
-            if (!AssetDatabase.IsValidFolder(remesh)) AssetDatabase.CreateFolder(dir, "remesh");
-            return AssetDatabase.IsValidFolder(remesh) ? remesh : null;
+            return dir.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) && AssetDatabase.IsValidFolder(dir) ? dir : null;
+        }
+
+        /// <summary>
+        /// The folder a save of this result goes to, for the tab to say before it: nothing is created, and a number is
+        /// added when the folder is taken by then. Null when the source is only in the scene, so the save asks for a folder.
+        /// </summary>
+        internal static string FolderToBe(string fbxPath, GameObject source, string resultName)
+        {
+            string dir = FolderBeside(fbxPath ?? AssetPathOf(source));
+            return dir == null ? null : dir + "/remesh/" + SafeName(resultName, "Remesh") + "_Remesh";
         }
 
         /// <summary>Folder picker restricted to Assets; null with a reason when declined or invalid.</summary>
@@ -63,14 +81,14 @@ namespace SashaRX.UnityMeshLab
             parent = parent.Replace('\\', '/');
             string assets = Application.dataPath.Replace('\\', '/');
             if (parent != assets && !parent.StartsWith(assets + "/", StringComparison.Ordinal)) {
-                error = "Choose a folder inside Assets."; return null;
+                error = "Not saved: choose a folder inside Assets."; return null;
             }
             string relative = "Assets" + parent.Substring(assets.Length);
             // The folder panel can create a directory the AssetDatabase has not imported
             // yet; GenerateUniqueAssetPath/CreateFolder then fail on the unknown parent.
             if (!AssetDatabase.IsValidFolder(relative)) AssetDatabase.Refresh();
             if (!AssetDatabase.IsValidFolder(relative)) {
-                error = relative + " is not an imported asset folder. Refresh the Project window and save again."; return null;
+                error = "Not saved: Unity has not read the folder " + relative + " yet. Refresh the Project window and save again."; return null;
             }
             return relative;
         }
@@ -91,12 +109,13 @@ namespace SashaRX.UnityMeshLab
         /// the FBX through <see cref="MeshAssetOperations.WriteModelResultSteps"/> (or the meshes), the prefab and the
         /// save, each a step. <paramref name="done"/> takes the status line. A failure throws after the folder is rolled
         /// back; a job cancelled before the FBX write rolls it back too, and from the write on Cancel waits for the end.
+        /// <paramref name="saved"/> takes the path of the prefab.
         /// The pipeline's nodes must stand still until the steps end.
         /// </summary>
         internal static IEnumerator<float> ExportSteps(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
-            string outputFbxPath, bool fbxModel, Action<string> done, bool sliced)
+            string outputFbxPath, bool fbxModel, Action<string> done, bool sliced, Action<string> saved = null)
         {
-            if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("Nothing to save: run the bake first.");
+            if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("There is no result to save: press Run All Stages first.");
             var run = new ExportRun {
                 clean = SafeName(pipeline.ResultName, "Remesh"),
                 sourceOverwrite = !string.IsNullOrEmpty(outputFbxPath) && System.IO.File.Exists(outputFbxPath),
@@ -118,6 +137,7 @@ namespace SashaRX.UnityMeshLab
                     yield return body.Current;
                 }
                 ended = true;
+                saved?.Invoke(run.folder + "/" + run.clean + ".prefab");
                 done?.Invoke(run.status);
             }
             finally {
@@ -160,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             if (settings.normalizeSize && model.hierarchy)
-                UvtLog.Warn("[Remesh export] Keep-hierarchy saves keep the source root's scale on the prefab root; 'Normalize saved transform' applies to the single-mesh weld only.");
+                UvtLog.Warn("[Remesh export] A model saved with Keep hierarchy keeps the original's scale on its root: Normalize transform works on a single mesh only.");
             BeginResultModel(model, pipeline, names, run.sourceOverwrite, run.temporary);
             for (int i = 0; i < nodes.Count; ++i)
             {
@@ -336,9 +356,9 @@ namespace SashaRX.UnityMeshLab
 
         static string ExportStatus(RemeshPipeline pipeline, string folder, SavedModel model)
         {
-            string status = model.hierarchy ? $"Saved: {folder} ({pipeline.Nodes.Count} node(s))" : "Saved: " + folder;
-            if (model.twoSidedWarned) return status + ". Two-sided source: assign a two-sided shader (see Console).";
-            return pipeline.ResultTwoSided ? status + ". Material renders both sides." : status;
+            string status = "Saved to " + folder + (model.hierarchy ? ", " + RemeshPipeline.Count(pipeline.Nodes.Count, "part") + "." : ".");
+            if (model.twoSidedWarned) return status + " The original shows both sides, and the result's shader cannot: give its material a two-sided shader (see the Console).";
+            return pipeline.ResultTwoSided ? status + " Its material shows both sides, as the original's." : status;
         }
 
         static void ReportFailure(string folder, bool createdFolder, bool sourceCommitted, Exception error)
