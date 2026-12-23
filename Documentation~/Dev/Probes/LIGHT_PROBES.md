@@ -178,7 +178,8 @@ probe is, not how many there are.
 What a room adds:
 
 - the openings first, from `ProbeCandidateGenerator.AddOpenings`: a pair across a door between rooms, a window's
-  pair on both faces;
+  pair on both faces; an opening up to 1.5 m wide has one line of them in its middle, a wider one a line at each jamb,
+  and a window whose low and high probes would stand closer than 0.5 m one height;
 - along a wall where the floor rises, a site every 0.75 m of rise and at the foot and the head; under a slab that
   starts a metre or more lower than the ceiling beside it, a support by each wall that carries it, its place read by
   rays at the real edge and not at the cells' (`.Cover.cs`). A mouth's support is never replaced by a probe in air
@@ -201,7 +202,8 @@ After one measurement of the whole set, a place of the player outside the probes
 leak a probe at the place itself, none closer than 4 m to another on its floor. The rooms' places with heavy leaks
 are taken too, since the street's probes can spoil a room through its wall (Level_Plan, 2026-12-22: 37 bad places of
 the Market with the rooms' probes, 253 with the street's added). `TakeBackHarm` takes back a referee's probe that
-did the places within 4 m more harm than good.
+did more harm than good to the places whose blend reads it, each counted by the probe's weight there; a pair through
+a wall (`ProbeWallPairs`) must have done some good.
 
 **Clearing from colliders** is one query, the same in the run, in the measure and in the refinement after a bake:
 `Physics.CheckSphere` of 0.05 m in the scene's physics world, on the default raycast layers. A volume on Ignore
