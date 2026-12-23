@@ -82,6 +82,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
 
 ### Changed
+- The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
+- Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
+- The question before FBX files are overwritten: with one file there is nothing to tick, only Cancel and Save All.
+- Cancel in the strip at the bottom of the window has a tooltip; on Windows it says that holding Escape does the same when Unity does not answer.
+- Foliage Normals: a new plant starts with its likely leaves ticked, or whole where none stand out; it kept the choice of the last one.
+- Foliage Normals: a save into several FBX files is all of them or none. When one cannot be written, the others are put back.
+- Remesh & Bake: Largest lid is in square metres of the scene, whatever scale the file has; Defaults of the whole tab is Reset All Settings; errors name the setting to change; a project on HDRP is told before the run that the result could not be saved.
+- Light Probes: the draft and the areas keep their Undo steps when another tab is shown, and Refine the Draft from the Bake goes on meanwhile. Saving found rooms over an area changed by hand asks first.
+- Light Probes: Openness off by less is the name of the setting in Calculate's Fine-tuning (Unneeded: off by less stays the one after a bake); Defaults there put back every setting of the box and nothing else.
+- Visibility: a changed file that the level may not use is told apart from a change of the scene, and the list of what was turned off has the keys of the other lists.
+- Prepare: A Recipe of Their Own for This Folder takes the folder that holds all the selected models, and is off, with the reason, where they have none in common.
 - The canvas: every button of its toolbars has a tooltip and a word in place of a letter where it had one, and the status line counts the shown LOD's meshes, vertices and triangles in words. A tab opens its canvas in 3D, but for UV2 Transfer, and keeps the view (UV or 3D) you left it in.
 - The save buttons: the line over them says what a save from this tab writes, and while they are off the line under them says why. **Backup from main** is **Get Version from main**, and is shown only in a git project.
 - A button that is off keeps its explanation: its tooltip gives the reason first, then what it does.
@@ -188,6 +199,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Menu: Validators ▸ Check Imported MeshLab Artifacts is **Check Meshes Edited Outside Unity**, and answers in a dialog. Assets ▸ Create ▸ Mesh Lab ▸ UV2 Data is gone.
 
 ### Fixed
+- UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.
+- 3D canvas, Holes: the arrow back from All holes led to the last hole but one.
+- Prepare and Collision: an empty Mesh Collider on the model's root (its mesh is gone from the file) counted as the model's collider; it is removed and the new one takes its place.
+- Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
+- Collision: a collider of another object of the same prefab was named as the model's.
+- Visibility: opening another scene beside the level and closing it again left the result out of date for good.
+- Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
+- xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
 - Overwrite FBX: the question says that levels are replaced when the file already has them, not that they are added.
 - Overwrite FBX keeps the importer's remap of a material named Lit or No Name while the model shows its material.
