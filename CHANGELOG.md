@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The window is called **Mesh Lab** (its title was the name of its class).
 - With **Spot** on, a drag in the 3D view turns the model as it does without it; a click still picks the UV island.
 - The question before a UV2 reset says that the colliders and tab settings kept in the same file go too.
+- A click on another object no longer drops work that is not saved. While a tab holds such work, the window keeps its model and a line under the tabs says what is not saved, with **Work on 'X'** (drops it) and **Go Back**.
 
 ### Fixed
 - Light Probes, rooms: a room is walked where the player gets to. With **Rooms from the geometry** on, Calculate reads the player's space first, and each room's walk now starts in every part of the room the player reaches there and in none he does not: of a row of stalls read as one room the open ones get probes and the locked ones none, and a facade's ledge or a garage behind a shut door, read as a room from the scene's structure alone, is no place of the player's (a room the level names that the read reaches no part of is walked as before). A room of several compartments behind one front has its air in each of them, not in one.

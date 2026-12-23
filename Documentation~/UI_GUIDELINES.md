@@ -198,6 +198,9 @@ tab adds its id there; a test fails until it does.
 - The save buttons under the sidebar are the same on every tab and what they save is not:
   a tab with a result of its own says what a save writes and what has to be done before
   there is something to save (`IUvToolSave`).
+- Work that is only in memory is never dropped by a click on another object: a tab that
+  holds such work names it (`IUvToolUnsaved`: "the new lightmap UVs"), and the window keeps
+  the model until it is saved or the user lets it go (`UvToolHub.Model.cs`).
 - Each tab has a page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in
   both), shown beside it: what it is for, the whole job in steps, a table of its controls
   whose first column is the label in bold. A lesson (`lessons/`) walks through the job and

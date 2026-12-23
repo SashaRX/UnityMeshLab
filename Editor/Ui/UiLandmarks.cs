@@ -276,7 +276,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// A label as it is compared: what stands before a colon, a bracket or a ▸, without rich text, digits that count
+        /// A label as it is compared: what stands before a colon, a bracket, a quoted name or a ▸, without rich text, digits that count
         /// something, an ellipsis or a star, in lower case. "Fix 3 meshes" and "Fix 12 meshes" are one control, and
         /// "Fix N meshes" names it on a page.
         /// </summary>
@@ -290,7 +290,7 @@ namespace SashaRX.UnityMeshLab
                 char c = label[i];
                 if (tag) { tag = c != '>'; continue; }
                 if (StartsTag(label, i)) { tag = true; continue; }
-                if (EndsName(c))
+                if (EndsName(c) || c == '\'' && (i == 0 || char.IsWhiteSpace(label[i - 1])))
                 {
                     if (key.Length > 0) break;
                     continue;

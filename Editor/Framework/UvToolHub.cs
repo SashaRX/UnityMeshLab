@@ -359,9 +359,6 @@ namespace SashaRX.UnityMeshLab
         // (none is expected) still finds them.
         bool canvasEntriesCollected;
 
-        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
-        bool selectionChangePending;
-
         /// <summary>
         /// A tool's operation is in flight between editor frames. It reads and writes the
         /// context's entries, so nothing the hub does on its own may rebuild them meanwhile.
@@ -374,71 +371,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var tool in tools)
                 if (tool is IUvToolBusy busy && busy.Busy) return true;
             return false;
-        }
-
-        void OnSelectionChange()
-        {
-            if (ctx == null) return;
-            // Selecting another model while a pipeline awaits its native pack used to refresh the
-            // context: the run then published its meshes onto entries nothing releases any more.
-            if (ToolBusy()) { selectionChangePending = true; return; }
-            selectionChangePending = false;
-
-            var go = Selection.activeGameObject;
-            if (go != null)
-            {
-                var lg = go.GetComponentInParent<LODGroup>();
-                if (lg != null && lg != ctx.LodGroup)
-                {
-                    PrepareModelSelection();
-                    ctx.Refresh(lg);
-                    _cachedLodCount = ctx.LodCount;
-                    _cachedRendererCount = CountValidRenderers(lg);
-                    ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-                    ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                }
-                else if (lg == null)
-                {
-                    // Selected object has no LODGroup — check for standalone mesh
-                    // or LOD siblings so clicking a Light/Camera doesn't disrupt workflow.
-                    var mr = go.GetComponent<MeshRenderer>();
-                    var mf = go.GetComponent<MeshFilter>();
-                    bool isStandaloneMesh = mr != null && mf != null && mf.sharedMesh != null;
-
-                    // Skip if already showing this standalone renderer, or the model without a
-                    // LODGroup it belongs to (as a click on a LOD keeps its LODGroup).
-                    bool alreadyShown = ctx.ShowsStandalone(go);
-                    if (alreadyShown) { /* no-op */ }
-                    else
-                    {
-                        bool hasMeshRelevance = isStandaloneMesh
-                                             || go.GetComponentInChildren<MeshFilter>() != null
-                                             || go.GetComponentInChildren<MeshRenderer>() != null
-                                             || LodGroupUtility.FindLodSiblings(go) != null;
-                        if (hasMeshRelevance)
-                        {
-                            PrepareModelSelection();
-
-                            if (isStandaloneMesh)
-                            {
-                                ctx.RefreshStandalone(mr);
-                                _cachedLodCount = 1;
-                                _cachedRendererCount = 1;
-                            }
-                            else
-                            {
-                                ctx.Refresh(null);
-                                _cachedLodCount = 0;
-                                _cachedRendererCount = 0;
-                            }
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                    }
-                }
-            }
-
-            UpdateSelectedSidecar();
-            Repaint();
         }
 
         void PrepareModelSelection()
@@ -536,12 +468,12 @@ namespace SashaRX.UnityMeshLab
             // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
-            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) RefreshLodStructure();
+            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); }
 
             canvas.SyncSnapshotVersion(ctx);
             BeginGuide(layoutPass);
             using var tabWidth = UiColumns.Body(BodyWidth);
-            using (UiHoldMeter.Part("hub toolbar")) DrawHubToolbar();
+            using (UiHoldMeter.Part("hub toolbar")) { DrawHubToolbar(); DrawHeldStrip(TabRowHeight * 2f); }
 
             if (ActiveTool is IUvToolFullWindow fullWindow)
             {

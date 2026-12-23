@@ -231,6 +231,22 @@ namespace SashaRX.UnityMeshLab
         string SaveBlockedBy { get; }
     }
 
+    /// <summary>
+    /// The tab holds work on the shown model that is only in memory. While any tab does, the window keeps the model when
+    /// another object is selected and says so, instead of dropping the work.
+    /// </summary>
+    internal interface IUvToolUnsaved
+    {
+        /// <summary>
+        /// The work in a few words that follow "Not saved:" ("the new lightmap UVs"); null when nothing would be lost. Read
+        /// several times a second: a look at a field, never a search.
+        /// </summary>
+        string Unsaved { get; }
+
+        /// <summary>The user chose another model over the work: let it go.</summary>
+        void DropUnsaved();
+    }
+
     /// <summary>Optional hooks around shared asset writes. Only the active tool is called.</summary>
     public interface IUvToolAssetLifecycle
     {

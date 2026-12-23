@@ -1,0 +1,183 @@
+// UvToolHub.Model.cs — which model the window works on: the object selected in the
+// Hierarchy, until a tab holds work on it that is not saved.
+//
+// A click on another object used to drop a bake of minutes without a word. Now the model
+// stays while any tab holds unsaved work on it (IUvToolUnsaved), and a line under the tabs
+// says so, with the two ways on: work on what is selected (the work is dropped), or go
+// back to the model.
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    public partial class UvToolHub
+    {
+        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
+        bool selectionChangePending;
+        // The object selected while the model shown is kept for the work on it; null when the window shows what is selected.
+        GameObject heldBack;
+        string heldWords;
+
+        void OnSelectionChange()
+        {
+            if (ctx == null) return;
+            // Selecting another model while a pipeline awaits its native pack used to refresh the
+            // context: the run then published its meshes onto entries nothing releases any more.
+            if (ToolBusy()) { selectionChangePending = true; return; }
+            selectionChangePending = false;
+
+            var selected = Selection.activeGameObject;
+            heldWords = OtherModel(selected) ? HeldWords(tools) : null;
+            heldBack = heldWords == null ? null : selected;
+            if (heldBack == null) ShowModel(selected);
+
+            UpdateSelectedSidecar();
+            Repaint();
+        }
+
+        // An object with a mesh that is no part of the model shown: a click on a light or a camera, or on a part of the
+        // model, changes nothing.
+        bool OtherModel(GameObject go)
+        {
+            if (go == null) return false;
+            var group = go.GetComponentInParent<LODGroup>();
+            if (group != null) return group != ctx.LodGroup;
+            if (ctx.ShowsStandalone(go)) return false;
+            return SingleMesh(go) != null
+                || go.GetComponentInChildren<MeshFilter>() != null
+                || go.GetComponentInChildren<MeshRenderer>() != null
+                || LodGroupUtility.FindLodSiblings(go) != null;
+        }
+
+        static MeshRenderer SingleMesh(GameObject go)
+        {
+            var renderer = go.GetComponent<MeshRenderer>();
+            var filter = go.GetComponent<MeshFilter>();
+            return renderer != null && filter != null && filter.sharedMesh != null ? renderer : null;
+        }
+
+        // Takes the selected object as the model, where it is another one with a mesh.
+        void ShowModel(GameObject go)
+        {
+            if (!OtherModel(go)) return;
+            PrepareModelSelection();
+            var group = go.GetComponentInParent<LODGroup>();
+            var mesh = group == null ? SingleMesh(go) : null;
+            if (group != null)
+            {
+                ctx.Refresh(group);
+                _cachedLodCount = ctx.LodCount;
+                _cachedRendererCount = CountValidRenderers(group);
+                ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
+            }
+            else if (mesh != null)
+            {
+                ctx.RefreshStandalone(mesh);
+                _cachedLodCount = 1;
+                _cachedRendererCount = 1;
+            }
+            else
+            {
+                ctx.Refresh(null);
+                _cachedLodCount = 0;
+                _cachedRendererCount = 0;
+            }
+            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+        }
+
+        /// <summary>
+        /// What the tabs hold of the model that is not saved, in one line: "the new lightmap UVs (UV2 Transfer), the baked
+        /// occlusion (Baking)". Null when nothing would be lost with the model.
+        /// </summary>
+        internal static string HeldWords(IReadOnlyList<IUvTool> tools)
+        {
+            string words = null;
+            for (int i = 0; i < (tools?.Count ?? 0); i++)
+            {
+                string unsaved = (tools[i] as IUvToolUnsaved)?.Unsaved;
+                if (string.IsNullOrEmpty(unsaved)) continue;
+                words = (words == null ? "" : words + ", ") + unsaved + " (" + tools[i].ToolName + ")";
+            }
+            return words;
+        }
+
+        // Read on the layout pass, so that the event after it lays out the same: the work was saved or dropped, or the
+        // object that waits is gone, and the window follows the selection again.
+        void FollowHeldModel()
+        {
+            if (heldWords != null && !ToolBusy())
+            {
+                string words = heldBack == null || heldBack != Selection.activeGameObject ? null : HeldWords(tools);
+                if (words != null) heldWords = words;
+                else OnSelectionChange();
+            }
+            heldStripHeight = heldWords == null ? 0f : Mathf.Max(UiTheme.ActionHeight, UiStatus.LineHeight(HeldMessage,
+                BodyWidth - HeldButtonWidth - UiTheme.RowWideButtonWidth - UiTheme.SettingsChrome)) + 2f * UiTheme.RowGap;
+        }
+
+        // The line's words wrap in a narrow window: the strip is as tall as they need, read once for a layout and its event.
+        float heldStripHeight;
+
+        string HeldMessage => $"Not saved: {heldWords}. '{ShownModelName}' stays until you decide.";
+
+        void DrawHeldStrip(float top)
+        {
+            if (heldWords == null || heldBack == null) return;
+            var rect = new Rect(0, top, BodyWidth, heldStripHeight);
+            UiLandmarks.Column(rect);
+            GUILayout.BeginArea(rect, EditorStyles.toolbar);
+            GUILayout.Space(UiTheme.RowGap);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.Warning, HeldMessage,
+                    "The window follows the object selected in the Hierarchy. This model holds work that is only in memory: it would be lost with the model.");
+                if (UiActions.Row($"Work on '{Short(heldBack.name)}'", $"Drop what is not saved of '{ShownModelName}' and work on the selected object.",
+                        HeldButtonWidth, UiRole.Danger, ToolBusy() ? "Work on this model is in flight: wait for it or cancel it." : null)) DropHeldModel();
+                if (UiActions.Row("Go Back", $"Select '{ShownModelName}' again. Nothing is lost.", UiTheme.RowWideButtonWidth)) SelectShownModel();
+            }
+            GUILayout.EndArea();
+        }
+
+        const float HeldButtonWidth = 150f;
+        const int HeldNameLength = 16;
+
+        static string Short(string name) => name.Length <= HeldNameLength ? name : name.Substring(0, HeldNameLength - 1) + "…";
+
+        GameObject ShownModel
+        {
+            get
+            {
+                if (ctx.LodGroup != null) return ctx.LodGroup.gameObject;
+                if (ctx.StandaloneRoot) return ctx.StandaloneRoot;
+                var entry = ctx.MeshEntries?.Find(e => e != null && e.renderer);
+                return entry?.renderer.gameObject;
+            }
+        }
+
+        string ShownModelName => ShownModel is GameObject model && model ? model.name : "The model";
+
+        void DropHeldModel()
+        {
+            // The work in flight was started on the meshes about to go.
+            if (ToolBusy()) return;
+            foreach (var tool in tools)
+                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved)) holder.DropUnsaved();
+            var next = heldBack;
+            heldBack = null;
+            heldWords = null;
+            ShowModel(next);
+            UpdateSelectedSidecar();
+            GUIUtility.ExitGUI();
+        }
+
+        void SelectShownModel()
+        {
+            var model = ShownModel;
+            // A model that was deleted meanwhile is nothing to go back to: the window takes what is selected.
+            if (model == null) { DropHeldModel(); return; }
+            Selection.activeGameObject = model;
+            EditorGUIUtility.PingObject(model);
+        }
+    }
+}

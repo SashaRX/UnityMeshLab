@@ -1,0 +1,149 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The window keeps the model a tab holds unsaved work on when another object is selected, until the work is saved or
+    // the user lets it go.
+    public class HubHeldModelTests
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        sealed class Holder : MeshLabTab, IUvToolUnsaved, IUvToolBusy
+        {
+            public new bool Busy { get; set; }
+            public override string ToolName => "Holder";
+            public override string ToolId => "holder";
+            public override int ToolOrder => 1000;
+            public string Unsaved { get; set; }
+            public void DropUnsaved() => Unsaved = null;
+        }
+
+        readonly List<Object> owned = new List<Object>();
+        readonly Holder holder = new Holder();
+        UvToolHub hub;
+        UvToolContext ctx;
+        GameObject previousSelection, crate, barrel, lamp;
+        bool hadPreferences;
+        string previousPreferences;
+
+        [SetUp]
+        public void Open()
+        {
+            previousSelection = Selection.activeGameObject;
+            string key = MeshLabWindowPreferences.Key("Hub");
+            hadPreferences = EditorPrefs.HasKey(key);
+            previousPreferences = EditorPrefs.GetString(key);
+            Selection.activeGameObject = null;
+            crate = Model("Crate");
+            barrel = Model("Barrel");
+            lamp = new GameObject("Lamp");
+            owned.Add(lamp);
+            hub = ScriptableObject.CreateInstance<UvToolHub>();
+            holder.Unsaved = null;
+            ((List<IUvTool>)Field("tools")).Add(holder);
+            ctx = (UvToolContext)Field("ctx");
+            Select(crate);
+            Assert.AreSame(crate, Shown);
+        }
+
+        [TearDown]
+        public void Close()
+        {
+            if (hub != null) Object.DestroyImmediate(hub);
+            Selection.activeGameObject = previousSelection;
+            foreach (var item in owned) if (item) Object.DestroyImmediate(item);
+            owned.Clear();
+            string key = MeshLabWindowPreferences.Key("Hub");
+            if (hadPreferences) EditorPrefs.SetString(key, previousPreferences);
+            else EditorPrefs.DeleteKey(key);
+        }
+
+        object Field(string name) => typeof(UvToolHub).GetField(name, Private).GetValue(hub);
+        void Call(string name) => typeof(UvToolHub).GetMethod(name, Private).Invoke(hub, null);
+        GameObject Shown => ctx.MeshEntries.Single().renderer.gameObject;
+
+        void Select(GameObject go)
+        {
+            Selection.activeGameObject = go;
+            Call("OnSelectionChange");
+        }
+
+        GameObject Model(string name)
+        {
+            var go = new GameObject(name);
+            var mesh = new Mesh { name = name, vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+            owned.Add(go);
+            owned.Add(mesh);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>();
+            return go;
+        }
+
+        [Test]
+        public void ASelectionIsFollowedWhileNothingIsHeld()
+        {
+            Select(barrel);
+            Assert.AreSame(barrel, Shown);
+            Assert.IsNull(Field("heldWords"));
+        }
+
+        [Test]
+        public void UnsavedWorkKeepsItsModel()
+        {
+            holder.Unsaved = "a bake";
+            Select(barrel);
+            Assert.AreSame(crate, Shown);
+            Assert.AreEqual("a bake (Holder)", Field("heldWords"));
+            Select(crate);
+            Assert.AreSame(crate, Shown);
+            Assert.IsNull(Field("heldWords"), "Back on the model there is nothing to decide");
+        }
+
+        [Test]
+        public void WorkInFlightKeepsItsModelWhateverIsPressed()
+        {
+            holder.Unsaved = "a bake";
+            Select(barrel);
+            holder.Busy = true;
+            Call("DropHeldModel");
+            Assert.AreSame(crate, Shown);
+            Assert.AreEqual("a bake", holder.Unsaved);
+        }
+
+        [Test]
+        public void ALampIsNoOtherModel()
+        {
+            holder.Unsaved = "a bake";
+            Select(lamp);
+            Assert.AreSame(crate, Shown);
+            Assert.IsNull(Field("heldWords"));
+        }
+
+        [Test]
+        public void SavedWorkLetsTheWindowGoOn()
+        {
+            holder.Unsaved = "a bake";
+            Select(barrel);
+            Call("FollowHeldModel");
+            Assert.AreSame(crate, Shown);
+            holder.Unsaved = null;
+            Call("FollowHeldModel");
+            Assert.AreSame(barrel, Shown);
+            Assert.IsNull(Field("heldWords"));
+        }
+
+        [Test]
+        public void EveryTabsWorkIsNamed()
+        {
+            Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));
+            Assert.AreEqual("a bake (Holder), the hulls (Holder)",
+                UvToolHub.HeldWords(new IUvTool[] { new Holder { Unsaved = "a bake" }, new Holder(), new Holder { Unsaved = "the hulls" } }));
+        }
+    }
+}

@@ -42,7 +42,7 @@ def key(label):
             end = label.find('>', i)
             i = len(label) if end < 0 else end + 1
             continue
-        if c in ':(\u25b8\n':
+        if c in ':(\u25b8\n' or (c == "'" and not label[max(0, i - 1):i].strip()):
             if out:
                 break
         elif c in '\u2026*' or (c == '.' and i == len(label) - 1) or (c.isdigit() and not of_a_word(label, i)) or stands_for_a_count(label, i):
@@ -224,7 +224,7 @@ def check(root):
 
 
 def self_test():
-    for drawn, named in [('Fix 3 meshes', 'Fix 12 meshes'), ('Fix 3 meshes', 'Fix N meshes'), ('NaN / Inf', 'nan / inf'), ('Fine-tuning (changed)', 'Fine-tuning'), ('Target: UV0', 'Target'),
+    for drawn, named in [('Fix 3 meshes', 'Fix 12 meshes'), ('Fix 3 meshes', 'Fix N meshes'), ('NaN / Inf', 'nan / inf'), ("Work on 'Crate'", 'Work on'), ('Fine-tuning (changed)', 'Fine-tuning'), ('Target: UV0', 'Target'),
                          ('Save\u2026', 'Save'), ('\u25b8 Source', 'Source'), ('<b>Check All</b>', 'check all')]:
         assert key(drawn) == key(named), (drawn, key(drawn), key(named))
     assert key('UV1') != key('UV2') and key('3D') == '3d'

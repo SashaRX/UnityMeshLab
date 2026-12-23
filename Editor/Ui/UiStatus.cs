@@ -98,6 +98,10 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Label(UiContent.Temp(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
         }
 
+        /// <summary>How tall <see cref="Line"/> stands in this width, for a bar that takes its height from its words.</summary>
+        internal static float LineHeight(string text, float width) =>
+            IconLineStyle.CalcHeight(new GUIContent(text), Mathf.Max(1f, width - UiTheme.StateIconWidth - IconStyle.margin.horizontal));
+
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
         internal static void Line(UiState state, string text, string tooltip = null)
         {

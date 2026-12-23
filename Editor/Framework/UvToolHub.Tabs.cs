@@ -42,8 +42,8 @@ namespace SashaRX.UnityMeshLab
 
         static float TabRowHeight => EditorGUIUtility.singleLineHeight + 2;
 
-        /// <summary>The height of the rows over a tab's body.</summary>
-        static float HubToolbarHeight => TabRowHeight * 2f;
+        /// <summary>The height of what stands over a tab's body: the rows of tabs, and the line on a model that is kept.</summary>
+        float HubToolbarHeight => TabRowHeight * 2f + heldStripHeight;
 
         void DrawHubToolbar()
         {

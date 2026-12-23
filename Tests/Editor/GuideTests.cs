@@ -162,6 +162,7 @@ That is all.
         [TestCase("Fix 3 meshes", "Fix 12 meshes")]
         [TestCase("Fix 3 meshes", "Fix N meshes")]
         [TestCase("NaN / Inf", "nan / inf")]
+        [TestCase("Work on 'Crate'", "Work on")]
         [TestCase("Fine-tuning (changed)", "Fine-tuning")]
         [TestCase("Target: UV0", "Target")]
         [TestCase("Save…", "Save")]
