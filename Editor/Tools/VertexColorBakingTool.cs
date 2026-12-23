@@ -877,7 +877,7 @@ namespace SashaRX.UnityMeshLab
             backfaceCulling = UiFields.Check("Ignore Back Faces", "A face seen from behind does not darken. Less false shadow on thin walls and open meshes; turn it off for one-sided planes that should cast shadow both ways.", backfaceCulling);
             if (groundPlane)
                 groundOffset = Mathf.Max(0, UiFields.Float("Ground Offset", "How far below the lowest point of the model the ground is, in metres.", groundOffset));
-            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nThis Object's Meshes Too: other meshes close by that stand under the same object in the Hierarchy darken them too: under the same LODGroup or prefab, in Hierarchy Mode under the same top object of the scene. What stands outside that object, a wall beside a crate, does not.",
+            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nThis Object's Meshes Too: other meshes close by that stand under the same object in the Hierarchy darken them too. That object is the LODGroup, without one the prefab, and for a mesh in neither of them, or in Hierarchy Mode, the top object of the Hierarchy it stands under. What stands outside that object, a wall beside a crate, does not.",
                 occluderModeIndex, occluderModeLabels);
             if ((VertexAOOccluderMode)occluderModeIndex == VertexAOOccluderMode.SelfOnly) return;
             occluderRadiusMultiplier = UiFields.Slider("Nearby Within", "Which meshes count as near: those within this many times the size of the baked mesh, and never farther than Radius. A large selection is baked in parts, each with the meshes near its own.",
@@ -1262,7 +1262,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note($"It goes into {TargetChannelName}.");
             if (UnsavedWords(aoUnsavedInFbx, aoUnsavedInScene, bakedRawAO?.Count ?? 0) is string unsaved)
                 UiStatus.Line(UiState.Warning, unsaved,
-                    "The result is kept while this window is open and the meshes stay as they are, also when another tab is opened.");
+                    "The result is kept while this window is open and the meshes stay as they are, also when another tab is opened. Pressing Play or compiling scripts drops it.");
         }, "What was baked or read, the channel it goes into and whether it is saved.");
 
         // The darkest faces lifted, the smoothing and the levels: each change works the result out again for the preview.

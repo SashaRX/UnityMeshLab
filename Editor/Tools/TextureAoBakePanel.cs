@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             if (selected.savedPath == null)
             {
                 UiStatus.Line(UiState.Warning, $"Not saved yet: {SaveLabel} saves it.",
-                    "The texture is kept while this window is open and its mesh stays as it is, also when another tab is opened.");
+                    "The texture is kept while this window is open and its mesh stays as it is, also when another tab is opened. Pressing Play or compiling scripts drops it.");
                 return;
             }
             UiStatus.Line(UiState.Ok, "Saved: " + selected.savedPath, selected.savedPath);
