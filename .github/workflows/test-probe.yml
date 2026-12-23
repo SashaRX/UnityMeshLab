@@ -28,7 +28,7 @@ jobs:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
-      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.VertexAOGpuBakeTests\.TheAnswers'
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:VertexAO[A-Za-z]*|ComputeShaderImportTests|RemeshProjectionSurfaceTests|RemeshBakeTests|SourceAo[A-Za-z]*|VertexAo[A-Za-z]*)(?:[.+(]|$)'
       MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
