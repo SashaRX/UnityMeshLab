@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab
 
             void BuildTree()
             {
-                geometry.Assemble();
+                if (!geometry.Assemble(() => stop.IsCancellationRequested)) stop.Token.ThrowIfCancellationRequested();
                 if (geometry.Empty)
                     throw new InvalidOperationException("GPU bake did not receive any readable geometry.");
                 tree = new TriangleBvh(geometry.AllVerts, geometry.AllTris, stop.Token);

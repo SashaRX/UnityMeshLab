@@ -116,6 +116,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator AMeshWithReadWriteOffIsCorrectedAsOneThatMayBeRead()
+        {
+            // Its top is dark at the corners alone, where the four small cubes stand.
+            var slab = Primitive(PrimitiveType.Cube);
+            var targets = new List<(Mesh mesh, Matrix4x4 transform)> { (slab, Matrix4x4.TRS(Vector3.up * 2f, Quaternion.identity, new Vector3(4f, 0.1f, 4f))) };
+            var occluders = new List<(Mesh mesh, Matrix4x4 transform)>();
+            var corner = Primitive(PrimitiveType.Cube);
+            foreach (float x in new[] { -2f, 2f })
+                foreach (float z in new[] { -2f, 2f })
+                    occluders.Add((corner, Matrix4x4.TRS(new Vector3(x, 2.05f, z), Quaternion.identity, Vector3.one * 0.4f)));
+            var settings = Settings();
+            settings.backfaceCulling = false;
+            float[] read = null;
+            foreach (bool readWrite in new[] { true, false })
+            {
+                if (!readWrite) slab.UploadMeshData(true);
+                Assert.AreEqual(readWrite, slab.isReadable);
+                Dictionary<Mesh, float[]> raw = null;
+                string error = null;
+                var job = VertexAOBaker.StartGPUBake(targets, occluders, settings, result => raw = result, message => error = message);
+                double from = EditorApplication.timeSinceStartup;
+                while (job.IsRunning && EditorApplication.timeSinceStartup - from < Patience) yield return null;
+                job.Cancel();
+                Assert.IsNull(error);
+                Assert.IsNotNull(raw, "the bake was not over in time");
+                float[] corrected = job.Corrected[slab];
+                Assert.IsTrue(raw[slab].Zip(corrected, (before, after) => Mathf.Abs(before - after)).Any(apart => apart > 1e-4f), "the correction changed something");
+                if (readWrite) read = corrected;
+                else Assert.That(corrected, Is.EqualTo(read).Within(1e-4f));
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ACancelEndsTheBakeFromEveryPart(
             [Values("Compiling", "Reading meshes", "Preparing", "Handing", "Baking", "Reading back", "Correcting")] string part)
         {

@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal bool Bake(Func<bool> stop, Action<int, int> report = null)
             {
-                geometry.Assemble();
+                if (!geometry.Assemble(stop)) return false;
                 if (geometry.Empty) return true;
                 Vector3[] allVerts = geometry.AllVerts;
                 int[] allTris = geometry.AllTris;

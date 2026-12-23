@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
                 new List<(Vector3[] verts, int[] tris, Matrix4x4 xform)>();
 
             internal IReadOnlyList<Target> Targets => targets;
-            /// <summary>The world bounds of the targets.</summary>
+            /// <summary>The world bounds of the targets, each as it was when it was read.</summary>
             internal Bounds Bounds { get; private set; }
             /// <summary>The vertices of the targets.</summary>
             internal int VertexCount { get; private set; }
@@ -51,7 +51,6 @@ namespace SashaRX.UnityMeshLab
                 int count = (bake?.Count ?? 0) + (around?.Count ?? 0), read = 0;
                 if (bake != null)
                 {
-                    Bounds = MeshTransform.CombinedBounds(bake);
                     foreach (var (mesh, xform) in bake)
                     {
                         if (mesh != null) ReadTarget(mesh, xform);
@@ -71,6 +70,14 @@ namespace SashaRX.UnityMeshLab
                 var readable = MeshAccess.Readable(mesh, out bool isCopy);
                 try
                 {
+                    var around = MeshGeometry.TransformBounds(mesh.bounds, xform);
+                    if (targets.Count > 0)
+                    {
+                        var before = Bounds;
+                        before.Encapsulate(around);
+                        around = before;
+                    }
+                    Bounds = around;
                     var target = new Target { mesh = mesh, xform = xform, verts = readable.vertices, tris = readable.triangles, norms = readable.normals };
                     if (target.norms == null || target.norms.Length != target.verts.Length) target.norms = NormalsOf(readable);
                     targets.Add(target);
@@ -105,10 +112,13 @@ namespace SashaRX.UnityMeshLab
                 finally { UnityEngine.Object.DestroyImmediate(copy); }
             }
 
-            /// <summary>World space and the one list for the tree. No Unity object: safe on a worker. A second call does nothing.</summary>
-            internal void Assemble()
+            /// <summary>
+            /// World space and the one list for the tree. No Unity object: safe on a worker. A second call does nothing. False
+            /// when <paramref name="stop"/>, asked before each mesh, stopped it.
+            /// </summary>
+            internal bool Assemble(Func<bool> stop)
             {
-                if (AllVerts != null || released) return;
+                if (AllVerts != null || released) return true;
                 int vertices = 0, indices = 0;
                 foreach (var target in targets) { vertices += target.verts.Length; indices += target.tris.Length; }
                 foreach (var occluder in occluders) { vertices += occluder.verts.Length; indices += occluder.tris.Length; }
@@ -117,6 +127,7 @@ namespace SashaRX.UnityMeshLab
                 int vertex = 0, index = 0;
                 foreach (var target in targets)
                 {
+                    if (stop()) return false;
                     target.worldPos = new Vector3[target.verts.Length];
                     target.worldNorm = new Vector3[target.verts.Length];
                     for (int v = 0; v < target.verts.Length; v++)
@@ -130,6 +141,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 foreach (var (verts, tris, xform) in occluders)
                 {
+                    if (stop()) return false;
                     for (int v = 0; v < verts.Length; v++) allVerts[vertex + v] = xform.MultiplyPoint3x4(verts[v]);
                     AddTriangles(tris, vertex, allTris, ref index);
                     vertex += verts.Length;
@@ -137,6 +149,7 @@ namespace SashaRX.UnityMeshLab
                 occluders.Clear();
                 AllTris = allTris;
                 AllVerts = allVerts;
+                return true;
             }
 
             static void AddTriangles(int[] tris, int firstVertex, int[] into, ref int index)

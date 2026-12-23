@@ -129,11 +129,8 @@ and contrast, Match LODs. They work on the raw result, so changing them does not
 A result is kept while its meshes stand (`BakedMeshPrint`: vertex and index counts and bounds), through other tabs, Undo
 and clicks inside the model. Its preview on the model is taken off before a scene is saved or Play starts.
 
-### Known difference between the two ways
-
-The CPU passes the nearest allowed distance into the ray, so the ray goes on past the face beside the vertex. The compute
-shader takes the closest hit and drops it when it is too near, so what stands behind that face does not darken the vertex.
-Results differ at sharp edges.
+The two ways turn the directions of a vertex by another angle each, so their results differ a little from vertex to vertex, less
+with more rays (`VertexAOGpuBakeTests` holds one against the other).
 
 ## AO and lighting for textures
 
