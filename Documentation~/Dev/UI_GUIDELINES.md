@@ -105,7 +105,10 @@ it before writing another tab.
   a line about a mesh has Show, which turns the previews to its LOD. After a fix the row
   is checked again by itself, and what stayed is said with the reason. A fix that writes
   a file says so on its button ("Fix in FBX…", in the overwrite colour), and one that
-  replaces the FBX asks first. A fold's Check All / Fix All stand side by side over
+  replaces the FBX asks first. Over the folds stands the tab's Primary, one button that
+  runs every check (Cleanup's Check Model): it opens the folds with something found and
+  says in one line what the model came to, and that line goes as soon as one row is out
+  of date or could not be read. A fold's Check All / Fix All stand side by side over
   its rows; candidates a fix takes one by one (Split, Merge) are listed under their row
   with a switch each and one button for the chosen ones.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
