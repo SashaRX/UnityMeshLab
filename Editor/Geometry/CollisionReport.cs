@@ -198,14 +198,17 @@ namespace SashaRX.UnityMeshLab
             return lines;
         }
 
-        /// <summary>Which engine cut the groups of pieces, and why V-HACD took some when CoACD was asked.</summary>
+        /// <summary>
+        /// How the groups of pieces were cut, and why some were cut by voxels (V-HACD) where planes (CoACD) were asked for:
+        /// in the words of the tab's Cutting Method.
+        /// </summary>
         internal static string Engines(Node node)
         {
-            if (node.coacdUnavailable) return "CoACD is not in this build of the native plugin: V-HACD cut every group of pieces";
+            if (node.coacdUnavailable) return "Cutting by planes is not in this build of the native plugin: every group of pieces was cut by voxels";
             if (node.coacdParts == 0 && node.notClosedParts == 0 && node.overBudgetParts == 0) return null;
-            string line = $"CoACD: {Groups(node.coacdParts)}";
-            if (node.notClosedParts > 0) line += $"; V-HACD: {Groups(node.notClosedParts)} not closed (open edges or holes)";
-            if (node.overBudgetParts > 0) line += $"; V-HACD: {Groups(node.overBudgetParts)} of more separate pieces than Max Hulls";
+            string line = $"Cut by planes: {Groups(node.coacdParts)}";
+            if (node.notClosedParts > 0) line += $"; by voxels: {Groups(node.notClosedParts)}, not closed (open edges or holes)";
+            if (node.overBudgetParts > 0) line += $"; by voxels: {Groups(node.overBudgetParts)}, of more separate pieces than Max Hulls";
             return line;
         }
 

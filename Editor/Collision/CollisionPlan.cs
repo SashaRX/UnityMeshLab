@@ -293,8 +293,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What is known of a part before its collider is made.</summary>
         internal struct Facts
         {
-            /// <summary>The model has a collision mesh for this part: one made by hand, or this tab's own where the row asks to keep it.</summary>
+            /// <summary>The model has a collision mesh for this part that was made by hand: Auto keeps it.</summary>
             internal bool handMade;
+            /// <summary>The model has one Mesh Lab made for it: made again, unless the row names Keep.</summary>
+            internal bool own;
             /// <summary>The part's size (its bounds diagonal) as a fraction of the model's.</summary>
             internal float sizeShare;
             /// <summary>How far the part's convex hull stands from it at most, as a fraction of the part's size; below zero when not measured.</summary>
@@ -347,7 +349,7 @@ namespace SashaRX.UnityMeshLab
                 decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Compound, Hull or Primitive, or set The Object to Stands Still";
             else if (row.method == Method.Lod && row.lod >= facts.lods)
                 decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
-            else if (row.method == Method.Keep && !facts.handMade)
+            else if (row.method == Method.Keep && !facts.handMade && !facts.own)
                 decision.blocked = "The model has no collision mesh for this part to keep";
             return decision;
         }

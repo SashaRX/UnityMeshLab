@@ -330,12 +330,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(CollisionReport.Engines(node), "V-HACD asked for: no line.");
             node.coacdParts = 4;
             node.notClosedParts = 1;
-            Assert.AreEqual("CoACD: 4 groups; V-HACD: 1 group not closed (open edges or holes)", CollisionReport.Engines(node));
+            Assert.AreEqual("Cut by planes: 4 groups; by voxels: 1 group, not closed (open edges or holes)", CollisionReport.Engines(node));
             CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Engines(node));
             node.overBudgetParts = 2;
-            StringAssert.EndsWith("; V-HACD: 2 groups of more separate pieces than Max Hulls", CollisionReport.Engines(node));
+            StringAssert.EndsWith("; by voxels: 2 groups, of more separate pieces than Max Hulls", CollisionReport.Engines(node));
             node.coacdUnavailable = true;
-            StringAssert.Contains("V-HACD cut every group of pieces", CollisionReport.Engines(node));
+            StringAssert.Contains("every group of pieces was cut by voxels", CollisionReport.Engines(node));
         }
 
         [Test]

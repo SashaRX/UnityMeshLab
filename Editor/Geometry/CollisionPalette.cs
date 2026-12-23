@@ -35,6 +35,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>The colour of a collider that is not the picked row's: seen behind it, not in its way.</summary>
+        internal static Color Faded(CollisionPlan.Method method)
+        {
+            var colour = Of(method);
+            colour.a = .2f;
+            return colour;
+        }
+
         /// <summary>What a collider in the method's colour is, for the key.</summary>
         internal static string Says(CollisionPlan.Method method)
         {
