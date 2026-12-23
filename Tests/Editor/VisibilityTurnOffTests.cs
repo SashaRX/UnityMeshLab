@@ -164,8 +164,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void LookAtTheScenes() => typeof(VisibilityTool).GetMethod("MarkOtherScenes", Private).Invoke(tool, null);
 
-        // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again. It starts as
-        // an empty file: the editor opens no second untitled scene.
+        // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again. It is made
+        // as an asset, as the other scene fixtures do: the editor opens no second untitled scene.
         void BesideAnotherScene(System.Action meanwhile)
         {
             Set("results", new List<VisibilityResult> { result });
@@ -175,8 +175,11 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
-                File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
-                AssetDatabase.ImportAsset(path);
+                var create = typeof(EditorSceneManager).GetMethod("CreateSceneAsset", BindingFlags.Static | BindingFlags.NonPublic,
+                    null, new[] { typeof(string), typeof(bool) }, null);
+                Assert.IsNotNull(create, "The fixture requires Unity 6000.2.6f2's CreateSceneAsset(string, bool).");
+                Assert.IsTrue((bool)create.Invoke(null, new object[] { path, false }));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
                 beside = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
                 LookAtTheScenes();
                 Assert.AreEqual("other scenes are open", Get<string>("staleWhy"));
