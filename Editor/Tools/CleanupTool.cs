@@ -362,7 +362,9 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Message(UiState.Warning, sceneStayed);
         }
 
-        const string OrphanTip = "To keep the object, take the tick away and move it into a level in LOD Setup, or name it _LOD and its level.";
+        // A name alone does not keep it: an object named so and in no level is this very line. The LODGroup's own line fills the levels.
+        const string OrphanTip = "To keep it as a level: take the tick of this line away, name the object _LOD and its level, and leave the LODGroup's " +
+            "own line ticked, whose fix fills the levels by the names. Or drag the object into a level of the LODGroup in the Inspector.";
 
         void ScanScene()
         {

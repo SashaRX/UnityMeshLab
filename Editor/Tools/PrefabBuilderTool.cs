@@ -720,9 +720,9 @@ namespace SashaRX.UnityMeshLab
 
         // Every renderer below the root named _LOD{n} (meshes can sit inside group
         // containers): a compact slot list. The distances set by hand stay while the level count does;
-        // another count gets equal steps, 1.0 → 0.01.
+        // another count gets new ones, each half of the one before.
         void RebuildLodGroupFromNames()
-            => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepEmptySlots: false, LodHierarchy.Transitions.Linear, keepDistances: true);
+            => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepDistances: true);
 
         // ═══════════════════════════════════════════════════════════
         // Check before Saving: what the two save buttons under the tab check first.

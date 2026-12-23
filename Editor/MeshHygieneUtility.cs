@@ -137,6 +137,15 @@ namespace SashaRX.UnityMeshLab
             return string.IsNullOrEmpty(clean) ? "Unnamed" : clean;
         }
 
+        /// <summary>
+        /// <see cref="SanitizeName"/> for an object of a model: a name with a LOD ending keeps it at its end, the number a
+        /// 3D program puts after it going before ("Crate_LOD1.001" → "Crate_001_LOD1"). As plain text it would become
+        /// "Crate_LOD1_001", which no longer names a level.
+        /// </summary>
+        internal static string SanitizeNodeName(string name)
+            => MeshNaming.TryParseLodSuffix(name, out string baseName, out int lod)
+                ? MeshNaming.LodName(SanitizeName(baseName), lod) : SanitizeName(name);
+
         // ── Collision enumeration ──
 
         /// <summary>
