@@ -485,7 +485,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     l.enabled = EditorGUILayout.Toggle(l.enabled, GUILayout.Width(UiTheme.CheckWidth));
                     Hint("The layer counts in the result.");
-                    string label = (i == selectedLayer ? "▸ " : "") + l.name + "  ·  " + l.blend + (l.opacity < 1f ? $" {l.opacity:P0}" : "");
+                    string label = (i == selectedLayer ? "▸ " : "") + l.name + "  ·  " + l.blend + (l.opacity < 1f ? $" {UiNumber.Of(l.opacity, "0%")}" : "");
                     if (GUILayout.Button(new GUIContent(label, "Edit this layer."), EditorStyles.label))
                         selectedLayer = i;
                     GUILayout.FlexibleSpace();
@@ -763,7 +763,7 @@ namespace SashaRX.UnityMeshLab
         internal static string ShapeSummary(VertexColorField f)
         {
             var parts = new List<string>();
-            if (f.wrap != VertexColorWrap.Clamp) parts.Add($"{f.repeat:0.##} {PatternLabels[(int)f.wrap].ToLowerInvariant()}");
+            if (f.wrap != VertexColorWrap.Clamp) parts.Add($"{UiNumber.Of(f.repeat, "0.##")} {PatternLabels[(int)f.wrap].ToLowerInvariant()}");
             if (f.cut != VertexColorCut.Smooth) parts.Add(f.cut.ToString());
             if (f.invert) parts.Add("inverted");
             return parts.Count == 0 ? null : string.Join(", ", parts);
@@ -810,14 +810,14 @@ namespace SashaRX.UnityMeshLab
             if (layerFailed)
                 UiStatus.Line(UiState.Error, "The stack could not be worked out: the Console says why.");
             else if (LayerColorsWorkedOut)
-                UiStatus.Line(UiState.Ok, $"{Meshes(layerTargets.Count)}, {layerColors.Sum(c => c?.Length ?? 0):N0} vertices.");
+                UiStatus.Line(UiState.Ok, $"{Meshes(layerTargets.Count)}, {UiNumber.Count(layerColors.Sum(c => c?.Length ?? 0))} vertices.");
             else if (layerTask != null || layerRead != null || layerDirty && layerTargets.Count > 0)
                 UiStatus.Line(UiState.Running, "Working out the colours…");
             else if (layerTargets.Count == 0)
                 UiStatus.Line(UiState.Warning, hierarchyMode ? "No mesh to paint: tick one in the Meshes list." : "No mesh to paint: this model has only collision meshes, or every mesh of it is left out. To take one, " + TickWords);
 
             bool shownOn = layerPreviewOn && layerInUse;
-            bool on = UiFields.Check(ShowOnModelLabel, "Show the stack on the model in the Scene view, instead of its materials. It comes on with the first change of the stack. Nothing is written.", shownOn);
+            bool on = UiFields.Check(ShowOnModelLabel, "Show the stack on the model, in the Scene view and in the 3D view here, instead of its materials. It comes on with the first change of the stack. Nothing is written.", shownOn);
             if (on != shownOn) Later(() => ShowStackOnModel(on));
             string blocked = !LayerColorsWorkedOut ? "Wait for the stack to be worked out." : UiJob.BusyReason;
             if (UiActions.Button(ApplyLabel, "Write the stack into the vertex colours of the meshes in memory, to see it under their own materials. Every object with these meshes shows it. It is lost when the model is imported again: Overwrite FBX saves it. Undo takes it back.", UiRole.Apply, blocked))
@@ -1279,7 +1279,7 @@ namespace SashaRX.UnityMeshLab
             if (!CanShowLayerPreview || layerPreviewNext >= layerTargets.Count)
             {
                 layerPreviewNext = -1;
-                SceneView.RepaintAll();
+                RepaintViews();
                 return;
             }
             int i = layerPreviewNext++;
@@ -1327,7 +1327,7 @@ namespace SashaRX.UnityMeshLab
                 if (clone != null) DestroyCloneLater(clone);
             layerPreviewClones.Clear();
             LayerPreviewOwner(this, false);
-            SceneView.RepaintAll();
+            RepaintViews();
         }
 
         // The filter's mesh, or the model's own under a preview's clone, the colours' or the occlusion's: what the hierarchy's

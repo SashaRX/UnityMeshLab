@@ -1,7 +1,7 @@
 <!-- lesson tab=vertex_color_baking order=100 minutes=5 -->
 # Bake soft shadows into a prop
 
-You will bake ambient occlusion, the soft shadow in corners and gaps, into the vertex colours of a model, see it in the Scene view and adjust it. Take a crate, a chair or another prop with some depth. No file changes until you press a save button, and the lesson does not ask you to.
+You will bake ambient occlusion, the soft shadow in corners and gaps, into the vertex colours of a model, see it on the model and adjust it. Take a crate, a chair or another prop with some depth. No file changes until you press a save button, and the lesson does not ask you to.
 
 ## Open the tab
 <!-- step tab=vertex_color_baking done=tab -->
@@ -33,7 +33,9 @@ Unity's own Lit and Standard materials do not read vertex colours at all. For re
 ## Look at the radius
 <!-- step tab=vertex_color_baking target="Bake > Radius" done=next -->
 
-A surface darkens what is nearer to it than this. The tab set it to a fifth of the model's size, a good start.
+A surface darkens what is nearer to it than this. The tab set it to a fifth of the model's diagonal, from corner to corner: a good start.
+
+Does the line under it not say "The radius follows its size"? Then a number you once typed stands there: press **Auto**.
 
 Too large, and the whole model turns grey. Too small, and only the tightest corners get dark.
 
@@ -45,7 +47,9 @@ Press **Bake Vertex AO**. The strip at the bottom of the window shows the progre
 ## See the result
 <!-- step tab=vertex_color_baking target="Show and Apply > Show on Model" done=next -->
 
-Look at Unity's Scene view, not at the view inside this window. The model stands there in grey: white is open, black is closed in. Your materials are not gone, this is a preview. **Show on Model** turns it off and on.
+Look at the model, on the canvas of this window or in Unity's Scene view. It stands there in grey: white is open, black is closed in. Your materials are not gone, this is a preview. **Show on Model** turns it off and on.
+
+Do lines cover the model on the canvas? Turn off **Wire** and **Borders** in the bar under the canvas.
 
 The lower part is dark because **Ground Plane** counts a floor under the model. For a lamp on a ceiling you would turn it off and bake again.
 
@@ -54,7 +58,9 @@ Is a large flat side one even tone? The value lives in the points, and that side
 ## Adjust it
 <!-- step tab=vertex_color_baking target="Adjust > Contrast" done=next -->
 
-Move **Contrast** and **Brightness** and watch the model. This works at once, without a new bake. **Smooth Along Surface** takes away spots. **Reset** puts everything back.
+Move **Contrast** and **Brightness** and watch the model. This works at once, without a new bake. **Smooth Along Surface** takes away spots.
+
+Press **Reset** before you go on: the sliders keep their places for the next model.
 
 ## Learn how to save
 <!-- step tab=vertex_color_baking target="Overwrite FBX" done=next -->
@@ -63,13 +69,20 @@ So far the result is only in this window. It is lost when you close the window, 
 
 - **Overwrite FBX** writes it into the model's own file, as the preview shows it. A window asks first. Ctrl+Z does not bring the old file back.
 - **Export New FBX** writes a new file and leaves the old one.
-- **Apply (Not Saved)** only puts it into the meshes in memory, to see it under your own materials.
+- **Apply (Not Saved)** only puts it into the meshes in memory, to see it under your own materials. What you applied goes with Ctrl+Z.
 
-This was a try: press **Clear** in the box Show and Apply to drop the result.
+You do not have to press anything now.
+
+## Drop the try
+<!-- step tab=vertex_color_baking target="Show and Apply > Clear" done=press -->
+
+Press **Clear** in the box Show and Apply: the result is dropped, and the model shows its own materials again.
+
+Do you want to keep the result? Then go on with **Next** and save it.
 
 ## Where next
 <!-- step tab=vertex_color_baking done=next -->
 
-- To paint masks and colours with layers, or to save a model in several colours, press **Vertices**, then **Colours**. The page **Baking** has examples.
-- To get an occlusion map for an ordinary material, press **Textures**, then **AO**. **Texture Packer** then puts it into one texture with other masks.
+- To paint masks and colours with layers, or to save a model in several colours, press **Vertices**, then **Colours**. The page [Baking](../baking.md) has examples.
+- To get an occlusion map for an ordinary material, press **Textures**, then **AO**. [Texture Packer](../texture-packer.md) then puts it into one texture with other masks.
 - For a whole room, turn on **Hierarchy Mode**.
