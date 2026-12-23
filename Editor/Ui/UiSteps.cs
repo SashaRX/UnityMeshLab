@@ -243,8 +243,10 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(step.Action)) return false;
             bool pressed;
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(step.ActionBlockedBy)))
+            {
                 pressed = GUILayout.Button(new GUIContent(step.Action, UiActions.Tooltip(step.ActionTooltip, step.ActionBlockedBy)), EditorStyles.miniButton);
-            UiLandmarks.MarkLast(step.Action, step.ActionTooltip);
+                UiLandmarks.MarkLast(step.Action, step.ActionTooltip);
+            }
             if (pressed) UiLandmarks.Pressed(step.Action);
             return pressed;
         }

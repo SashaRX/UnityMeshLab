@@ -47,8 +47,11 @@ namespace SashaRX.UnityMeshLab
             bool pressed;
             using (new EditorGUI.DisabledScope(blocked))
             using (new TintScope(role))
+            {
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
-            UiLandmarks.MarkLast(landmark ?? label, tooltip);
+                // Inside the scope: the mark says whether the button is on.
+                UiLandmarks.MarkLast(landmark ?? label, tooltip);
+            }
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
             return Pressed(pressed && !blocked, label, landmark);
         }
@@ -62,14 +65,20 @@ namespace SashaRX.UnityMeshLab
                 return Pressed(Marked(GUILayout.Button(Content(label, tooltip, blockedBy), WithHeight(options, UiTheme.ActionHeight)), label, tooltip), label);
         }
 
-        /// <summary>A button in a list or table row.</summary>
+        /// <summary>A button in a list or table row, <paramref name="width"/> wide or as wide as its words need.</summary>
         internal static bool Row(string label, string tooltip, float width, UiRole role = UiRole.Neutral, string blockedBy = null)
         {
+            // Measured before the button takes its content: both use the one shared instance.
+            width = RowWidth(label, width);
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
             using (new TintScope(role))
                 return Pressed(Marked(GUILayout.Button(Content(label, tooltip, blockedBy), EditorStyles.miniButton,
                     GUILayout.Width(width), GUILayout.Height(UiTheme.RowButtonHeight)), label, tooltip), label);
         }
+
+        /// <summary>How wide <see cref="Row"/> stands with these words: never so narrow that they are cut.</summary>
+        internal static float RowWidth(string label, float width) =>
+            Mathf.Max(width, EditorStyles.miniButton.CalcSize(UiContent.Temp(label, null)).x);
 
         // A press told to the hold meter (a hold that follows is named after the button) and to the guide.
         static bool Pressed(bool pressed, string label, string landmark = null)
@@ -148,10 +157,12 @@ namespace SashaRX.UnityMeshLab
                 string blocked = blockedBy != null && i < blockedBy.Length ? blockedBy[i] : null;
                 bool on = current == i;
                 using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blocked)))
+                {
                     if (GUILayout.Toggle(on, Content(options[i].text, options[i].tooltip, blocked), SegmentStyle(i, options.Length),
                             GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false)) != on)
                         pressed = i;
-                UiLandmarks.MarkLast(options[i].text, options[i].tooltip);
+                    UiLandmarks.MarkLast(options[i].text, options[i].tooltip);
+                }
                 if (pressed == i) UiLandmarks.Pressed(options[i].text);
             }
             return pressed;

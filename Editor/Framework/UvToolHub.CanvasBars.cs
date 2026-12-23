@@ -14,44 +14,28 @@ namespace SashaRX.UnityMeshLab
     {
         // ── Over the canvas ──
 
-        // How far the two parts of the toolbar reach, as they were last drawn: whether they share a row.
-        float shownPartWidth, viewPartWidth;
-        bool canvasToolbarSplit;
+        readonly UiToolbarRows canvasRows = new UiToolbarRows();
 
         /// <summary>
         /// What is shown (the level, the UV channel, the picked island) and how it is looked at (light, floor, zoom).
-        /// On one row where the canvas holds both, else the second under the first: a row cut at the window's edge
+        /// On one row where the canvas holds them all, else on as many as they need: a row cut at the window's edge
         /// would hide its last buttons.
         /// </summary>
         void DrawCanvasToolbar(float width)
         {
-            // Settled on the layout pass alone, so that the event after it draws the same controls.
-            if (Event.current.type == EventType.Layout) canvasToolbarSplit = shownPartWidth + viewPartWidth > width;
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            canvasRows.Begin(width);
             DrawLodButtons();
+            canvasRows.Next();
             DrawUvChannelToggle();
+            canvasRows.Next();
             DrawSpotControls();
-            float shownEnd = ToolbarEnd();
-            if (canvasToolbarSplit)
-            {
-                GUILayout.FlexibleSpace();
-                EditorGUILayout.EndHorizontal();
-                EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            }
+            canvasRows.Next();
             DrawViewControls();
+            canvasRows.Next();
             DrawToolExtras();
-            float viewEnd = ToolbarEnd();
-            if (Event.current.type == EventType.Repaint)
-            {
-                shownPartWidth = shownEnd;
-                viewPartWidth = canvasToolbarSplit ? viewEnd : viewEnd - shownEnd;
-                if (shownPartWidth + viewPartWidth > width != canvasToolbarSplit) Repaint();
-            }
-            DrawToolbarTail();
+            DrawSavedUv2Reset();
+            if (canvasRows.End()) Repaint();
         }
-
-        // Where the row drawn so far ends, on Repaint.
-        static float ToolbarEnd() => GUILayoutUtility.GetRect(0f, 1f, GUILayout.Width(0f)).xMax;
 
         // The LOD row shared by the UV and 3D canvas toolbars.
         void DrawLodButtons()
@@ -76,7 +60,7 @@ namespace SashaRX.UnityMeshLab
             Rect line = GUILayoutUtility.GetRect(1, 18, GUILayout.Width(1));
             EditorGUI.DrawRect(line, UiTheme.StateColor(UiState.NotRun));
             GUILayout.Space(4);
-            GUILayout.Label(new GUIContent("▲ " + LodTriangles().ToString("N0"), "Triangles of the LOD shown."), TriangleCountStyle, GUILayout.Width(72));
+            GUILayout.Label(new GUIContent("▲ " + UiNumber.Count(ShownTriangles()), "Triangles of what the canvas shows."), TriangleCountStyle, GUILayout.Width(72));
             GUILayout.Space(4);
         }
 
@@ -104,14 +88,18 @@ namespace SashaRX.UnityMeshLab
                 if (UiToolbar.Button("Frame", "Bring the whole model into view (F over the canvas).", 44f)) viewport.FrameContent();
             }
             else {
-                canvas.Zoom = EditorGUILayout.Slider(canvas.Zoom, .01f, 20f, GUILayout.Width(90));
-                Rect zoom = GUILayoutUtility.GetLastRect();
-                const string zoomTip = "Zoom of the UV view. The mouse wheel does the same; the middle button drags the view.";
-                GUI.Label(zoom, UiContent.Temp("", zoomTip));
-                UiLandmarks.Mark("Zoom", zoomTip, zoom);
+                // Dragged by its logarithm: twice as near is the same way along the bar everywhere.
+                float zoom = Mathf.Log(Mathf.Max(MinZoom, canvas.Zoom));
+                if (UiToolbar.Bar(ref zoom, Mathf.Log(MinZoom), Mathf.Log(MaxZoom), "Zoom " + UiNumber.Of(canvas.Zoom, "0.##"), "Zoom",
+                        "Zoom of the UV view. Drag. The mouse wheel over the view does the same; the middle button moves the view.", 80f, UiTheme.ToolbarBarFill)) {
+                    canvas.Zoom = Mathf.Exp(zoom);
+                    Repaint();
+                }
                 if (UiToolbar.Button("Fit", "Bring the whole UV layout into view (F over the canvas).", 28f)) canvas.FitToUvBounds(ctx);
             }
         }
+
+        const float MinZoom = .01f, MaxZoom = 20f;
 
         static readonly GUIContent[] UpAxisLabels = {
             new GUIContent("X Up", "Use X as vertical for the perspective camera and floor."),
@@ -119,35 +107,33 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Z Up", "Use Z as vertical for the perspective camera and floor (3ds Max convention).")
         };
 
-        long lodTrianglesKey = long.MinValue, lodTriangles;
+        long shownTrianglesKey = long.MinValue, shownTriangles;
 
-        /// <summary>The triangles of the previewed LOD's meshes, counted again only when its meshes, the LOD or the
-        /// context's version change: counted on every event, a level root's 18,493 meshes took a toolbar 30 ms.</summary>
-        long LodTriangles()
+        /// <summary>The triangles of the meshes shown, a tab's own (the collision alone) as the model's, so that the count
+        /// agrees with the bar under the canvas. Counted again only when the meshes or the context's version change: counted
+        /// on every event, a level root's 18,493 meshes took a toolbar 30 ms.</summary>
+        long ShownTriangles()
         {
-            var entries = ctx.ForLod(ctx.PreviewLod);
             long key;
             unchecked {
-                key = ((long)ctx.PreviewCacheVersion * 31 + ctx.PreviewLod) * 31 + entries.Count;
-                foreach (var e in entries) {
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                    key = key * 31 + (ReferenceEquals(m, null) ? 0 : m.GetInstanceID());
-                }
+                key = (long)ctx.PreviewCacheVersion * 31 + viewportItems.Count;
+                foreach (var item in viewportItems)
+                    key = key * 31 + (ReferenceEquals(item.mesh, null) ? 0 : item.mesh.GetInstanceID());
             }
-            if (key == lodTrianglesKey) return lodTriangles;
+            if (key == shownTrianglesKey) return shownTriangles;
             // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
             if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
             long triangles = 0;
-            foreach (var e in entries)
+            foreach (var item in viewportItems)
             {
-                Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                Mesh m = item.mesh;
                 if (m == null) continue;
                 int id = m.GetInstanceID();
                 if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(m);
                 triangles += count;
             }
-            if (meshTriangles.Count > 4 * entries.Count + 1024) meshTriangles.Clear();
-            lodTrianglesKey = key; lodTriangles = triangles;
+            if (meshTriangles.Count > 4 * viewportItems.Count + 1024) meshTriangles.Clear();
+            shownTrianglesKey = key; shownTriangles = triangles;
             return triangles;
         }
 
@@ -206,27 +192,23 @@ namespace SashaRX.UnityMeshLab
             UiLandmarks.DrawnByWindow(true);
         }
 
-        void DrawToolbarTail()
+        // The saved UV2 of the selected model, at the far end of the row.
+        void DrawSavedUv2Reset()
         {
-            // ── Right side ──
+            if (selectedSidecarPath == null) return;
+            string label = "Remove Saved UV2: " + selectedResetLabel;
+            canvasRows.Next(EditorStyles.toolbarButton.CalcSize(UiContent.Temp(label, null)).x + SavedUv2ResetGap);
             GUILayout.FlexibleSpace();
-
-            // ── The saved UV2 of the selected model ──
-            if (selectedSidecarPath != null)
-            {
-                using (new UiActions.TintScope(UiRole.Danger))
-                    if (UiToolbar.Button("Remove Saved UV2: " + selectedResetLabel,
-                            SavedUv2Removal.Tooltip))
-                        ResetSelectedUv2();
-                GUILayout.Space(6);
-            }
-
-            EditorGUILayout.EndHorizontal();
+            using (new UiActions.TintScope(UiRole.Danger))
+                if (UiToolbar.Button(label, SavedUv2Removal.Tooltip)) ResetSelectedUv2();
+            GUILayout.Space(SavedUv2ResetGap);
         }
+
+        const float SavedUv2ResetGap = 6f;
 
         // ── Under the canvas ──
 
-        static readonly string[] PreviewModeLabels = { "No preview", "Checker", "UV islands", "Lightmap" };
+        static readonly string[] PreviewModeLabels = { "No UV preview", "Checker", "UV islands", "Lightmap" };
 
         void DrawStatusBar()
         {
@@ -236,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             canvas.ShowWireframe = UiToolbar.Toggle(canvas.ShowWireframe, "Wire", "Draw the edges of the triangles.", 36f);
             canvas.ShowBorder = UiToolbar.Toggle(canvas.ShowBorder, "Borders", "Outline the UV islands and mark the seams. Turn Wire off to see only these.", 52f);
             GUILayout.Space(4);
-            if (!canvas.FillHidden && UiToolbar.Bar(ref canvas.FillAlpha, .05f, .6f, "Fill " + canvas.FillAlpha.ToString("P0"), "Fill strength",
+            if (!canvas.FillHidden && UiToolbar.Bar(ref canvas.FillAlpha, .05f, .6f, "Fill " + Percent(canvas.FillAlpha), "Fill strength",
                     "How strongly the fill covers what is under it. Drag.", 80f, UiTheme.ToolbarBarFill))
                 Repaint();
             GUILayout.Space(4);
@@ -253,6 +235,9 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
         }
 
+        // "25%": a share as the window writes it, on every computer alike.
+        static string Percent(double share, string format = "0") => UiNumber.Of(share * 100, format) + "%";
+
         void DrawFillControls()
         {
             var modes = canvas.FillModes;
@@ -268,17 +253,21 @@ namespace SashaRX.UnityMeshLab
             if (show != visible) canvas.FillHidden = !show;
         }
 
+        // "No UV preview" with the popup's arrow.
+        const float PreviewModeWidth = 100f;
+
         void DrawPreviewModeControls()
         {
             UvCanvasView.PreviewMode mode;
             using (Chosen(canvas.CurrentPreviewMode != UvCanvasView.PreviewMode.Off))
                 mode = (UvCanvasView.PreviewMode)UiToolbar.Popup((int)canvas.CurrentPreviewMode, PreviewModeLabels, "Scene preview",
-                    "What the model wears in the Scene view: its own materials, a checker that shows the stretch of its UVs, a colour per UV island, or its baked lightmap.", 84f);
+                    "Shows the model's UVs on it in the Scene view: a checker for their stretch, a colour per UV island, or its baked lightmap. "
+                    + "No UV preview leaves it as it is.", PreviewModeWidth);
             if (mode != canvas.CurrentPreviewMode) ApplyPreviewMode(mode);
             if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker) DrawCheckerControls();
             if (canvas.CurrentPreviewMode != UvCanvasView.PreviewMode.Lightmap) return;
             GUILayout.Space(2);
-            if (UiToolbar.Bar(ref canvas.LmExposure, 0f, 2f, "Exposure " + canvas.LmExposure.ToString("F2"), "Exposure",
+            if (UiToolbar.Bar(ref canvas.LmExposure, 0f, 2f, "Exposure " + UiNumber.Of(canvas.LmExposure, "F2"), "Exposure",
                     "Brightness of the lightmap in the preview. Drag.", 90f, UiTheme.ToolbarExposureFill))
                 Repaint();
         }
@@ -316,6 +305,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawStatusWords()
         {
+            // No model is no level with nought meshes: the canvas over the bar says so in words.
+            if (UvCanvasView.NoModel(ctx) && !toolOwnsUvContent) return;
             var entries = canvas.Entries(ctx);
             long vertices = 0, triangles = 0;
             foreach (var entry in entries)
@@ -326,16 +317,19 @@ namespace SashaRX.UnityMeshLab
                 triangles += MeshInspection.TriangleCount(mesh);
             }
             string spot = canvas.HoverHitValid
-                ? $" · UV {canvas.UvSpot.x:F3}, {canvas.UvSpot.y:F3} · island {canvas.HoveredShellId}"
+                ? $" · UV {UiNumber.Of(canvas.UvSpot.x, "F3")}, {UiNumber.Of(canvas.UvSpot.y, "F3")} · island {canvas.HoveredShellId}"
                 : string.Empty;
             string meshes = entries.Count == 1 ? "1 mesh" : entries.Count + " meshes";
             string what = toolOwnsUvContent
                 ? (ActiveTool?.ToolName ?? "Mesh") + " result"
                 : $"LOD{ctx.PreviewLod} · {meshes}";
-            // As wide as its words, and cut only where the canvas has no room for them.
-            GUILayout.Label(new GUIContent($"{what} · {vertices:N0} vertices · {triangles:N0} triangles · UV{ctx.PreviewUvChannel}{spot}",
-                "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."),
-                EditorStyles.miniLabel, GUILayout.MinWidth(0f));
+            string words = $"{what} · {UiNumber.Count(vertices)} vertices · {UiNumber.Count(triangles)} triangles · UV{ctx.PreviewUvChannel}{spot}";
+            // As wide as its words, and cut only where the canvas has no room for them: never under the level and its meshes,
+            // which a tab's own words beside them would push out of the bar.
+            float least = EditorStyles.miniLabel.CalcSize(UiContent.Temp(what, null)).x;
+            GUILayout.Label(new GUIContent(words, words + "\n\n"
+                + "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."),
+                EditorStyles.miniLabel, GUILayout.MinWidth(least));
         }
     }
 }

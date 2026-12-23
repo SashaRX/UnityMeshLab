@@ -7,7 +7,8 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
 {
-    // Canonical connected UV0 islands of the source LOD own the palette IDs.
+    // Canonical connected UV0 islands of the source LOD own the palette IDs, once it is packed those of the packed mesh:
+    // the transfer numbers what it hands over by them, and a pack may cut an island or order the triangles anew.
     // Explicit transfer provenance wins; otherwise sample source surfaces in 3D.
     // Matching is preview-only, performed once on workers, never in a paint loop.
     internal sealed class ShellPreviewColors : IDisposable
@@ -58,9 +59,12 @@ namespace SashaRX.UnityMeshLab
             ready = true;
             MeshEntry reference = null;
             if (entry != null && members.Contains(entry)) referenceGroups.TryGetValue(Group(entry), out reference);
-            if (reference == null || (reference == entry && ctx.PreviewUvChannel == 0)) return shells.colorKeys;
-            var sourceMesh = reference.originalMesh;
+            if (reference == null) return shells.colorKeys;
+            var sourceMesh = reference.repackedMesh ? reference.repackedMesh : reference.originalMesh;
             if (!sourceMesh) return shells.colorKeys;
+            // The source LOD shown by the mesh the numbers are of has them already; its UV0 from before the pack is matched
+            // to them as another LOD is.
+            if (reference == entry && (mesh == sourceMesh || ctx.PreviewUvChannel == 0 && !reference.repackedMesh)) return shells.colorKeys;
             int channel = sourceMesh.HasVertexAttribute(VertexAttribute.TexCoord0) ? 0 : ctx.PreviewUvChannel;
             var source = GetSource(sourceMesh, channel, immediate && sourceMesh.vertexCount <= 2048);
             if (source.data == null) { ready = false; return shells.colorKeys; }

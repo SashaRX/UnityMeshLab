@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab
             int title = UiLandmarks.MarkLast(header.text, header.tooltip);
             UiFolds.Set(key, now);
             if (now) body();
-            UiLandmarks.Ends(title);
+            UiLandmarks.Ends(title, closed: !now);
             return now;
         }
 
@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 UiFolds.Set(key, now);
                 if (now) body();
-                UiLandmarks.Ends(mark);
+                UiLandmarks.Ends(mark, closed: !now);
                 return now;
             }
         }

@@ -42,7 +42,7 @@ Look at these three places first. Most answers are there:
 
 ## The Scene view looks strange
 
-- **Grey, coloured or in squares.** A preview is on. Set **Scene preview** under the canvas to No preview. In [Baking](baking.md) press **Hide**.
+- **Grey, coloured or in squares.** A preview is on. Set **Scene preview** under the canvas to No UV preview. In [Baking](baking.md) press **Hide**.
 - **One LOD level at any distance.** The window holds the level you looked at. Press **Auto** over the canvas.
 - **Grey shapes over the model.** Collision meshes are drawn. **Make Colliders** in [Collision](collision.md) stops that.
 - **Dots, boxes or lines over the level.** [Light Probes](light-probes.md) or [Visibility](visibility.md) draws its result: turn it off in that tab.
