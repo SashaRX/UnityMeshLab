@@ -100,13 +100,13 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void UnityCall(string what, Action call)
         {
-            long before = Answering;
+            long before = AnsweringNow() + unityTicks;
             long from = Stopwatch.GetTimestamp();
             try { call(); }
             finally
             {
-                // Without a dialog, or another such call, inside it: counted by itself already.
-                long took = Stopwatch.GetTimestamp() - from - (Answering - before);
+                // Without a dialog, inside it or open around it, or another such call inside it: counted by itself already.
+                long took = Math.Max(0, Stopwatch.GetTimestamp() - from - (AnsweringNow() + unityTicks - before));
                 unityTicks += took;
                 double seconds = took / (double)Stopwatch.Frequency;
                 if (seconds > ReportSeconds)

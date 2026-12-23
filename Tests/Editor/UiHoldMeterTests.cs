@@ -71,6 +71,18 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("[Hold] own work", UiHoldMeter.LastReport);
         }
 
+        // Such a call from inside a dialog is the dialog's time already: counted twice, it would hide as much of the span's own.
+        [Test]
+        public void ACallOfUnitysInsideADialogIsCountedOnce()
+        {
+            using (UiHoldMeter.Measure("beside a dialog"))
+            {
+                UiHoldMeter.WhileUserAnswers(() => { UiHoldMeter.UnityCall("a window of Unity's", () => Hold(UiHoldMeter.ReportSeconds + 0.05)); return true; });
+                Hold(UiHoldMeter.ReportSeconds + 0.05);
+            }
+            StringAssert.StartsWith("[Hold] beside a dialog", UiHoldMeter.LastReport);
+        }
+
         // A dialog still open counts as the user's time already (a job's watch thread reads it while the dialog waits).
         [Test]
         public void AnsweringNowCountsTheDialogStillOpen()
