@@ -303,6 +303,48 @@ namespace SashaRX.UnityMeshLab.Tests
         });
 
         [Test]
+        public void APartOfALaterLevelAloneGoesInAsThatLevel()
+        {
+            var root = Node("House", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var far = Node("House_Far_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(3, LodHierarchy.RebuildFromNames(lg, false, keepDistances: true), "it misses no level from its first one on");
+            CollectionAssert.AreEqual(new[] { far }, lg.GetLODs()[2].renderers);
+        }
+
+        [Test]
+        public void ARebuildLeavesACopyAndAVariantSwitchedOff()
+        {
+            var root = Node("Crate", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var backup = Node("Backup", root.transform);
+            Node("Body_LOD0", backup.transform, Tris(4));
+            backup.SetActive(false);
+            var damaged = new Renderer[3];
+            for (int i = 0; i < damaged.Length; i++)
+            {
+                damaged[i] = Node("Damaged_LOD" + i, root.transform, Tris(3 - i)).GetComponent<Renderer>();
+                damaged[i].enabled = false;
+            }
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(2, LodHierarchy.RebuildFromNames(lg, recursive: true, keepDistances: true));
+
+            Assert.IsFalse(backup.activeSelf, "the body is drawn at LOD0 already");
+            foreach (var r in damaged)
+            {
+                Assert.IsFalse(r.enabled, "a variant all switched off is no part of what is shown");
+                foreach (var lod in lg.GetLODs()) CollectionAssert.DoesNotContain(lod.renderers, r);
+            }
+        }
+
+        [Test]
         public void AddLodGroupLeavesACopyOfADrawnLodSwitchedOff()
         {
             var root = Node("Crate", null);

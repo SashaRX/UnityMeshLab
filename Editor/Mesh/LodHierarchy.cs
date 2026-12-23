@@ -94,61 +94,61 @@ namespace SashaRX.UnityMeshLab
         /// The levels of <paramref name="lodGroup"/> as the names below it give them (<see cref="CollectByName"/>), and with them
         /// every renderer the group shows that the names give no level: the root's own mesh, a LOD0 without its suffix, a mesh
         /// deeper down. Such a renderer keeps the level it is in, and so does the last LOD of a part shown at the levels the part
-        /// has no LOD for. By the names alone those levels would lose what they show. A part the group shows nothing of while it
-        /// shows others by their names is in the map only with a LOD for each level: one with fewer, left out so that it is
-        /// drawn at every distance, would be gone at the others. Empty when nothing is named.
+        /// has no LOD for. By the names alone those levels would lose what they show. A part the group shows nothing of is in the
+        /// map only where it belongs to its levels (<see cref="JoinsLevels"/>). Empty when nothing is named.
         /// </summary>
         internal static SortedDictionary<int, List<Renderer>> LevelsByName(LODGroup lodGroup, bool recursive)
         {
-            if (lodGroup == null) return new SortedDictionary<int, List<Renderer>>();
+            var byIndex = new SortedDictionary<int, List<Renderer>>();
+            if (lodGroup == null) return byIndex;
             var root = lodGroup.transform;
-            var byIndex = CollectByName(root, recursive);
-            if (byIndex.Count == 0) return byIndex;
+            var shown = PartsShown(lodGroup);
             var own = new Dictionary<Renderer, int>();
             var chains = new List<SortedDictionary<int, List<Renderer>>>();
             var chainOf = new Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>>(SamePart);
-            foreach (var kv in byIndex)
+            foreach (var kv in CollectByName(root, recursive))
                 foreach (var r in kv.Value)
                 {
                     own[r] = kv.Key;
-                    Add(ChainOf(chains, chainOf, PartOf(r.transform, root)), kv.Key, r);
+                    var part = PartOf(r.transform, root);
+                    Add(ChainOf(chains, chainOf, part), kv.Key, r);
+                    if (shown.Contains(part)) Add(byIndex, kv.Key, r);
                 }
+            if (own.Count == 0) return byIndex;
 
-            var outside = TakeOutside(lodGroup, byIndex, chainOf);
+            AddKept(lodGroup, own, chainOf, byIndex);
+            var levels = new SortedSet<int>(byIndex.Keys);
+            foreach (var chain in chainOf.Where(kv => !shown.Contains(kv.Key)).Select(kv => kv.Value).Where(chain => JoinsLevels(chain, levels, root)))
+                foreach (var kv in chain) AddAll(byIndex, kv.Key, kv.Value);
+            return byIndex;
+        }
+
+        // What the group shows elsewhere than its name says, or without a number: it keeps the level it is in.
+        static void AddKept(LODGroup lodGroup, Dictionary<Renderer, int> own,
+            Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>> chainOf, SortedDictionary<int, List<Renderer>> byIndex)
+        {
+            var root = lodGroup.transform;
             var lods = lodGroup.GetLODs();
             var numbers = SlotNumbers(lods, own, root);
             for (int i = 0; i < lods.Length; i++)
-                foreach (var r in lods[i].renderers ?? Array.Empty<Renderer>())
+                foreach (var r in (lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != null))
                 {
-                    if (r == null) continue;
                     int level = numbers[i];
                     // Named for a level: elsewhere only as the last LOD its part has, carried on to the levels after it.
                     if (own.TryGetValue(r, out int named)
                         && (level <= named || chainOf[PartOf(r.transform, root)].Keys.Any(n => n > named && n <= level))) continue;
                     if (!byIndex.TryGetValue(level, out var at) || !at.Contains(r)) Add(byIndex, level, r);
                 }
-
-            foreach (var chain in outside.Where(chain => chain.Keys.SequenceEqual(byIndex.Keys)))
-                foreach (var kv in chain) byIndex[kv.Key].AddRange(kv.Value);
-            return byIndex;
         }
 
-        // Takes the parts the group shows nothing of out of the map, while it shows others by their names (a group that shows
-        // none is filled with everything named). Returns their chains.
-        static List<SortedDictionary<int, List<Renderer>>> TakeOutside(LODGroup lodGroup, SortedDictionary<int, List<Renderer>> byIndex,
-            Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>> chainOf)
-        {
-            var outside = new List<SortedDictionary<int, List<Renderer>>>();
-            if (!Shown(lodGroup).Any(r => IsLodNamed(r, lodGroup.gameObject))) return outside;
-            var shown = PartsShown(lodGroup);
-            outside.AddRange(chainOf.Where(kv => !shown.Contains(kv.Key)).Select(kv => kv.Value));
-            foreach (var kv in outside.SelectMany(chain => chain))
-            {
-                byIndex[kv.Key].RemoveAll(kv.Value.Contains);
-                if (byIndex[kv.Key].Count == 0) byIndex.Remove(kv.Key);
-            }
-            return outside;
-        }
+        /// <summary>
+        /// Whether a part a group shows nothing of goes into its <paramref name="levels"/> by its names. Not when it is short of
+        /// them (<see cref="LodChainLevels.IsShort"/>): Add LODGroup leaves it out to be drawn at every distance, and it would be
+        /// gone at the levels it misses. Nor when all of it is switched off, a variant kept beside the model. A group that shows
+        /// nothing yet takes everything.
+        /// </summary>
+        static bool JoinsLevels(SortedDictionary<int, List<Renderer>> chain, SortedSet<int> levels, Transform root) =>
+            levels.Count == 0 || (!LodChainLevels.IsShort(chain, levels) && chain.Values.Any(at => at.Exists(r => IsOn(r, root))));
 
         // The number each slot of a group has by the names of what it shows: a group made with the gaps closed up holds
         // LOD2 in its second slot, and a mesh without a number beside it belongs to LOD2 as well. The slot's own place when
@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         /// without a number in its name kept (see <see cref="LevelsByName"/> and <see cref="LodsFromNames"/>),
         /// with Undo and recalculated bounds. A group that already has as many levels keeps their distances with
         /// <paramref name="keepDistances"/>: they are the user's, and only a new count needs new ones
-        /// (<see cref="Transition"/>). A renderer that was in no level is switched on with the level it goes into.
+        /// (<see cref="Transition"/>). What goes in switched off is switched on where its part would be gone else.
         /// Returns the number of LOD levels set; 0 when no LOD-named renderer was found and the group was left alone.
         /// </summary>
         internal static int RebuildFromNames(LODGroup lodGroup, bool recursive, string undoLabel = "Rebuild LODGroup",
@@ -194,12 +194,24 @@ namespace SashaRX.UnityMeshLab
                     lods[i].screenRelativeTransitionHeight = before[i].screenRelativeTransitionHeight;
                     lods[i].fadeTransitionWidth = before[i].fadeTransitionWidth;
                 }
-            var inGroup = new HashSet<Renderer>(Shown(lodGroup));
-            foreach (var r in lods.SelectMany(lod => lod.renderers).Where(r => !inGroup.Contains(r))) Show(r, lodGroup.transform, undoLabel);
+            foreach (var r in GoneUnlessShown(lodGroup, lods)) Show(r, lodGroup.transform, undoLabel);
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
             return lods.Length;
+        }
+
+        // Of the renderers new to a group with these levels, those switched off where nothing else is drawn of their part, which
+        // is drawn at another level. A copy of a mesh that is drawn at its level stays off, or both would be drawn there.
+        static List<Renderer> GoneUnlessShown(LODGroup lodGroup, LOD[] lods)
+        {
+            var root = lodGroup.transform;
+            var inGroup = new HashSet<Renderer>(Shown(lodGroup));
+            var drawn = lods.Select(lod => new HashSet<(Transform owner, string name)>(
+                lod.renderers.Where(r => IsOn(r, root)).Select(r => PartOf(r.transform, root)), SamePart)).ToList();
+            var anywhere = new HashSet<(Transform owner, string name)>(drawn.SelectMany(parts => parts), SamePart);
+            return lods.SelectMany((lod, i) => lod.renderers.Where(r => !inGroup.Contains(r) && !IsOn(r, root)
+                && anywhere.Contains(PartOf(r.transform, root)) && !drawn[i].Contains(PartOf(r.transform, root)))).ToList();
         }
 
         /// <summary>
@@ -454,6 +466,19 @@ namespace SashaRX.UnityMeshLab
             list.Add(r);
         }
 
+        static void AddAll(SortedDictionary<int, List<Renderer>> byIndex, int index, IEnumerable<Renderer> renderers)
+        {
+            foreach (var r in renderers) Add(byIndex, index, r);
+        }
+
+        // Drawn but for what is above the root: enabled, with every object from its own to below the root active.
+        static bool IsOn(Renderer renderer, Transform root)
+        {
+            for (var t = renderer.transform; t != null && t != root; t = t.parent)
+                if (!t.gameObject.activeSelf) return false;
+            return renderer.enabled;
+        }
+
         // A renderer going into the group, or the first level of a short chain left out of it,
         // is drawn: enabled, with its object and every object between it and the root active.
         static void Show(Renderer renderer, Transform root, string undoLabel)
@@ -600,7 +625,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The root's mesh goes into the group as LOD0 also when that shows only meshes further down: a rebuild by the names
-        // would leave out a part it shows nothing of.
+        // would leave it out, a part the group shows nothing of and with fewer LODs.
         static void JoinLod0(LODGroup lodGroup, Renderer moved)
         {
             var lods = lodGroup.GetLODs();
