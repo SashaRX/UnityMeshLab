@@ -32,6 +32,7 @@ namespace SashaRX.UnityMeshLab
         /// Reduces triangle count while respecting weighted vertex attributes (normals, UVs).
         /// Returns: 0=OK, 1=null ptr, 2=stride&lt;12, 3=indexCount%3!=0, 4=attributeCount&gt;16.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         [DllImport(DLL)]
         public static extern int meshoptSimplify(
             byte[]    vertexData,
@@ -106,7 +107,9 @@ namespace SashaRX.UnityMeshLab
         internal const byte VertexProtect = 2;
 
         // meshopt simplify option flags (match meshoptimizer.h enum)
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public const uint SimplifyLockBorder    = 1;
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public const uint SimplifySparse        = 2;
         public const uint SimplifyErrorAbsolute = 4;
         public const uint SimplifyPrune         = 8;
