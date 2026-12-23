@@ -92,7 +92,8 @@ namespace SashaRX.UnityMeshLab
         void DrawLeaves()
         {
             int picked = UiFields.Popup(Words.LeavesAre,
-                "Which parts are leaves. They get the new normals and the shape is built around them; the other parts keep their normals.",
+                "Which parts are leaves. They get the new normals and the shape is built around them; the other parts keep their normals. " +
+                "A new plant starts with the materials that look like leaves, by their names and cut-out cards, or whole where none stands out.",
                 (int)settings.selection, SelectionNames);
             if (picked != (int)settings.selection) PickSelection((FoliageFaceSelection)picked);
             if (settings.selection == FoliageFaceSelection.SelectedSubmeshIndices) DrawSubmeshes();

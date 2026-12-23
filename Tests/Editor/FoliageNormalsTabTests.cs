@@ -96,14 +96,16 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 leaf.renderer.sharedMaterials = new[] { bark, leaves };
-                tool.SetRoot(leaf.root);
-                Assert.IsNull(tool.NothingTicked, "The whole model is taken until the user says otherwise.");
-                Assert.IsEmpty(tool.settings.materials);
-                tool.settings.selection = FoliageFaceSelection.SelectedMaterials;
+                foreach (var before in new[] { FoliageFaceSelection.AllTriangleSubmeshes, FoliageFaceSelection.SelectedMaterials })
+                {
+                    tool.settings.selection = before;
+                    tool.SetRoot(leaf.root);
+                    Assert.AreEqual(FoliageFaceSelection.SelectedMaterials, tool.settings.selection, $"whatever the plant before it had: {before}");
+                    CollectionAssert.AreEqual(new[] { leaves }, tool.settings.materials);
+                    Assert.IsNull(tool.NothingTicked);
+                }
+                tool.settings.materials = new Material[0];
                 Assert.AreEqual("Tick at least one leaf material.", tool.NothingTicked);
-                tool.SetRoot(leaf.root);
-                CollectionAssert.AreEqual(new[] { leaves }, tool.settings.materials);
-                Assert.IsNull(tool.NothingTicked);
                 tool.settings.selection = FoliageFaceSelection.SelectedSubmeshIndices;
                 tool.settings.submeshes = new[] { 7 };
                 Assert.AreEqual("Tick at least one leaf submesh.", tool.NothingTicked, "A submesh this plant does not have is no choice.");
@@ -113,6 +115,28 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual("Tick at least one object under Read the Leaves.", tool.NothingTicked);
             }
             finally { Object.DestroyImmediate(leaves); Object.DestroyImmediate(bark); }
+        }
+
+        [Test]
+        public void APlantWithNothingToTellItsLeavesByIsTakenWholeAndSubmeshesStayTheUsers()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var first = new Material(Shader.Find("Standard")) { name = "Oak_A" };
+            var second = new Material(Shader.Find("Standard")) { name = "Oak_B" };
+            try
+            {
+                leaf.renderer.sharedMaterials = new[] { first, second };
+                tool.settings.selection = FoliageFaceSelection.SelectedMaterials;
+                tool.SetRoot(leaf.root);
+                Assert.AreEqual(FoliageFaceSelection.AllTriangleSubmeshes, tool.settings.selection);
+                Assert.IsNull(tool.NothingTicked);
+                tool.settings.selection = FoliageFaceSelection.SelectedSubmeshIndices;
+                tool.SetRoot(leaf.root);
+                Assert.AreEqual(FoliageFaceSelection.SelectedSubmeshIndices, tool.settings.selection);
+            }
+            finally { Object.DestroyImmediate(first); Object.DestroyImmediate(second); }
         }
 
         // ── A result and the settings ──
