@@ -54,6 +54,47 @@ namespace SashaRX.UnityMeshLab
         // axis conversion and nonuniform scale. It is a plane normal, not a direction.
         internal Vector3 groundNormal = Vector3.up;
         public string[] warnings = Array.Empty<string>();
+
+        /// <summary>A mesh of the source the capture cannot take: it is missing from the result.</summary>
+        internal readonly struct LeftOutMesh
+        {
+            public readonly Renderer renderer;
+            public readonly string name;
+            /// <summary>Why, in a few words: "no UV0".</summary>
+            public readonly string reason;
+
+            public LeftOutMesh(Renderer renderer, string reason)
+            {
+                this.renderer = renderer;
+                name = renderer ? renderer.name : "";
+                this.reason = reason;
+            }
+        }
+
+        internal const string NoUvReason = "no UV0", DraftUvReason = "its UV0 is a placeholder: unwrap it first",
+            NoMaterialReason = "empty material slot", NoSurfaceReason = "only lines or points", TextureLimitReason = "over 512 MiB of textures";
+
+        // A mesh left out while it is read: the message goes to the log, the reason to the tab.
+        sealed class LeftOutException : InvalidOperationException
+        {
+            public readonly string reason;
+            public LeftOutException(string message, string reason) : base(message) { this.reason = reason; }
+        }
+
+        /// <summary>
+        /// The meshes left out, as one sentence: "3 of 14 meshes were left out: Roof (no UV0), Door (empty material slot),
+        /// Sign (no UV0)." The first few are named. Null when every mesh was taken.
+        /// </summary>
+        internal static string LeftOutWords(IReadOnlyList<LeftOutMesh> leftOut, int meshes)
+        {
+            const int named = 5;
+            int count = leftOut?.Count ?? 0;
+            if (count == 0) return null;
+            var names = new List<string>(named);
+            for (int i = 0; i < count && i < named; ++i) names.Add(leftOut[i].name + " (" + leftOut[i].reason + ")");
+            return $"{count:N0} of {meshes:N0} {(meshes == 1 ? "mesh" : "meshes")} {(count == 1 ? "was" : "were")} left out: " + string.Join(", ", names) +
+                (count > named ? $" and {count - named:N0} more." : ".");
+        }
         // Which captured renderer each vertex came from, and that renderer's local →
         // capture-space matrix: the oriented-box shape measures every renderer's
         // (filtered) geometry along its own authored axes.
@@ -157,12 +198,13 @@ namespace SashaRX.UnityMeshLab
         /// Snapshot of the given renderers. With captureRoot, worldToSpace maps
         /// root-local coordinates to capture space; otherwise it maps world coordinates.
         /// Returns null when they contribute no triangles and
-        /// required is false; throws otherwise.
+        /// required is false; throws otherwise. <paramref name="leftOut"/> takes the meshes skipped whole.
         /// </summary>
         public static RemeshSource Capture(Matrix4x4 worldToSpace, IList<Renderer> renderers, bool required = true,
             bool geometryOnly = false, bool aoOnly = false, RemeshSettings aoReadbackSettings = null, bool asyncTextures = false,
-            Transform captureRoot = null)
+            Transform captureRoot = null, List<LeftOutMesh> leftOut = null)
         {
+            leftOut ??= new List<LeftOutMesh>();
             var positions = new List<Vector3>(); var normals = new List<Vector3>();
             var tangents = new List<Vector4>(); var uv = new List<Vector2>(); var colors = new List<Color>();
             var uv2 = new List<Vector2>();
@@ -221,6 +263,7 @@ namespace SashaRX.UnityMeshLab
                             if (mesh.GetTopology(sub) == MeshTopology.Triangles) ++triangleSubmeshes;
                         if (triangleSubmeshes == 0) {
                             reader.warnings.Add(renderer.name + ": no triangle or quad surface submeshes, skipped.");
+                            leftOut.Add(new LeftOutMesh(renderer, NoSurfaceReason));
                             continue;
                         }
                         if (triangleSubmeshes < mesh.subMeshCount)
@@ -235,9 +278,11 @@ namespace SashaRX.UnityMeshLab
                         // shadows in the game and keeps doing so here.
                         bool hasUv0 = UvTopology.HasFinalUv(mesh, 0) && mesh.uv.Length == mesh.vertexCount;
                         if (!hasUv0 && !geometryOnly && !aoOnly) {
-                            reader.warnings.Add(renderer.name + (MeshUvState.IsDraft(mesh)
+                            bool draft = MeshUvState.IsDraft(mesh);
+                            reader.warnings.Add(renderer.name + (draft
                                 ? ": source UV0 is draft; unwrap before material transfer, skipped."
                                 : ": no source UV0 for material transfer, skipped."));
+                            leftOut.Add(new LeftOutMesh(renderer, draft ? DraftUvReason : NoUvReason));
                             continue;
                         }
                         if (mesh.normals.Length != mesh.vertexCount) mesh.RecalculateNormals();
@@ -300,7 +345,7 @@ namespace SashaRX.UnityMeshLab
                             }
                             else {
                                 Material authored = sub < shared.Length ? shared[sub] : null;
-                                if (!authored && !aoOnly) throw new InvalidOperationException(renderer.name + " has a missing material.");
+                                if (!authored && !aoOnly) throw new LeftOutException(renderer.name + " has a missing material.", NoMaterialReason);
                                 if (aoOnly && (!authored || !hasUv0)) {
                                     // AO geometry needs neither material nor UV. Only the
                                     // source normal/AO maps require UV0; never sample them
@@ -326,6 +371,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     catch (InvalidOperationException e) {
                         reader.warnings.Add(renderer.name + ": " + e.Message + " Skipped.");
+                        leftOut.Add(new LeftOutMesh(renderer, (e as LeftOutException)?.reason ?? e.Message.TrimEnd('.')));
                         positions.RemoveRange(keepVertices, positions.Count - keepVertices);
                         normals.RemoveRange(keepVertices, normals.Count - keepVertices);
                         tangents.RemoveRange(keepVertices, tangents.Count - keepVertices);
@@ -348,7 +394,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (indices.Count == 0) {
                 if (!required) return null;
-                throw new InvalidOperationException("No source triangles found.");
+                throw new InvalidOperationException("No source triangles found." + (leftOut.Count > 0 ? " " + LeftOutWords(leftOut, renderers.Count) : ""));
             }
             var bounds = new Bounds(positions[0], Vector3.zero);
             foreach (var p in positions) bounds.Encapsulate(p);
@@ -916,7 +962,7 @@ namespace SashaRX.UnityMeshLab
                 var key = (texture, color, normal, hdr, normalMode);
                 if (!cache.TryGetValue(key, out var image)) {
                     bytes += (long)texture.width * texture.height * (hdr ? 16 : 4);
-                    if (bytes > 512L * 1024 * 1024) throw new InvalidOperationException("Source texture readback exceeds 512 MiB. Process the model in smaller groups.");
+                    if (bytes > 512L * 1024 * 1024) throw new LeftOutException("Source texture readback exceeds 512 MiB. Process the model in smaller groups.", TextureLimitReason);
                     blit.SetFloat("_HDR", hdr ? 1 : 0);
                     blit.SetFloat("_DecodeNormal", normal ? 1 : 0); blit.SetFloat("_ColorMap", color ? 1 : 0);
                     blit.SetFloat("_NormalConvention", (float)normalMode);
