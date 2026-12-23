@@ -2,6 +2,10 @@
 // files of its targets and of their models, a scene object as it stands, and the recipes with the settings they share.
 // A preview is applied without being made again only while its stamp still stands.
 //
+// Taken when a run's chains are made, before the run: a recipe holds its settings' copies in its chain from then on, so
+// what is edited or exported while the run goes on is a change it knows nothing of. A run that writes the files itself
+// takes them again at its end (TakeFiles).
+//
 // Reads assets' hashes and components' change counts on the main thread; asked after an event that may have changed
 // them (a selection, an import, a setting, an edit), never while drawing.
 
@@ -35,6 +39,21 @@ namespace SashaRX.UnityMeshLab
             {
                 string model = target.ModelPath;
                 subjects.Add(new Subject { target = target, name = target.Name, model = model, stamp = Of(target, model) });
+            }
+        }
+
+        /// <summary>
+        /// The files and objects as the run itself left them, once it is over. The recipes stay as they were when its chains
+        /// were made: one edited meanwhile is told.
+        /// </summary>
+        internal void TakeFiles()
+        {
+            foreach (var subject in subjects)
+            {
+                // A scene object may have taken its prefab's name.
+                subject.name = subject.target.Name ?? subject.name;
+                subject.model = subject.target.ModelPath;
+                subject.stamp = Of(subject.target, subject.model);
             }
         }
 

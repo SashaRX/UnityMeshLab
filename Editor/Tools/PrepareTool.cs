@@ -7,7 +7,8 @@
 // Preview plans the chain and changes nothing. Apply writes the models' own FBX files, which no Undo takes back, so it
 // goes by a preview: the one on screen while it still holds, else one made first; the FBX files it would replace are
 // asked for once, in a list. Both runs are the tab's job, a target a step. A result says when it is no longer about
-// the selection, or about the files as they are now (PrepareRunStamp).
+// the selection, or about the files and recipes as they are now (PrepareRunStamp): a chain keeps its recipe's settings as
+// they were when the run began, so a recipe edited while a preview runs leaves that preview out of date, never applied.
 //
 // The result pane is in PrepareTool.Results.cs, a finding drawn on the model in PrepareTool.Finding.cs, and the menu
 // Validate Models, which shows its answer here, in PrepareTool.Validate.cs.
@@ -363,7 +364,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Line(UiState.Warning, "Without: " + string.Join(", ", without));
-                if (UiActions.Row("Tick Again", "Puts these steps back into the runs.", UiTheme.RowLabelWidth)) leftOut.Clear();
+                // Off with the ticks: the run under way goes without these steps to its end.
+                if (UiActions.Row("Tick Again", "Puts these steps back into the runs.", UiTheme.RowLabelWidth, blockedBy: Busy ? JobBlockedBy : null)) leftOut.Clear();
             }
         }
 
@@ -388,26 +390,35 @@ namespace SashaRX.UnityMeshLab
             }
             // Each target with its chain as this run takes it: the steps unticked left out.
             var targets = selection.Select(picked => (picked.target, picked.chain.Without(leftOut, OffThisRun))).ToList();
-            RunOver(targets, "Preview", false, outcome =>
+            RunOver(targets, "Preview", false, leftOut, outcome =>
             {
-                if (apply && outcome == UiJobOutcome.Done) Later(AskAndApply);
+                if (apply && outcome == UiJobOutcome.Done) Later(ApplyWhatWasLookedAt);
             });
+        }
+
+        // The Apply a preview was made for goes on only while what the preview read still stands: a recipe edited or an FBX
+        // exported meanwhile would be written over by a plan that knows nothing of it.
+        void ApplyWhatWasLookedAt()
+        {
+            CheckStale();
+            if (stale == null)
+            {
+                AskAndApply();
+                return;
+            }
+            afterwards = $"Nothing was applied: {stale} while Prepare looked at the models. Press Apply again.";
+            UvtLog.Warn($"[{PrepareRunner.Tag}] {afterwards}");
+            Repaint();
         }
 
         // Applies what the preview on screen planned, once the FBX files it would replace are agreed to.
         void AskAndApply()
         {
-            var targets = run.targets;
-            if (writes.fbx.Count > 0)
-            {
-                string beside = writes.BesideTheFbx();
-                var picked = FbxOverwritePrompt.Ask("Apply: Overwrite FBX", "the changes in the list" + (beside == null ? "" : $"; beside the files, {beside}") + ". There is no Undo",
-                    writes.fbx.Select(file => (file.Key, -1, writes.FbxChanges(file.Key))));
-                if (picked.Count == 0) return;
-                targets = targets.Where(t => !(t.target.ModelPath is string model) || !writes.fbx.ContainsKey(model) || picked.Contains(model)).ToList();
-            }
-            var without = leftOut.ToList();
-            RunOver(targets, "Apply", true, outcome =>
+            var targets = writes.Agreed(run.targets);
+            if (targets.Count == 0) return;
+            // The steps the preview went without, which its chains go without too.
+            var without = run.leftOut;
+            RunOver(targets, "Apply", true, without, outcome =>
             {
                 // Left out up to this Apply: a step forgotten here would be missing from every later batch.
                 if (outcome == UiJobOutcome.Done) leftOut.ExceptWith(without);
@@ -415,14 +426,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One target after another (PrepareJob.Targets): the editor has a frame between two steps, and a cancel stops at
-        // the next one; stopped on the way, the target in flight gives the run as far as it came.
-        void RunOver(List<(PrepareTarget target, PrepareChain chain)> targets, string what, bool apply, Action<UiJobOutcome> over = null, bool whole = true)
+        // the next one; stopped on the way, the target in flight gives the run as far as it came. The targets' chains are
+        // without the steps of `without`, and were made just now or still hold (CheckStale): the run's stamp is taken here.
+        void RunOver(List<(PrepareTarget target, PrepareChain chain)> targets, string what, bool apply, ICollection<string> without,
+            Action<UiJobOutcome> over = null, bool whole = true)
         {
             var results = new List<PrepareResult>();
             var asked = new Shown
             {
-                what = what, preview = !apply, whole = whole, targets = targets,
-                selection = new HashSet<string>(selectionKeys, StringComparer.Ordinal), leftOut = new HashSet<string>(leftOut, StringComparer.Ordinal),
+                what = what, preview = !apply, whole = whole, targets = targets, stamp = new PrepareRunStamp(targets),
+                selection = new HashSet<string>(selectionKeys, StringComparer.Ordinal), leftOut = new HashSet<string>(without, StringComparer.Ordinal),
             };
             bool started = Run(new UiJob(apply ? PrepareJob.ApplyTitle : PrepareJob.PreviewTitle)
                 .InSlices(apply ? "Applying the recipes" : "Looking at the models", () => PrepareJob.Targets(targets, apply, result =>
@@ -448,8 +461,9 @@ namespace SashaRX.UnityMeshLab
             internal List<(PrepareTarget target, PrepareChain chain)> targets;
             /// <summary>The selection it was started over, and the steps left out of it.</summary>
             internal HashSet<string> selection, leftOut;
-            internal UiJobOutcome outcome;
+            /// <summary>The recipes and files as they were when the chains were made.</summary>
             internal PrepareRunStamp stamp;
+            internal UiJobOutcome outcome;
         }
 
         // The run on screen; null before the first.
@@ -463,8 +477,9 @@ namespace SashaRX.UnityMeshLab
 
         bool OfThisSelection => run != null && run.selection.SetEquals(selectionKeys);
 
-        // The preview on screen is of this selection as it stands, with the steps ticked now: an Apply does what it says.
+        // The preview on screen is of this selection as it stands, all of it (one made after an Apply is of the models that
+        // Apply took), with the steps ticked now: an Apply does what it says.
         bool PreviewHolds => run != null && run.preview && run.whole && run.outcome == UiJobOutcome.Done && stale == null
-            && OfThisSelection && run.leftOut.SetEquals(leftOut);
+            && OfThisSelection && run.targets.Count == selection.Count && run.leftOut.SetEquals(leftOut);
     }
 }

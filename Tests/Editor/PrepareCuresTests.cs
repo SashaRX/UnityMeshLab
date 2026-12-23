@@ -225,5 +225,28 @@ namespace SashaRX.UnityMeshLab.Tests
             root.AddComponent<BoxCollider>();
             Assert.AreEqual("Bench changed", stamp.Changed());
         }
+
+        [Test]
+        public void ARunThatChangedTheObjectItself_StillTellsOfARecipeEditedMeanwhile()
+        {
+            var root = new GameObject("SM_Bench");
+            owned.Add(root);
+            var recipe = new PrepareRecipe();
+            var target = PrepareTarget.ForSceneObject(root);
+            var stamp = new PrepareRunStamp(new[] { (target, new PrepareChain(recipe, "given", new IPrepareStep[0])) });
+
+            root.name = "Bench";
+            root.AddComponent<BoxCollider>();
+            stamp.TakeFiles();
+            Assert.IsNull(stamp.Changed(), "the run's own changes");
+
+            recipe.lods = true;
+            stamp.TakeFiles();
+            Assert.AreEqual("the recipe 'Static meshes' changed", stamp.Changed(), "the run went by the recipe as it was");
+            recipe.lods = false;
+
+            root.AddComponent<BoxCollider>();
+            Assert.AreEqual("Bench changed", stamp.Changed(), "by the name it has now");
+        }
     }
 }

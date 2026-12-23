@@ -39,8 +39,9 @@ namespace SashaRX.UnityMeshLab
         {
             run = shown;
             run.outcome = outcome;
-            run.stamp = new PrepareRunStamp(shown.targets);
-            stale = null;
+            // An Apply wrote the files itself. What else changed while the run went on, a recipe or a file, is told at once.
+            if (!shown.preview) run.stamp.TakeFiles();
+            CheckStale();
             results = shown.targets.Select(t => reached.FirstOrDefault(r => r.Target == t.target) ?? PrepareResult.NotReached(t.target, t.chain)).ToList();
             writes = PrepareWrites.Of(shown.preview ? results : null);
             headline = PrepareSummary.Headline($"{shown.what} at {DateTime.Now:HH:mm:ss}", shown.targets.Count, outcome, results, shown.preview);
@@ -143,16 +144,24 @@ namespace SashaRX.UnityMeshLab
         {
             using (var scope = UiList.Row(row == pickedRow, EditorWindow.focusedWindow is UvToolHub))
             {
-                if (UiList.Pressed(TableKeys, scope.rect)) pickedRow = row;
+                if (UiList.Pressed(TableKeys, scope.rect)) Pick(row);
                 if (GUILayout.Button(new GUIContent(row.Name, row.result.Target.Display), EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
                 {
                     UiKeys.Claim(TableKeys);
-                    pickedRow = row;
+                    Pick(row);
                 }
                 DrawCell(row.overall, row.Word, row.result.State());
                 for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], PrepareSummary.Word(row.cells[c]), row.words[c]);
             }
         }
+
+        // After the event: the picked row's block stands under the table, and one with more lines than the block laid out
+        // for this event would ask for controls the layout has no place for.
+        void Pick(PrepareSummary.Row row) => Later(() =>
+        {
+            pickedRow = row;
+            Repaint();
+        });
 
         // The width of a state column: a word's where the pane holds every column at it, else narrower down to the state's
         // icon, so that every step's column and its header stay in the pane (a name keeps a number's width at least).
@@ -338,7 +347,7 @@ namespace SashaRX.UnityMeshLab
 
         // The Fix step's move for this one model, asked for by hand: whatever the recipe's limit and whether or not the
         // recipe has the step on. The tab's job: the FBX written in steps (the file loaded on a worker), then the
-        // results' models previewed again, one a step.
+        // results' models previewed again, one a step, by the recipes as they are then.
         void MoveUvsIn(PrepareTarget target)
         {
             var step = new FixStep(float.MaxValue, ModelFixes.LightmapUv);
@@ -354,6 +363,9 @@ namespace SashaRX.UnityMeshLab
             if (picked.Count == 0) return;
             var again = run;
             var kept = results.ToList();
+            // Of the run on screen until the second look begins: a move that stops before it leaves that run, and what changed since.
+            var targets = again.targets;
+            var stamp = again.stamp;
             var previews = new List<PrepareResult>();
             IEnumerator<float> Move()
             {
@@ -367,18 +379,32 @@ namespace SashaRX.UnityMeshLab
             }
             Run(new UiJob("Prepare: Fix")
                 .InSlices("Moving lightmap UVs into [0,1]", Move)
-                .InSlices("Previewing again", () => PrepareJob.Targets(again.targets, false, result =>
+                .InSlices("Previewing again", () =>
                 {
-                    result.Log();
-                    previews.Add(result);
-                }))
+                    targets = again.targets.Select(t => (t.target, ChainAgain(again, t.target))).ToList();
+                    stamp = new PrepareRunStamp(targets);
+                    return PrepareJob.Targets(targets, false, result =>
+                    {
+                        result.Log();
+                        previews.Add(result);
+                    });
+                })
                 .Then((outcome, error) =>
                 {
                     // Cancelled or failed on the way, or a scene object gone since: a row not reached keeps its last result.
                     previews.AddRange(kept.Where(last => previews.All(p => p.Target != last.Target)));
-                    ShowRun(new Shown { what = "Preview", preview = true, whole = again.whole, targets = again.targets, selection = again.selection, leftOut = again.leftOut },
-                        previews, outcome);
+                    ShowRun(new Shown
+                    {
+                        what = "Preview", preview = true, whole = again.whole, targets = targets, stamp = stamp, selection = again.selection, leftOut = again.leftOut,
+                    }, previews, outcome);
                 }));
+        }
+
+        // A target's chain by its recipe as it is now, for a run like the one given: without the same steps, or the checks alone.
+        static PrepareChain ChainAgain(Shown like, PrepareTarget target)
+        {
+            var chain = PrepareRunner.Chain(target);
+            return like.whole ? chain.Without(like.leftOut, OffThisRun) : CheckOnly(chain);
         }
     }
 }
