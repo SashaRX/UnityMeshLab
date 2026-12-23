@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab
 
         // A material that can stand in a slot; null for none and for a preview material of the tool.
         static Material Usable(Material material)
-            => material != null && !material.shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix) ? material : null;
+            => material != null && !CheckerTexturePreview.IsToolShader(material.shader.name) ? material : null;
 
         // The slots as the model has them: a preview that is on (Checker, Shells) puts its own materials there meanwhile.
         static Material[] OwnMaterials(Renderer renderer) => PreviewMaterials.Original(renderer, forAssetWrite: true);
@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < mats.Length; i++)
                 {
                     if (mats[i] == null) continue;
-                    if (mats[i].shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix))
+                    if (CheckerTexturePreview.IsToolShader(mats[i].shader.name))
                     {
                         string key = e.meshGroupKey ?? e.renderer.name;
                         Material suggested = null;
@@ -199,7 +199,7 @@ namespace SashaRX.UnityMeshLab
                 if (e.lodIndex != 0 || e.renderer == null) continue;
                 foreach (var mat in OwnMaterials(e.renderer))
                 {
-                    if (mat != null && !mat.shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix))
+                    if (mat != null && !CheckerTexturePreview.IsToolShader(mat.shader.name))
                         correctMats[mat.name] = mat;
                 }
             }
@@ -256,7 +256,7 @@ namespace SashaRX.UnityMeshLab
 
                     bool isHidden = mat.name.StartsWith("Hidden_UnityMeshLab")
                                  || mat.name.StartsWith("Hidden_LightmapUvTool")
-                                 || mat.shader.name.StartsWith(CheckerTexturePreview.ToolShaderPrefix);
+                                 || CheckerTexturePreview.IsToolShader(mat.shader.name);
                     bool isDefault = mat.name == "Lit" || mat.name == "No Name"
                                   || (mat.name == "Standard" && mat.shader.name == "Standard");
 

@@ -233,7 +233,7 @@ namespace SashaRX.UnityMeshLab
                 settings.repackPerMesh = UiFields.Check("Atlas per Mesh",
                     "On: each mesh of a model fills a lightmap layout of its own. Off: the meshes share one.", settings.repackPerMesh);
                 settings.aoChannelType = UiFields.Popup("Occlusion Channel",
-                    "Where a new bake of the Vertex Color Baking tab writes ambient occlusion: the vertex colours or a UV set of the mesh.", settings.aoChannelType, ChannelTypes);
+                    "Where a new bake of the tab Baking writes ambient occlusion: the vertex colours or a UV set of the mesh.", settings.aoChannelType, ChannelTypes);
                 settings.aoChannelComp = UiFields.Popup("Occlusion Component",
                     "Which value of that channel takes the occlusion: a colour's R, G, B or A (RGB: all three), or a UV's X or Y.",
                     Mathf.Min(settings.aoChannelComp, (settings.aoChannelType == 0 ? ColourComponents : UvComponents).Length - 1),

@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab
             public bool resetBetweenRuns = true;
         }
 
-        [Tooltip("Parameter sweep driven by LightmapTransferTool.ExecSweep (Run Sweep button).")]
+        [Tooltip("Parameter sweep run by the Diagnostics tab (Run Sweep).")]
         public SweepMatrix sweep = new SweepMatrix();
 
         /// <summary>
@@ -193,8 +193,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             EditorGUILayout.LabelField("Quick actions", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
-                "Open a case to select the FBX LODGroup in the scene; wire it into " +
-                "LightmapTransferTool manually from there (no automatic scene spawn).",
+                "Ping FBX shows the file of a case in the Project window. To try it by hand, drag it into a scene and " +
+                "select it: Mesh Lab follows the selection.",
                 MessageType.Info);
 
             for (int i = 0; i < asset.cases.Count; i++)

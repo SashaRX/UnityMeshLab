@@ -1,7 +1,6 @@
-// LodPipelineOps.cs — Shared LOD generation used by LodGenerationTool and
-// PrefabBuilderTool's Build Pipeline: every level from the LOD core (LodChain),
-// prefab unpacking, LODGroup rebuild, scaleInLightmap propagation and MeshEntry
-// registration, so both tools run identical logic.
+// LodPipelineOps.cs — LOD generation shared by LOD Gen, LOD Setup (one level made
+// again) and Prepare's LOD step: every level from the LOD core (LodChain), the
+// LODGroup rebuilt, scaleInLightmap passed on and the MeshEntry registered.
 
 using System.Collections.Generic;
 using System.Linq;

@@ -1,7 +1,7 @@
 // VertexAOOccluders.cs — what occludes a Vertex AO bake beside the meshes baked: where the
 // targets reach for occluders (VertexAOOccluderReach), a renderer's mesh, placement, bounds and
 // anchor, the model's collision meshes by their "_COL" names, a BoxCollider as a box mesh, and
-// the nearest occluders kept within a part's limits. The Vertex Color Baking tab gathers a part's
+// the nearest occluders kept within a part's limits. The Baking tab gathers a part's
 // occluders through these; which renderers its model offers and the sidecar's hulls stay its own.
 using System;
 using System.Collections.Generic;

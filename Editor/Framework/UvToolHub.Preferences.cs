@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab
             // The tabs whose canvas the user turned, by the way it was left.
             public string[] tabsIn3D = Array.Empty<string>(), tabsInUv = Array.Empty<string>();
             public bool inspect;
-            public int projection, uvChannel = 1, checkerUvChannel = 1;
+            public int projection, uvChannel = 1;
             public bool checkerColor, checkerR = true, checkerG = true;
             public float zoom = 1, fillAlpha = .25f, exposure = 1;
             public Vector2 pan;
@@ -56,8 +56,7 @@ namespace SashaRX.UnityMeshLab
             if (shown != null && state.canvas3D != CanvasOfTab(shown) && shown == state.toolId) canvasOfTab[shown] = state.canvas3D;
             inspectMesh = state.inspect;
             planarProjection = Mathf.Clamp(state.projection, 0, 3);
-            ctx.PreviewUvChannel = preferredUvChannel = Mathf.Clamp(state.uvChannel, 0, 3);
-            _checkerUvChannel = Mathf.Clamp(state.checkerUvChannel, 0, 3);
+            ctx.PreviewUvChannel = preferredUvChannel = Mathf.Clamp(state.uvChannel, 0, 7);
             _checkerColorMode = state.checkerColor; _checkerShowR = state.checkerR; _checkerShowG = state.checkerG;
             canvas.Zoom = MeshLabWindowPreferences.Clamp(state.zoom, .01f, 20, 1);
             canvas.Pan = state.pan;
@@ -88,7 +87,7 @@ namespace SashaRX.UnityMeshLab
                 tabsScroll = toolTabsScroll, inspectScroll = inspectionScroll,
                 canvas3D = canvas3D, tabsIn3D = TabsLeftIn(true), tabsInUv = TabsLeftIn(false), inspect = inspectMesh, projection = planarProjection,
                 // The channel the user picked, not a LOD's temporary fallback to one it has.
-                uvChannel = preferredUvChannel, checkerUvChannel = _checkerUvChannel,
+                uvChannel = preferredUvChannel,
                 checkerColor = _checkerColorMode, checkerR = _checkerShowR, checkerG = _checkerShowG,
                 zoom = canvas.Zoom, pan = canvas.Pan, fillAlpha = canvas.FillAlpha, exposure = canvas.LmExposure,
                 uvWire = canvas.ShowWireframe, uvBorder = canvas.ShowBorder,
