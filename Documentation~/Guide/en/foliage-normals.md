@@ -39,7 +39,7 @@ Not for this tab:
 
 ## Say which parts are leaves
 
-This is the step most often missed. A model of several materials comes with all of them ticked, the trunk too. A trunk that is taken along gets the light of the crown and loses its own.
+This is the step most often missed. At first a model of several materials comes with all of them ticked, the trunk too. A trunk that is taken along gets the light of the crown and loses its own. Once you have unticked something, the tab ticks by itself what looks like leaves in the next plant: look over that too.
 
 1. Untick what is not a leaf. Below the list the tab says "Leaves: X. The other materials keep their normals."
 2. Check the colours in the 3D view: green are the leaves, amber the leaves of the other LODs, grey is left as it is. **Show Leaves** brings the colours back after you looked at something else.
@@ -66,9 +66,13 @@ To see the shape itself, open **3D View** and set **Show stage** to Final Shape,
 
 Ctrl+Z takes it back. When you like what you see, press **Overwrite FBX**: only that brings the light to every copy.
 
+You do not have to take it back before you go on: you can tick other leaves, make the normals again and save them into the FBX. The tab starts from the model's own normals each time. It remembers which mesh of the model the object had until you open another scene or restart Unity.
+
 ## Tune one stage
 
 **Make Leaf Normals** runs the stages in the box **Stages** one after another, and only those whose settings changed. All are closed, and most plants never need them.
+
+A finished stage says in its title what it made, for example "2,000 spheres" or "12,000 triangles". A yellow sign there: some pieces of the leaves got no sphere, or some leaves are too far from the shape.
 
 1. Open a stage and change a setting. It is then marked "(settings changed)".
 2. Press the stage's own button. It runs up to this stage and shows what it made in the 3D view. What later stages made is dropped.
@@ -86,9 +90,9 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 | **Follow selection** | On at first: the tab works on the plant selected in the Hierarchy. Off: on the one in the field **Object**. |
 | **Object** | The plant. Another one put here drops a result that is not saved. |
 | **Leaves are** | How you name the leaves. The Whole Model takes all (at first), These Materials by the list of materials, These Submeshes by the material slots of the mesh. Unticking a material turns it to These Materials by itself. |
-| **Likely Leaves Only** | Ticks the materials that look like leaves by their names (leaf, foliage, needle, grass…) and by their cut-out cards. Look over what it chose. The button is there while all materials are ticked and only some look like leaves. |
+| **Likely Leaves Only** | Ticks the materials that look like leaves by their names (leaf, foliage, needle, grass…) and by their cut-out cards. Look over what it chose. The button is there while something else is ticked and only some of the materials look like leaves. |
 | **Show Leaves** | Paints the leaves in the 3D view. While they are painted, the key of the colours stands in its place. |
-| **Shape** | What the leaves take their direction from: Wrapped Around the Leaves, Sphere or Hemisphere. The stage of the same name below holds the finer settings of the shape. |
+| **Crown shape** | What the leaves take their direction from: Wrapped Around the Leaves (at first), Sphere or Hemisphere. The finer settings are in the stage Shape below. |
 | **Detail** | How closely the wrapped shape follows the crown, 4 to 256. At first 64. Raise it to see separate branches; the run takes longer. Lower it for one soft lump. |
 | **Softness** | How far the wrapped shape is smoothed, 0 to 100. At first 5. Raise it when the light is spotty. |
 
@@ -115,14 +119,14 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 | Control | What it does |
 |---|---|
 | **Stages** | The steps of the run, each with its settings. |
-| **Defaults** | Puts every setting of the stages back. What you chose in the box **Plant** stays. The one beside Fine-tuning puts back only the two steps in it. |
+| **Defaults** | Puts every setting of the stages back. What you chose in the box **Plant** stays. The button is there once a setting was changed. The one beside Fine-tuning puts back only the two steps in it. |
 
 ### Read the Leaves
 
 | Control | What it does |
 |---|---|
 | **Read the Leaves** | Finds the leaves in every LOD. |
-| **Shape from LOD0 only** | On at first: the shape is built from the most detailed level. Off: from all levels together. All levels get new normals either way. |
+| **Shape from LOD0 only** | On at first: the shape is built from the most detailed level of each part of the plant. Off: from all levels together. All levels get new normals either way. |
 | **Choose objects** | Off at first. On: only the objects you tick below it are worked on, each with its other LODs. |
 | **Read Leaves** | Runs this stage alone. |
 
@@ -149,6 +153,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 
 | Control | What it does |
 |---|---|
+| **Shape** | The stage that builds the shape. What is in it depends on **Crown shape** in the box **Plant**: for the wrapped shape these settings, for a sphere or a hemisphere those of the next table. |
 | **Sphere roundness** | How round each sphere is while the shape is built. 1 at first; 0 needs a quarter of the memory. |
 | **Automatic limit** | On at first: the shape may have as many triangles as it needs, up to 2,000,000. Off: the run stops at **Triangle limit**. The plant gets none of these triangles. |
 | **Triangle limit** | The most triangles the shape may have. |
@@ -220,13 +225,13 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 
 ## What is saved and where
 
-- **Make Leaf Normals** keeps its result in memory. It is lost when Unity or the window closes, when scripts compile, and when the plant is moved or edited. Unity asks before the window closes with it.
+- **Make Leaf Normals** keeps its result in memory. It is lost when Unity or the window closes, when scripts compile, when Play mode starts, when another scene is opened, and when the plant is moved or edited. Unity asks before the window closes with it.
 - **Apply to Scene** changes this object in the open scene. Undo takes it back. Save the scene to keep it.
-- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX: all its files or none. Undo does not bring the old files back.
-- **Export New FBX** asks for a folder inside Assets and writes a copy that ends in `_FoliageNormals`. The scene still shows the old model: put the new file into it.
+- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX. A plant made of several files is saved whole, not one file of it. Undo does not bring the old files back. The box Keep the Result then goes: the model has the new normals itself.
+- **Export New FBX** asks for a folder inside Assets and writes a copy that ends in `_FoliageNormals`; the next one gets a number. The scene still shows the old model: put the new file into it.
 - The settings of the sliders are kept for you, in all projects. The ticks of materials and objects are not.
 
-Select another plant while a result is not saved, and the tab stays on the first one. A line under the tabs says "Not saved: the new leaf normals". **Go Back** returns to it, **Work on** drops the result.
+Select another plant while a result is not saved, and the tab stays on the first one. A line under the tabs says "Not saved: the new leaf normals (Foliage Normals). 'Oak' stays until you decide." **Go Back** selects that plant again, and nothing is lost. **Work on** drops the result.
 
 ## If something is off
 
@@ -234,7 +239,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - This plant looks right, and its copies look as before: **Apply to Scene** changes one object only. Press **Overwrite FBX**.
 - "Oak.fbx takes no normals from the file (Normals = Calculate), so new ones saved there would not be seen.": select the FBX in the Project window, set Normals to Import in the Inspector, and apply.
 - "Oak.fbx is imported without tangents (Tangents = None).": turn **Recalculate tangents** off, or choose another Tangents setting for the file.
-- "'Oak' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX.": work on the plant as it comes from its file. **Apply to Scene** works without it.
+- "'Oak' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX.": work on the plant as it comes from its file. **Apply to Scene** works without it. If it goes on "An earlier Apply to Scene made it", the scene was saved with the new normals on it: put the model's own mesh back into the Mesh Filter in the Inspector.
 - "Settings changed since these normals were made: press Make Leaf Normals again.": or set the value back, and the result counts again.
 - "The plant changed, so its new normals no longer fit it and were dropped.": it was moved or edited. Make them again, and save before you move it.
 - "… more are too far from the shape and keep their normals": raise **Farthest distance**, or set it to 0.
@@ -243,6 +248,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - "No closed shape came out.": raise **Sphere size**, or change **Detail**.
 - "Smoothing changed the shape too much.": lower **Softness** or **Strength**.
 - "Evening out moved the shape too far.": lower **Triangle size** or **Slide**, or turn the stage off.
+- A red message that begins with the name of the plant you had before, such as "'Oak': No leaves found.": its run stopped after you had selected this one. Select the first plant again and follow the message.
 - "No leaves found.": tick the material of the leaves. If **Choose objects** is on, tick an object too.
 - "The leaves ticked in 'Oak_LOD0' cannot be found in 'Oak_LOD1'": the leaves need a material of their own, the same one in every LOD.
 - "The LODs of 'Oak' cannot be told apart: several objects of one LOD share a name.": give each object its own name.

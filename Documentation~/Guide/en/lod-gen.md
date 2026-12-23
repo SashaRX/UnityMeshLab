@@ -28,8 +28,8 @@ The tab works on meshes that do not bend. A character with bones cannot be reduc
 
 What the tab says while there is no LODGroup:
 
-- "No LODGroup": the object has meshes. **Create LODGroup** puts the component on the object you selected. Meshes named `_LOD1`, `_LOD2` go to their level, the others to LOD0.
-- "LODs without a LODGroup": the object and those beside it are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level.
+- "No LODGroup": the object has meshes. **Create LODGroup** puts the component on the object you selected. If no name has a level in it, all meshes become LOD0. If some have one, meshes named `_LOD1`, `_LOD2` go to their level, and a mesh of the same name without an ending to LOD0. A part with fewer levels than the others goes where the switch below the button says.
+- "LODs without a LODGroup": the objects right under the selected one, or the object and those beside it, are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level.
 - "Several models with LODs": levels of more than one model stand below the object. Select an object of one of them, or make one LODGroup for all.
 - "No model selected": nothing with a mesh is selected.
 
@@ -61,7 +61,7 @@ Judge a level at its own distance. The note under it says "from 50 % of the scre
 
 ## Make a level again
 
-Before you save, change the settings and press **Generate** again: the levels made here are replaced.
+Before you save, change the settings and press **Generate** again: the levels made here are replaced, except those before **Start at**.
 
 After you save, the levels belong to the model, and the tab would add new ones after them. Set **Start at** to the first level you want to replace. A line under it says which levels will go. The levels before it stay.
 
@@ -108,7 +108,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 
 | Control | What it does |
 |---|---|
-| **Levels** | What the LODGroup holds now: triangles, vertices, and how tall the model is on the screen when the level takes over. (source) marks the level the others are made from. |
+| **Levels** | What the LODGroup holds now: triangles, vertices, and how tall the model is on the screen when the level takes over. ✓ marks the level the others are made from. The percent beside another level is its share of that level's triangles. |
 
 ### New levels
 
@@ -118,7 +118,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 | **Start at** | The first level to make. It is there only when the model already has levels. A level the model holds is made again and replaced; the levels before it stay. |
 | **Count** | How many levels to make, 1 to 4. At first 2. |
 | **Lighter per level** | How many times fewer triangles each level may keep than the one before, 2 to 8. At first 3. Moving it sets the limits of all levels, also those you set by hand. |
-| **LOD0 triangle limit, %** | Every level has this line with its own number. The most triangles the level may keep, in percent of LOD0. At first 33.3, 11.1, 3.7 and 1.2. Lower it for a lighter level. It has no effect once the pixel error or a seam holds the level. LOD0's own line (at first 75) comes with **Reduce LOD0**. |
+| **LOD0 triangle limit, %** | Every level has this line with its own number. The most triangles the level may keep, in percent of LOD0. At first 33.3, 11.1, 3.7 and 1.2. Lower it for a lighter level. It has no effect once the pixel error or a seam holds the level. A run that starts after a light level lowers the limits for itself, and an earlier **Start at** brings them back. LOD0's own line (at first 75) comes with **Reduce LOD0**. |
 | **LOD0 pixel error** | Every level has this line too. How far it may stand off the full surface, in pixels, 0.25 to 8. At first 1, which is not seen. Raise it for a lighter level, lower it for a truer one. A level never takes less than the one before it. LOD0's own line (at first 0.5) counts with the model as tall as the screen. |
 | **If still too heavy** | What a level does when it stays over one and a half times its limit. Give Up Seams (at first): it lets go small parts, then vertex colour, lightmap and texture seams, then hard edges, as far as its error allows. Keep All Seams: textures and lightmap UVs stay whole, and the level may stay heavy. |
 | **Reduce LOD0** | Makes LOD0 lighter in the same run. Off at first. It is there only while the run starts right after LOD0. |
@@ -142,7 +142,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 
 | Control | What it does |
 |---|---|
-| **Generate** LOD1–LOD2 | Puts the levels into the LODGroup in the open scene, in one Undo step. Levels made here before are replaced. The button names the levels it will make. |
+| **Generate** LOD1–LOD2 | Puts the levels into the LODGroup in the open scene, in one Undo step. Levels made here before are replaced, except those before **Start at**. The button names the levels it will make. |
 | **Result** | How each level came out, once there are levels made here. |
 | **Delete Generated LODs** | Takes the levels made here out of the scene again. The model's own levels stay. Undo brings them back. |
 
@@ -150,21 +150,22 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 
 - The preview lives only in the window.
 - **Generate** puts new objects into the open scene, named like the mesh with `_LOD1`, `_LOD2` at the end, and adds them to the LODGroup. Undo takes the whole run back. Close Unity without saving the scene, and they are gone.
-- **Overwrite FBX** writes the levels into the model's own FBX, together with every other change made to this model in Mesh Lab. Undo does not bring the old file back. After it the levels are the model's own, and the box **Result** goes away.
-- **Export New FBX** writes a new file and leaves the old one. It suggests a name that ends in `_uv`: type your own.
+- **Overwrite FBX** writes the levels into the model's own FBX, together with what other tabs have changed on the model's meshes. A result that another tab still holds is saved in that tab. The question before it says what goes into the file: "LOD1–2 added", or "LOD1–2 replaced" where the file has such levels. Undo does not bring the old file back. After it the levels are the model's own, and the box **Result** goes away.
+- **Export New FBX** writes a new file and leaves the old one. When the levels are all that changed, it suggests the model's name with `_lods` at the end.
 - The settings are kept for the project. **Start at** is remembered for a model while the window is open.
 
 > In a prefab, press **Overwrite FBX** before you save or apply the prefab. A prefab cannot hold a mesh that is in no file: its levels would be left without meshes.
 
 ## If something is off
 
+- **Create LODGroup** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
 - "LOD0 has no mesh to make levels from": the level the others are made from is empty in the LODGroup. If the message names another level, set **Source LOD** in UV2 Transfer back to 0: the two tabs share it.
 - "LOD0 can be reduced only together with LOD1: start at LOD1": set **Start at** to LOD1.
 - "Cancelled: the LODGroup is as it was.": you pressed Cancel. Nothing was changed.
 - "The LODGroup changed while its levels were made: generate again.": the scene was edited during the run. Press the button again.
 - "'Crate' holds UV work not saved yet: save or reset it before its level is reduced": save the lightmap UVs first, or turn **Reduce LOD0** off.
 - "LOD2 holds 'Body' (SkinnedMeshRenderer), which has no MeshFilter": this level cannot be made again here, and the run would destroy it. Make fewer levels, or take it out of the LODGroup.
-- "LOD1's object 'Crate_LOD1' cannot be replaced": another object that stays is below it in the Hierarchy. Move that out first, or start at a later level.
+- "LOD1's object 'Crate_LOD1' cannot be replaced": something on this object or below it would be lost, for example a collider, a light or a script. The line names it. Remove it or move it out first, or start at a later level. "'Crate_LOD1', made here before, cannot be replaced" says the same of a level made here.
 - "Lightmap UVs changed: run UV2 Transfer for LOD2 before baking.": the level gave up its lightmap seams. Without that step the baked light on it is wrong.
 - "The xatlas-unity native plugin is not loaded.": reinstall the package and restart Unity.
 - The levels in the 3D view are fine, but the scene shows none: the preview is not in the scene. Press **Generate**.
@@ -175,7 +176,8 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 ## Good to know
 
 - One run makes four levels at most. A Unity LODGroup holds eight.
-- A new level appears at half the screen height of the one before it. In a LODGroup made here with two levels: LOD1 from 50 %, LOD2 from 25 %, and the model disappears below 1 %. Change it in [LOD Setup](lod-setup.md).
+- A new level appears at half the screen height of the one before it. A model that had only LOD0 gets LOD1 from 50 % and LOD2 from 25 %, and disappears below 1 %. Change it in [LOD Setup](lod-setup.md).
+- **Create LODGroup** on a model that has its levels already gives them 50, 25, 12.5 % and so on, and the last number is where the model disappears: with LOD0 and LOD1 below 25 %. Lower **Hidden below (%)** in [LOD Setup](lod-setup.md).
 - LOD0's object gets `_LOD0` at the end of its name when it has no level in it, unless the LODGroup is on that very object. What looks it up by the old name no longer finds it. The box **Result** says so ("Renamed").
 - A new level takes the materials, static marks, layer and tag of its source. It gets no collider.
 - In a prefab instance the levels are changes of that instance. A replaced level that comes from the prefab is switched off, not deleted.

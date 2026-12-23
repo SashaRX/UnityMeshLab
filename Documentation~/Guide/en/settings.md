@@ -23,7 +23,7 @@ Mesh Lab works without a visit here. Three things pay off early:
 
 A recipe says what [Prepare](prepare.md) does with a model, and which models it is for.
 
-1. Press **Add Recipe**, or in the tab Prepare **Add a Recipe for This Folder…**.
+1. Press **Add Recipe**, or in the tab Prepare **Add a Recipe for This Folder…**. For models that a recipe takes already but that need other steps, such as things that move, press **A Recipe of Their Own for This Folder…** there: you get a copy of their recipe for that folder, above the old one.
 2. Fill in **Name**, **Folder** or both. With both empty it takes no model.
 3. Press **Count Models** to see how many it takes, and which is the first.
 4. Move it above a wider recipe with **↑**. A model takes the first recipe of the list that fits.
@@ -61,7 +61,6 @@ Under a ticked tab may stand "Not shown:" with a reason: a library it needs is o
 |---|---|
 | **FBX Format** | How Mesh Lab writes every FBX. Binary (at first) is smaller and loads faster. ASCII is text: larger, but version control can compare two versions. |
 | **Sidecar UV2 Mode** | Off at first. On: the lightmap UV of UV2 Transfer is also kept in a file beside the model, its name with `_uv2data` at the end, and is put back at every import. It outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX is gone after the next import. Commit the sidecars together with the models. |
-| **Default Save Path** | A folder for new meshes and textures, `Assets/UnityMeshLab/Output` at first. No tab uses it at present, so there is no need to change it. |
 
 ### Defaults
 
@@ -94,7 +93,7 @@ Both tabs work without any names. A new project has example names from another o
 | **Glass Word** | A material with this word in its name is glass: a window and not a wall. Capital letters do not matter here. At first `glass`. |
 | **Transparent Is Glass** | On (at first): every transparent material is glass, whatever its name. Turn it off when walls or leaves have transparent materials. |
 | **Ignored Namespace** | Objects with a component of this C# namespace are left out, for example the helpers of another probe tool. Ask a programmer. At first `MagicLightProbes`. |
-| **Probe at Centre** | Components of things that move or break, such as a door: the name of the script. An object that has one gets a light probe in its middle, and a door leaf that is part of the bake gets two, one on each side. Empty at first. |
+| **Probe at Centre** | Components of things that move or break, such as a door: the name of the script. An object that has one gets a light probe in its middle, and a door leaf that is part of the bake gets two, one on each side. For Visibility the object is a door too: it hides nothing while **Doors are open** is on. Empty at first. |
 | **Reference Root** | The top object of probes placed by hand, marked by sphere colliders, to compare a result with. Not needed for ordinary work. At first `Probs`. |
 | **Player Layer** | The layer of the player's body. What does not collide with it does not stop the player. Layer 3 at first, so check it before the first run: with a wrong layer walls may not stop the player. |
 
@@ -162,7 +161,7 @@ The fold under **1 Validate**. Each check is Off, Warning or Error. A model with
 | **Vertex limit** | Error. More than 65535 vertices in one mesh. |
 | **Channels** | Error. The mesh lacks one of the three marked beside it: UV0 (the texture UV), Normals, Tangents. A click on one of them asks for it or not. |
 | **Missing lightmap UV** | Warning. Turn it Off when the project bakes no light. |
-| **Lightmap UV outside [0,1]** | Error. The lightmap UV sticks out of its square and takes the light of other objects. In the results it is called "Lightmap UV". |
+| **Lightmap UV outside [0,1]** | Error. The lightmap UV sticks out of its square and takes the light of other objects. |
 | **Import scale** | Error. Scale Factor is not 1, or Convert Units is off, in the model's import settings. |
 | **Units** | Warning. The file is not in metres. The size in Unity is right all the same. |
 | **Node scale** | Error. An object of the model is scaled or mirrored. Apply the scale in the 3D program. |
@@ -170,8 +169,8 @@ The fold under **1 Validate**. Each check is Off, Warning or Error. A model with
 | **Smoothing groups** | Warning. The FBX was exported without them. |
 | **Names** | Warning. Two objects under one parent have the same name. |
 | **LOD chain** | Warning. A part lacks a LOD that the other parts have. |
-| **LOD triangles: not fewer** | Error. A LOD has as many triangles as the one before it, or more. |
-| **LOD triangles: too many kept** | Warning. A LOD keeps more than 80% of the triangles of the one before it. |
+| **LOD not reduced** | Error. A LOD has as many triangles as the one before it, or more. |
+| **LOD reduced too little** | Warning. A LOD keeps more than 80% of the triangles of the one before it. The number can be changed. |
 
 The levels above are those of a new recipe. A recipe saved by an older version keeps what it had.
 
@@ -201,22 +200,22 @@ The list is empty at first. **−** takes a line off it. Prefabs that have the c
 
 | Control | What it does |
 |---|---|
-| **Show Debug UI** | Off at first. Shows the tab Diagnostics and more folds in other tabs. Made for the work on Mesh Lab itself. |
+| **Show Debug UI** | Off at first. Shows the tab Diagnostics and more folds in other tabs, and makes the menu **Tools > Mesh Lab > Diagnostics** work. Made for the work on Mesh Lab itself. |
 | **Log Level** | How much Mesh Lab writes to the Console, Info at first. Choose Verbose before you repeat a problem you want to report. The same as **Log** in the window. Yours alone. |
-| **Fast Ray Queries** | On at first. Visibility, Light Probes and shading are calculated 7 to 16 times faster. Turn it off only to compare. The line below says whether it works on this computer; on macOS it does not, and the slower way is used. Yours alone. |
+| **Fast Ray Queries** | On at first. Visibility, Light Probes, Baking and the shadows of the 3D view ask what is hidden, near or in shadow. With this on, that search goes 7 to 16 times faster. Turn it off only to compare; what is loaded already keeps its way until it is loaded again. The line below says whether it works on this computer; on macOS it does not, and the slower way is used. Yours alone. |
 | **Shared Libraries** | The inner parts of Mesh Lab. Leave them on: one that is off takes away every tab that needs it. |
-| **Delete All Sidecars** | Deletes every `_uv2data` file of the project, with the lightmap UVs, collision and settings kept in them and not in an FBX. It asks. No Undo. |
-| **Reset to Defaults** | Puts this whole page back to what a new project has. Your recipes, scene names, surfaces and hidden tabs are lost. Models and scenes stay. It asks. No Undo. |
+| **Delete All Sidecars** | Deletes every `_uv2data` file of the project. It counts them and asks first. Lost with them: lightmap UVs and collision that were not saved into the FBX, and the settings kept for each model. The FBX files stay, and so does **Sidecar UV2 Mode**: a new sidecar is made when a lightmap UV is saved again. No Undo. |
+| **Reset to Defaults** | Puts this page back to what a new project has, all but **Log Level** and **Fast Ray Queries**. Your recipes, scene names, surfaces and hidden tabs are lost. Models, sidecars and scenes stay. It asks. No Undo. |
 
 ## The menu Tools > Mesh Lab
 
-An item is grey while nothing it can work on is selected. A selected scene object stands for the model it is made from.
+An item is grey while nothing it can work on is selected. With a scene object selected, **Validate Models** checks the prefab or the model it is a copy of, and the items under Collision work on its FBX.
 
 | Item | What it does |
 |---|---|
 | **Open Mesh Lab** | Opens the window. |
-| **Validate Models** | Checks the selected models and prefabs by the requirements of their recipes. Changes nothing. The result opens in the tab Prepare. |
-| **Check Meshes Edited Outside Unity** | Looks at the selected meshes, models or scene objects for the damage another program often does when it saves a mesh. A message says how many are damaged, the Console names each with its problem. Changes nothing. |
+| **Validate Models** | Checks the selected models and prefabs by the requirements of their recipes. Changes nothing. The result opens in the tab Prepare. When that tab is hidden in the project, it is only in the Console. |
+| **Check Meshes Edited Outside Unity** | Looks at the selected meshes, models or scene objects for the damage another program often does when it saves a mesh. A message says how many may be damaged, the Console names each with its problem. Changes nothing. |
 | **Project Settings…** | Opens this page of the project settings. |
 
 What **Check Meshes Edited Outside Unity** finds. The settings named here are those of MeshLab (meshlab.net), a separate program that only shares the name with this tool:
@@ -234,7 +233,7 @@ The same runs as in the tab [Prepare](prepare.md), over the selection, with all 
 | Item | What it does |
 |---|---|
 | **Preview** | Says what would change. Changes nothing. |
-| **Apply** | Makes the changes. Unlike the tab it does not ask before it replaces FBX files. |
+| **Apply** | Makes the changes. It looks at the models first. If FBX files are to be replaced, it lists them and asks once: an unticked file leaves its model out, **Cancel** writes nothing. If a model or a recipe changed meanwhile, nothing is applied and the Console says so. |
 
 ### Collision
 
@@ -247,11 +246,13 @@ The same runs as in the tab [Prepare](prepare.md), over the selection, with all 
 
 ### Diagnostics
 
-Last in the menu, for the work on Mesh Lab itself, like the tab Diagnostics. Grey until **Show Debug UI** is on. You do not need it to prepare models.
+Last in the menu, for the work on Mesh Lab itself, like the tab Diagnostics. All its items are grey until **Show Debug UI** is on, and some also wait for a selection or for another job to end. You do not need them to prepare models.
 
 ## The menu Assets > Mesh Lab
 
 The same menu opens with the right mouse button in the **Project** window. It holds **Validate Models** and the three items that move collision, as above.
+
+**Assets > Create > Mesh Lab** has one item, **Sweep Test Suite**: a file for the tab Diagnostics. It is grey until **Show Debug UI** is on.
 
 Mesh Lab adds nothing to the menu **GameObject** and to the menus of components.
 

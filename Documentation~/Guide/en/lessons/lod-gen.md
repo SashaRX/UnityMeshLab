@@ -21,7 +21,7 @@ Press **Create LODGroup**. If the button is not there, the model has the compone
 ## See what the model has
 <!-- step tab=lod_generation target="Levels" done=next -->
 
-The box **Levels** lists what the LODGroup holds. (source) marks LOD0, the full model: every new level is made from it.
+The box **Levels** lists what the LODGroup holds. ✓ marks LOD0, the full model: every new level is made from it. Over the 3D view its button reads LOD0(S), S for source.
 
 If more levels are listed, the model came with its own. The lesson works all the same: the new ones go after them, with the next numbers.
 
@@ -47,11 +47,11 @@ Move **Lighter per level** from 3 to 4. Each level may now keep a quarter of the
 If a number hardly goes down, the level has met its other limit, the pixel error: with fewer triangles the surface would move too far. Raise the pixel error of that level to 2 and compare again.
 
 ## Put the levels into the scene
-<!-- step tab=lod_generation target="Result" done=visible -->
+<!-- step tab=lod_generation target="Generate" done=finish -->
 
 What you saw so far was a preview. Press the big button **Generate** under the settings: its label names the levels it makes.
 
-The levels now stand in the **Hierarchy** as objects of their own, and the box **Result** appears under the button.
+When it is done, the levels stand in the **Hierarchy** as objects of their own, and the box **Result** appears under the button.
 
 ## Read the result
 <!-- step tab=lod_generation target="Result" done=next -->
@@ -60,7 +60,7 @@ The levels now stand in the **Hierarchy** as objects of their own, and the box *
 - **!** it can be used, but read the line under it
 - ✗ nothing lighter fitted: the level is as heavy as LOD0
 
-"Held by" names what kept a level heavy. In the Scene view, move the camera away from the model and watch the levels change.
+"Held by" names what kept a level heavy. In the Scene view, move the camera away from the model and watch the levels change. If the level does not change, press **Auto** over the 3D view: a press on a level there holds the Scene view on it.
 
 ## Know how to save
 <!-- step tab=lod_generation target="Overwrite FBX" done=next -->

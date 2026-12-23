@@ -32,11 +32,13 @@ Drag the metallic map from the **Project** window or from a folder on the disk, 
 A small picture and the size appear in each row. **Included** has turned itself on.
 
 ## Check what each row reads
-<!-- step tab=texture_channel_packer target="Mask (MRCA) > Reads" done=next -->
+<!-- step tab=texture_channel_packer target="Mask (MRCA) > A > Reads" done=next -->
 
 **Reads** says which channel of your image is taken. In a grey image R, G and B are the same, so any of them is right.
 
-Look at the row **A**: it reads A, the transparency of the image. A grey map mostly has none, and the channel would be white all over. Set it to R.
+Look at the row **A**. It would read A, the transparency of the image, but a grey map mostly has none, and the channel would be white all over. So the tab has changed it to R and says "This image has no alpha: its R is read."
+
+Does it still say A? Then your image has an alpha. If the map is in the grey picture, set **Reads** to R.
 
 ## Fill the empty channel
 <!-- step tab=texture_channel_packer target="Mask (MRCA) > Value" done=next -->
@@ -46,7 +48,7 @@ A row without an image has a **Value** instead: the whole channel gets it. It is
 B is not used in this layout, so leave it. If you had no metallic map, you would set R to 0: at 255 the whole model would be metal.
 
 ## Look at the result
-<!-- step tab=texture_channel_packer target="Mask (MRCA) > Preview" done=press -->
+<!-- step tab=texture_channel_packer target="Mask (MRCA) > Preview" done=next -->
 
 Press **Preview**. The box shows the packed texture in small. It looks strange, and that is right: three grey pictures lie over each other as red, green and blue. Where alpha is dark, it is see-through.
 

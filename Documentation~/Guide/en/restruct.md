@@ -63,19 +63,19 @@ Under them stands the model's tree: every node of the FBX. All buttons work on t
 
 1. Click the part in the tree, or its purple dot on the model.
 2. Click the yellow point on the hinge's side. Or open **Along the box's sides** and choose a side.
-3. Look at the blue cross. The numbers in **New pivot (m)** say how far the pivot goes.
+3. Look at the blue cross. The numbers in **Move by (m)** say how far the pivot goes.
 4. Press the blue button. It now names the part: "Move Pivot of 'Leaf' in FBX".
 
 What stands under the part keeps its place. If the part is one LOD level (`Leaf_LOD0`), only that level's pivot moves, and a line says so. When all the levels stand under one node, move the pivot of that node: it is the one you will turn.
 
 A click on another row drops a pivot that is placed and not written.
 
-**If scenes that are not open use the model**, nothing is written yet. The tab lists them, because it cannot set their copies right. You have two ways:
+**If scenes that are not open use the model**, nothing is written yet. The tab lists them, because it cannot set them right. A scene is also in the list when it adds something to the model inside another prefab, a collider for example. You have two ways:
 
 - Press **Show** beside a scene, drag that scene from the Project window into the Hierarchy, then press Move Pivot again. The scene is set right with the others. Save it.
-- Press **Move Pivot Anyway**. Then you move the copies in those scenes by hand.
+- Press **Move Pivot Anyway**. Then you move the copies in those scenes, or what was added to them, by hand.
 
-A scene that holds only a prefab with the model needs nothing: it follows the prefab.
+A scene that holds a prefab with the model, and adds nothing to the model there, needs nothing: it follows the prefab.
 
 ## Rename, regroup, delete
 
@@ -98,7 +98,7 @@ You can select another model while edits wait. They are kept until Unity is clos
 
 A piece that touches the rest nowhere is called an *element*: a bolt, a plank, a leaf.
 
-**Every piece becomes a part of its own:** press **Meshes**, click the mesh in the tree, press **Split Elements**. The new nodes stand under the old one and are named `Name_Part1`, `Name_Part2` and so on. It works on one LOD level and makes at most 64 parts.
+**Every piece becomes a part of its own:** press **Meshes**, click the mesh in the tree, press **Split Elements**. The new nodes stand under the old one and are named `Name_Part1`, `Name_Part2` and so on. It works on one LOD level. A mesh with more than 64 pieces is refused and nothing is written: take out only the pieces you need, as below.
 
 **Only some pieces**, on all LOD levels at once:
 
@@ -113,7 +113,7 @@ A piece that touches the rest nowhere is called an *element*: a bolt, a plank, a
 2. Hold Ctrl (Cmd on a Mac) and click the others. The one you click **last** stays, and the rest go into it. The rows say which is which: "stays", "goes into".
 3. Press **Merge Meshes**.
 
-The polygons keep their materials, so the merged mesh has as many material slots as there were different materials. Meshes with nodes under them, or of different LOD levels, cannot be merged.
+The polygons keep their materials, so the merged mesh has as many material slots as there were different materials. A mesh with nodes under it can only be the one that stays. Meshes of different LOD levels cannot be merged. The merge is also refused, and nothing is written, when a scene or a prefab has changed a mesh that would go, or uses it on its own. The message names the files.
 
 ## Straighten a part
 
@@ -166,37 +166,37 @@ The mouse in the tree:
 - The eye: hides the node with all below it, in the Scene view and in the 3D view. With Alt: the node alone. It hides, it does not delete.
 - Right click: a menu with all of this, and also **Show All**, **Create Empty Under It** and **Delete, Keep Children**. **Split Elements** and **Bake Scale** in that menu write the FBX at once.
 
-The keys, after a click in the tree: Up and Down move, Left and Right close and open a branch, F2 renames, Delete removes. While you type a name, Enter keeps it and Escape brings the old one back.
+The keys, after a click in the tree: Up and Down move, Left and Right close and open a branch, F2 renames, Delete removes. While you type a name, Enter or a click elsewhere keeps it, Escape brings the old one back. You can also press **Apply Names & Hierarchy** at once: it takes the name you are typing. If the name cannot be used, nothing is written, and the reason stands under that button.
 
 ### New pivot
 
 | Control | What it does |
 |---|---|
 | **Show 3D** | There only while the view shows the UV layout. Turns it to the model, where the points to click are. |
-| **Pick** | How you place the new pivot on the model, in the 3D view or in the Scene view. A line under it says what to click. The Pick in the bar over the view is another control: keep it off here, it takes the clicks. |
-| **Free** | You drag the blue point anywhere. |
+| **Place by** | What a click or a drag on the model takes, in the 3D view and in the Scene view. A line under it says what to click. |
+| **Free** | You drag the blue point anywhere. For an exact place, type numbers into Move by (m). |
 | **BBox** | You click one of 27 points of the box around the node: corners, middles of edges and faces, the centre. This is the default. |
 | **Vertex** | You click a vertex of the mesh. For an exact place: the end of a hinge, the tip of a handle. |
-| **Box** | Which box gives the points. Bottom Centre, Centre and Along the box's sides go by the same box. |
-| **Along Its Axes** | The box along the node's own axes. This is the default. |
+| **Box** | Which box gives the points. Bottom Centre, Box Centre and Along the box's sides go by the same box. |
+| **Own Axes** | The box along the node's own axes. This is the default. |
 | **Smallest** | The tightest box at any angle, for a part that leans. It takes a moment to find. Nothing is written. |
-| **New pivot (m)** | How far the pivot moves from where it is now, in metres along the node's axes. It is a distance, not a place in the scene. 0, 0, 0: it stays. |
+| **Move by (m)** | How far the pivot moves from where it is now, in metres along the node's axes. It is a distance, not a place in the scene. 0, 0, 0: it stays. |
 | **Bottom Centre** | Puts the new pivot at the middle of the side that faces the floor. For an object that leans in the scene, that is the bottom as the file has it. |
-| **Centre** | The button puts the new pivot at the middle of the box. The same word in Along the box's sides: the middle along that one axis. |
+| **Box Centre** | Puts the new pivot at the middle of the box. |
 | **Reset** | Puts the new pivot back to where the pivot is now. |
 | **Along the box's sides** | A fold, closed at first. Moves the new pivot along one axis at a time. |
 | **X**, **Y**, **Z** | The axis to move along. The other two stay as they are. |
 | **Side 1** | The same for the smallest box. It leans, so its three sides have numbers and not the names of axes. |
-| **Min**, **Max** | The end of the box with the lowest or the highest value along that axis. |
-| **Move Pivot of the Model in FBX** | Writes the new pivot into the file. For a part the button names the part. Off until a new pivot is placed. |
+| **Min**, **Centre**, **Max** | Along that axis: the end of the box with the lowest value, its middle, the end with the highest value. |
+| **Move Pivot of the Model in FBX**, **Move Pivot of '…' in FBX** | Writes the new pivot into the file. For a part the button names the part. Off until a new pivot is placed. |
 | **Show** | Beside a scene that is not open: finds it in the Project window. Drag it from there into the Hierarchy. |
-| **Move Pivot Anyway** | Writes the pivot though the listed scenes are not open. Their copies of the model shift, and you move them back by hand. It does not ask about those scenes again while the window stays open. |
+| **Move Pivot Anyway** | Writes the pivot though the listed scenes are not open. The model's copies in them, or what was added to those copies, stand off by the move, and you set them right by hand. It does not ask about those scenes again while the window stays open. |
 | **Show Backup** | Opens the folder with every file the last write changed, as it was before. README.txt there says how to put them back. |
 
 The colours on the model, named under the settings too:
 
-- White cross: where the pivot is now.
-- Blue cross: where it will be.
+- White cross, a ball in the Scene view: where the pivot is now.
+- Blue cross, a ball in the Scene view: where it will be.
 - Yellow points: points of the box. In the mode Vertex: teal dots, the vertices.
 - Purple dots: the pivots of the other nodes. A click picks that node.
 - Red: what a click takes now.
@@ -207,19 +207,20 @@ The colours on the model, named under the settings too:
 |---|---|
 | **Create Empty** | Adds an empty node under the picked row and waits for its name. Drag other rows onto it. |
 | **Rename** | Renames the picked node. A mesh that has the name of its node is renamed with it. Off for the top row. |
-| **Delete** | Takes the picked nodes out of the tree with all that is below them. Off for the top row. |
+| **Delete** | Takes the picked nodes out of the tree with all that is below them. A new empty node gives back the nodes you dragged into it. Off for the top row. |
 | **Restore** | Beside a deleted node: puts it back where it stood. |
-| **Undo Edit** | Takes back the last edit of the tree. It goes back up to 100 edits. |
+| **Undo Edit** | Takes back the last edit of the tree, up to 100 of them. It forgets them when you go to another model, close the window or scripts compile. The edits themselves stay, and then only **Revert** takes them back, all at once. |
 | **Revert** | Drops all edits that are not written. Undo Edit brings them back. |
-| **Apply Names & Hierarchy** | Writes all edits into the FBX and changes the scenes and prefabs that use the model to fit. It does not ask first. |
+| **Apply Names & Hierarchy** | Writes all edits into the FBX and changes the scenes and prefabs that use the model to fit. It does not ask first, and it saves the open scenes that hold the model. |
 
 ### Change the meshes
 
-The line under each button says what it does to the picked row, or why it cannot. While edits of the tree are not written, all these buttons are off, and a button over them leads to Names & Tree.
+The line under each button says what it does to the picked row, or why it cannot. While edits of the tree are not written, all these buttons are off.
 
 | Control | What it does |
 |---|---|
-| **Split Elements** | Makes a node of each loose piece of the mesh, at most 64. The old node stays and holds them. |
+| **Go to Names & Tree** | There only while edits of the tree wait. Leads to them: write them or drop them, and the buttons here are on again. |
+| **Split Elements** | Makes a node of each loose piece of the mesh. The old node stays and holds them. Refused for a mesh with more than 64 pieces. |
 | **Open Import Settings** | There only when the mesh stands on the top node. Opens the settings where you turn on Preserve Hierarchy, which gives the mesh a node of its own. |
 | **Merge Meshes** | Puts the picked meshes into the one clicked last. Their own nodes leave the file. |
 | **Bake Scale** | Gives the node the scale 1. Its mesh takes the size, so nothing looks different. |
@@ -252,12 +253,12 @@ Every write goes into the model's own FBX, at once, and is not undone by Ctrl+Z.
 
 What is only in memory:
 
-- A placed pivot is gone when you pick another row, select another model or close the window.
+- A placed pivot is gone when you pick another row, select another model, press an orange button in Meshes, close the window or when scripts compile. **Apply Names & Hierarchy** keeps it where it can. Where it cannot, its message ends with "place it again".
 - Edits of the tree are kept until you close Unity.
 
 **The way back.** Before each write the tab copies every file it is going to change into `Library/MeshLab/Backups`. The newest 30 are kept. To take a write back:
 
-1. Press **Show Backup**.
+1. Press **Show Backup**. After a restart of Unity the button is gone: open the newest folder in `Library/MeshLab/Backups` yourself. The folder names begin with the date and time.
 2. Close in Unity the scenes that README.txt lists, or close Unity.
 3. Copy everything from the folder `files` over the project, the .meta files too. Delete the files that README.txt marks as new, if there are any.
 4. Go back to Unity.
@@ -273,18 +274,22 @@ When a button is off, hold the pointer over it: the reason comes first.
 - "No model selected": click a copy of the model in a scene. The line under it says what is wrong with the present choice.
 - "Writing into an FBX needs the package FBX Exporter": install it in Unity's Package Manager.
 - "'X' is skinned: its points follow its bones, not its node": a model with bones cannot be changed here. Change it in the 3D editor.
-- "'X' has changes from another tab that are not in the FBX yet", or "UV2 made in Mesh Lab … is not in the FBX yet": press **Overwrite FBX** at the bottom of the window, then try again. If there is no such button, click a row that has a mesh.
+- "'X' has changes from another tab that are not in the FBX yet": press **Overwrite FBX** at the bottom of the window, then try again. If there is no such button, click a row that has a mesh.
+- "Mesh Lab keeps UV2 of … beside the FBX": that UV2 was made for the mesh as it is now. Press **Overwrite FBX** first, then **Remove Saved UV2** in the bar over the view. Keep this order: a UV2 that is not in the file yet would be lost. When the message says that the model does not use that UV2, Sidecar UV2 Mode is off: remove the UV2, or do as the message says to keep it.
+- "Mesh Lab keeps collision of … beside the FBX": take it out with **Remove from FBX…** in the tab [Collision](collision.md). If that button is off, press **Overwrite FBX** first. Make the collision again after your change.
 - "'X' shows a copy of its mesh kept in the scene, not the FBX's mesh": press **Use the Model's Meshes** over the tree.
 - "the scene 'X' holds the model and has unsaved changes; save it first": press Ctrl+S.
 - "the project does not save its assets as text": set Project Settings > Editor > Asset Serialization to Force Text. Without it the tab cannot change the scenes and prefabs.
+- "Scenes that are not open are not looked for: this project does not save them as text": a yellow line over the button that moves the pivot. The tab cannot tell you which closed scenes hold the model. Open them beside this one before you press it, or choose Force Text as above.
 - "The model is a single object, so its mesh stands on the root and nothing can stand beside it": press **Open Import Settings**, turn on Preserve Hierarchy on the tab Model and press Apply. Then look over the copies in your scenes: materials and components changed on them may have to be set again.
 - "'X' is one element: there is nothing to split": the pieces are joined. Separate them in the 3D editor.
+- "… scene/prefab file(s) override …": a scene or a prefab sets something of this part itself, such as its place, material, mesh or a collider, or refers to it, and the change would lose that. Nothing is written. Open the files the message names, take those changes back (right click on the bold value, Revert) and try again.
 - "Nothing written: …" or "…; the FBX is left as it was": the model's file is not changed. The other words say what is in the way.
 - "… holds the moved pivot, but what followed failed": the file **is** changed. Do not press Move Pivot again. Look into the Console, then go back with **Show Backup** if you need to.
 
 What has no message:
 
-- A click on the model picks no point. The view may show the UV layout (press **3D** under it), or **Pick** or **Holes** is on in the bar over the view and takes the clicks. Turn them off there.
+- A click on the model picks no point. The view may show the UV layout: press **3D** under it. The points are there only while **Pivot** is pressed at the top.
 - The pivot moved, but the arrows in the Scene view stand in the old place. Unity has its own switch there: set it from Center to Pivot.
 - In one scene the model stands off. That scene was not open when the pivot moved, or was closed without saving. Move its copies by hand.
 - Baked light looks wrong after a change of the meshes. Bake it again.
@@ -295,5 +300,4 @@ What has no message:
 - The order of nodes under one parent cannot be chosen. A dragged node goes to the end.
 - Models with bones or animated meshes are refused, and so are meshes that several nodes share, where the change would not fit all of them.
 - Everything but the pivot needs an FBX in the folder Assets, not in a package.
-- In a project that does not save its assets as text, the tab does not look for scenes that are not open and does not warn you of them. Open them yourself before you move a pivot.
 - Long work runs in the strip at the bottom of the window. **Cancel** before the file is written leaves everything as it was.

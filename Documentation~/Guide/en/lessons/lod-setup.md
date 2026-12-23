@@ -49,21 +49,21 @@ Go to Unity's **Scene** view, point at the model and turn the wheel to move away
 
 Do you see the moment of the change? Then lower the number of that level, and the lighter mesh comes later. You do not see it? You can try a larger number: the scene gets faster.
 
-The model does not change at all? A button **LOD0** or **LOD1** over Mesh Lab's view may hold it on one level. Select another model, then this one again.
+The model does not change at all? A button **LOD0** or **LOD1** over Mesh Lab's view may hold it on one level. Press **Auto** beside them.
 
 ## See the edges of the model
-<!-- step tab=prefab_builder target="Scene Preview" done=next -->
+<!-- step tab=prefab_builder target="Show on Model" done=next -->
 
-Choose Edges in **Scene Preview**. The Scene view draws hard edges blue, UV seams yellow and open edges white. Under the field the tab counts them.
+Choose Edges in **Show on Model**. The Scene view draws hard edges blue, UV seams yellow and open edges white. Under the field the tab counts them.
 
 This is a good way to compare two levels: a lighter level should keep the edges that make the shape.
 
 Set the field back to Off. The model wears its own materials again.
 
 ## Check the model
-<!-- step tab=prefab_builder target="Check before Saving > Check All" done=press -->
+<!-- step tab=prefab_builder target="Check before Saving > Check All" done=finish -->
 
-Open the fold **Check before Saving** and press **Check All**. It only reads.
+Open the fold **Check before Saving** and press **Check All**. It only reads. The strip at the bottom of the window shows how far it is.
 
 - **Meshes** and **Materials** must be OK: a fault there stops a save from this tab.
 - **Lightmap UVs** and **Mesh faults** only tell you. A model without baked light needs no lightmap UVs.

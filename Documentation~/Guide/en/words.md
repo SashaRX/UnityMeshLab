@@ -10,17 +10,18 @@ What the words on the tabs mean, in a line or two each. Look here when a page or
 - **Vertex**: a point of a mesh. It holds a position, a normal, UVs and, if there are any, a colour.
 - **Triangle, polygon**: Unity shows triangles. An FBX can hold polygons with more corners; they are split into triangles at import.
 - **Node**: an object in the hierarchy of a model: the root, a part, an empty.
-- **Element**: a piece of a mesh that touches the rest nowhere, for example one bolt in a mesh of twenty bolts.
+- **Element**: a piece of a mesh that touches the rest nowhere, for example one bolt in a mesh of twenty bolts. The tab Collision calls it a piece.
 - **Pivot**: the point an object turns and scales around. It is where the move handle stands in the Scene view.
 - **Submesh, material slot**: the part of a mesh that wears one material. Each slot costs a draw call.
 - **Prefab**: an object saved as a file, to be placed many times. A **variant** is a prefab built on another one, or on a model. An **instance** is one placed copy.
 - **Importer**: Unity's settings of how a file is read. They stand in the Inspector when the file is selected in Project.
-- **Sidecar**: a small file beside the FBX, with its name and `_uv2data` at the end. Mesh Lab keeps there what an FBX has no place for. Keep it in version control together with the FBX.
+- **Sidecar**: a small file beside the FBX, with its name and `_uv2data` at the end. Mesh Lab keeps there what is not written into the FBX: lightmap UVs with Sidecar UV2 Mode on, collision, the settings of a model. Keep it in version control together with the FBX.
+- **Canvas**: the picture in the middle of the Mesh Lab window. It shows the model, or its UVs laid flat.
 
 ## LOD
 
 - **LOD** (level of detail): a simpler copy of a model, shown when the model is small on the screen. LOD0 is the full model, LOD1 is simpler, and so on.
-- **LODGroup**: the Unity component that holds the levels and switches between them.
+- **LODGroup**: the Unity component that holds the levels and switches between them. The tab LOD Setup makes one and says when each level is shown.
 - **Source level**: the level the others are made from, usually LOD0. The window marks it with (S).
 - **Screen height**: how much of the screen's height the model takes. A LODGroup switches levels by it.
 
@@ -31,7 +32,7 @@ What the words on the tabs mean, in a line or two each. Look here when a page or
 - **Seam**: an edge where the map is cut, so its two sides lie in different places of the texture.
 - **Lightmap**: a texture with light calculated in advance (baked). Static objects use it.
 - **Lightmap UV**: a second map, made for the lightmap. On it no two places of the surface may share a spot, or they would share their light.
-- **UV0, UV1, UV2**: the numbers of the sets. Unity counts from zero in one place and from one in another: the lightmap set is **UV1** in shaders and on the view's buttons here, and **UV2** in scripts (`mesh.uv2`) and in the name of the tab UV2 Transfer. It is the same set.
+- **UV0, UV1, UV2**: the numbers of the sets. Unity counts from zero in one place and from one in another: the lightmap set is **UV1** in shaders and on the buttons over the canvas, and **UV2** in scripts (`mesh.uv2`), in the tab UV2 Transfer and in the step UV2 of Prepare. It is the same set. The first line of UV2 Transfer gives both names: "UV2, UV1 in the canvas".
 - **Atlas**: one texture shared by many islands or many objects.
 - **Padding**: the empty space between islands. Too little of it, and light bleeds from one island to the next.
 - **Texel density**: how many pixels of a texture lie on a metre of the surface. When it differs between parts, one part looks sharper than another.

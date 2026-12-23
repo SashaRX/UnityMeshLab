@@ -41,9 +41,9 @@ Press **Bottom Centre** and watch the model: a blue cross goes to that place.
 
 The view must show the model, not the UV layout: press **3D** under it. The blue cross is the new pivot, the white one is the pivot as it is now.
 
-You see no blue cross? Then the pivot is at the bottom already. Press **Centre**.
+You see no blue cross? Then the pivot is at the bottom already. Press **Box Centre**.
 
-Now click another yellow point: the blue cross goes there. The numbers in **New pivot (m)** say how far the pivot moves, in metres.
+Now click another yellow point: the blue cross goes there. The numbers in **Move by (m)** say how far the pivot moves, in metres.
 
 So far this is only a mark. The file is as it was.
 

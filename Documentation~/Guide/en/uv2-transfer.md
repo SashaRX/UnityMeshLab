@@ -5,7 +5,7 @@ Takes a model with texture UVs and makes its lightmap UVs: the second UV layout,
 
 Why a second layout: in the texture UVs, places often share the same spot, because the texture repeats or both halves of a model use one half of it. In a lightmap every place needs a spot of its own, or two places get one light.
 
-> One name to know: what this tab calls UV2 is the button **UV1** over the canvas, the view in the middle of the window. It is the same set, counted from one or from zero. See [Words](words.md).
+> One name to know: the lightmap UVs are UV2 on this tab and **UV1 (lightmap)** over the canvas, the picture in the middle of the window. It is one set, counted from one here and from zero there. See [Words](words.md).
 
 New here? The lesson [Make lightmap UVs for a model with LODs](lessons/uv2-transfer.md) goes through it once on your own model.
 
@@ -45,14 +45,14 @@ For one simple mesh, Generate Lightmap UVs in Unity's import settings is often e
 
 ## Read the first line
 
-It says where the lightmap UVs of the model are now:
+It begins with "Lightmap UV (UV2, UV1 in the canvas)" and says where the lightmap UVs of the model are now:
 
 - "none": there are none. Unity cannot bake light onto the model properly.
 - "from the FBX": they are in the model's file, made in the 3D program or written by this tab.
 - "from the mesh": the mesh has them, and it does not come from an FBX.
 - "made by Unity at import": by Generate Lightmap UVs, for each LOD separately.
 - "made here, not saved": this tab made them, and no file has them yet.
-- "saved in X_uv2data.asset": in a small file beside the FBX, the sidecar.
+- "made here, saved in X_uv2data.asset": in a small file beside the FBX, the sidecar.
 - "on the model until its next import, in no file": you tried them on the model and have not saved them.
 
 ## Choose how fine
@@ -67,16 +67,16 @@ So the best value is the one your bake uses, as a rule Lightmap Resolution itsel
 
 What the tab shows depends on what you selected:
 
-- One mesh: the tab takes it at once. If it is a part of a larger object, a button offers all meshes under that object.
+- One mesh: the tab takes it at once. If it is a part of a larger object, **All N Meshes Under 'X'** takes that object whole (N is how many meshes it has).
 - A parent with meshes under it: press **New UV2 Without LODGroup**. All its active meshes are taken as one model, collision meshes left out. The scene is not changed.
-- Objects named `_LOD0`, `_LOD1` with nothing that switches them: press **Create LODGroup**. Then all of them get one layout.
+- Objects named `_LOD0`, `_LOD1` with nothing that switches them: press **Create LODGroup**. Then all of them get one layout. The button is off while a tab holds unsaved work on the model.
 
 ## Look at the new layout
 
 The canvas shows the lightmap UVs. **Fill** under it chooses the colours:
 
 - Islands: a colour for each island. It is the same colour on every LOD. Problems that were found are drawn on top.
-- Status: each island by how many of its faces are faulty. Bad means more than a third.
+- Status: each island by how many of its faces are faulty. Bad means about a third of them or more.
 - Island Match: one colour stands for one island of LOD0, so you see what each island of LOD1 was matched with.
 - Validation: a colour for each kind of problem.
 - None: only the lines.
@@ -114,6 +114,8 @@ With two meshes or more a list stands at the right of the canvas. As it comes, a
 - To give each mesh a layout over the whole square, tick **Atlas per mesh** and make the UVs again. It takes a lightmap for each mesh, and one mesh can be made again without the others. Good for a building of large pieces.
 - To leave a mesh as it is, take its tick off: it keeps the UVs it has. Do this with **Atlas per mesh** on. In a shared layout the ticked meshes would be packed over the one left out.
 
+The ticks say what a run works on, not what is saved. A save takes every mesh that has new UVs, ticked or not.
+
 ## Keep the lightmap UVs of LOD0
 
 If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give that layout to the other LODs:
@@ -125,7 +127,7 @@ If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give t
 
 Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings.
 
-A run you cancel leaves no result, not even the one before it. Save first if the one before was good.
+A run begins by dropping the new UVs of the meshes it works on. Cancel it, and they are gone too if you had not saved them. The line then says "Cancelled: nothing new was made. The new UV2 made before, not saved, is gone too." Save first if the result before was good.
 
 ## Try a bake before you save
 
@@ -135,13 +137,16 @@ With the default way of saving you can bake once without touching the FBX:
 2. Bake the light in Unity and look.
 3. Good: press **Save UV2 into FBX**. Not good: press **Remove Saved UV2**.
 
-The next import of the model takes the tried UVs away. They are only on your computer.
+The try also turns off Generate Lightmap UVs in the model's import settings, or Unity's own UVs would take the place of the new ones. **Remove Saved UV2** puts the import settings back as they were.
+
+The next import of the model takes the tried UVs away. They are only on your computer. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
 
 ## Go back
 
-- Not saved yet: **Discard New UV2**. If the run turned import settings off, it asks if they should be put back.
-- Saved beside the FBX, or tried on the model: **Remove Saved UV2**. While a file beside the FBX holds the UVs, a button of this name stands over the canvas too.
-- Written into the FBX: take the old file from version control. **Get Version from main** at the bottom of the window puts it beside the new one, to compare.
+- Not saved yet: **Discard New UV2**. If a run turned import settings off, it asks about them: **Put Them Back** or **Leave Them Off**.
+- Saved beside the FBX, or tried on the model: **Remove Saved UV2**. It puts the import settings back too. First it asks, and names what goes, the unsaved work of other tabs included. While a file beside the FBX holds the UVs, the same button stands over the canvas.
+- The UVs are gone, but import settings are still off: **Put Import Settings Back** on **Check & Save**. It is there only then, also after a restart of Unity.
+- Written into the FBX: take the old file from version control. In a git project, **Get Version from main** at the bottom of the window puts the FBX of the branch main beside the new one, to compare.
 
 ## Controls
 
@@ -151,7 +156,7 @@ The next import of the model takes the tried UVs away. They are only on your com
 |---|---|
 | **Setup** | The page where you choose the model and the fineness and make the UVs. |
 | **Check & Save** | The page that says if the result is good for a bake, and where you save it, try it or drop it. |
-| **LODGroup** | The model the tab works on. Follows your selection in the Hierarchy. You can also drag a LODGroup here. |
+| **LODGroup** | The model the tab works on. Follows your selection in the Hierarchy. You can also drag a LODGroup here. If work on the model shown is not saved, it asks first. |
 
 ### Without a LODGroup
 
@@ -159,11 +164,10 @@ The next import of the model takes the tried UVs away. They are only on your com
 |---|---|
 | **New UV2 Without LODGroup** | Takes all active meshes under the selected object as one model. Changes nothing in the scene. |
 | **Repeat the last LOD of parts that have fewer** | For **Create LODGroup** below it, when some parts have fewer levels than others. On: such a part shows its last level where it has no other. Off (default): it stays out of the LODGroup and is always drawn. |
-| **Create LODGroup** | Makes a LODGroup from the names: `_LOD1` goes to level 1, meshes without such an ending to LOD0. LODGroups below it are replaced. Ctrl+Z undoes it. |
+| **Create LODGroup** | Makes a LODGroup from the names: `_LOD1` goes to level 1, meshes without such an ending to LOD0. LODGroups below it are replaced. Off while a tab holds unsaved work on the model. Ctrl+Z undoes it. |
 | **LOD objects without a LODGroup** | Box with the objects found by their names and the level each one goes to. |
 | **Without LODGroup** | Box that says how many meshes were taken as one model, or why the selected one cannot take lightmap UVs. |
-
-If you selected one mesh of a larger object, a button All N Meshes Under takes the whole object instead.
+| **All N Meshes Under 'X'** | There when you selected one mesh of a larger object. Takes all active meshes of that object as one model. If work on the model shown is not saved, it asks first. |
 
 ### Setup
 
@@ -175,8 +179,8 @@ If you selected one mesh of a larger object, a button All N Meshes Under takes t
 | **Its own** | Default. Unity bakes every LOD into a place of its own. The safe choice. |
 | **LOD0's** | Only LOD0 is baked, the others show its lightmap. Saves lightmap memory. Needs Bakery or a script that gives LOD0's lightmap to the others: Unity alone does not. |
 | **Make Lightmap UVs** | Makes the layout from LOD0 and lays it on the other LODs, with the settings of Fine-tuning. A number after it, as in "(2 / 5)", says how many meshes are ticked in the list. You can go on using Unity meanwhile. |
-| **Save UV2 into FBX** | Writes the UVs into the model's FBX. Asks first. It is the same save as **Overwrite FBX**, so it also writes what other tabs changed on this model. |
-| **Save UV2 (Sidecar)** | Stands here instead when Sidecar UV2 Mode is on in Project Settings. Keeps the UVs in a file beside the FBX and puts them on the model at each import. The FBX is not changed. |
+| **Save UV2 into FBX** | Writes the UVs into the model's FBX, of every mesh that has new ones, ticked or not. Asks first. It is the same save as **Overwrite FBX**, so it also writes what other tabs changed on this model. |
+| **Save UV2 (Sidecar)** | Stands here instead when Sidecar UV2 Mode is on in Project Settings. Keeps the UVs in a file beside the FBX and puts them on the model at each import. Takes every mesh that has new ones, ticked or not. The FBX is not changed. |
 | **Fine-tuning** | Fold with the five steps of the run and their settings, closed at first. The next two tables are about it. |
 | **Experimental** | Fold with ways that are still being tried, all off. |
 
@@ -197,7 +201,7 @@ For most models you never open it. The header says "(changed)" when a value insi
 | **Repack Islands** | Step 4. Packs the islands of LOD0 into the square without overlap. Switch it off to keep the lightmap UVs LOD0 already has. |
 | **Transfer to LODs** | Step 5, and the button in it and on **Check & Save**. Lays the layout of LOD0 on the other LODs again, without making a new one. |
 
-The last line of the fold says where the settings are kept: with this model after a save, or on your computer for models that have none of their own.
+The last line of the fold says where the settings are kept. A model with a file beside its FBX, and every model in Sidecar UV2 Mode, keeps its own there from the next save on. For all others they stay on your computer, one set for the project.
 
 ### Fine-tuning: Repack Islands
 
@@ -213,12 +217,12 @@ The last line of the fold says where the settings are kept: with this model afte
 | **Straighten islands** | Turns a slanted island upright before packing. Needs **Turn islands to fit**. Off: islands turn by quarter turns only. |
 | **Largest island (px)** | An island longer than this is made smaller, so one huge island does not blow up the layout. 0 (default): no limit. |
 | **Islands** | Fold: the size and shape of the islands before packing. |
-| **Correct for texture shape** | For textures wider than tall: evens out islands that were drawn for them. Reads the size and tiling of the texture in the material. |
+| **Correct for texture shape** | For textures that are not square: gives the islands drawn for them their true proportions. Reads the size and tiling of the texture in the material. |
 | **Even density** | Gives each island room by its size on the model, so the light is equally fine everywhere. Off: the islands keep the sizes of the texture UVs. |
 | **Fix stretched islands** | Flattens stretched islands again, and keeps the new shape only where it is better. Needs **Even density**. |
 | **Fix from a stretch of** | From what stretch an island is flattened again. Default 1.5. Lower: more islands, slower. |
 | **Flattening steps** | How long each of them is worked on. Default 50. 100 to 200 for strongly twisted ones, and slower. |
-| **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. |
+| **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. Needs **Even density**. |
 | **Filtering & compression** | Fold: room for what the graphics card does with the lightmap. |
 | **Extra pixel for filtering** | A pixel more around each island, so smoothing does not take a neighbour's light. On by default. |
 | **Align to 4×4 blocks** | Puts islands on the blocks of texture compression, so a block never mixes two of them. Costs 3 to 8 % of the room. For BC, DXT and ETC. The block sizes of ASTC are not supported. |
@@ -238,7 +242,7 @@ All off. Try them one at a time on a model the default way does not handle.
 | **Details may overlap** | A detail may lie over the island under it and take its light, with no room of its own. |
 | **Fill the square** | Tries larger islands with more space between them after packing, and keeps them if they fill the square better. |
 | **Search distance** | How far from a detail its surface on the finer LOD is looked for, in units of the model. Default 0.05. Raise it when the LODs differ much in shape. |
-| **Run Reverse UV** | Starts it. Replaces the lightmap UVs made here. Needs ticked meshes on two LODs. |
+| **Run Reverse UV** | Starts it. Replaces the lightmap UVs made here. Needs ticked meshes on two LODs. If the model must be reimported first and that would drop UVs you have not saved, it asks. |
 
 ### Check & Save
 
@@ -254,10 +258,11 @@ All off. Try them one at a time on a model the default way does not handle.
 | **Other density** | Shows faces with far more or fewer pixels for their size than the rest. |
 | **Mirrored** | Shows faces turned over against the texture UVs. |
 | **Go to Setup** | Stands here while LOD0 has no lightmap UVs. Takes you to the page that makes them. |
-| **Keep it or go back** | Box with the save button of **Setup** and the three buttons below. |
-| **Try UV2 on the Model** | Puts the UVs on the model for one import, without a file. For a test bake. Not there in Sidecar UV2 Mode: a save there does not touch the FBX anyway. |
-| **Discard New UV2** | Drops the UVs that are not saved. The model shows its own again. |
-| **Remove Saved UV2** | Takes the UVs made here out of the file beside the FBX, or off a model you tried them on, and imports the model again. Asks first. Collision and settings kept in that file stay. No Undo. |
+| **Keep it or go back** | Box with the save button of **Setup** and the buttons below. |
+| **Try UV2 on the Model** | Puts the UVs on the model until its next import, without a file. For a test bake. Turns off Generate Lightmap UVs in the import settings. Not there in Sidecar UV2 Mode: a save there does not touch the FBX anyway. |
+| **Discard New UV2** | Drops the UVs that are not saved. The model shows its own again. If a run turned import settings off, it asks whether to put them back. |
+| **Remove Saved UV2** | Takes the UVs made here out of the file beside the FBX, or off a model you tried them on, puts back the import settings turned off for them, and imports the model again. Asks first and names what goes. Collision and settings kept in that file stay. No Undo. |
+| **Put Import Settings Back** | There only while import settings are off for UVs that are gone. Turns them on again as they were and imports the model again. Off while a tab holds unsaved work on the model. |
 
 ### Meshes
 
@@ -279,14 +284,16 @@ With Show Debug UI on in Project Settings > Mesh Lab the tab shows a few more co
 ## What is saved and where
 
 - The scene: nothing. **Create LODGroup** is the exception, and you save the scene as usual.
-- The import settings: before the first run Mesh Compression, Optimize Mesh and Weld Vertices are turned off, because they would change the vertices the UVs belong to. They stand in the `.meta` file beside the FBX. Commit it together with the FBX. After a save they stay off.
-- **Save UV2 into FBX**: the FBX itself. Generate Lightmap UVs is turned off, so Unity uses the UVs in the file. Undo does not bring the old file back.
+- The import settings: before the first run Mesh Compression, Optimize Mesh and Weld Vertices are turned off, because they would change the vertices the UVs belong to. A save or a try turns off Generate Lightmap UVs too, so that Unity uses the new UVs and not its own. All four stand in the `.meta` file beside the FBX. Commit it together with the FBX. After a save leave them off: the tab says so then. What they were before is remembered until the UVs are in the FBX.
+- **Save UV2 into FBX**: the FBX itself. Undo does not bring the old file back.
 - **Save UV2 (Sidecar)**: a file with `_uv2data` at the end of its name, beside the FBX. Everybody who works on the project needs the file and Mesh Lab.
-- **Try UV2 on the Model**: no file.
+- **Try UV2 on the Model**: no file, only the import settings.
 
 Which of the first two buttons stands there is decided by Sidecar UV2 Mode in Project Settings > Mesh Lab. It is off by default.
 
-UVs that are not saved are lost without a question on Undo or Redo, on entering Play mode, and when Unity compiles changed scripts. Closing Unity loses them too. If you select another model or close the window, you are asked first. Going to another tab does no harm.
+UVs that are not saved are lost without a question on Undo or Redo, on entering Play mode, and when Unity compiles changed scripts. After an Undo the window says what is gone. Closing Unity loses them too.
+
+If you select another model, the window keeps this one until you decide, see [Window](window.md). If you take another model on this tab or close the window, you are asked first. Going to another tab does no harm.
 
 ## If something is off
 
@@ -294,8 +301,11 @@ UVs that are not saved are lost without a question on Undo or Redo, on entering 
 - "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
 - "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
 - "Not run. The model must first be reimported …": only some meshes are ticked, and the reimport would drop the UVs of the others. Press **All** and run once.
+- "Wait for … to finish, or cancel it.": other work of Mesh Lab runs, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.
 - "The new UV2 was dropped before it was saved.": you used Undo, or the model changed. Run again and save.
-- "Not saved: 'X' does not come from a model file.": its mesh was made in Unity. Take its tick off, then save again.
+- "Not saved yet: …" in the tooltip of **Create LODGroup**, and the button is off: a tab holds work on this model that no file has. Save it, or drop it in that tab.
+- "Not saved: 'X' does not come from a model file.": its mesh was made in Unity, so no FBX can take its UVs. Take its tick off, then save again. The other meshes are saved, its new UVs are not kept.
+- "Import settings turned off for new UVs are still off: …": the UVs they were turned off for are gone. Press **Put Import Settings Back** on **Check & Save**.
 - "Writing an FBX needs the package FBX Exporter": install it in the Package Manager, or turn on Sidecar UV2 Mode.
 - "saved in X_uv2data.asset, not used while Sidecar UV2 Mode is off": the UVs are there, but Unity does not see them. Turn the mode on, or make the UVs again and save them into the FBX.
 - The light looks wrong right after a save: the lightmap is still the old one. Bake again.

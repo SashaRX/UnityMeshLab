@@ -35,9 +35,9 @@ At first the player climbs onto boxes and roofs. If yours only walks, choose **W
 
 Press **Calculate**.
 
-The progress is in the strip at the bottom of the window, with **Cancel**. A large level takes a while. You can look around in the Scene view meanwhile, but do not move anything.
+The progress is in the strip at the bottom of the window, with **Cancel**. A large level takes a while. You can look around in the Scene view meanwhile, but do not move anything and open no other scene: the result would be out of date at once.
 
-The lesson goes on when the list is there. If a red box comes instead, do what it says and press **Calculate** again.
+The lesson goes on when the calculation is over, also when it stopped early. If you see a red box and no list then, go back a step, do what the box says and press **Calculate** again.
 
 ## Read the four states
 <!-- step tab=visibility target="Never seen" done=next -->
@@ -79,7 +79,7 @@ With **Keep their shadows** on, the object is not drawn, but its shadow stays. T
 ## Know how to turn off, and back on
 <!-- step tab=visibility target="What to do with never seen objects > Turn Off Never Seen" done=next -->
 
-You do not have to press it now. **Turn Off Never Seen (N)…** asks first. Then it stops drawing the listed red objects. They stay in the scene, and their colliders still stop the player.
+You do not have to press it now. **Turn Off Never Seen (N)…** asks first. Then it stops drawing the listed red objects. They stay in the scene, and their colliders still stop the player. If the button is grey, point at it to read why: often the scene changed after the calculation, and it wants a new one.
 
 - Keep it: save the scene, then bake the light again.
 - Take it back at once: Ctrl+Z.

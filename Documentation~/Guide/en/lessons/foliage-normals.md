@@ -25,7 +25,7 @@ Press **Make Leaf Normals**. The tab builds a simple shape around the leaves, an
 The strip at the bottom of the window shows the progress, with **Cancel** beside it. Nothing in the scene changes.
 
 ## Compare
-<!-- step tab=foliage_normals target="Side by Side" done=press -->
+<!-- step tab=foliage_normals target="Side by Side" done=next -->
 
 Press **Side by Side**: the old light is on the left, the new one on the right. Drag to turn the plant.
 
@@ -36,7 +36,7 @@ On the left every card has a brightness of its own. On the right the crown is br
 
 Raise **Softness** to 20 and press **Make Leaf Normals** again: the light turns more gently.
 
-Then try **Detail**: at 30 the crown is one lump, at 120 each branch has a light and a dark side. If you do not see these sliders, set **Shape** to Wrapped Around the Leaves.
+Then try **Detail**: at 30 the crown is one lump, at 120 each branch has a light and a dark side. If you do not see these sliders, set **Crown shape** to Wrapped Around the Leaves.
 
 ## Try it in your scene
 <!-- step tab=foliage_normals target="Keep the Result > Apply to Scene" done=next -->
@@ -58,4 +58,4 @@ If the buttons are off, the line under them says why. The usual reason is the im
 
 Was it only practice? **Drop Result** forgets the new normals. What you applied to the scene goes with Ctrl+Z.
 
-For grass and low bushes try the **Shape** Hemisphere: no leaf faces down then, and the lower ones do not go dark. A plant that needs lighter levels gets them in **LOD Gen**, best before this tab. **Baking** adds the dark inside of the crown.
+For grass and low bushes set **Crown shape** to Hemisphere: no leaf faces down then, and the lower ones do not go dark. A plant that needs lighter levels gets them in **LOD Gen**, best before this tab. **Baking** adds the dark inside of the crown.

@@ -38,7 +38,7 @@ Turn the model and look:
 - Do the lines keep close to the surface?
 - Is every opening free that a player should reach through?
 
-The line under **Live Preview** counts them: "Preview: 5 colliders, 1,240 triangles". Small parts such as bolts have no lines. They are skipped on purpose.
+The line under **Live Preview** says what they cost: "Preview: collision for 5 parts, 1,240 triangles". Small pieces of a part, such as bolts, have no lines. They are skipped on purpose.
 
 ## Change one part
 <!-- step tab=collision_mesh target="Method" done=next -->
@@ -66,12 +66,12 @@ This changes neither the scene nor the FBX. The strip at the bottom of the windo
 
 A few centimetres are fine for a cabinet. If a part is too rough, pick its row in **Parts**, lower **Tolerance (%)** and press **Generate** again.
 
-## See both together
-<!-- step tab=collision_mesh target="Model + Collision" done=press -->
+## See the collision alone
+<!-- step tab=collision_mesh target="Collision Only" done=press -->
 
-After **Generate** the 3D view shows the collision meshes alone. The model is not gone.
+The 3D view shows the model with the lines of its collision on it. You can also look at the new meshes by themselves.
 
-Press **Model + Collision** over the view to see the model with the lines on it. **Collision Only** goes back. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
+Press **Collision Only** over the view: these surfaces are what the game will collide with. **Model + Collision** brings the model back. If the buttons are grey, a setting changed after **Generate**: press it again. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
 
 ## Save it if you want to keep it
 <!-- step tab=collision_mesh target="Overwrite FBX" done=next -->
@@ -79,7 +79,8 @@ Press **Model + Collision** over the view to see the model with the lines on it.
 You do not have to press anything now. This is how the work is finished:
 
 1. **Overwrite FBX** writes the meshes into the model's own file. It asks first. Undo does not bring the old file back. **Export New FBX** writes a new file instead.
-2. Nothing collides yet: the file has meshes, but no colliders. **Make Colliders…** appears under **Result** after the save and opens the tab that adds them.
+2. Nothing collides yet: the file has meshes, but no colliders. After the save **Make Colliders** stands under **Result**. It gives the object in the scene its colliders.
+3. The colliders are in the scene, so save the scene with Ctrl+S.
 
 To leave no trace of the lesson, press **Clear Result**, then **Automatic** under **What Is It?**. If you added a LODGroup on the way, remove that component in the Inspector.
 
@@ -87,5 +88,4 @@ To leave no trace of the lesson, press **Clear Result**, then **Automatic** unde
 <!-- step tab=collision_mesh done=next -->
 
 - The page **Collision** of this guide: objects that move, single pieces of a mesh, ground, and what the messages mean.
-- **Prepare** makes colliders of the saved meshes, and collision for many models at once.
-- **LOD Setup** adds a collider by hand, for a model no recipe of the project is for.
+- **Prepare** makes collision and colliders for many models at once.

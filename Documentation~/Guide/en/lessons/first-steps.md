@@ -23,7 +23,7 @@ Mesh Lab works on the object you select in Unity's **Hierarchy**.
 1. If the scene has no model, drag an FBX from the **Project** window into it.
 2. Click the model in the **Hierarchy**.
 
-It appears in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Check These N Meshes** (N is how many there are).
+It appears in the canvas, the picture in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Check These N Meshes** (N is how many there are).
 
 ## Run a check
 <!-- step tab=cleanup target="Mesh Data > Check All" done=finish -->
@@ -43,26 +43,26 @@ Every row is one check:
 - · not checked yet
 - ↻ something changed since: check again
 
-Where Mesh Lab can repair what it found, the button of the row turns from **Check** into **Fix**. The other rows only tell you. **Show**, where a row has it, marks the places on the model.
+Where Mesh Lab can repair what it found, the button of the row turns from **Check** into **Fix**. The other rows only tell you. **Show**, where a row has it, marks the places in the canvas.
 
 Ctrl+Z undoes a fix made in the scene. A fix of the model's file cannot be undone: that is **FBX geometry** here, and **FBX importers** in Import Settings.
 
 ## Look at the model
 <!-- step tab=cleanup target="3D" done=next -->
 
-The switch **UV | 3D** at the bottom of the view turns between the UV layout and the model. The Tab key does the same while the pointer is over the view.
+The switch **UV | 3D** at the bottom of the canvas turns between the UV layout and the model. The Tab key does the same while the pointer is over the canvas.
 
-In 3D: drag to turn the model, use the wheel to zoom, press **Frame** to see all of it. With several LOD levels, the buttons **LOD0**, **LOD1**… over the view choose the one shown.
+In 3D: drag to turn the model, use the wheel to zoom, press **Frame** to see all of it. With several LOD levels, the buttons **LOD0**, **LOD1**… over the canvas choose the one shown.
 
 ## Save the work
 <!-- step tab=cleanup target="Overwrite FBX" done=next -->
 
-Most of what a tab makes or fixes stands in the open scene first. It is lost if you close Unity without saving it into a file:
+Most of what a tab makes or fixes stands in the open scene first. It is lost if you close Unity without saving it into a file. For a changed mesh, saving the scene is not enough:
 
 - **Overwrite FBX** writes the changes into the model's own FBX. It asks first. Undo does not bring the old file back, so keep the project in version control.
 - **Export New FBX** writes a new file and leaves the old one as it is.
 
-With nothing to save, a press writes no file and says so in the Console. In a tab that makes a result of its own the buttons stay off until there is one, and the line under them says why. You do not have to press anything now.
+With nothing to save, a press writes no file and says so in the Console. In a tab that makes a result of its own the buttons stay off until there is one, and the line under them says why. If a line stands in place of the buttons, the model has no FBX or the package FBX Exporter is not installed. You do not have to press anything now.
 
 ## Where to go next
 <!-- step target="Guide" done=next -->

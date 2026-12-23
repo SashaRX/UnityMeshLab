@@ -30,7 +30,7 @@ A mask out of three grey maps:
 1. Open **Surface**, then **Texture Packer**.
 2. Select the model's FBX in the **Project** window. **Base name** and **Folder** are filled from it.
 3. In the box Mask (MRCA) drop each image on the row of its channel: R, G, B or A. The whole row takes it.
-4. Look at **Reads** in each row. For a grey image it must be R, G or B. In the row A it says A at first: change it to R.
+4. Look at **Reads** in each row: the channel of your image that is taken. For a grey image it must be R, G or B. In the row A the tab sees to it by itself and says "This image has no alpha: its R is read." An image that does have an alpha is read by it there. If your map is in its grey picture, set **Reads** to R.
 5. A channel you have no map for: set its **Value**. It is 255 (white) at first, and white in a metallic channel makes everything metal.
 6. Press **Preview** to see the texture in the box.
 7. Set **Width** in the box Output.
@@ -41,7 +41,7 @@ Now put the texture into the slots of your material: the tab does not touch mate
 ## Put opacity into the colour texture
 
 1. In the box Albedo leave **RGB input** at Whole RGB image and drop the colour image on **RGB**.
-2. Drop the opacity image on **A** and set its **Reads** to R.
+2. Drop the opacity image on **A**. Without an alpha of its own it is read by its R, and the row says so. If it has one, look at **Reads**: R is the grey picture, A is its transparency.
 3. Press **Preview**: a checkerboard shows through where the texture is transparent.
 4. Press **Save This One**, or go on with the other textures and save all at once.
 
@@ -102,12 +102,12 @@ Drop a whole image on **RGB** of Albedo, Normal or, with **RGB input** at Whole 
 | **R**, **G**, **B** | The image for this one channel. |
 | **A** | The image for alpha. It goes before the alpha of the RGB image. Not in Normal. |
 | **Alpha from RGB image** | The alpha of the RGB image is used. In Normal, off makes the alpha white. |
-| **Reads** | Which channel of the dropped image is taken. For a grey picture R, G and B are the same. A is its transparency: white all over if it has none. |
+| **Reads** | Which channel of the dropped image is taken. For a grey picture R, G and B are the same. A is its transparency: white all over if it has none. So the row A changes to R by itself for an image without an alpha, and back to A for the next one that has it. An R, G or B you choose there stays for the next images too. |
 | **Value** | A channel without an image has this value everywhere: 0 is black, 255 is white. |
 | **Holds** | A note for yourself, such as Metallic. It changes no texture. |
-| `…` | Chooses the image in a file window instead of dropping it. |
+| **Choose…** | Chooses the image in a file window instead of dropping it. |
 | **×** | Empties the slot. |
-| **Preview** | Builds the texture small and shows it here. After a change press it again. |
+| **Preview** | Builds the texture small and shows it here. Any change to the images or their settings takes the picture away: press it again. |
 | **Save This One** | Writes this texture alone, included or not. |
 
 ## What is saved and where
@@ -121,7 +121,7 @@ Drop a whole image on **RGB** of Albedo, Normal or, with **RGB input** at Whole 
 
 ## If something is off
 
-- Everything is glossy, or the alpha is white all over. The A slot reads the alpha of a grey image that has none. Set **Reads** to R.
+- Everything is glossy, or the alpha is white all over. The row A reads the alpha of a grey image that has none. It says so in yellow: "This image has no alpha: the channel is white." Set **Reads** to R. The tab does it by itself only for an image you have just put in; a row kept from an earlier session stays as it was.
 - The whole model is metal. The metallic channel has no image, and its **Value** is 255. Set it to 0.
 - Shiny and dull are the wrong way round. Your map is roughness and the shader wants smoothness, its opposite. The tab does not invert: do it in your image editor.
 - "Mask (MRCA) has no image: drop one or untick Included." The texture is included but empty.
@@ -132,7 +132,8 @@ Drop a whole image on **RGB** of Albedo, Normal or, with **RGB input** at Whole 
 - "Normal would be saved as T_Crate_Albedo.tga like another texture: choose another suffix." Two textures have the same **Suffix**.
 - "Albedo would replace one of its own images: choose another name or folder." One of your images has the name and the place of the result.
 - "Could not be read" in a slot. Hold the pointer over it for the reason. For a PSD it is often "PSD has no saved composite. Save with Maximize Compatibility enabled in Photoshop." Or save it as a PNG.
-- You painted on an image, and **Preview** shows the old one. Press **Preview** again.
+- "Not read yet: press Read Files Again." in a slot. The reading was cancelled before this image. Press that button.
+- You painted on an image, and its row still shows the old one. Press **Read Files Again**, then **Preview**.
 
 ## Good to know
 

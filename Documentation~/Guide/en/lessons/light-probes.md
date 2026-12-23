@@ -23,14 +23,14 @@ The tab puts probes where the player can be. In **Lowest player pose** choose th
 
 Press the large button.
 
-Does it read "Calculate 12 Rooms + Open Ground"? Then the tab knows your rooms by their names. Press it all the same, then **Next** here.
+Does it read "Calculate 12 Rooms + Open Ground"? Then your rooms are in the tab's list already. Press it all the same, then **Next** here.
 
 ## Wait for the probes
-<!-- step tab=light_probes target="Take Result into the Draft ›" done=visible -->
+<!-- step tab=light_probes target="Take Result" done=visible -->
 
 The strip at the bottom of the window says what is being done, and has **Cancel**. One room is soon ready, a whole level takes minutes.
 
-Until it is over keep this tab open and do not edit the scene.
+You may open another tab meanwhile, but do not edit the scene, press Play or close the window. When the calculation is over, the line "Next:" at the top of the tab gets the button **Take Result**.
 
 The tab says there is no ground to stand on? Then the floor has no collider. Add one and calculate again.
 
@@ -40,21 +40,21 @@ The tab says there is no ground to stand on? Then the floor has no collider. Add
 Turn to Unity's Scene view. Each dot is a probe, a point in the air that will store light. Its colour says what it is for, and these buttons hide and show one kind each.
 
 - Click a dot: the tab says why it stands there.
-- Open **Places to look at**. Orange and red dots are places where the light will be wrong. One where the player never gets does no harm.
+- Is there a list **Places to look at** under the result? Its orange and red dots are places where the light will be wrong. One where the player never gets does no harm.
 
 No dots at all? Check **Show in Scene** at the top of the tab and the Gizmos button of the Scene view.
 
 ## Take the result
-<!-- step tab=light_probes target="Take Result into the Draft ›" done=press -->
+<!-- step tab=light_probes target="Take Result" done=press -->
 
-Press **Take Result into the Draft ›**.
+Press **Take Result** on the line "Next:" at the top of the tab. If you pressed the one under the result, it did the same: press **Next** here.
 
 So far the probes were only in memory. The draft is your own copy: it is saved on this computer, and you can edit it. The scene still knows nothing of it.
 
 ## Write them into the scene
-<!-- step tab=light_probes target="Create a LightProbeGroup and Write" done=press -->
+<!-- step tab=light_probes target="Create a Light Probe Group and Write" done=press -->
 
-Press **Create a LightProbeGroup and Write**. A new object appears in the Hierarchy. It holds all the probes, and Ctrl+Z takes it back.
+Press **Create a Light Probe Group and Write**. A new object appears in the Hierarchy. It holds all the probes, and Ctrl+Z takes it back.
 
 - Does the button read "Write to …"? The draft already belongs to a group. Press it if its probes may be replaced, then **Next** here.
 - Did the level have probes before? Open **Groups** and take the tick off the old group, or both will be baked.
@@ -79,7 +79,9 @@ Then drag a character or a ball that is not Static through the level. Its light 
 2. Press **Refine the Draft from the Bake**. It finds probes that came out dark, that are missing or that are not needed, and mends the draft.
 3. Read what it says. If it changed something, go to **3 Draft**, write once more, save and bake.
 
-Is the button grey? Point at it. Most often the scene has not been baked since the write.
+Stay on the tab until it is done.
+
+Is the button grey? The reason stands under it. Most often the scene has not been baked since the write.
 
 ## Where next
 <!-- step tab=light_probes done=next -->
