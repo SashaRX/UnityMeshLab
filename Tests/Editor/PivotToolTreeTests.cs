@@ -162,8 +162,6 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var tool = new PivotTool();
                 Show(tool, Model(ModelA));
-                Call(tool, "StartRenaming", 3);
-                Set(tool, "renameText", "Crate");
                 int pressed = 0;
                 window.HandleEvent = () =>
                 {
@@ -179,6 +177,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsNull(window.Failure);
                 }
 
+                // The field comes into a window that was drawn without it, as Rename and Create Empty open it.
+                Send(EventType.MouseMove);
+                Call(tool, "StartRenaming", 3);
+                Set(tool, "renameText", "Crate");
                 Send(EventType.MouseMove);
                 Send(EventType.MouseDown);
                 Assert.AreEqual(3, Get<int>(tool, "renaming"), "the field stands while the button is held: without it the controls after it are numbered anew");
