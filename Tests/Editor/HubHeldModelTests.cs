@@ -63,13 +63,6 @@ namespace SashaRX.UnityMeshLab.Tests
             ((List<IUvTool>)Field("tools")).Add(holder);
             ctx = (UvToolContext)Field("ctx");
             Select(crate);
-            if (ctx.MeshEntries.Count == 0)
-            {
-                var tools = (List<IUvTool>)Field("tools");
-                string held = string.Join("; ", tools.Select(tool => tool.ToolId + ": busy " + ((tool as IUvToolBusy)?.Busy) + " unsaved " + ((tool as IUvToolUnsaved)?.Unsaved)));
-                Assert.Fail($"PROBE words '{Field("heldWords")}' back '{Field("heldBack")}' pending {Field("selectionChangePending")} saving {ctx.Assets?.Saving} selected '{Selection.activeGameObject}' "
-                    + $"standalone {ctx.StandaloneMesh} active {Field("activeToolIndex")} mesh '{crate.GetComponent<MeshFilter>().sharedMesh}' renderer '{crate.GetComponent<MeshRenderer>()}' | {held}");
-            }
             Assert.AreSame(crate, Shown);
         }
 

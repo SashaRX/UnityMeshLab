@@ -28,7 +28,7 @@ jobs:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
-      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:BakingTabTests|BuildValidatorTests|CleanupMaterialsTests|CleanupMeshDefectRowTests|CleanupSceneTests|CollisionMeshToolTests|CollisionPlanTests|CollisionTabTests|DiagnosticsMenuTests|DiagnosticsTabTests|FbxExportTests|FbxNodeRenameTests|FbxNodeReparentTests|FbxWriteSettingsTests|ForwardRunReuseTests|GroupedShellTransferTests|GuideTests|HubHeldModelTests|LightmapTransferToolUiTests|LodHierarchyTests|MeshViewport3DTests|ModelFileChecksTests|PrReviewRegressionTests|PrefabBuilderLevelsTests|PrepareCollidersTests|PrepareCuresTests|PreviewMaterialRestoreTests|ProbeDraftSceneTests|ProbeSceneStructureTests|ProbeStructureLifecycleTests|SubmeshTopologyTests|TextureChannelPackerTabTests|UiMigratedTabsTests|Uv0WeldCandidateTests|Uv0WeldChannelTests|UvTransferInputTests|UvTransferMeshPartsTests|UvTransferSaveAndQualityTests|ViewportOverlayTests|ViewportPerformanceTests|VisibilityKeptResultTests|VisibilityListOrderTests|VisibilityTurnOffTests|WindowPreferencesTests|XatlasRepackTests)\.'
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:PivotToolTreeTests|ZzRenameOldWay)\.'
       MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
