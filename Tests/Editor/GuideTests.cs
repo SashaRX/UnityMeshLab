@@ -168,6 +168,8 @@ That is all.
         [TestCase("Save…", "Save")]
         [TestCase("\u25B8 Source", "Source")]
         [TestCase("<b>Check All</b>", "check all")]
+        [TestCase("LOD2 pixel error", "LOD0 pixel error")]
+        [TestCase("LOD12 triangle limit, %", "LOD N triangle limit, %")]
         public void TwoLabelsOfOneControlAreOne(string drawn, string named) =>
             Assert.AreEqual(UiLandmarks.Key(named), UiLandmarks.Key(drawn));
 
@@ -176,6 +178,8 @@ That is all.
         {
             Assert.AreNotEqual(UiLandmarks.Key("UV1"), UiLandmarks.Key("UV2"));
             Assert.AreNotEqual(UiLandmarks.Key("LOD0"), UiLandmarks.Key("LOD1"));
+            Assert.AreEqual("lod0", UiLandmarks.Key("LOD0 (S)"), "a level's button, the source marked");
+            Assert.AreNotEqual(UiLandmarks.Key("LOD1 pixel error"), UiLandmarks.Key("LOD1 triangle limit, %"));
             Assert.AreEqual("3d", UiLandmarks.Key("3D"));
         }
 
