@@ -83,7 +83,13 @@ namespace SashaRX.UnityMeshLab
         /// Where the runs of a LODGroup start, by its object: what the user chose, or where the last run started. After a
         /// save the generated levels belong to the model, and the button still makes the same levels again.
         /// </summary>
-        readonly Dictionary<int, int> startByGroup = new Dictionary<int, int>();
+        readonly Dictionary<int, KeptStart> startByGroup = new Dictionary<int, KeptStart>();
+        /// <summary>A start, and the renderers that stood at other levels then: one of them at the start now, and the number means another level.</summary>
+        sealed class KeptStart
+        {
+            internal int lod;
+            internal HashSet<int> elsewhere;
+        }
         /// <summary>The group's switching heights as they are, and as they are after the run (read on a layout event).</summary>
         float[] groupHeights, plannedHeights;
         /// <summary>The group holds levels this tab made; it stands in a prefab, whose save would lose their meshes; its source level is a reduced one.</summary>
@@ -120,6 +126,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             groupStale = selectionStale = true;
+            ValidateGeneratedObjects();
             SelectionChanges(MarkSelectionStale, true);
             EditorApplication.hierarchyChanged += MarkAllStale;
         }
@@ -556,9 +563,8 @@ namespace SashaRX.UnityMeshLab
         {
             GetGenerationBaseline(out baselineSourceTris, out int free, out baselineLastRatio);
             baselineFreeLod = baselineStartLod = FurthestStart(free);
-            var ctx = Context;
-            if (startByGroup.TryGetValue(ctx.LodGroup.gameObject.GetInstanceID(), out int chosen) && chosen > ctx.SourceLodIndex && chosen < baselineFreeLod)
-                baselineStartLod = chosen;
+            int chosen = StartKept();
+            if (chosen > Context.SourceLodIndex && chosen < baselineFreeLod) baselineStartLod = chosen;
             if (baselineStartLod != free) baselineLastRatio = LastRatioBefore(baselineStartLod);
             plannedHeights = null;
         }
@@ -572,8 +578,33 @@ namespace SashaRX.UnityMeshLab
 
         internal void StartAt(int lod)
         {
-            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = lod;
+            KeepStart(lod);
             ReadStart();
+        }
+
+        void KeepStart(int lod)
+        {
+            var here = new HashSet<int>();
+            var elsewhere = new HashSet<int>();
+            var lods = Context.LodGroup.GetLODs();
+            for (int li = 0; li < lods.Length; li++)
+                foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
+                    if (renderer) (li == lod ? here : elsewhere).Add(renderer.GetInstanceID());
+            // A part can stand at two levels.
+            elsewhere.ExceptWith(here);
+            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = new KeptStart { lod = lod, elsewhere = elsewhere };
+        }
+
+        // The start kept for the group; -1 for none, or when an Undo, a deleted or a removed level put another level of the
+        // model at that number.
+        int StartKept()
+        {
+            if (!startByGroup.TryGetValue(Context.LodGroup.gameObject.GetInstanceID(), out var kept)) return -1;
+            var lods = Context.LodGroup.GetLODs();
+            if (kept.lod < lods.Length && lods[kept.lod].renderers != null)
+                foreach (var renderer in lods[kept.lod].renderers)
+                    if (renderer && kept.elsewhere.Contains(renderer.GetInstanceID())) return -1;
+            return kept.lod;
         }
 
         internal int StartLod => baselineStartLod;
@@ -937,8 +968,6 @@ namespace SashaRX.UnityMeshLab
         internal void ClearGeneratedLods()
         {
             if (Context == null) return;
-            // The levels after the deleted ones move up: the old start would be one of them.
-            if (Context.LodGroup != null) startByGroup.Remove(Context.LodGroup.gameObject.GetInstanceID());
             LodGroupUtility.ClearGeneratedLods(Context);
             lastResults.Clear();
             lastRenamed = null;
@@ -1104,7 +1133,7 @@ namespace SashaRX.UnityMeshLab
                 // After a save the levels belong to the model: the next run still starts where these stand. Not where the run
                 // was told to start: an empty level before them is closed up.
                 ReadLastRun();
-                if (lastRun != null && lastRun == running) startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = lastRunStart;
+                if (lastRun != null && lastRun == running) KeepStart(lastRunStart);
             }
             else if (outcome == UiJobOutcome.Cancelled || result != null && result.cancelled)
                 Report(UiState.Warning, "Cancelled: the LODGroup is as it was.");

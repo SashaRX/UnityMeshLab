@@ -305,6 +305,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(tool.StartLod, Is.EqualTo(2));
             SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
             Assert.IsTrue(MadeWithOthers(tool));
+
+            Undo.PerformUndo();
+            context.Refresh(root.GetComponent<LODGroup>());
+            tool.OnRefresh();
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(3), "LOD2 is the model's own again");
         }
 
         [Test]
@@ -361,11 +367,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Generate(tool, 1);
             foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
 
+            Undo.IncrementCurrentGroup();
             tool.ClearGeneratedLods();
 
             tool.ReadGroup();
             Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(3));
             Assert.That(tool.StartLod, Is.EqualTo(3), "after the levels the model has left");
+
+            Undo.PerformUndo();
+            context.Refresh(root.GetComponent<LODGroup>());
+            tool.OnRefresh();
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(1), "the level made here is back, and so is its start");
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
         }
 
         [Test]

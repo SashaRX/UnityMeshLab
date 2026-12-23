@@ -447,9 +447,10 @@ namespace SashaRX.UnityMeshLab
             RestoreWorkingMeshes();
             reapplyPreview = true;
 
-            if (ctx.LodGroup != null)
+            var group = ctx.LodGroup ? ctx.LodGroup : GroupPutBack();
+            if (group != null)
             {
-                ctx.Refresh(ctx.LodGroup);
+                ctx.Refresh(group);
                 _cachedLodCount = ctx.LodCount;
                 _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
                 ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
@@ -464,6 +465,19 @@ namespace SashaRX.UnityMeshLab
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
             SayUndoDropped(held);
             Repaint();
+        }
+
+        // The shown model's LODGroup as an Undo left it. A step that made the component anew (LodGroupUtility.Rebuild: Generate,
+        // Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model.
+        LODGroup GroupPutBack()
+        {
+            if (ctx.StandaloneMesh) return null;
+            foreach (var entry in ctx.MeshEntries)
+            {
+                var group = entry.renderer ? entry.renderer.GetComponentInParent<LODGroup>() : null;
+                if (group != null && Array.Exists(group.GetLODs(), lod => lod.renderers != null && Array.IndexOf(lod.renderers, entry.renderer) >= 0)) return group;
+            }
+            return null;
         }
 
         void OnGUI()

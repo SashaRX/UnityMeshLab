@@ -315,6 +315,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnUndoThatPutsTheOldLodGroupBackKeepsTheModel()
+        {
+            var renderer = barrel.GetComponent<Renderer>();
+            var group = barrel.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new[] { renderer }) });
+            Select(barrel);
+            Undo.IncrementCurrentGroup();
+            ctx.LodGroup = LodGroupUtility.Rebuild(barrel, group.GetLODs());
+            Assert.IsTrue(group == null, "a run makes the component anew");
+
+            Undo.PerformUndo();
+
+            Assert.IsTrue(ctx.LodGroup != null && ctx.LodGroup == barrel.GetComponent<LODGroup>());
+            Assert.AreSame(barrel, Shown);
+            Undo.PerformRedo();
+            Assert.IsTrue(ctx.LodGroup != null && ctx.LodGroup == barrel.GetComponent<LODGroup>());
+        }
+
+        [Test]
         public void GoBackDropsNothingWhenTheModelIsGone()
         {
             holder.Unsaved = "the remeshed model";
