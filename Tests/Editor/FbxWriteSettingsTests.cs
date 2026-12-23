@@ -482,6 +482,49 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // An edit of the polygons writes the document out and reads it back: its maps are taken out of that file again.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MapsOfAFileWhosePolygonsWereEditedAreNamedWhereTheSavePutThem(bool twice)
+        {
+            string source = Source(true, embedded: true), output = Path.Combine(folder, "output.fbx");
+            File.Delete(Path.Combine(folder, "map.png"));
+            using (var document = FbxSourceDocument.Load(source))
+            {
+                document.SplitPolygons(new Dictionary<int, FbxPolygonSplit>
+                    { [0] = new FbxPolygonSplit { sizes = new[] { 3, 3 }, corners = new[] { 0, 1, 2, 0, 2, 3 }, polygons = new[] { 0, 0 }, splitCount = 1 } });
+                if (twice) document.SmoothFromNormals(document.Meshes.ToList());
+                Assert.AreEqual(2, document.Meshes[0].GetPolygonCount());
+                document.SaveAtomic(output);
+            }
+            var references = FbxUvSetNames.ReadMediaReferences(output);
+            Assert.IsNotEmpty(references);
+            foreach (var (filename, relative) in references)
+            {
+                if (!string.IsNullOrEmpty(filename)) Assert.IsTrue(File.Exists(filename), filename);
+                if (!string.IsNullOrEmpty(relative)) Assert.IsTrue(File.Exists(Path.Combine(folder, relative)), relative);
+                StringAssert.Contains("output.fbm", filename + relative);
+            }
+            Assert.AreEqual(1, Directory.GetFiles(Path.Combine(folder, "output.fbm"), "*", SearchOption.AllDirectories).Length, "one map, one file");
+        }
+
+        [Test]
+        public void MapsTakenOutTwiceShareOnePlaceBesideTheFile()
+        {
+            string scratch = Path.Combine(folder, "scratch"), output = Path.Combine(folder, "output.fbx");
+            foreach (string media in new[] { "input.fbm", "split.fbm" })
+            {
+                Directory.CreateDirectory(Path.Combine(scratch, media));
+                File.WriteAllBytes(Path.Combine(scratch, media, "map.png"), new byte[] { 1, 2, 3 });
+            }
+            var maps = FbxExternalMedia.EmbeddedMaps(scratch, output);
+            CollectionAssert.AreEquivalent(new[] { "input.fbm", "split.fbm" }, maps.Select(map => Path.GetFileName(Path.GetDirectoryName(map.file))));
+            Assert.AreEqual(1, maps.Select(map => map.output).Distinct().Count());
+            var made = new List<string>();
+            foreach (var map in maps) FbxExternalMedia.Externalize(map, made, new List<string>());
+            CollectionAssert.AreEqual(new[] { maps[0].output }, made, "made once, so a rollback removes it once");
+        }
+
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(true, true)]

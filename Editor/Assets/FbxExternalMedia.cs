@@ -38,14 +38,17 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>The maps inside the document's file with the place of each beside <paramref name="targetPath"/>; reads only, on any thread.</summary>
+        /// <summary>
+        /// The maps inside the document's file with the place of each beside <paramref name="targetPath"/>; reads only, on any
+        /// thread. An edit that wrote the document out and read it back (a seam, a Weld, smoothing) had its maps taken out
+        /// again, into a folder of its own, and the document names those: the copies of one map share its place.
+        /// </summary>
         internal static List<EmbeddedMap> EmbeddedMaps(string scratch, string targetPath)
         {
-            string media = Path.Combine(scratch, "input.fbm");
             string target = Path.GetFullPath(targetPath);
             string destination = Path.Combine(Path.GetDirectoryName(target), Path.GetFileNameWithoutExtension(target) + ".fbm");
             var maps = new List<EmbeddedMap>();
-            foreach (string file in Directory.GetFiles(media, "*", SearchOption.AllDirectories))
+            foreach (string file in Directory.GetDirectories(scratch, "*.fbm").SelectMany(media => Directory.GetFiles(media, "*", SearchOption.AllDirectories)))
             {
                 if (!PassiveMediaExtensions.Contains(Path.GetExtension(file)))
                     throw new IOException("Unsupported embedded FBX media extension: " + Path.GetExtension(file));
@@ -81,7 +84,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var map in maps)
             {
                 string output = CanonicalPath(map.output);
-                referenced.Add(output);
+                if (!referenced.Contains(output, PathComparer)) referenced.Add(output);
                 paths[CanonicalPath(map.file)] = output;
             }
             string staged = Path.Combine(scratch, "external.fbx");
