@@ -334,6 +334,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
         }
 
+        [Test]
+        public void WhatIsKeptBesideAFileIsSaidOfThatFile()
+        {
+            StringAssert.Contains("though the FBX has none", CollisionMeshTool.KeptBesideWords(2, 0));
+            string other = CollisionMeshTool.KeptBesideWords(1, 3);
+            StringAssert.Contains("The collision of 1 mesh is still kept beside another FBX of this model", other);
+            StringAssert.DoesNotContain("the FBX has none", other, "one of the model's files has a collision mesh");
+        }
+
         // ── Make Colliders ──
 
         GameObject CollisionNode(Transform parent, string name)
