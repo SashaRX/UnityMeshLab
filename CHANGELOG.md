@@ -236,7 +236,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 - Diagnostics: Run UV2 Transfer and Capture It runs over the ticked meshes only, as Make Lightmap UVs does. It dropped the new UV2 of the others when that was not saved yet, and with nothing ticked it stopped with an error in the Console instead of saying so.
 - LOD Gen: after a setting is changed, the box Result and the line over the save buttons say that the levels in the scene were made with other settings. The preview showed the new ones, and a save wrote the old ones without a word.
-- LOD Gen: after the last levels were made one run after another, the next Generate started at the first of them and deleted the later one. It starts where the last run did.
+- LOD Gen: Generate started at the wrong level in three cases. After levels made one run after another it went back to the first and deleted the later one; after Delete Generated LODs, and after an empty level was closed up, it started at a level of the model's own.
+- LOD Gen: levels an Undo brings back are generated ones again, with Result and Delete Generated LODs. They counted as the model's.
 - LOD Gen: a level left out of UV2 Transfer counted as missing, and Generate replaced it unasked. It is kept as every level of the model is.
 - Third-party notices hold the text of the GNU LGPL for the Sobol sequence in CoACD, not only a link.
 - UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.

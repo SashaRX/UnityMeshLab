@@ -97,9 +97,13 @@ namespace SashaRX.UnityMeshLab
         /// neither loses nor mixes them.
         /// </summary>
         readonly Dictionary<int, MadeRun> runOf = new Dictionary<int, MadeRun>();
-        /// <summary>The run in flight, and the last one whose levels the group holds with the level it starts at now (null: none).</summary>
+        /// <summary>The run in flight, and the last one whose levels the group holds (null: none).</summary>
         MadeRun running, lastRun;
-        int lastRunStart;
+        /// <summary>
+        /// The last run's first level as it stands now, and the first level after what stands before it. They differ where
+        /// a level in between was deleted: the next run fills that place, it does not leave it empty.
+        /// </summary>
+        int lastRunStart, lastRunAfter;
         /// <summary>What making the LODGroup left out, for the group it was made on.</summary>
         string createdWords;
         LODGroup createdGroup;
@@ -176,6 +180,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Context == null) return;
             generatedObjects.RemoveAll(go => go == null);
+            TakeBackRestored();
             if (generatedObjects.Count == 0) lastResults.Clear();
         }
 
@@ -564,7 +569,7 @@ namespace SashaRX.UnityMeshLab
         int FurthestStart(int free)
         {
             ReadLastRun();
-            return Mathf.Max(free, lastRunStart);
+            return Mathf.Max(free, lastRunAfter);
         }
 
         internal void StartAt(int lod)
@@ -934,6 +939,8 @@ namespace SashaRX.UnityMeshLab
         internal void ClearGeneratedLods()
         {
             if (Context == null) return;
+            // The levels after the deleted ones move up: the old start would be one of them.
+            if (Context.LodGroup != null) startByGroup.Remove(Context.LodGroup.gameObject.GetInstanceID());
             LodGroupUtility.ClearGeneratedLods(Context);
             lastResults.Clear();
             lastRenamed = null;
@@ -986,16 +993,17 @@ namespace SashaRX.UnityMeshLab
 
         internal void ReadMadeWithOthers()
         {
-            MadeWithOthers = holdsGenerated && lastRun != null && lastRunStart == baselineStartLod && lastRun.settings != RunSettings(baselineStartLod);
+            MadeWithOthers = holdsGenerated && lastRun != null && baselineStartLod >= lastRunAfter && baselineStartLod <= lastRunStart
+                && lastRun.settings != RunSettings(baselineStartLod);
         }
 
-        // The last run whose levels the group still holds, and the level they start at now: a slot emptied before them, or a
+        // The last run whose levels the group still holds, and where it stands now: a slot emptied before its levels, or a
         // level taken out, moves them up.
         void ReadLastRun()
         {
             lastRun = null;
-            lastRunStart = 0;
-            if (runOf.Count == 0) return;
+            lastRunStart = lastRunAfter = 0;
+            if (Context?.LodGroup == null || runOf.Count == 0) return;
             var made = new HashSet<GameObject>(generatedObjects);
             var lods = Context.LodGroup.GetLODs();
             for (int li = lods.Length - 1; li > Context.SourceLodIndex; li--)
@@ -1004,10 +1012,28 @@ namespace SashaRX.UnityMeshLab
                 foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
                     if (renderer && made.Contains(renderer.gameObject) && runOf.TryGetValue(renderer.gameObject.GetInstanceID(), out run)) break;
                 if (run == null) continue;
-                if (lastRun != null && run != lastRun) return;
+                if (lastRun != null && run != lastRun) break;
                 lastRun = run;
                 lastRunStart = li;
             }
+            if (lastRun != null) BaselineBefore(lastRunStart, countMade: true, out _, out lastRunAfter, out _);
+        }
+
+        // Levels an Undo put back into the group are made here again: in no file, and replaced by the next run.
+        void TakeBackRestored()
+        {
+            if (Context?.LodGroup == null || runOf.Count == 0) return;
+            var held = new HashSet<GameObject>(generatedObjects);
+            foreach (var lod in Context.LodGroup.GetLODs())
+                foreach (var renderer in lod.renderers ?? Array.Empty<Renderer>())
+                {
+                    if (!renderer || !runOf.ContainsKey(renderer.gameObject.GetInstanceID()) || !held.Add(renderer.gameObject)) continue;
+                    var filter = renderer.GetComponent<MeshFilter>();
+                    var mesh = filter ? filter.sharedMesh : null;
+                    if (!mesh || EditorUtility.IsPersistent(mesh)) continue;
+                    generatedObjects.Add(renderer.gameObject);
+                    Context.GeneratedLodMeshes[renderer.gameObject] = mesh;
+                }
         }
 
         // The run's settings as they are when it starts: they can be changed while it goes on.
@@ -1073,11 +1099,10 @@ namespace SashaRX.UnityMeshLab
                     });
                 lastRenamed = Renamed(result.renamed);
                 createdGroup = null;
-                // After a save the levels belong to the model: the next run still starts where this one did (a reduced
-                // source level is in the report too, and is no start).
-                if (Context?.LodGroup != null && result.perLod.Any(info => info.lodLevel > Context.SourceLodIndex))
-                    startByGroup[Context.LodGroup.gameObject.GetInstanceID()] =
-                        result.perLod.Where(info => info.lodLevel > Context.SourceLodIndex).Min(info => info.lodLevel);
+                // After a save the levels belong to the model: the next run still starts where these stand. Not where the run
+                // was told to start: an empty level before them is closed up.
+                ReadLastRun();
+                if (lastRun != null && lastRun == running) startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = lastRunStart;
             }
             else if (outcome == UiJobOutcome.Cancelled || result != null && result.cancelled)
                 Report(UiState.Warning, "Cancelled: the LODGroup is as it was.");
