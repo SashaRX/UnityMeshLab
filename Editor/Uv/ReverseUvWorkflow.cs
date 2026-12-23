@@ -155,7 +155,7 @@ namespace SashaRX.UnityMeshLab
                         else entry.transferredMesh = result.meshes[level][node];
                         result.meshes[level][node] = null;
                         entry.repackedAtlasWidth = entry.repackedAtlasHeight = (uint)result.report.nodes[reportNode].AtlasSide(result.report);
-                        entry.shellTransferResult = null; entry.transferState = null; entry.validationReport = null;
+                        entry.shellTransferResult = null; entry.validationReport = null;
                         entry.reverseTransferJson = json[reportNode++];
                     }
                 ctx.HasRepack = ctx.HasTransfer = true;

@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab
 {
     public static class CoverageSplitSolver
     {
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public struct Settings
         {
             /// <summary>Max distance for reverse projection (target→source).</summary>
@@ -46,6 +47,7 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public struct SplitReport
         {
             public int shellsAnalyzed;
@@ -61,6 +63,7 @@ namespace SashaRX.UnityMeshLab
         ///
         /// Call AFTER ShellAssignmentSolver.Solve, BEFORE InitialUvTransferSolver.Solve.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static SplitReport Solve(
             SourceMeshData source,
             TargetTransferState target,
@@ -237,6 +240,7 @@ namespace SashaRX.UnityMeshLab
         /// Returns true if the nearest source triangle is in the expected shell
         /// AND passes normal/distance filters.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         static bool CheckPointCoverage(
             Vector3 point, Vector3 normal, int expectedShellId,
             SourceMeshData source, float maxDistSq, float minNormalDot)
@@ -297,6 +301,7 @@ namespace SashaRX.UnityMeshLab
         /// Build face adjacency map: face → list of neighbor faces (by shared position-space edge).
         /// Uses position-based edge keys so it works regardless of UV splits.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         static List<int>[] BuildFaceAdjacency(TargetTransferState target)
         {
             var edgeToFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
@@ -378,6 +383,7 @@ namespace SashaRX.UnityMeshLab
         /// For a small uncovered triangle, find the shell assignment of its
         /// nearest covered neighbor. Returns -1 if no covered neighbor found.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         static int FindCoveredNeighborShell(
             int faceId, List<int>[] adjacency,
             TargetTransferState target, bool[] isCovered)
@@ -507,6 +513,7 @@ namespace SashaRX.UnityMeshLab
         /// Convenience: upgrade shells with poor 3D coverage to merged.
         /// Returns number of shells upgraded.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static int UpgradePoorCoverageToMerged(
             float[] coverage3D, bool[] isMerged,
             bool[] isFragmentMerged,

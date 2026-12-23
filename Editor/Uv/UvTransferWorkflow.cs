@@ -954,7 +954,6 @@ namespace SashaRX.UnityMeshLab
                 e.repackedAtlasWidth = 0;
                 e.repackedAtlasHeight = 0;
                 e.diagnosticPackedAtlasWidth = e.diagnosticPackedAtlasHeight = 0;
-                e.transferState = null;
                 e.shellTransferResult = null;
                 e.validationReport = null;
                 e.reverseTransferJson = null;
@@ -1844,7 +1843,7 @@ namespace SashaRX.UnityMeshLab
             {
                 DestroyWorkingMesh(ref e.transferredMesh);
                 e.reverseTransferJson = null;
-                e.transferState = null; e.shellTransferResult = null; e.validationReport = null;
+                e.shellTransferResult = null; e.validationReport = null;
             }
             e.repackedAtlasWidth = 0;
             e.repackedAtlasHeight = 0;

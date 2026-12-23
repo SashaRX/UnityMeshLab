@@ -462,12 +462,7 @@ namespace SashaRX.UnityMeshLab
                         else if (hasFill)
                             FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
 
-                        HashSet<int> bdr = ShowBorder ? entry.transferState?.borderPrimitiveIds : null;
-                        if (ShowBorder)
-                        {
-                            if (bdr != null && bdr.Count > 0) GlBdr(cx,cy,sz, uvs,tri,fN,uN, bdr);
-                            else GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
-                        }
+                        if (ShowBorder) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
                         if (ShowWireframe) GlWr(cx,cy,sz, uvs,tri,fN,uN);
                     }
 
@@ -570,12 +565,7 @@ namespace SashaRX.UnityMeshLab
             else if (!CheckerEnabled && AttributeFillVisible) GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
             else if (CurrentPreviewMode == PreviewMode.Shells3D) GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
             else if (hasFill) FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
-            if (ShowBorder && drawBorders)
-            {
-                HashSet<int> bdr = entry?.transferState?.borderPrimitiveIds;
-                if (bdr != null && bdr.Count > 0) GlBdr(cx, cy, sz, uvs, tri, fN, uN, bdr);
-                else GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
-            }
+            if (ShowBorder && drawBorders) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
         }
 
         /// <summary>The spot-mode info panel for a hit found in the 3D canvas.</summary>
@@ -1118,6 +1108,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void GlBdr(float ox, float oy, float sz, Vector2[] uv, int[] t, int fN, int uN, HashSet<int> bp)
         {
             Color c=new Color(1f,.3f,0f,.35f);

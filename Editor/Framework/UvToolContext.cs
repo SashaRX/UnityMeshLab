@@ -305,6 +305,7 @@ namespace SashaRX.UnityMeshLab
         // ClearAllCaches() is the safe invalidation path after any mesh mutation;
         // Refresh() also clears all caches as part of full re-initialization.
         public readonly FaceToShellCache UvPreviewShellCache = new FaceToShellCache();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public readonly Dictionary<int, SourceMeshData> SrcCache = new Dictionary<int, SourceMeshData>();
         public readonly Dictionary<int, int[]> BoundaryEdgeCache = new Dictionary<int, int[]>();
         internal readonly Dictionary<int, TriangleBvh> PreviewBvhCache = new Dictionary<int, TriangleBvh>();
@@ -471,7 +472,6 @@ namespace SashaRX.UnityMeshLab
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
             HasRepack = HasTransfer = false;
-            SrcCache.Clear();
             BoundaryEdgeCache.Clear();
             ++PreviewCacheVersion;
             PreviewBvhCache.Clear();
@@ -673,7 +673,6 @@ namespace SashaRX.UnityMeshLab
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
             HasRepack = HasTransfer = false;
-            SrcCache.Clear();
             BoundaryEdgeCache.Clear();
             ++PreviewCacheVersion;
             PreviewBvhCache.Clear();
@@ -746,7 +745,6 @@ namespace SashaRX.UnityMeshLab
 
         public void ClearAllCaches()
         {
-            SrcCache.Clear();
             BoundaryEdgeCache.Clear();
             ++PreviewCacheVersion;
             PreviewBvhCache.Clear();
