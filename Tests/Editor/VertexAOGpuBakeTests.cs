@@ -98,13 +98,14 @@ namespace SashaRX.UnityMeshLab.Tests
             var cpu = VertexAOBaker.BakeMultiMesh(targets, occluders, settings);
             Assert.AreEqual(0, bare.normals.Length, "a mesh without normals stays without them");
             var expected = VertexAOBaker.ApplyFaceAreaCorrection(raw, targets, occluders, settings);
-            bool changed = false;
+            bool changed = false; string far = "";
             foreach (var mesh in new[] { plane, cube, bare, slab })
             {
                 Assert.AreEqual(mesh.vertexCount, raw[mesh].Length);
                 var apart = raw[mesh].Zip(cpu[mesh], (gpu, processor) => Mathf.Abs(gpu - processor)).ToList();
+                for (int v = 0; v < apart.Count; v++) if (apart[v] > 0.04f) far += $"{(mesh == plane ? "plane" : mesh == cube ? "cube" : mesh == bare ? "bare" : "slab")} {v} at {mesh.vertices[v]} gpu {raw[mesh][v]} cpu {cpu[mesh][v]}; ";
                 Assert.Less(apart.Average(), 0.03f, "the GPU's answers against the CPU's, on average");
-                Assert.Less(apart.Max(), 0.12f, "the GPU's answers against the CPU's, at most");
+                Assert.Less(apart.Max(), 0.12f, "the GPU's answers against the CPU's, at most" + far);
                 Assert.AreEqual(expected[mesh].Length, job.Corrected[mesh].Length);
                 for (int v = 0; v < raw[mesh].Length; v++)
                 {
