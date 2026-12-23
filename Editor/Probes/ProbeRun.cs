@@ -1319,6 +1319,9 @@ namespace SashaRX.UnityMeshLab
             report.CountPoints(0f);
         }
 
+        // The referee's rounds at most: the first over every heavy error, the rest over the places still outside the probes.
+        private const int RefereeRounds = 3;
+
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
         // together as Unity will. With Optimize, the probes are chosen by the error the player would see (ProbeOutdoorOptimizer):
         // added where it is worst, taken out where no place needs them, duplicates merged. The last measure goes into `report`.
@@ -1380,6 +1383,27 @@ namespace SashaRX.UnityMeshLab
                     ProbeQualityReport after = null;
                     foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
                         yield return step;
+                    // The places still outside with those probes, a round at a time: each round's probes measured with the set.
+                    for (int round = 1; round < RefereeRounds && _air != null; round++)
+                    {
+                        var more = new List<ProbeCandidate>(extra);
+                        var (left, field, stop) = (after, _air, _cancel.Token);
+                        var again = Task.Run(() => ProbeStructurePlacement.Referee(left, field, geometry, settings, settings.Structure, more, OutdoorZone, stop, true), stop);
+                        Track(again);
+                        while (!again.IsCompleted)
+                            yield return "the referee: places still outside";
+                        Rethrow(again);
+                        if (again.Result == 0)
+                            break;
+                        var late = more.GetRange(extra.Count, more.Count - extra.Count);
+                        extra.AddRange(late);
+                        candidates.AddRange(late);
+                        added = extra.Count;
+                        foreach (string step in optimizer.Clear(candidates))
+                            yield return step;
+                        foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
+                            yield return step;
+                    }
                     var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(measured, after, extra, geometry, check.Barrier, settings, _cancel.Token), _cancel.Token);
                     Track(harm);
                     while (!harm.IsCompleted)
