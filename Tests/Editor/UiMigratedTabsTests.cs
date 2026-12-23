@@ -52,6 +52,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Settings/MeshLabProjectSettingsPage.Recipes.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
+            "Editor/Tools/VertexColorBakingTool.Keep.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
             "Editor/Tools/LodGenerationTool.Preview.cs",

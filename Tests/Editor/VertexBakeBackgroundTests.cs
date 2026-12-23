@@ -10,8 +10,9 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // A bake of the Vertex Color Baking tab goes on behind another tab: leaving the tab does not stop it,
-    // its result is shown on return, and a change of the model or the window closing does stop it.
+    // A bake of the Baking tab goes on behind another tab: leaving the tab does not stop it, its result is shown
+    // on return, and a change of the model or the window closing does stop it. What is baked stays too, while the
+    // meshes it was baked on are the model's and stand as they were.
     public sealed class VertexBakeBackgroundTests
     {
         const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
@@ -98,15 +99,161 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ATabWithNoBakeInFlightIsClearedWhenLeft()
+        public void WhatIsBakedStaysWhenTheTabIsLeftUntilTheWindowCloses()
         {
             tool.OnActivate(new UvToolContext(), null);
             Set("bakedRawAO", new Dictionary<Mesh, float[]>());
 
             tool.OnDeactivate();
-            Assert.IsNull(Get("bakedRawAO"));
+            Assert.IsNotNull(Get("bakedRawAO"));
             Assert.IsFalse(Background.Working);
+
+            Background.OnWindowClosing();
+            Assert.IsNull(Get("bakedRawAO"));
         }
+
+        // A model of two meshes with a result on both, not saved.
+        UvToolContext BakedModel(out Mesh first, out Mesh second)
+        {
+            var context = new UvToolContext();
+            first = Plane();
+            second = Plane();
+            foreach (var mesh in new[] { first, second })
+            {
+                var part = new GameObject("Baked part");
+                owned.Add(part);
+                var filter = part.AddComponent<MeshFilter>();
+                filter.sharedMesh = mesh;
+                var renderer = part.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = Plain();
+                context.MeshEntries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, meshFilter = filter, renderer = renderer, include = true });
+            }
+            tool.OnActivate(context, null);
+            Set("bakedRawAO", new Dictionary<Mesh, float[]> { { first, new[] { 1f, 1f, 0f, 0f } }, { second, new[] { 0f, 0f, 1f, 1f } } });
+            Set("aoUnsaved", true);
+            Call("PrintBakedMeshes");
+            Call("ApplyBlurInternal");
+            return context;
+        }
+
+        Material Plain()
+        {
+            var material = new Material(Shader.Find("Hidden/Internal-Colored"));
+            owned.Add(material);
+            return material;
+        }
+
+        void Call(string method) => typeof(VertexColorBakingTool).GetMethod(method, Private).Invoke(tool, null);
+        Dictionary<Mesh, float[]> Baked => (Dictionary<Mesh, float[]>)Get("bakedRawAO");
+
+        [Test]
+        public void ARefreshOfTheSameMeshesKeepsTheResult()
+        {
+            BakedModel(out _, out _);
+            tool.OnRefresh();
+            Call("CheckResultsNow");
+            Assert.AreEqual(2, Baked.Count, "An Undo of something else changes nothing for the result");
+            Assert.AreEqual("the baked occlusion", ((IUvToolUnsaved)tool).Unsaved);
+        }
+
+        [Test]
+        public void OnlyTheResultOfAChangedMeshIsDroppedAndSaid()
+        {
+            BakedModel(out var first, out var second);
+            second.triangles = new[] { 0, 2, 1 };
+            Call("CheckResultsNow");
+            CollectionAssert.AreEquivalent(new[] { first }, Baked.Keys);
+            var said = ((UiState state, string text)?)Get("bakeOutcome");
+            Assert.AreEqual(UiState.Warning, said.Value.state);
+            StringAssert.StartsWith("1 of 2 meshes changed", said.Value.text);
+        }
+
+        [Test]
+        public void AnotherModelDropsTheResult()
+        {
+            var context = BakedModel(out _, out _);
+            context.MeshEntries.Clear();
+            Call("CheckResultsNow");
+            Assert.IsNull(Baked);
+            Assert.IsNull(((IUvToolUnsaved)tool).Unsaved);
+        }
+
+        // A save, Play, a scene closing: whoever is about to read the scene's meshes puts the model's own back first.
+        [Test]
+        public void TheOcclusionPreviewIsTakenOffForASaveAndComesBack()
+        {
+            var context = BakedModel(out var first, out _);
+            var filter = context.MeshEntries[0].meshFilter;
+            var renderer = (MeshRenderer)context.MeshEntries[0].renderer;
+            var own = renderer.sharedMaterial;
+            Call("ActivatePreview");
+            Assert.AreNotSame(first, filter.sharedMesh);
+            var layers = new List<PreviewSafetyGuard.MaterialLayer>();
+            PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
+            Assert.AreEqual(1, layers.Count, "The preview's material is known as one");
+
+            PreviewMeshSwaps.RestoreAll(true);
+            Assert.AreSame(first, filter.sharedMesh);
+            Assert.AreSame(own, renderer.sharedMaterial);
+
+            // After the save's own delayed steps.
+            UiLater.Tick();
+            UiLater.Tick();
+            Assert.AreNotSame(first, filter.sharedMesh);
+            tool.OnDeactivate();
+            Assert.AreSame(first, filter.sharedMesh);
+        }
+
+        [Test]
+        public void HidingThePreviewKeepsTheResult()
+        {
+            var context = BakedModel(out var first, out _);
+            Call("ActivatePreview");
+            Call("HidePreview");
+            Assert.AreSame(first, context.MeshEntries[0].meshFilter.sharedMesh);
+            Assert.AreEqual(2, Baked.Count);
+            Call("CheckResultsNow");
+            Assert.AreSame(first, context.MeshEntries[0].meshFilter.sharedMesh, "Hidden stays hidden");
+        }
+
+        // Hierarchy Mode works on a root: a click on a part of it, for the canvas, is no change of model.
+        [Test]
+        public void AClickOnAPartOfTheListedRootKeepsTheRootTheBakeAndTheResult()
+        {
+            BakedModel(out _, out _);
+            var root = new GameObject("Room");
+            owned.Add(root);
+            var part = new GameObject("Chair");
+            part.transform.SetParent(root.transform);
+            var elsewhere = new GameObject("Elsewhere");
+            owned.Add(elsewhere);
+            var before = Selection.activeGameObject;
+            try
+            {
+                Selection.activeGameObject = root;
+                Set("hierarchyMode", true);
+                Set("lastHierarchyMode", true);
+                Set("hierarchyRoot", root);
+                Set("refreshedFor", root);
+                Assert.AreSame(root, ((IUvToolWorkRoot)tool).WorkRoot);
+                BakeInFlight(2, 0);
+
+                Selection.activeGameObject = part;
+                tool.OnRefresh();
+                Assert.IsTrue(Background.Working, "The bake is the root's and goes on");
+                Assert.AreSame(root, RootFor(part));
+                Assert.AreSame(root, RootFor(elsewhere), "The work on the root is not saved: it stays listed");
+
+                tool.OnRefresh();
+                Assert.IsFalse(Background.Working, "The same object selected: an Undo or a save, and the meshes are read anew");
+                Set("aoUnsaved", false);
+                Assert.AreSame(elsewhere, RootFor(elsewhere));
+            }
+            finally { Selection.activeGameObject = before; }
+        }
+
+        GameObject RootFor(GameObject selected)
+            => (GameObject)typeof(VertexColorBakingTool).GetMethod("HierarchyRootFor", Private).Invoke(tool, new object[] { selected });
 
         [Test]
         public void TheResultOfABakeThatEndedBehindAnotherTabIsShownOnReturn()
@@ -141,7 +288,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             tool.OnDeactivate();
             Assert.AreSame(source, filter.sharedMesh);
-            Assert.IsNull(Get("bakedFinalAO"), "With no bake in flight the tab is cleared as before");
+            Assert.IsNotNull(Get("bakedFinalAO"), "The result waits for the next return as well");
         }
 
         [Test]
@@ -241,18 +388,42 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ATextureAoPanelWithNoBakeInFlightIsClearedWhenTheTabIsLeft()
+        public void ABakedTextureStaysWhenTheTabIsLeftUntilItsMeshIsNoLongerTheModels()
         {
             var panel = PanelWithAResult(out var results);
-            int generation = (int)PanelField("generation").GetValue(panel);
+            var mesh = Plane();
+            void SetResult(string field, object value) => results[0].GetType().GetField(field, Private).SetValue(results[0], value);
+            SetResult("target", mesh);
+            SetResult("print", new BakedMeshPrint(mesh));
             panel.Activate(() => { });
 
             panel.Deactivate();
-
-            Assert.IsFalse(panel.IsRunning);
-            Assert.AreEqual(0, results.Count, "Nothing in flight: the panel is cleared as before");
-            Assert.AreEqual(generation + 1, (int)PanelField("generation").GetValue(panel));
+            Assert.AreEqual(1, results.Count, "What is baked waits for the return");
             Assert.IsNull(PanelField("repaint").GetValue(panel));
+
+            panel.KeepResultsOf(new HashSet<Mesh> { mesh });
+            Assert.AreEqual(1, results.Count);
+            Assert.IsTrue(panel.Unsaved);
+            SetResult("savedPath", "Assets/Crate_AO.tga");
+            Assert.IsFalse(panel.Unsaved);
+
+            panel.KeepResultsOf(new HashSet<Mesh> { Plane() });
+            Assert.AreEqual(0, results.Count, "Another model's meshes");
+        }
+
+        [Test]
+        public void AModelReadAnewStopsATextureBakeAndSaysSo()
+        {
+            var panel = PanelWithAResult(out var results);
+            PanelField("running").SetValue(panel, true);
+            int generation = (int)PanelField("generation").GetValue(panel);
+            panel.Stop();
+            Assert.AreEqual(generation + 1, (int)PanelField("generation").GetValue(panel), "The bake in flight has nobody to give its result to");
+            Assert.AreEqual(1, results.Count, "What was baked before stays");
+            var said = ((UiState state, string text))PanelField("status").GetValue(panel);
+            Assert.AreEqual(UiState.Warning, said.state);
+            PanelField("running").SetValue(panel, false);
+            panel.Clear();
         }
     }
 }
