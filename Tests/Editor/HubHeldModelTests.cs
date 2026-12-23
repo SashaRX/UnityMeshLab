@@ -24,6 +24,17 @@ namespace SashaRX.UnityMeshLab.Tests
             public void DropUnsaved() => Unsaved = null;
         }
 
+        // A tab that works on a root of its own choice, as Baking's Hierarchy Mode does.
+        sealed class RootHolder : MeshLabTab, IUvToolUnsaved, IUvToolWorkRoot
+        {
+            public override string ToolName => "Root Holder";
+            public override string ToolId => "root_holder";
+            public override int ToolOrder => 1001;
+            public string Unsaved { get; set; }
+            public GameObject WorkRoot { get; set; }
+            public void DropUnsaved() => Unsaved = null;
+        }
+
         readonly List<Object> owned = new List<Object>();
         readonly Holder holder = new Holder();
         UvToolHub hub;
@@ -136,6 +147,28 @@ namespace SashaRX.UnityMeshLab.Tests
             Call("FollowHeldModel");
             Assert.AreSame(barrel, Shown);
             Assert.IsNull(Field("heldWords"));
+        }
+
+        [Test]
+        public void APartOfTheRootATabWorksOnIsNoOtherModelForItsWork()
+        {
+            var root = new GameObject("Room");
+            owned.Add(root);
+            var wall = Model("Wall");
+            wall.transform.SetParent(root.transform);
+            var worker = new RootHolder { Unsaved = "a bake", WorkRoot = root };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+
+            Select(wall);
+            Assert.AreSame(wall, Shown, "The window shows the part clicked");
+            Assert.IsNull(Field("heldWords"));
+            Assert.AreEqual("a bake", worker.Unsaved, "The work on the root stays");
+
+            Select(barrel);
+            Assert.AreSame(wall, Shown, "Another model is held back");
+            Assert.AreEqual("a bake (Root Holder)", Field("heldWords"));
+            Call("SelectShownModel");
+            Assert.AreSame(root, Selection.activeGameObject, "Go Back selects the root the work is on");
         }
 
         [Test]

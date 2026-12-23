@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
             selectionChangePending = false;
 
             var selected = Selection.activeGameObject;
-            heldWords = OtherModel(selected) ? HeldWords(tools) : null;
+            heldWords = OtherModel(selected) ? HeldWords(tools, selected) : null;
             heldBack = heldWords == null ? null : selected;
             if (heldBack == null) ShowModel(selected);
 
@@ -90,16 +90,27 @@ namespace SashaRX.UnityMeshLab
         /// What the tabs hold of the model that is not saved, in one line: "the new lightmap UVs (UV2 Transfer), the baked
         /// occlusion (Baking)". Null when nothing would be lost with the model.
         /// </summary>
-        internal static string HeldWords(IReadOnlyList<IUvTool> tools)
+        internal static string HeldWords(IReadOnlyList<IUvTool> tools) => HeldWords(tools, null);
+
+        // As above, without the work of a tab that goes on where the selection went: a part of the object it works on.
+        static string HeldWords(IReadOnlyList<IUvTool> tools, GameObject selected)
         {
             string words = null;
             for (int i = 0; i < (tools?.Count ?? 0); i++)
             {
                 string unsaved = (tools[i] as IUvToolUnsaved)?.Unsaved;
-                if (string.IsNullOrEmpty(unsaved)) continue;
+                if (string.IsNullOrEmpty(unsaved) || WorksOn(tools[i], selected)) continue;
                 words = (words == null ? "" : words + ", ") + unsaved + " (" + tools[i].ToolName + ")";
             }
             return words;
+        }
+
+        // The tab's work is on a root of its own and the object is that root or a part of it.
+        static bool WorksOn(IUvTool tool, GameObject go)
+        {
+            if (go == null || !(tool is IUvToolWorkRoot worker)) return false;
+            var root = worker.WorkRoot;
+            return root != null && go.transform.IsChildOf(root.transform);
         }
 
         // Read on the layout pass, so that the event after it lays out the same: the work was saved or dropped, or the
@@ -108,7 +119,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (heldWords != null && !ToolBusy())
             {
-                string words = heldBack == null || heldBack != Selection.activeGameObject ? null : HeldWords(tools);
+                string words = heldBack == null || heldBack != Selection.activeGameObject ? null : HeldWords(tools, heldBack);
                 if (words != null) heldWords = words;
                 else OnSelectionChange();
             }
@@ -155,14 +166,31 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        string ShownModelName => ShownModel is GameObject model && model ? model.name : "The model";
+        // What the work kept is on: the model shown, or the root a tab works on where only such work is held.
+        GameObject HeldModel
+        {
+            get
+            {
+                GameObject held = null;
+                foreach (var tool in tools)
+                {
+                    if (string.IsNullOrEmpty((tool as IUvToolUnsaved)?.Unsaved)) continue;
+                    var root = (tool as IUvToolWorkRoot)?.WorkRoot;
+                    if (root == null) return ShownModel;
+                    if (held == null) held = root;
+                }
+                return held != null ? held : ShownModel;
+            }
+        }
+
+        string ShownModelName => HeldModel is GameObject model && model ? model.name : "The model";
 
         void DropHeldModel()
         {
             // The work in flight was started on the meshes about to go.
             if (ToolBusy()) return;
             foreach (var tool in tools)
-                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved)) holder.DropUnsaved();
+                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, heldBack)) holder.DropUnsaved();
             var next = heldBack;
             heldBack = null;
             heldWords = null;
@@ -173,7 +201,7 @@ namespace SashaRX.UnityMeshLab
 
         void SelectShownModel()
         {
-            var model = ShownModel;
+            var model = HeldModel;
             // A model that was deleted meanwhile is nothing to go back to: the window takes what is selected.
             if (model == null) { DropHeldModel(); return; }
             Selection.activeGameObject = model;

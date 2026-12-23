@@ -247,6 +247,16 @@ namespace SashaRX.UnityMeshLab
         void DropUnsaved();
     }
 
+    /// <summary>
+    /// The tab's unsaved work is on an object of the tab's own choice, not on the model the window shows (Baking's
+    /// Hierarchy Mode works on a whole root). A click on a part of that object is no change of model for this work.
+    /// </summary>
+    internal interface IUvToolWorkRoot
+    {
+        /// <summary>The object the unsaved work is on; null where it is the shown model. A look at a field.</summary>
+        UnityEngine.GameObject WorkRoot { get; }
+    }
+
     /// <summary>Optional hooks around shared asset writes. Only the active tool is called.</summary>
     public interface IUvToolAssetLifecycle
     {
