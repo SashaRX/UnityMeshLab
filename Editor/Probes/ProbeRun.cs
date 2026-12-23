@@ -1377,7 +1377,8 @@ namespace SashaRX.UnityMeshLab
                     // The referee's own stand too, though not yet in the set: one of them on the far side is the pair.
                     var standing = WholeProbes(candidates.Concat(extra).ToList(), fixedProbes);
                     var pairToken = _cancel.Token;
-                    var pairing = Task.Run(() => ProbeWallPairs.Find(standing, pairCheck.Receivers, geometry, pairCheck.Barrier, surface.InExcludedArea, pairToken), pairToken);
+                    var pairing = Task.Run(() => ProbeWallPairs.Find(standing, pairCheck.Receivers, geometry, pairCheck.Barrier,
+                        (spot, zone) => zone == OutdoorZone ? surface.InExcluded(spot) : surface.InExcludedArea(spot), pairToken), pairToken);
                     Track(pairing);
                     while (!pairing.IsCompleted)
                         yield return "pairs through the walls";
@@ -1399,7 +1400,8 @@ namespace SashaRX.UnityMeshLab
                     yield return "the referee: its probes against the places beside them";
                     var check = WholeCheck(optimizer, objects, geometry, sources, settings);
                     ProbeQualityReport after = null;
-                    foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
+                    ProbeQuality.Prepared set = null;
+                    foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => (set, after) = (tetrahedra, quality)))
                         yield return step;
                     // The places still outside with those probes, a round at a time: each round's probes measured with the set.
                     for (int round = 1; round < RefereeRounds && _air != null; round++)
@@ -1418,10 +1420,10 @@ namespace SashaRX.UnityMeshLab
                         candidates.AddRange(late);
                         foreach (string step in optimizer.Clear(candidates))
                             yield return step;
-                        foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))
+                        foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => (set, after) = (tetrahedra, quality)))
                             yield return step;
                     }
-                    var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(measured, after, extra, geometry, check.Barrier, settings, _cancel.Token, pairs), _cancel.Token);
+                    var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(measured, after, extra, set.Reads, geometry, check.Barrier, _cancel.Token, pairs), _cancel.Token);
                     Track(harm);
                     while (!harm.IsCompleted)
                         yield return "the referee: its probes against the places beside them";

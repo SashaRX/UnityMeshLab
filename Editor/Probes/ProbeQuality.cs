@@ -251,6 +251,18 @@ namespace SashaRX.UnityMeshLab
             public int ProbesInMovingObjects;
             // The probes at openings (null: none known): a close pair of two of them is counted apart.
             public ISet<Vector3> AtOpenings;
+
+            // The probes a place's blend takes, the corners of its tetrahedron with their weights; none outside the probes.
+            public List<(Vector3 probe, float weight)> Reads(Vector3 place)
+            {
+                var read = new List<(Vector3, float)>(4);
+                var weights = default(Vector4);
+                int found = Hull != null ? Hull.Find(place, out weights) : -1;
+                for (int k = 0; found >= 0 && k < 4; k++)
+                    if (weights[k] > 1e-4f)
+                        read.Add((Hull.Vertices[found][k].position, weights[k]));
+                return read;
+            }
         }
 
         // insideOnPurpose: where a moving object's probe stands at its centre, inside its model (ProbeMovingCentres): those of

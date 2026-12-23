@@ -202,7 +202,8 @@ After one measurement of the whole set, a place of the player outside the probes
 leak a probe at the place itself, none closer than 4 m to another on its floor. The rooms' places with heavy leaks
 are taken too, since the street's probes can spoil a room through its wall (Level_Plan, 2026-12-22: 37 bad places of
 the Market with the rooms' probes, 253 with the street's added). `TakeBackHarm` takes back a referee's probe that
-did the places within 4 m more harm than good.
+did more harm than good to the places whose blend reads it, each counted by the probe's weight there; a pair through
+a wall (`ProbeWallPairs`) must have done some good.
 
 **Clearing from colliders** is one query, the same in the run, in the measure and in the refinement after a bake:
 `Physics.CheckSphere` of 0.05 m in the scene's physics world, on the default raycast layers. A volume on Ignore

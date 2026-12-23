@@ -91,7 +91,18 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void NoPairInAnExcludedPlace()
         {
-            Assert.IsEmpty(ProbeWallPairs.Find(new[] { Probe }, Players(Player), Wall(), null, spot => spot.x > 0f));
+            Assert.IsEmpty(ProbeWallPairs.Find(new[] { Probe }, Players(Player), Wall(), null, (spot, zone) => spot.x > 0f));
+        }
+
+        // The calculation's volume holds the open ground's probes, not a room's: the pair goes by the place that asks for it.
+        [Test]
+        public void ThePlaceThatAsksDecidesWhereItsPairMayStand()
+        {
+            var room = Players(Player);
+            var ground = new List<ProbeReceiver> { new ProbeReceiver { position = Player, zone = ProbeRun.OutdoorZone } };
+            bool Outside(Vector3 spot, string zone) => zone == ProbeRun.OutdoorZone;
+            Assert.IsEmpty(ProbeWallPairs.Find(new[] { Probe }, ground, Wall(), null, Outside));
+            Assert.AreEqual(1, ProbeWallPairs.Find(new[] { Probe }, room, Wall(), null, Outside).Count);
         }
     }
 }

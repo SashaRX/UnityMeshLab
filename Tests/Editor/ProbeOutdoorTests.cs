@@ -1431,6 +1431,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 "the same places again: their probes stand there");
         }
 
+        // What the places at these x read of the probes: the others read none of them.
+        private static System.Func<Vector3, List<(Vector3 probe, float weight)>> Reads(params (float x, ProbeCandidate probe, float weight)[] read) =>
+            place => read.Where(entry => Mathf.Approximately(entry.x, place.x)).Select(entry => (entry.probe.position, entry.weight)).ToList();
+
         // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
         // wall from is taken back; the probe put for the place itself and one its blend does not read stay (Area_4_5 on
         // Level_Plan, 2026-12-22).
@@ -1460,7 +1464,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 (forNeighbour.position, .3f), (forItself.position, .1f), (new Vector3(-1f, 1.4f, 0f), .05f),
             };
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings);
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, Reads(), null, null);
 
             Assert.AreEqual(1, takenBack, "the neighbour's probe: .3 against it, nothing for it (Area_4_6's place still leaks .4)");
             Assert.AreEqual(ProbeCandidateStatus.Rejected, forNeighbour.status, "put for Area_4_6, lights Area_4_5");
@@ -1474,7 +1478,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AProbeThatMustHelpIsTakenBackWhereNoPlaceChanged()
         {
-            var settings = new ProbeOutdoorSettings();
             ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
             var before = new ProbeQualityReport();
             before.Problems.Add((At(0f), true, .4f, 3));
@@ -1490,7 +1493,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var referee = Pair(40f);
             var added = new List<ProbeCandidate> { helps, idle, referee };
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings, default, new[] { helps, idle });
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, Reads((0f, helps, .5f), (20f, idle, .5f)), null, null, default, new[] { helps, idle });
 
             Assert.AreEqual(1, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, helps.status, "the place beside it lost its light from behind a wall");
@@ -1500,12 +1503,36 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("1 stand", ProbeWallPairs.Note(new[] { helps, idle }));
         }
 
+        // Of two pairs beside a place that got better, the one its blend does not read did nothing for it: the referee's own
+        // probe there did (CodeRabbit on PR 1029).
+        [Test]
+        public void APairIsNotCreditedForWhatAnotherProbeDid()
+        {
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            ProbeCandidate Probe(float x) => new ProbeCandidate
+            {
+                position = new Vector3(x, 1.4f, 0f), found = new Vector3(x, 1.4f, 0f), status = ProbeCandidateStatus.Accepted,
+            };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), false, 0f, -1));
+            var referee = Probe(.2f);
+            var read = Probe(1f);
+            var near = Probe(-1.2f);
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, new ProbeQualityReport(), new List<ProbeCandidate> { referee, read, near },
+                Reads((0f, referee, .7f), (0f, read, .1f)), null, null, default, new[] { read, near });
+
+            Assert.AreEqual(1, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, near.status, "no corner of the place's tetrahedron");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, read.status);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, referee.status);
+        }
+
         // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
         // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
         [Test]
         public void TheRefereeKeepsAProbeBesideAPlaceThatJustCrossedTheThreshold()
         {
-            var settings = new ProbeOutdoorSettings();
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
             var before = new ProbeQualityReport();
@@ -1516,7 +1543,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(2f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
             after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, threshold * 1.5f) };
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads(), null, null);
 
             Assert.AreEqual(0, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
@@ -1527,7 +1554,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheRefereeKeepsAProbeThePlaceBesideItDoesNotReadThroughAWall()
         {
-            var settings = new ProbeOutdoorSettings();
             ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
             var before = new ProbeQualityReport();
             before.Problems.Add((At(4f), true, .5f, 3));
@@ -1536,7 +1562,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(4f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
             after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (new Vector3(-2f, 1.4f, 0f), .45f) };
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads(), null, null);
 
             Assert.AreEqual(0, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
@@ -1547,7 +1573,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheRefereeWeighsAProbeByTheLightItMoves()
         {
-            var settings = new ProbeOutdoorSettings();
             ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
             var before = new ProbeQualityReport();
             before.Problems.Add((At(0f), true, .67f, 3));
@@ -1559,7 +1584,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 after.Behind[after.Problems[after.Problems.Count - 1].receiver] = new List<(Vector3, float)> { (probe.position, .15f) };
             }
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, 1f)), null, null);
 
             Assert.AreEqual(0, takenBack, "three places .15 each against it (.45), its own place .67 to under .1 for it (.57)");
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
@@ -1570,7 +1595,6 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheRefereeKeepsAProbeThatHelpsMoreThanItHarms()
         {
-            var settings = new ProbeOutdoorSettings();
             ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
             var before = new ProbeQualityReport();
             before.Problems.Add((At(0f), true, .05f, 3));
@@ -1581,7 +1605,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var probe = new ProbeCandidate { position = new Vector3(2f, 1.4f, 0f), found = new Vector3(1f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
             after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .4f) };
 
-            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, null, null, settings);
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((1f, probe, .8f), (3f, probe, .8f)), null, null);
 
             Assert.AreEqual(0, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);

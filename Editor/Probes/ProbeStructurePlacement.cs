@@ -1473,37 +1473,27 @@ namespace SashaRX.UnityMeshLab
                 + (takenBack > 0 ? $", {takenBack} of them taken back for lighting other places through a wall." : ".");
         }
 
-        // How far from a place that got better the referee's probes it counts for may stand: the spacing its probes keep.
-        private const float HarmReach = 4f;
-
         // The referee's probes that do more harm than good to the places around them, by how much light each moves. A player
         // place whose light from behind a wall grew by more than the measure's threshold counts against each referee's probe
         // its blend reads through a wall (a vertex of its tetrahedron behind one, not a probe that only stands near: a new
         // probe also turns the tetrahedra around it), by the probe's weight there, at most the growth. A place that came
-        // inside the probes counts 1 for each one within HarmReach it sees in the open, one whose light from behind a wall fell
-        // by more than the threshold the fall. A probe with more against it than for it is rejected (a probe that keeps a
+        // inside the probes, or whose light from behind a wall fell by more than the threshold, counts for each probe its
+        // blend reads in the open the same way: by its weight, at most the gain. One the blend does not read did nothing for
+        // the place, however near it stands: without it the place's tetrahedron is the same. A probe with more against it than for it is rejected (a probe that keeps a
         // street's places from a room's light may light a place in that room: both count). A place missing from a measure
         // stood inside with no more than the threshold from behind a wall.
         // `mustHelp`: the probes among them put for no place of the measure (a pair through a wall, ProbeWallPairs), which
         // stay only where a place counts for them: one that changed no place's light is a probe nobody would see the
-        // difference of. The count.
-        internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
-            ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default, ICollection<ProbeCandidate> mustHelp = null)
+        // difference of. `reads`: the probes a place's blend takes in the set of `after`, with their weights
+        // (ProbeQuality.Prepared.Reads). The count.
+        internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added,
+            Func<Vector3, List<(Vector3 probe, float weight)>> reads, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, CancellationToken cancel = default, ICollection<ProbeCandidate> mustHelp = null)
         {
             if (before == null || after == null || added.Count == 0)
                 return 0;
-            var accepted = added.Where(probe => probe.status == ProbeCandidateStatus.Accepted).ToList();
-            // The referee's probes filed by cells of the reach (a place asks only the nine columns around it) and by position.
-            var near = new Dictionary<Vector2Int, List<ProbeCandidate>>(GridKeyComparer.Cell2);
             var at = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);
-            foreach (var probe in accepted)
-            {
-                var key = HarmCell(probe.position);
-                if (!near.TryGetValue(key, out var list))
-                    near[key] = list = new List<ProbeCandidate>();
-                list.Add(probe);
+            foreach (var probe in added.Where(probe => probe.status == ProbeCandidateStatus.Accepted))
                 at[probe.position] = probe;
-            }
             var was = Leaks(before);
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             var score = new Dictionary<ProbeCandidate, Harm>();
@@ -1527,9 +1517,9 @@ namespace SashaRX.UnityMeshLab
                 bool isThere = now.TryGetValue(receiver, out var current);
                 float newLeak = isThere ? current.leak : threshold;
                 if (!inside && (!isThere || current.inside))
-                    Credit(receiver, near, geometry, barrier, score, 1f);
+                    Credit(receiver, reads(receiver.position), at, geometry, barrier, score, 1f);
                 else if (inside && (!isThere || current.leak < leak - threshold))
-                    Credit(receiver, near, geometry, barrier, score, leak - newLeak);
+                    Credit(receiver, reads(receiver.position), at, geometry, barrier, score, leak - newLeak);
             }
             int count = 0;
             foreach (var entry in score.Where(entry => entry.Value.against > entry.Value.forIt))
@@ -1556,8 +1546,6 @@ namespace SashaRX.UnityMeshLab
             public ProbeReceiver worst;
             public float from, to;
         }
-
-        private static Vector2Int HarmCell(Vector3 at) => new Vector2Int(Mathf.FloorToInt(at.x / HarmReach), Mathf.FloorToInt(at.z / HarmReach));
 
         // A measure's player places that are problems, by position: inside the probes or not, the light from behind a wall.
         private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality)
@@ -1594,25 +1582,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A place that got better, for the referee's probes within HarmReach of it that it sees in the open, or that were put for it.
-        private static void Credit(ProbeReceiver receiver, Dictionary<Vector2Int, List<ProbeCandidate>> near, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
-            Dictionary<ProbeCandidate, Harm> score, float gain)
+        // A place that got better, for the referee's probes its blend reads and it sees in the open, or that were put for it:
+        // each by its weight there, at most the gain.
+        private static void Credit(ProbeReceiver receiver, List<(Vector3 probe, float weight)> read, Dictionary<Vector3, ProbeCandidate> at,
+            ProbeGeometryIndex geometry, ProbeSourceFilter barrier, Dictionary<ProbeCandidate, Harm> score, float gain)
         {
             var place = receiver.position;
-            var cell = HarmCell(place);
-            for (int column = 0; column < 9; column++)
+            foreach (var (position, weight) in read)
             {
-                if (!near.TryGetValue(new Vector2Int(cell.x + column % 3 - 1, cell.y + column / 3 - 1), out var probes))
+                if (!at.TryGetValue(position, out var probe))
                     continue;
-                foreach (var probe in probes.Where(probe => (probe.position - place).sqrMagnitude <= HarmReach * HarmReach))
-                {
-                    bool own = (probe.found - place).sqrMagnitude < 1e-6f;
-                    if (!own && geometry != null && ProbeQuality.Wall(geometry, barrier, place, probe.position, receiver.own, out _))
-                        continue;
-                    score.TryGetValue(probe, out var harm);
-                    harm.forIt += gain;
-                    score[probe] = harm;
-                }
+                bool own = (probe.found - place).sqrMagnitude < 1e-6f;
+                if (!own && geometry != null && ProbeQuality.Wall(geometry, barrier, place, position, receiver.own, out _))
+                    continue;
+                score.TryGetValue(probe, out var harm);
+                harm.forIt += Mathf.Min(weight, gain);
+                score[probe] = harm;
             }
         }
 

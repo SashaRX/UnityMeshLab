@@ -30,9 +30,10 @@ namespace SashaRX.UnityMeshLab
         public const float LeastOffset = .15f;
         private const float Step = .04f;
 
-        // The probes to add to `probes`, in an order that does not depend on theirs. `excluded`: where no probe is put.
+        // The probes to add to `probes`, in an order that does not depend on theirs. `excluded`: where no probe is put
+        // for a place of that zone (the open ground's keep to the calculation's volume, a room's go where its room is).
         public static List<ProbeCandidate> Find(IReadOnlyList<Vector3> probes, IReadOnlyList<ProbeReceiver> receivers, ProbeGeometryIndex geometry,
-            ProbeSourceFilter barrier, System.Func<Vector3, bool> excluded = null, CancellationToken cancel = default)
+            ProbeSourceFilter barrier, System.Func<Vector3, string, bool> excluded = null, CancellationToken cancel = default)
         {
             var added = new List<ProbeCandidate>();
             if (probes == null || receivers == null || geometry == null)
@@ -42,9 +43,9 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < order.Count; i++)
                 stand.Add(order[i], i);
             var players = new ProbeAssembly.SpatialHash(PlayerNear);
-            var places = receivers.Where(receiver => !receiver.IsObject).Select(receiver => receiver.position).ToList();
+            var places = receivers.Where(receiver => !receiver.IsObject).ToList();
             for (int i = 0; i < places.Count; i++)
-                players.Add(places[i], i);
+                players.Add(places[i].position, i);
             var all = new List<Vector3>(order);
 
             for (int i = 0; i < order.Count; i++)
@@ -52,17 +53,17 @@ namespace SashaRX.UnityMeshLab
                 if ((i & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 var probe = order[i];
-                if (!Across(probe, geometry, barrier, out var spot, out float wall) || excluded?.Invoke(spot) == true)
+                if (!Across(probe, geometry, barrier, out var spot, out float wall))
                     continue;
                 if (stand.Near(spot, PairNear).Any(other => Open(spot, all[other], geometry, barrier)))
                     continue;
-                if (!players.Near(spot, PlayerNear).Any(place => Open(spot, places[place], geometry, barrier)))
+                if (!players.Near(spot, PlayerNear).Any(place => excluded?.Invoke(spot, places[place].zone) != true && Open(spot, places[place].position, geometry, barrier)))
                     continue;
                 stand.Add(spot, all.Count);
                 all.Add(spot);
                 added.Add(new ProbeCandidate
                 {
-                    position = spot, found = probe, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.Isolation,
+                    position = spot, found = spot, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.Isolation,
                     reason = Prefix + "the probe on the other side had none here",
                     check = $"Wall {wall:0.##} m thick, the player within {PlayerNear:0.#} m of the spot",
                 });
