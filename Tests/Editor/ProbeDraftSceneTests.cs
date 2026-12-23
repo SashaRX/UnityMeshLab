@@ -1837,6 +1837,260 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckFile();
         }
 
+        // An edit goes to the file on a worker, the draft edited on meanwhile: the editor does not wait for the disk, and the
+        // file ends with the last edit.
+        [UnityTest]
+        public IEnumerator AnEditIsWrittenBehindTheEditorWithTheOnesAfterIt()
+        {
+            var draft = Select(a);
+            Edit(draft);
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            draft.Add(Vector3.back, "Later");
+            tool.DraftChanged();
+            UiLater.Tick();
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (draft.BeingWritten && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsFalse(draft.BeingWritten);
+            var loaded = ProbeDraft.Load(PathA);
+            try { CollectionAssert.AreEqual(new[] { Vector3.right, Vector3.up, Vector3.back }, loaded.probes.Select(probe => probe.position)); }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // What takes the draft away while a worker writes it (another scene, Save As, the window's end) finds the last edits in
+        // the file at once.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADraftThatGoesWhileItIsWrittenIsWhollyInItsFile(bool saveAs)
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            tool.DraftChanged();
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            Edit(draft);
+            // The edit's own delayed write finds the one under way and leaves it to its end.
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            if (saveAs)
+                Assert.IsTrue(EditorSceneManager.SaveScene(a, PathB));
+            else
+            {
+                tool.OnDeactivate();
+                active = false;
+                tool.OnWindowClosing();
+                Assert.IsTrue(draft == null);
+            }
+            var loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                CollectionAssert.AreEqual(new[] { Vector3.right, Vector3.right, Vector3.up }, loaded.probes.Select(probe => probe.position));
+                CollectionAssert.AreEqual(new[] { Vector3.forward }, loaded.deleted);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // Unity goes through the whole scene for the ID of an object the scene was not saved with yet (0.4-0.7 s in a level): the
+        // draft does not ask for it until the scene is saved, and finds the group all the same.
+        [UnityTest]
+        public IEnumerator ANewGroupIsNamedByItsIdOnceItsSceneIsSaved()
+        {
+            string file = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out var made);
+            Assert.IsFalse(ProbeDraft.HasIdInScene(made));
+            draft.Save();
+            Assert.IsFalse(ProbeDraft.HasIdInScene(made), "The save gave it an ID");
+            StringAssert.Contains("\"writeTargetId\": \"\"", File.ReadAllText(file));
+            // Another of its name does not stand in for it.
+            Group("New group", Vector3.left).transform.SetAsFirstSibling();
+            var loaded = ProbeDraft.Load(PathA);
+            try { Assert.AreSame(made, loaded.writeTarget); }
+            finally { Object.DestroyImmediate(loaded); }
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (draft.BeingWritten && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsFalse(draft.BeingWritten);
+            StringAssert.Contains(GlobalObjectId.GetGlobalObjectIdSlow(made).ToString(), File.ReadAllText(file));
+            loaded = ProbeDraft.Load(PathA);
+            try { Assert.AreSame(made, loaded.writeTarget); }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        [Test]
+        public void ANewGroupGoneWithItsUnsavedSceneIsNoOtherOfItsName()
+        {
+            Activate(a);
+            Group("Write here", Vector3.left);
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("Write here", out _);
+            draft.Save();
+            Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            a = EditorSceneManager.OpenScene(PathA, OpenSceneMode.Additive);
+            var loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                Assert.IsNull(loaded.writeTarget);
+                Assert.AreEqual(1, loaded.probes.Count);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // The scene is saved with no tab holding the draft, or closed while a write from before its save is under way: the file
+        // names the group by its ID all the same, and the scene opened again has it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ANewGroupIsNamedByItsIdWhateverTheDraftIsAtThen(bool beingWritten)
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out _);
+            tool.DraftChanged();
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            if (!beingWritten)
+            {
+                tool.OnDeactivate();
+                active = false;
+                tool.OnWindowClosing();
+                Assert.IsTrue(draft == null);
+            }
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            a = EditorSceneManager.OpenScene(PathA, OpenSceneMode.Additive);
+            var loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                Assert.IsTrue(loaded.writeTarget != null, File.ReadAllText(ProbeDraft.PathFor(ProbeDraft.Folder, PathA)));
+                Assert.AreEqual("New group", loaded.writeTarget.name);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // The group deleted, the draft read without it, the deletion undone: it is the draft's group again.
+        [Test]
+        public void ANewGroupDeletedAndBroughtBackIsStillNamed()
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out var made);
+            draft.Save();
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(made.gameObject);
+            var loaded = ProbeDraft.Load(PathA);
+            try { Assert.IsTrue(loaded.writeTarget == null); }
+            finally { Object.DestroyImmediate(loaded); }
+            Undo.PerformUndo();
+            loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                Assert.IsTrue(loaded.writeTarget != null);
+                Assert.AreEqual("New group", loaded.writeTarget.name);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // The write of the ID the file refuses is still to be made: the older file does not pass for the draft.
+        [UnityTest]
+        public IEnumerator AnIdTheFileRefusedIsWrittenByTheNextSave()
+        {
+            string file = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out var made);
+            draft.Save();
+            string older = File.ReadAllText(file);
+            // A directory in the file's place makes the swap fail on every OS.
+            File.Delete(file);
+            Directory.CreateDirectory(file);
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+                Assert.IsTrue(draft.BeingWritten);
+                double deadline = EditorApplication.timeSinceStartup + 10;
+                while (draft.BeingWritten && EditorApplication.timeSinceStartup < deadline)
+                    yield return null;
+                Assert.IsFalse(draft.BeingWritten);
+            }
+            finally { Directory.Delete(file); }
+            File.WriteAllText(file, older);
+            draft.Save();
+            StringAssert.Contains(GlobalObjectId.GetGlobalObjectIdSlow(made).ToString(), File.ReadAllText(file));
+        }
+
+        // A prefab's group has its ID through the instance: named by it once the scene is saved.
+        [Test]
+        public void AGroupOfAPrefabIsNamedByItsId()
+        {
+            Activate(a);
+            var template = Group("Probe prefab", Vector3.zero);
+            var asset = PrefabUtility.SaveAsPrefabAsset(template.gameObject, folder + "/Named.prefab");
+            Object.DestroyImmediate(template.gameObject);
+            var group = ((GameObject)PrefabUtility.InstantiatePrefab(asset, a)).GetComponent<LightProbeGroup>();
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            Assert.IsTrue(ProbeDraft.HasIdInScene(group));
+            var draft = Select(a);
+            draft.Import(group);
+            draft.Save();
+            StringAssert.Contains(GlobalObjectId.GetGlobalObjectIdSlow(group).ToString(), File.ReadAllText(ProbeDraft.PathFor(ProbeDraft.Folder, PathA)));
+        }
+
+        // A group chosen while a write is under way is in the write after it, also when the scene is gone by then.
+        [Test]
+        public void AGroupChosenDuringAWriteIsInTheFileOfTheSceneClosed()
+        {
+            Activate(a);
+            var first = Group("First", Vector3.left);
+            var second = Group("Second", Vector3.left);
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            var draft = Select(a);
+            draft.writeTarget = first;
+            Edit(draft);
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            draft.writeTarget = second;
+            tool.DraftChanged();
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            StringAssert.Contains("\"writeTargetPath\": \"Second\"", File.ReadAllText(ProbeDraft.PathFor(ProbeDraft.Folder, PathA)));
+        }
+
+        // The group goes with its scene before the draft's last write does: the file still names it.
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void ADraftWrittenAsItsSceneGoesStillNamesItsGroup(bool saveAs, bool editedMeanwhile)
+        {
+            Activate(a);
+            Group("Write here", Vector3.left);
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            var draft = Select(a);
+            draft.writeTarget = GameObject.Find("Write here").GetComponent<LightProbeGroup>();
+            Edit(draft);
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            if (editedMeanwhile)
+            {
+                draft.Add(Vector3.back, "Later");
+                tool.DraftChanged();
+            }
+            if (saveAs)
+                Assert.IsTrue(EditorSceneManager.SaveScene(a, PathB));
+            else
+                Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            string json = File.ReadAllText(ProbeDraft.PathFor(ProbeDraft.Folder, PathA));
+            StringAssert.Contains("\"writeTargetPath\": \"Write here\"", json);
+            StringAssert.Contains("\"writeTargetId\": \"GlobalObjectId_", json);
+        }
+
         [TestCase(true, false)]
         [TestCase(true, true)]
         [TestCase(false, true)]

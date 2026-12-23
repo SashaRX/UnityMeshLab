@@ -60,6 +60,9 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (reboundDraft.HasValue && reboundDraft.Value.draft == draft && reboundDraft.Value.rooms == roomsByPath)
                 return;
+            // The copy kept of the file is to have the last edits: a later draw, once they are in it.
+            if (draft.BeingWritten)
+                return;
             reboundDraft = (draft, roomsByPath);
             if (!ProbeDraft.NeedsRebind(draft.probes, roomKeys))
                 return;
