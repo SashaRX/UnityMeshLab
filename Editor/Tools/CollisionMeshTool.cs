@@ -180,7 +180,7 @@ namespace SashaRX.UnityMeshLab
         // The window read its model again: another one, or this one after an Undo, an edit in another tab or a save.
         public override void OnRefresh()
         {
-            estimate.SetSources(null, Array.Empty<(Mesh, string)>());
+            estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
             refreshCount++;
             existingStale = true;
@@ -200,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             if (key != estimateSourceKey)
             {
                 estimateSourceKey = key;
-                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName)));
+                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName, source.node.metres)));
             }
             if (estimate.Step(SimplifiedSettings())) Repaint();
         }
@@ -209,8 +209,8 @@ namespace SashaRX.UnityMeshLab
 
         // What the source meshes are: the model, the level they are of, and each entry's mesh and whether it is
         // included, so an entry turned off in another tab or a mesh replaced reads them again; and each refresh counts,
-        // for a mesh changed in place.
-        string EstimateSourceKey() => SourcesKey() + "/" + refreshCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // for a mesh changed in place. The model's scale too: the estimate says how far off in metres of the scene.
+        string EstimateSourceKey() => SourcesKey() + FormattableString.Invariant($"/{refreshCount}/{Metres(ctx.LodGroup.transform)}");
 
         string SourcesKey() => MeshesKey() + "/" + ctx.SourceLodIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
 

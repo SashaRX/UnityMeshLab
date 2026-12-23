@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         {
             internal string mesh;
             internal int sourceTriangles, resultTriangles;
-            /// <summary>meshoptimizer's own estimate with the flat cleanup and a remesh, model units.</summary>
+            /// <summary>meshoptimizer's own estimate with the flat cleanup and a remesh, in metres of the scene.</summary>
             internal float error;
             internal string failure;
         }
@@ -31,6 +31,7 @@ namespace SashaRX.UnityMeshLab
         {
             internal string name;
             internal Mesh mesh;
+            internal float metres;
             internal Vector3[] positions;
             internal int[] indices;
             internal string error;
@@ -52,14 +53,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Reading the meshes or estimating for settings other than the shown ones.</summary>
         internal bool Busy => nextRead < inputs.Count || running != null || pendingKey != null;
 
-        /// <summary>The meshes to estimate, named; a new set (another model, another source LOD) starts over.</summary>
-        internal void SetSources(string key, IReadOnlyList<(Mesh mesh, string name)> meshes)
+        /// <summary>
+        /// The meshes to estimate, named, each with the metres a unit of it takes in the scene (its object's scale); a
+        /// new set (another model, another source LOD) starts over.
+        /// </summary>
+        internal void SetSources(string key, IReadOnlyList<(Mesh mesh, string name, float metres)> meshes)
         {
             if (key == sourceKey) return;
             Stop();
             sourceKey = key;
             inputs.Clear();
-            foreach (var (mesh, name) in meshes) inputs.Add(new Input { mesh = mesh, name = name });
+            foreach (var (mesh, name, metres) in meshes) inputs.Add(new Input { mesh = mesh, name = name, metres = metres > 0 ? metres : 1f });
             nextRead = 0;
             Lines = null;
             shownKey = pendingKey = runningKey = null;
@@ -158,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                     if (result.ok)
                     {
                         line.resultTriangles = result.indices.Length / 3;
-                        line.error = result.resultError;
+                        line.error = result.resultError * input.metres;
                     }
                     else line.failure = result.error;
                 }
@@ -189,8 +193,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (made > 0)
                 words.Add((over > 0 ? UiState.Warning : UiState.Ok, string.Format(CultureInfo.InvariantCulture,
-                    "{0:N0} triangles in {1} (from {2:N0}), at most {3:0.###} units off", result,
-                    made == 1 ? "1 mesh" : made + " meshes", source, error)));
+                    "{0:N0} triangles in {1} (from {2:N0}), at most {3} off", result,
+                    made == 1 ? "1 mesh" : made + " meshes", source, CollisionReport.Length(error))));
             if (over > 0)
                 words.Add((UiState.Warning, $"{(over == 1 ? "1 mesh needs" : over + " meshes need")} more than {settings.targetTriangles} triangles to stay within Max Error: raise Max Error in Fine-tuning to reach the budget"));
             if (lines.Count > 1 || made == 0)
