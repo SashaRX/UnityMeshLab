@@ -341,20 +341,70 @@ namespace SashaRX.UnityMeshLab
                     "turned back on at any time. Only for scenes that were saved once.");
                 return;
             }
-            if (UiList.Header(ref state.turnedOffSort, (null, TurnedOffStatusColumn, false), (TurnedOffObjectTitle, 0f, true),
-                    (TurnedOffSceneTitle, TurnedOffSceneColumn, true), (TurnedOffStateTitle, StateColumn, true), (TurnedOffWhenTitle, TurnedOffWhenColumn, true),
-                    (null, RowActionsColumn, false)))
+            if (UiList.Header(ref state.turnedOffSort, (null, TurnedOffStatusColumn, false, null),
+                    (TurnedOffObjectTitle, 0f, true, "The object this tab turned off. A click selects it."),
+                    (TurnedOffSceneTitle, TurnedOffSceneColumn, true, "The scene the object is in."),
+                    (TurnedOffStateTitle, StateColumn, true, "The state the object had in the result when it was turned off."),
+                    (TurnedOffWhenTitle, TurnedOffWhenColumn, true, "When the object was turned off: day, month and time."),
+                    (null, RowActionsColumn, false, null)))
             {
                 SortTurnedOff();
                 SaveWindowPreferences();
                 Repaint();
             }
+            turnedOffRowPicked = PickedTurnedOff();
+            rowFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref turnedOffScroll, ref turnedOffViewHeight, turnedOffRows, DrawTurnedOffRow);
+            TurnedOffKeys();
+        }
+
+        const string TurnedOffKeysName = "Visibility.TurnedOff";
+        // The row the keys start from and the band stands on, by its entry: the rows are read again after every change.
+        TurnedOffRow turnedOffRowPicked;
+        string turnedOffPicked;
+        // The selection the pick was made with: another one, made in the Hierarchy or the Scene view, picks its own row.
+        GameObject turnedOffPickedWith;
+
+        TurnedOffRow PickedTurnedOff()
+        {
+            var selected = Selection.activeGameObject;
+            if (selected != turnedOffPickedWith)
+            {
+                turnedOffPickedWith = selected;
+                turnedOffPicked = selected == null ? null : turnedOffRows.Find(row => row.gameObject == selected)?.entry.id;
+            }
+            return turnedOffPicked == null ? null : turnedOffRows.Find(row => row.entry.id == turnedOffPicked);
+        }
+
+        // An object gone from the scene is picked all the same, so the keys go on past its row.
+        void PickTurnedOff(TurnedOffRow row)
+        {
+            if (row.gameObject != null) Selection.activeGameObject = row.gameObject;
+            turnedOffPickedWith = Selection.activeGameObject;
+            turnedOffPicked = row.entry.id;
+        }
+
+        // Up and Down (and a page, Home, End) move through the list, F frames the picked row's object, as in the result's list.
+        void TurnedOffKeys()
+        {
+            var key = UiList.Keys(TurnedOffKeysName, ref turnedOffScroll, turnedOffViewHeight, turnedOffRows.Count,
+                () => turnedOffRowPicked != null ? turnedOffRows.IndexOf(turnedOffRowPicked) : -1, out int at);
+            if (key == UiKey.Frame && at >= 0)
+            {
+                var framed = turnedOffRows[at];
+                if (framed.gameObject == null) return;
+                UiKeys.Use(TurnedOffKeysName);
+                Later(() => FrameTurnedOff(framed));
+                return;
+            }
+            if (!UiKeys.Moves(key) || at < 0) return;
+            PickTurnedOff(turnedOffRows[at]);
+            Repaint();
         }
 
         void DrawTurnedOffRow(TurnedOffRow row)
         {
-            using (UiList.Row())
+            using (UiList.Row(row == turnedOffRowPicked, rowFocused))
             {
                 var status = row.Status;
                 switch (status)
@@ -367,7 +417,8 @@ namespace SashaRX.UnityMeshLab
                 var content = new GUIContent(row.entry.name ?? "(unnamed)", row.entry.path);
                 if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
-                    Selection.activeGameObject = go;
+                    UiKeys.Claim(TurnedOffKeysName);
+                    PickTurnedOff(row);
                     EditorGUIUtility.PingObject(go);
                 }
                 GUILayout.Label(row.sceneName, GUILayout.Width(TurnedOffSceneColumn));
@@ -388,6 +439,8 @@ namespace SashaRX.UnityMeshLab
 
         static void FrameTurnedOff(TurnedOffRow row)
         {
+            // Put off from a key: the object may be gone by now.
+            if (row.gameObject == null) return;
             Selection.activeGameObject = row.gameObject;
             var view = SceneView.lastActiveSceneView;
             if (view == null) return;
