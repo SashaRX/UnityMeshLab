@@ -1,48 +1,55 @@
 # Mesh Lab interface rules
 
 One look and one way of working for every tab of the Mesh Lab window. The rules are
-carried by the shared layer in `Editor/Ui/`; a tab follows them by drawing through
-that layer, not by repeating its numbers.
-
-A tab moves to the layer in its own pull request. Until then its old drawing code
-stays as it is; new interface code is written through the layer from the start.
+carried by the shared layer in `Editor/Ui/` (with `UiTheme`, `UiJob`, `UiLater`,
+`UiDialogs` and their like in `Editor/Core/Ui/`, for the Probes and Visibility
+assemblies); a tab follows them by drawing through that layer, not by repeating its
+numbers. Every tab of the window is drawn through it, and so is the Project Settings
+page.
 
 ## The layer
 
 | Type | What it gives a tab |
 |------|---------------------|
 | `UiTheme` | Every colour and size: button roles (`UiRole`), states (`UiState`), heights, widths, spacing, the tab colours of the hub's tab bar |
-| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons) |
-| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Colour`, `Ramp` (a colour gradient), `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box). A `Check` label longer than the label column keeps all its words, the box after them |
+| `UiActions` | Buttons: `Primary` (30 px, bold, one per screen; the reason it is off also stands under it, and `landmark` is the name the guide knows it by where the words on it change), `Button` (24 px), `Row` (18 px mini, in a list row); each takes the reason it is off. `Chip` (a small toggle over a list: a state it shows, a layer of the Scene view; as wide as its words, or at a width where chips fill a row of a Scene view panel), `Segments` (one of several, as joined buttons), `Pick` (a row of a list picked by a click) |
+| `UiFields` | Settings at fixed widths: `Float`, `Int`, `Check`, `Slider`, `IntSlider`, `Range` (from–to), `Choice`, `Popup`, `DelayedInt`, `Text`, `Object`, `Vector`, `Colour`, `Ramp` (a colour gradient), `Layers`, `OptionalTag` / `OptionalLayer` (a tag or a layer behind a box: unticked is any), `Words`, `NumberRow` + `Number`; `Search` (a list's search box). A `Check` label longer than the label column keeps all its words, the box after them; `Tick` is a box with its name to the right, for a row that is something to leave in or out. A `Slider` can carry a small button at its end |
 | `UiColumns` | A full-window tab's layout: the settings column and the result pane with a divider the user drags, stacked in a narrow window; a tab with a long column hands its main action as the `footer`, which stays in view under the scrolling part |
 | `UiSteps` | A tab that works in steps: the steps in a list on the left (each with its state, what it holds now and its action), a divider the user drags, the chosen step beside it; a row of tabs over the step in a narrow window |
-| `UiStageRow` | A stage of a pipeline in a sidebar tab (Foliage Normals, Remesh & Bake, UV2 Transfer): `Header` (number, state icon, title, what the stage holds, "(settings changed)" while out of date; a fold kept per project; a switch for a stage that can be off), `Action` (the stage's button, its work in flight drawn on it in the state's colour) |
+| `UiStageRow` | A stage of a pipeline in a sidebar tab (Foliage Normals, Remesh & Bake, UV2 Transfer): `Header` (number, state icon, title, what the stage holds, "(settings changed)" while out of date, or the stage's own reason, `StaleWords`; a fold kept per project; a switch for a stage that can be off), `Switch` (the same header with a switch and no fold, for short stages: UV2 Transfer), `Action` (the stage's button, its work in flight drawn on it in the state's colour) |
 | `UiCheckRow` | A check of a tab that checks and fixes (Cleanup, LOD Setup): the state's icon, the name, what the last run found ("not checked", "OK", "3 meshes", "(out of date)" after a change), Show once the run found problems that have a place on the model, one button: Check, turning into Fix once the run found something a fix mends (`FixLabel`, in the overwrite colour, where the fix writes a file at once: "Fix in FBX…"; none where one button over the rows runs them all); `Summary` / `Counted` for a group's closed header |
 | `UiFlow` | What stands in a pane wider than a column: `Fields` (rows of fields in as many columns as fit), `Toolbars` (two rows of buttons on one line where both fit) |
 | `UiSplit` | A divider between two panes: `Vertical` (left / right), `Horizontal` (above / below); `UiSizes` keeps a pane's size per project |
 | `UiList` | A long list: `Header` (column titles; with the tab's `UiSort`, a title that orders the list is a button marked ↕, ▲ or ▼, and a column may carry a tooltip saying what it holds), `Rows` (only the rows in view are drawn), `Row` (one row's scope) |
 | `UiTree` | A tree of objects as Unity's Hierarchy draws it: `Layout` (eye gutter, indent, foldout, icon, name), `Band` (the selection's blue band, grey without the focus; the hovered row lit), `Eye` + `VisibilityOf` / `ToggleHidden` (Unity's scene visibility: click hides with all below, Alt + click the object alone), `Label` (icon, name, a quieter note after it), `Icon` (the editor's own icons) |
+| `UiKeys` | The keyboard of every list, tree and steps list, as the Hierarchy answers it ([Keys and mouse](#keys-and-mouse)) |
 | `UiSection` | Groups: `Draw` (a titled box that folds by its title, kept per project), `FoldBox` (the same with what is inside on the closed title; with its values' defaults, a Defaults button beside the title and "(changed)" while closed), `Fold` (the header says what is inside while closed), `Tuning` ("(changed)" and Defaults), `Debug` (only with Show Debug UI on) |
 | `UiSetting` | A setting that explains itself: `Slider`, `Check`, `Segments`, `Float`, `Int`, each with a line under the field that says what more or less of it does; its row lights up under the pointer. For a tab's settings that are numbers nobody can read without a picture |
 | `UiDiagram` | A live picture beside such settings: `Group` (the words, the picture, its settings; side by side in a wide column, else the picture above), `Box` / `Disc` / `Ring` / `Text` / `Measure` in the picture's own units, `Knob` (a setting's measure dragged in the picture), `Switch` (a thing a click turns on and off). Drawn from the settings' values, never a fixed image |
-| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel) |
+| `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel), small text in a state's colour at a place of the caller's (`Badge`) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
+| `UiEditTarget` | The levels of the selected object (the scene object, each prefab variant, the base prefab, the model) as the fold **Target** over a sidebar tab, drawn by the hub; `Operation` is the row by a button that says which of them it writes to |
+| `UiDialogs` | Every dialog and file panel (`Ask`, `Choose`, `SaveFile`, `SaveFileInProject`, `OpenFile`, `OpenFolder`) and a window of ours shown modal (`ShowModal`). The time a user takes to answer is theirs and is left out of what the log counts as a hold. Never `EditorUtility.DisplayDialog` or a file panel elsewhere |
 | `UiToolbar` | The controls of a toolbar over or under a view (the hub's canvas bars): `Button`, `Toggle`, `Pick` (one of several), `Popup`, `Bar` (a value dragged along a bar); each takes its tooltip and is found by the guide |
 | `UiLandmarks` | Where each control stands in the window now, by the words on it: what the guide points at and explains. The helpers of the layer mark what they draw; a tab calls `Mark` / `MarkLast` only for a control it draws by hand, and `Ends` after what stands inside a title it draws by hand |
 | `UiLater` | Work put off until the current event is over, run at the editor's next update (`Run`, `RunOnce`, `Cancel`). Never `EditorApplication.delayCall` for work a user waits for: Unity holds it back while its window is not in focus |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
-Never in a tab: a `new Color(...)`, `GUI.backgroundColor` or `GUI.contentColor` set
-by hand, a numeric `GUILayout.Height` / `GUILayout.Width` (a list's columns are named
-constants of the tab), `EditorGUILayout.HelpBox`, a modal progress bar, a private
-copy of a helper the layer has.
+Never in a tab: a `new Color(...)`, `GUI.color`, `GUI.backgroundColor` or
+`GUI.contentColor` set by hand, a numeric `GUILayout.Height` / `GUILayout.Width`, the
+smallest and largest ones included (a list's columns are named constants of the tab),
+`EditorGUILayout.HelpBox`, a modal progress bar, a file written in place
+(`File.WriteAll…`: `WholeFile`), a list's key read by hand (`UiKeys`), a private copy
+of a helper the layer has.
 
-A tab that moved to the layer is listed in `Tests/Editor/UiMigratedTabsTests.cs`,
-which reads its file and fails on any of these. What a listed tab still does against
-a rule is in that test's `Pending` list with what ends it, never left unsaid.
-Visibility (`Editor/Tools/VisibilityTool.cs`) is the reference: read it before moving
-another tab.
+The files of the tabs are listed in `Tests/Editor/UiMigratedTabsTests.cs`, which reads
+them and fails on any of these: a new tab, and a new file of a tab, is added there. What
+a listed file still does against a rule goes into that test's `Pending` list with what
+ends it, never left unsaid; the list is empty now. The drawing of the canvas and the 3D
+view (`UvCanvasView.cs`, `MeshViewport3D.cs`, `UvTransferWorkflow.cs`) and the palettes
+are no part of it. Visibility (`Editor/Tools/VisibilityTool.cs`) is the reference: read
+it before writing another tab.
 
 ## Layout
 
@@ -79,13 +86,16 @@ another tab.
   two columns (370 + 420 px), the steps are a row of tabs over the step, their
   summaries in the tooltips.
 - A sidebar tab that runs a pipeline (Foliage Normals, Remesh & Bake, UV2 Transfer)
-  has its stages one under another, each a `UiStageRow`: a header with the number,
-  the state's icon, the title and what the stage holds now ("2,340 tris"), marked
-  "(settings changed)" while the result was made with other settings; the stage's
-  settings under it, then its action. A stage that can be turned off has its switch in
-  the header, and its settings go while it is off. The whole run is the tab's primary
-  action under the stages, Apply and Clear beside each other under it. All three
-  pipelines look and work the same.
+  puts the whole run first: what it works on, the few settings most models need, the
+  primary action that runs every stage (**Make Leaf Normals**, **Run All Stages**,
+  **Make Lightmap UVs**), the result with its save. The stages stand below, one under
+  another, for whoever tunes one or runs it alone. Each is a `UiStageRow`: a header with
+  the number, the state's icon, the title and what the stage holds now ("2,340 tris"),
+  marked "(settings changed)" while the result was made with other settings; the stage's
+  settings under it, then its action. The stages start closed. A stage that can be turned
+  off has its switch in the header, and its settings go while it is off. Stages of two or
+  three settings need no folds (UV2 Transfer has them under Fine-tuning, as
+  `UiStageRow.Switch`): one switched on shows its settings at once.
 - A tab that checks and fixes (Cleanup, LOD Setup) has its checks as `UiCheckRow`s
   in folds by subject, each closed fold counting what its checks found ("1 error, 2
   observations"). A row's button is Check (reads, changes nothing) until its run found
@@ -179,7 +189,7 @@ tab adds its id there; a test fails until it does.
 - A message box is for what the user has to act on: an error, a warning, a result
   out of date.
 - A button that cannot be pressed says why (`blockedBy`): "Tick a room first", not a
-  grey button with no reason.
+  grey button with no reason. Its tooltip gives the reason first, then what it does.
 - Interface text is English, sentence case for sentences, Title Case for buttons.
 
 ## Guiding the user
@@ -197,9 +207,11 @@ tab adds its id there; a test fails until it does.
   that order. What a list is ordered by is kept with the tab's preferences, under
   the column's title. A column of buttons has no title and does not order.
 - One primary action per screen, in the same place in every tab.
-- A tab stands in a group of the hub's first row (`HubTabGroups`: Model, Surface, Level),
-  in the order of the work, with its job in the reader's words ("Make LOD levels"): the
-  same words are its tooltip and its card on the Start tab. A new tab is added there.
+- A tab stands in a group of the hub's first row (`HubTabGroups`: Start, Model, Surface,
+  Level, and Developer with Show Debug UI on), in the order of the work, with its job in
+  the reader's words ("Make LOD levels"), the title of its card on the Start tab, and a
+  sentence of what it takes and gives, its tooltip. A new tab is added there; a tab that
+  the table does not know (one a project adds) stands in the group Other under its name.
 - The save buttons under the sidebar are the same on every tab and what they save is not:
   a tab with a result of its own says what a save writes and what has to be done before
   there is something to save (`IUvToolSave`). A tab whose save is another one (Remesh & Bake
@@ -216,12 +228,13 @@ tab adds its id there; a test fails until it does.
 - A tab whose next click is on the model while the canvas shows the UV layout says so and
   offers the turn (`UvToolContext.ShowModelIn3D`), instead of words that send the user to
   the switch.
-- Each tab has a page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in
-  both), shown beside it: what it is for, the whole job in steps, a table of its controls
-  whose first column is the label in bold. A lesson (`lessons/`) walks through the job and
-  points at the controls. A label renamed, added or removed in code is changed on the page
-  in both languages in the same pull request; `Tools~/check_guide.py` (CI) holds the
-  labels, the links and the two languages together.
+- A tab's page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in both)
+  is shown beside it: what it is for, the whole job in steps, a table of its controls
+  whose first column is the label in bold. Beside a tab with no page yet the guide says in
+  a line what the tab is for and shows the page about the window. A lesson (`lessons/`)
+  walks through a job and points at the controls. A label renamed, added or removed in
+  code is changed on the page in both languages in the same pull request;
+  `Tools~/check_guide.py` (CI) holds the labels, the links and the two languages together.
 - Steps that follow each other show their state (`UiState`) and what the next one is
   (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
   … going on, · not made, ⏭ optional and left out).
@@ -243,15 +256,23 @@ The window never freezes the editor.
   of them; a step over `UiJob.StepBudgetSeconds`, 50 ms, is named in the log when its
   stage ends, and is a bug to fix), the calculation runs on a
   worker over plain arrays (`OnWorker`), the result is applied on the main thread,
-  in slices again when it is many objects.
+  in slices again when it is many objects. A step that meets pure work in its middle
+  hands it to a worker and waits for it a frame at a time (`UiJob.Wait`).
+- A long step says which part it is in (`UiJob.Doing`), and the log names the part that
+  took longest. One call of Unity's that can be neither split nor moved to a worker (a
+  `Lightmapping.Tetrahedralize`) is said as `UiJob.UnityCall`: its time is taken out
+  before the step is held against the budget, and the log names it on its own.
+- What holds the editor outside a job's steps is named in the log too: a tab's drawing,
+  its Scene view drawing or a button's action over 0.25 s, with the last button pressed
+  before it (`UiHoldMeter`).
 - Progress and Cancel stand in one place for every tab: the strip at the bottom of
   the window. A job's row is there (`UvProgress`), and so is a row for a tab's own run
   that is no job (`MeshLabTab.OwnWork`, `OwnWorkProgress`, `OwnWorkWords`,
   `CancelOwnWork`; the hub reads them through `IUvToolOwnWork`): the same bar, the
   tab's name and where the run is, Cancel in the same spot at the right edge, the rows
   one over another when several run. A tab never draws a progress bar or a Cancel of
-  its own: where its run was started it says in a line that it runs. Esc cancels. No
-  modal progress dialog.
+  its own: where its run was started it says in a line that it runs. No modal progress
+  dialog.
 - A tab with steps also shows the work on the step it belongs to (`UiStep.Progress`):
   the done part of the step's button washed in the colour of the step's state, over a
   bar along its lower edge, pulsing as a working tab's button does.
@@ -324,17 +345,21 @@ The window never freezes the editor.
   `AtOnce` stage, and neither is an FBX SDK edit: the file is read on the main thread,
   edited on a worker, imported on the main thread. CI holds the line:
   `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
-  blocking wait (`.GetAwaiter().GetResult()`, `.Wait()`), `Thread.Sleep`, modal
-  progress bar or `AssetDatabase.Refresh` that `Tools~/main_thread_holds.txt` does not
-  list with its reason, and on a count there that is higher than the code's: the list
-  only shrinks.
+  blocking wait (`.GetAwaiter().GetResult()`, `.Wait()`, `Task.WaitAll`, `WaitForExit`),
+  `Thread.Sleep`, modal progress bar, `AssetDatabase.Refresh`, synchronous import
+  (`ImportAsset`, `SaveAndReimport`, `LoadPrefabContents`, `SaveAsPrefabAsset`,
+  `ModelExporter`), read of a whole FBX (`FbxSourceDocument.Load`, fine on a worker),
+  scan that grows with the project (`FindAssets`, `GetDependencies`,
+  `CollectDependencies`, `FindObjectsOfTypeAll`), `SaveAssets` or `OpenScene` that
+  `Tools~/main_thread_holds.txt` does not list with its reason, and on a count there that
+  is higher than the code's: the list only shrinks.
 
 ## Keys and mouse
 
 | Input | Does |
 |-------|------|
-| Ctrl+Enter | the tab's primary action |
-| Esc | cancels the running job, else clears the selection of the tab's list |
+| Ctrl+Enter | the tab's primary action (not in the code yet) |
+| Esc | clears the selection a tab made in the Scene view (the draft's probes and Inspect in Light Probes), gives up a name being edited; held while the editor is held, stops the running job |
 | Tab | UV ↔ 3D in the canvas |
 | F | frames the selection |
 | Delete | removes the selected rows where the tab allows it |
@@ -358,8 +383,7 @@ focused one through `UiList.Pressed`): the arrows move it and Space ticks it, a 
 list drawn in the column through `UiList.TickKeys`. Never
 read `KeyCode.UpArrow` / `DownArrow` / `F2` / `Delete` for a list in a tab.
 
-A key works where the tab's primary action is visible, and is named in that action's
-tooltip.
-
-Tab, F and the keys of the lists work today; the others come with the shortcuts change
-and are listed here so that no tab takes these keys for something else.
+Ctrl+Enter comes with the shortcuts change: it will work where the tab's primary action
+is visible and be named in that action's tooltip. It is listed here so that no tab takes
+the key for something else. A row's double click and menu are where a list has them, not
+in every list: both in reStruct's tree, the menu in the rooms of Light Probes.

@@ -10,6 +10,8 @@ Artists and technical artists who prepare models and levels in Unity 6. No scrip
 
 ## Install
 
+You need Unity 6 (6000.0) or newer, and [Git](https://git-scm.com/downloads) on the computer: Unity downloads the package with it. If you install Git only now, start Unity again.
+
 1. In Unity open **Window > Package Manager**.
 2. Press **+**, then **Install package from git URL…**
 3. Paste:
@@ -18,17 +20,17 @@ Artists and technical artists who prepare models and levels in Unity 6. No scrip
 https://github.com/SashaRX/UnityMeshLab.git#upm
 ```
 
-You need Unity 6 (6000.0) or newer. The [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) package is installed along with it. Windows x64, Linux x64 and macOS are supported; on macOS ray queries run without the Embree library, so baking and visibility take longer.
+The [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) package is installed along with it. Windows x64, Linux x64 and macOS are supported. On macOS Mesh Lab runs without the Embree library, so Baking, Remesh & Bake, Light Probes and Visibility take longer there.
 
 To update, press **Update** on the package in the Package Manager.
 
 ## First steps
 
-1. Open **Tools > Mesh Lab > Open Mesh Lab**.
-2. Select a model in the **Hierarchy**.
-3. Press **Guide** at the top of the window and take the five-minute lesson. It points at each control and waits for you.
+1. Open **Tools > Mesh Lab > Open Mesh Lab**. The first time, the window opens on the tab **Start**.
+2. Press **Take the tour of the window**. The lesson takes five minutes, points at each control, waits for you and changes nothing in your project.
+3. Go back to **Start**. It lists every job as a card; **Open** on the card opens the tab that does it.
 
-The **Start** tab lists every job with the tab that does it.
+Most tabs of **Model** and **Surface** work on the object you select in the **Hierarchy**: drag an FBX into a scene and click it there. **Guide** at the top of the window explains the tab you are in, in English or Russian.
 
 ## What it does
 
@@ -40,16 +42,16 @@ The **Start** tab lists every job with the tab that does it.
 | [reStruct](Documentation~/Guide/en/restruct.md) | The inside of an FBX changed without a 3D editor: pivots, names, hierarchy, splitting, merging and extracting objects. Prefabs and open scenes that use the model follow the change. |
 | [LOD Gen](Documentation~/Guide/en/lod-gen.md) | Simpler copies of a mesh for the distance, with silhouettes, sharp edges and UV seams kept. |
 | [UV2 Transfer](Documentation~/Guide/en/uv2-transfer.md) | One lightmap layout for every LOD level, made from the texture UVs of LOD0, so a single bake fits them all. |
-| [Collision](Documentation~/Guide/en/collision.md) | Colliders made for each part of a model in the way that suits it. |
+| [Collision](Documentation~/Guide/en/collision.md) | Simple shapes for physics, made for each part of a model in the way that suits it, and the colliders that use them. |
 | [LOD Setup](Documentation~/Guide/en/lod-setup.md) | The LODGroup in order: distances, which object is in which level, names, a check before the save. |
-| [Prepare](Documentation~/Guide/en/prepare.md) | The project's whole chain of steps run over many models at once, by hand, at import or in batch mode. |
+| [Prepare](Documentation~/Guide/en/prepare.md) | Many models brought to your project's standard in one run: checks, repairs, import settings, materials, colliders, a prefab. By hand, on the first import or in batch mode. |
 
 **Surface: what lies on a model**
 
 | Tab | What you get |
 |---|---|
-| [Baking](Documentation~/Guide/en/baking.md) | Ambient occlusion and colour layers in vertex colours; occlusion or lighting in a texture. |
-| [Remesh & Bake](Documentation~/Guide/en/remesh-bake.md) | One clean mesh made of a complex model, unwrapped, with the old textures baked onto it. |
+| [Baking](Documentation~/Guide/en/baking.md) | Ambient occlusion and colour layers in vertex colours; occlusion or lighting in a texture; colour variants of a model. |
+| [Remesh & Bake](Documentation~/Guide/en/remesh-bake.md) | One clean mesh made of a complex model, unwrapped, with the old textures baked onto it. It is saved as a new model. |
 | [Foliage Normals](Documentation~/Guide/en/foliage-normals.md) | Leaves lit as one soft volume. |
 | [Texture Packer](Documentation~/Guide/en/texture-packer.md) | Grey maps packed into the channels of one texture. |
 
@@ -58,19 +60,22 @@ The **Start** tab lists every job with the tab that does it.
 | Tab | What you get |
 |---|---|
 | [Light Probes](Documentation~/Guide/en/light-probes.md) | Probes placed where the light changes, in rooms and in the open, and checked after a bake. |
-| [Visibility](Documentation~/Guide/en/visibility.md) | The objects nobody can see from anywhere the player walks. |
+| [Visibility](Documentation~/Guide/en/visibility.md) | The objects nobody can see from anywhere the player walks, to turn off or to leave out of prefabs. |
 
 ## What happens to your files
 
-- What a tab makes stands in the open scene first. Files change only when you press a button that says so.
-- **Overwrite FBX** changes the model's own file. The new file is written in full before the old one is replaced, and Undo cannot bring the old one back: keep the project in version control.
+- Most of what a tab makes stands in the open scene first. It is lost when Unity closes, unless you saved it into a file.
+- **Overwrite FBX** changes the model's own file. It asks first and lists the files. The new file is written in full before the old one is replaced, and Undo cannot bring the old one back: keep the project in version control.
 - **Export New FBX** leaves the old file as it is.
+- Some buttons write files at once, and their tooltips say so: those of reStruct, which keeps a copy of every file it changed, **Fix in FBX…** and **Fix and Reimport** in Cleanup, **Apply** in Prepare.
+- UV2 Transfer turns off the import settings of the model that would change its mesh. It names them before the run and can put them back.
+- A model is prepared without a press only where a recipe of Prepare has **Run on First Import** on. It is off to begin with.
 - Long work runs in the background with progress and **Cancel**; Unity stays usable meanwhile.
 
 ## Documentation
 
 - [Guide](Documentation~/Guide/en/README.md): a page and a lesson for each tab, whole jobs from start to end, the settings, the words. The same pages open inside the window.
-- [Engineering notes](https://github.com/SashaRX/UnityMeshLab/tree/main/Documentation~/Dev): how it works inside, measurements, how to build and test it.
+- [Engineering notes](https://github.com/SashaRX/UnityMeshLab/tree/main/Documentation~/Dev): how it works inside and what was measured. To change the code, begin with [DEVELOPMENT](https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Dev/DEVELOPMENT.md).
 - [Changelog](CHANGELOG.md)
 
 Found a fault or miss something? Open an [issue](https://github.com/SashaRX/UnityMeshLab/issues) with the version (Package Manager shows it) and the lines from the Console that begin with `[MeshLab]`.

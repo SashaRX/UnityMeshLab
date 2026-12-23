@@ -5,7 +5,7 @@ Four ways, from the cheapest to the one that needs a real level. Each says what 
 | What you want to know | Run | Needs |
 |---|---|---|
 | Is the logic still right | The ordinary EditMode suite (`Probe*Tests`) | Unity |
-| Does Calculate, from the tab's button, still take the rooms of the structure | [The structure tests](#the-structure-tests) | Unity, any small project as a template |
+| Does Calculate, from the tab's button, still take the rooms of the structure (**Rooms from the hierarchy**) | [The structure tests](#the-structure-tests) | Unity, any small project as a template |
 | Do stairs still get probes that do not leak through their slab | [The stair matrix](#the-stair-matrix) | Unity, the repository with the revision to compare with |
 | What does a change do to a real level | [A/B on Level_Plan](#ab-on-a-real-level) | Unity, the game project that holds the level |
 
@@ -33,11 +33,11 @@ The number in the first script's name is history. It compares a feature off and 
 
 ## The structure tests
 
-`ProbeStructureLifecycleTests` presses the tab's own Calculate over real scene objects: cancel, a change of scene, a
-retry, exclusions, the user's ticks, and the route the package ships with (**Rooms from the geometry** on), which
-goes through the read of the player's space, the finder's job and both halves of the calculation. The other cases
-turn the finder off so that it cannot hide a broken structure default. `ProbeStructureShellTests` checks that the
-walls of a structure room become architecture while a crate in `StaticProps`, or in another object named
+`ProbeStructureLifecycleTests` presses the tab's own Calculate over real scene objects: cancel, a change of scene, the
+tab left while it runs, a retry, exclusions, the user's ticks, and the route the package ships with (**Rooms from the
+geometry** on), which goes through the read of the player's space, the finder's job and both halves of the calculation.
+The other cases turn the finder off so that it cannot hide a broken structure default. `ProbeStructureShellTests` checks
+that the walls of a structure room become architecture while a crate in `StaticProps`, or in another object named
 `StaticModules`, stays furniture.
 
 ```powershell
@@ -157,8 +157,8 @@ pwsh -NoProfile -File .\Tools~\run-pr976-structure-ab.ps1 `
 
 | Input | `before` | `after` |
 |---|---|---|
-| The structure default | Already used up, with no area | Fresh: Calculate adds the area itself |
-| Rooms from the geometry | Off | Off, so that it cannot hide a broken default |
+| **Rooms from the hierarchy** | The default already used up, with no area | Fresh: Calculate adds the area itself |
+| **Rooms from the geometry** | Off | Off, so that it cannot hide a broken default |
 | Named rooms | Unticked | Unticked |
 | Rooms of the structure | Not in the run | In the run; ticked at its end where the player stands in them |
 | Open ground | Calculated | Calculated after the rooms |

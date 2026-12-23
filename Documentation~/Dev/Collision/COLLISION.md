@@ -13,11 +13,18 @@ generator was made; they can be measured again at any time (last section). Nothi
 | Which method a part gets, and what is inherited | `CollisionPlan` |
 | The model's triangle limit | `CollisionBudget` |
 | Parts already built | `CollisionPartCache` |
-| The tab's Parts mode, its live preview, its use from Prepare | `Editor/Tools/CollisionMeshTool.Parts.cs`, `.Preview.cs`, `.Batch.cs` |
-| The Simplified and Convex Decomp modes | `Editor/Tools/CollisionMeshTool.cs`, `Editor/CollisionMeshBuilder.cs`, `Editor/Geometry/Collision*.cs` |
+| The tab's Per Part way, its live preview, its use from Prepare | `Editor/Tools/CollisionMeshTool.Parts.cs`, `.Preview.cs`, `.Batch.cs` |
+| The One Surface and Cut into Convex Pieces ways | `Editor/Tools/CollisionMeshTool.cs`, `Editor/CollisionMeshBuilder.cs`, `Editor/Geometry/Collision*.cs` |
+| What a run made, what a save writes and takes out, the colliders after it | `Editor/Tools/CollisionMeshTool.Result.cs` |
+| The settings and the plan between sessions, and their Undo | `Editor/Tools/CollisionMeshTool.Settings.cs`, `CollisionMeshToolPlans.cs`, `CollisionMeshToolState.cs` |
+| The Scene view and the 3D view, the row of a picked object | `Editor/Tools/CollisionMeshTool.Scene.cs` |
 | The hull | `Editor/Core/Geometry/ConvexHull.cs` |
 | A hull mesh read back as a primitive | `Editor/Geometry/CollisionHullShape.cs`, used by `Editor/Prepare/ColliderStep.cs` |
 | Presets, words, colours | `CollisionPresets`, `CollisionReport`, `CollisionPalette` in `Editor/Geometry/` |
+
+**How to Make It** in the tab offers three ways, and the code and the tables below name two of them differently: **Per
+Part** is `CollisionMode.Parts`, the plan; **One Surface** is `Simplified`, one mesh per source mesh with its render
+edges kept; **Cut into Convex Pieces** is `ConvexDecomposition`.
 
 Rules a change must keep: a part is never cut to fit shapes to it, a shape is judged by `CollisionAir` alone, a hull is
 built by `ConvexHull` alone, and a part of the plan is built only through `CollisionPartCache`. A change to a generator
@@ -90,8 +97,9 @@ few hundred for a gate. A gap a player cannot enter is closed. `CollisionProxy.B
   flat cap closes are closed first (`CollisionOpenRepair`): a missing underside is no opening.
 - **An element a convex shape follows becomes that shape**: a box, else a hull of at most 16 corners.
 - **Neighbours one shape follows are joined** (two planks side by side), the pair with the least air first.
-- **An element inside another's shape is left out**, and so is one smaller than *Ignore Parts Under*, unless every
-  element is that small.
+- **An element inside another's shape is left out**, and so is one smaller than **Skip Pieces (% of part)**, unless
+  every element is that small. On a part left to Auto the same setting is **Skip Parts (% of model)**, and it also
+  decides which parts get no collider at all.
 - **An element no convex shape follows stays a surface** (an L-shaped block, a bent leg) and is simplified by
   meshoptimizer on positions alone: the render mesh's hard edges and UV seams mean nothing to a collider.
 - **A tube stays a tube.** An element thinner than the tolerance would fold flat within it, a ribbon where a handrail
@@ -116,8 +124,8 @@ the models. *Miss* is from the model to the collider (what it does not cover), *
 | **proxy**, tolerance 2% (default) | 23 | 330 | 0.71 | 1.69 | 0.84 | 1.78 |
 | **proxy**, tolerance 1.5% | 23 | 430 | 0.50 | 1.32 | 0.57 | 1.37 |
 | shapes, the generator before it (cuts) | 23 | 389 | 0.69 | 2.00 | 1.02 | 1.75 |
-| Simplified (render edges kept) | 23 | 1170 | 0.13 | 0.42 | 0.17 | 0.88 |
-| Convex Decomp (V-HACD / CoACD, 8 hulls) | 23 | 258 | 5.00 | 7.09 | 5.17 | 7.46 |
+| One Surface (render edges kept) | 23 | 1170 | 0.13 | 0.42 | 0.17 | 0.88 |
+| Cut into Convex Pieces (V-HACD / CoACD, 8 hulls) | 23 | 258 | 5.00 | 7.09 | 5.17 | 7.46 |
 
 The proxy has the triangles of the hand-made colliders and stands closer to the model on both measures. All 23 models
 took 22 s (the shapes 89 s, the convex decomposition 438 s).
@@ -253,13 +261,16 @@ below the root. It is pure data: the facts Auto needs are handed in by the tab.
 - **Auto** decides in this order, and says why: a part with a collision mesh made by hand keeps it; a part smaller than
   the detail gets none; a part its hull follows is that hull; of the rest, a model that stands still gets a proxy and
   one that moves a compound.
-- **Static or Dynamic** is set once for the model. A mesh method (Proxy, Wrap, LOD) named on a model that moves is not
-  replaced behind the user's back: the row is marked with why it cannot be made, since PhysX does not collide a
-  non-convex mesh on a body that moves.
+- **The Object** is set once for the model: **Stands Still** (static) or **Moves** (dynamic). A mesh method (Proxy,
+  Wrap, LOD) named on a model that moves is not replaced behind the user's back: the row is marked with why it cannot be
+  made, since PhysX does not collide a non-convex mesh on a body that moves.
 - **Join** gives a part's geometry to the nearest row above that is not joined.
-- **Elements.** A mesh's elements stand under its row, named by number (`Bench[0]#3`), numbered in the order of their
-  first triangle, so the name holds while the mesh's triangles keep their order. Vertices are joined by exact position
-  first: a UV seam or a hard edge splits nothing. An element cannot be a LOD, a hand-made mesh or a compound.
+- **Keep Existing** (`Keep`) leaves the part the collision mesh that is in the model.
+- **Elements**, the *pieces* of the tab. They stand under their mesh's row once **Find Pieces**, or a run that took them
+  apart, has found them; the row's **Pieces** setting says whether they are one part (**Together**) or parts of their
+  own (**Each on Its Own**). An element is named by number (`Bench[0]#3`), numbered in the order of the first triangles,
+  so the name holds while the mesh's triangles keep their order. Vertices are joined by exact position first: a UV seam
+  or a hard edge splits nothing. An element cannot be a LOD, a hand-made mesh or a compound.
 - **What is kept.** The colliders made of one source mesh, its own and its elements', are kept together: as hulls when
   every one is convex, else as one mesh that is not.
 
@@ -278,8 +289,10 @@ neighbours and leaves out what is small against the whole.
 
 ### Presets
 
-The presets are kinds of object: a body and the model's row, one method and its settings. Each measured on the 23 models
-as the method of every part:
+The presets are kinds of object, offered under **What Is It?**: a body and the model's row, one method and its settings.
+The tab starts with **Automatic**, a plan that sets nothing; a recipe of Prepare starts with Static Prop. Which kind is
+pressed is read back from the plan (`CollisionPresets.Matching`), and a setting the method does not read is no
+difference. Each measured on the 23 models as the method of every part:
 
 | Preset | Body | Method | Settings | Triangles | Miss p95 | Miss max | Air p95 | Air max |
 |---|---|---|---|---:|---:|---:|---:|---:|
@@ -293,15 +306,16 @@ as the method of every part:
   measured are props, so its row says what a finer proxy costs, not how it does on a building. A wall of loose bricks
   has nothing to gain from it: it comes back as its source mesh (1,176 triangles), where Static Prop makes 175 and
   Rubble 316.
-- **Surface**, the sixth preset, is the Simplified mode at its defaults and no plan of parts.
+- **Surface**, the sixth preset, is the One Surface way at its defaults and no plan of parts. Its button says **Ground /
+  Shell**.
 
 ### The model's triangle limit
 
-`CollisionBudget.Fit` holds a model to a number of triangles over all its parts. Only parts made as a proxy give
-triangles. Each is tried looser in four even steps, up to 1.75 times its tolerance, and the step taken is the one that
-gives the most triangles for the distance it adds, until the model fits or no step is left; a part loosened further than
-needed is taken back. The steps of every proxy are built side by side before the choice and kept, so moving the limit
-builds nothing again.
+`CollisionBudget.Fit` holds a model to a number of triangles over all its parts (**Model Max Triangles**). Only parts
+made as a proxy give triangles. Each is tried looser in four even steps, up to 1.75 times its tolerance, and the step
+taken is the one that gives the most triangles for the distance it adds, until the model fits or no step is left; a part
+loosened further than needed is taken back. The steps of every proxy are built side by side before the choice and kept,
+so moving the limit builds nothing again.
 
 **A limit the model cannot meet is said, never forced.** Past 1.75 the proxy stops being the part's collider: at 2.25
 the loop of a pallet truck's handle and of a pram's closes into a plate, at 1.75 both are still tubes.
@@ -331,21 +345,39 @@ any model fit.
 - One build at a time: a cancelled run may still be inside a native call when the next one starts, so the next waits its
   turn.
 - The preview does not measure the fit. Generate does.
+- In the Scene view and the 3D view the colliders of the picked row keep their colour and the others fade; an object
+  selected in the scene picks its row.
+- **A result can be saved while its settings, its plan and its model stand.** After a change of any of them the save
+  waits for another Generate. The result itself is dropped only when the meshes it was made of are gone, so an Undo or a
+  refresh of the window costs nothing.
+- Every change of the plan or of a setting is a step of Unity's Undo (`IUvToolUndo`, `CollisionMeshToolState`).
 
 ## What a save does to collision already in the model
 
 The save goes through the FBX's document (`FbxStructureWrite`, see [FBX](../Fbx/FBX.md)) and the sidecar.
 
 - The saved collision of a part that has no collider any more leaves the file, also when the result made no mesh at all.
+- So does collision Mesh Lab made for the same parts from another level (**Made From**).
 - **A collision mesh made by hand** leaves once every part it is the collision of has a collider made or is named None.
   A mesh named after a part and standing beside it is that part's; one named after no part is the whole model's. It
-  stays, with the reason said, when one of its parts keeps it, was not built, is left out in Setup, or got no collider
-  because **Auto** found it too small: only a None the user named is a decision about the hand-made mesh.
+  stays, with the reason said, when one of its parts keeps it, was not built, is a mesh left out of the run, or got no
+  collider because **Auto** found it too small: only a None the user named is a decision about the hand-made mesh.
 - It leaves with its own hulls. One that holds a node that is no collision node, or another part's, stays.
+- Over Generate the tab names the hand-made meshes the save would take out, with **Keep It** beside them. In Per Part it
+  sets Keep Existing on their parts. The other two ways follow the same rule but have no parts to set it on: there the
+  choice is kept per model, nothing is made for those meshes, and **Replace It** takes it back.
+- **Mesh Lab knows its own collision** by the sidecar's entries, and with no sidecar by the name a save gives the node:
+  the source mesh's name, `_Instance` and 16 hexadecimal digits of its path's hash
+  (`CollisionHierarchyAnalyzer.InstanceMesh`). Such a node is made again, never kept as made by hand.
 - A MeshCollider in a prefab or a scene that used the removed mesh has no mesh afterwards, until the colliders are made
-  again: Prepare's Colliders step makes them from the collision nodes of the file.
-- The plan is saved in the model's sidecar. With Sidecar UV2 Mode off and no sidecar beside the model, nothing keeps it:
-  the tab then reads the collision it wrote as one made by hand.
+  again from the collision nodes of the file: by **Make Colliders** in the tab, which runs Prepare's Colliders step
+  alone on the model in the scene, with or without a recipe, or by Prepare.
+- **Remove from FBX…** takes every collision node out of the file.
+- The plan is saved in the model's sidecar with the collision it made. From the moment it is changed it is also a file
+  under `Library/MeshLab/CollisionPlans/`, by the model's GUID, so it outlives the window and Unity, and in a project
+  without sidecars it is all there is. When the sidecar holds another plan than the one that file was changed from, a
+  colleague's through version control, the sidecar's is the later word. The settings of the other two ways are the
+  project's, in the editor preferences.
 - An entry is keyed by the mesh's name and its path below the root, so two nodes that share a mesh keep their own
   collision. A source renamed or moved since then refuses the save: generate again.
 - A row's path is the node's path below the root of the model as it is shown, so a plan made on a model nested in
@@ -375,30 +407,33 @@ Prepare's Colliders step makes the components:
 ## In Prepare
 
 The Collision step (`Editor/Prepare/CollisionStep.cs`, off in a recipe until turned on) makes the collision of a model
-that has none, by the plan saved with the model when that sets anything, else as the recipe's Kind of Object. A model
-that has collision is left as it is, so a second run changes nothing. The making is the tab's own
+that has none, by the plan saved with the model when that sets anything, else as the recipe's **Kind of Object**. A
+model that has collision is left as it is, so a second run changes nothing. The making is the tab's own
 (`CollisionMeshTool.MakeForModel` over an instance in a preview scene, reached through `ModelCollision.Make`), with the
 same cache.
 
 - A model with several LOD groups, or with a mesh outside its group that is not under the group's node, is refused and
   nothing is written: a collider of a part of the model would stand as "the model has collision" from then on.
 - One call from code in the open editor (`PrepareRunner.Apply`) makes nothing and says where to run it: the making takes
-  seconds and would hold the editor. The Prepare tab, its menu items, Run on Import and `PrepareBatch` make it.
+  seconds and would hold the editor. The Prepare tab, its menu items, a recipe's Run on First Import and `PrepareBatch`
+  make it.
 
-## Convex Decomp, the mode that was there before
+## Cut into Convex Pieces, the way that was there before
 
-V-HACD and CoACD, kept as the third mode for a model no method of the plan suits. It stood five times farther from the
+CoACD and V-HACD, kept as the third way for a model no method of the plan suits. It stood five times farther from the
 models than a hand-made collider, filled openings, took up to 164 s for one model and made nothing for a mesh of two of
-them. Three buttons set it up:
+them. **Cutting Method** chooses between CoACD (**By Planes**, the default) and V-HACD (**By Voxels**); a piece that is
+not closed is cut by voxels either way. Three buttons set it up:
 
 - **Detailed**: the decomposition alone, 16 hulls.
-- **Coarse Parts**: the mesh's elements grouped and prepared before the decomposition, 8 hulls.
-- **Structural**: Coarse Parts, and before each group is decomposed a box is tried, then convex profiles extruded along
-  its thinnest axis. It exists because a decomposition of slats and boards gives lumps where two boxes and a few prisms
-  are the part. On a packed park bench (3,832 triangles) it made two boxes and six profiles, 96 triangles, where Coarse
-  Parts made 224. A group nothing simple follows within Shape Fit (7.5% of its diagonal) goes to the decomposition.
+- **Coarse Pieces**: the mesh's elements grouped and prepared before the decomposition, 8 hulls.
+- **Structural**, the one it starts with: Coarse Pieces, and before each group is decomposed a box is tried, then convex
+  profiles extruded along its thinnest axis. It exists because a decomposition of slats and boards gives lumps where two
+  boxes and a few prisms are the part. On a packed park bench (3,832 triangles) it made two boxes and six profiles, 96
+  triangles, where Coarse Pieces made 224. A group nothing simple follows within **Shape Fit** (7.5% of its diagonal)
+  goes to the decomposition.
 
-**Keep Openings Wider Than** (0.2 units, `CollisionOpeningGuard`) is there because every other limit of this mode is
+**Keep Openings Wider Than** (0.2 units, `CollisionOpeningGuard`) is there because every other limit of this way is
 relative to a part, and a relative tolerance closes any opening narrower than twice itself: on a long wall that is a
 doorway. The limit is absolute: a fit stops at half of it, and while hulls stand farther than that from the model the
 decomposition runs again finer (V-HACD at a volume error of 40, 10 and 1%, CoACD at a concavity of 0.03, 0.02 and 0.01)

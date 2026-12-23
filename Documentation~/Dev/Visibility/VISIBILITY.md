@@ -1,19 +1,21 @@
 # Visibility: how the calculation works and how to test it
 
-The Visibility tab (`Editor/Tools/VisibilityTool.cs`) finds the objects of a scene that the player never sees. Eyes
-are put over every place the player can walk to, and each object is asked whether a straight line reaches any eye.
-How to use the tab is in the user's guide.
+The Visibility tab (`Editor/Tools/VisibilityTool.cs`; `.Actions.cs` for turning off and prefabs, `.Kept.cs` for the
+result kept on disk) finds the objects of a scene that the player never sees. Eyes are put over every place the player
+can walk to, and each object is asked whether a straight line reaches any eye. How to use the tab is in the user's
+guide.
 
 ## The rule everything follows
 
-A wrong "visible" costs a few triangles. A wrong "never seen" makes something disappear from the game. So wherever
-the calculation does not know, it leans to visible: a texture whose holes cannot be read lets the view through, a
-coarse terrain lies under the real one, an unreadable mesh blocks nothing, and **Hidden** is said only after every
-eye in reach was tried. The one exception is a setting, **Trust the views**, off by default.
+A wrong "visible" costs a few triangles. A wrong "never seen" makes something disappear from the game. So wherever the
+calculation does not know, it leans to visible: a texture whose holes cannot be read lets the view through, a coarse
+terrain lies under the real one, an unreadable mesh blocks nothing, an object no eye is near enough to judge is called
+too far and not hidden, and **Never seen** is said only after every eye in reach was tried. The one exception is a
+setting, **Trust the views**, off by default.
 
 It is still a sampled model: the eyes tried, the points tried, the triangles read. It does not prove that nobody can
-ever see a piece of an object. The words in the interface say so: "no surface sample was visible from any sampled
-eye".
+ever see a piece of an object. The question before anything is turned off says so: "the player saw no part of it from
+any place that was tried. A very small gap can be missed".
 
 ## Where the code is
 
@@ -28,7 +30,10 @@ eye".
 | What each eye's rendered views show | `VisibilityRaster`, `Shaders/VisibilityId.shader`, `Shaders/VisibilityMark.compute` | main thread and GPU |
 | A line's setup, the Burst path | `VisibilityLine`, `VisibilityRayAcceleration`, `Editor/Burst/VisibilityBurstRays.cs` | worker |
 | Cutout materials | `VisibilityCutout` (a material's alpha as a mask), `TriangleAlphaClip` (the mask on a ray) | read on the main thread |
-| What the tab turned off | `VisibilityHiddenRecord` (per scene, under `Library/`) | main thread |
+| Whether an edit can change a result | `VisibilitySceneChanges`, against what the run read (`VisibilityReadObjects`) | main thread |
+| The last result, kept on disk | `VisibilityKeptResult` | main thread, the file on a worker |
+| Taking a renderer out of the picture and back | `VisibilityRendererSwitch` | main thread |
+| What the tab turned off | `VisibilityHiddenRecord` (per scene, under `Library/`), its list `Editor/Tools/VisibilityTurnedOff.cs` | main thread |
 | Prefab Variants without the hidden meshes | `Editor/Assets/HiddenMeshVariants.cs` | main thread |
 
 Rules a change must keep: places are laid out only by `VisibilityPlaces`, a line is set up only by `VisibilityLine`,
@@ -53,14 +58,22 @@ and nothing in `VisibilityAnalysis` touches a Unity object.
    shader marks which objects each view shows. Up to 128 eyes are kept for an object. Without compute shaders the
    run is rays alone.
 6. **Rays.** Points are spread over each object's surface by area, the same points every time. A point stops at the
-   first eye that sees it. The eyes that showed the object are asked first.
+   first eye that sees it. The eyes that showed the object are asked first. A face counts from the front; from behind
+   too on an object whose material says it draws both faces (a cull mode that is not Back, a double-sided switch). A
+   shader that culls nothing and has no such property cannot be told, so **Every object from both sides** counts
+   both on every object.
 
 | What was found | State |
 |---|---|
 | Seen at **Mostly hidden under** (10 %) of its points or more | Visible |
 | Seen at fewer | Mostly hidden |
 | A view shows it, but no sampled point is reached: up to 1,024 of its faces are tried, and one is seen | Mostly hidden |
-| No point seen from any eye in reach | Hidden ("Never seen") |
+| No point seen from any eye in reach | Hidden: "Never seen" |
+| No eye within **Max view distance** of the object, or of any of its points (a sky dome, a ring of mountains) | Hidden and `tooFar`: "Too far" |
+
+Too far means nobody looked, so it is kept apart from Never seen (`VisibilityResult.NeverSeen`): neither the button
+that turns objects off nor the prefabs take such an object. Code that acts on a result asks `NeverSeen`, never the
+state alone.
 
 Rays go through Embree (`TriangleRays`), else Burst, else C#; see [EMBREE_RAYS](../Native/EMBREE_RAYS.md).
 
@@ -88,9 +101,28 @@ then missed. Narrow objects (under 3 pixels from their nearest eye), glass and o
 The promise is about Hidden only. For a visible object the share of points and the nearest distance can differ
 between a run with views and one with rays alone, because the views change which eyes are asked first.
 
-**Turn Off** refuses a result while the run goes on, after it was cancelled or failed, and after the scene changed.
-It does not check again: the full check was made by the run. Verifying only the chosen objects at the button was
-turned down, because it needs results marked as incomplete and both ways of turning off to know about them.
+## Acting on a result
+
+**Turn Off Never Seen** takes the listed objects that are Never seen, and the mostly hidden ones only with **Mostly
+hidden too** on; the question before it counts them. A row's **Off** turns off that object whatever its state. **Make
+Prefabs Without Them** takes Never seen only. With **Keep their shadows** a renderer that casts a shadow is not turned
+off but set to Shadows Only, which a run leaves out as it does one that is off; the record keeps the shadow mode it had.
+
+`SetRenderers` refuses while a run is in flight, also one that is done and not published yet, and refuses an out of
+date result until the user takes it with **Use It Anyway**. A cancelled or failed run publishes no result. It does not
+check again: the full check was made by the run. Verifying only the chosen objects at the button was turned down,
+because it needs results marked as incomplete and both ways of turning off to know about them.
+
+A result goes out of date only through an edit that can change what is seen, and the tab names it: a mesh, a renderer
+or a LODGroup added, moved, turned off or deleted, a collider or a NavMesh component, a layer, a door's name, how a
+material blocks, an imported model or prefab, other scenes open. A light, a script's field, a colour or an empty object
+does not count, nor does turning off what the tab found never seen. Turning off an object the player does see counts:
+what stood behind it can come into view.
+
+The last result is kept for the set of open scenes under `Library/MeshLab/VisibilityResult`, objects by
+`GlobalObjectId`, without the places and who saw what. A scene never saved keeps none. Taken back, it is marked out of
+date unless the scenes were watched all the time since: a script reload keeps the watch, an editor restart or a scene
+opened anew ends it. A reload of the scripts waits up to 60 s for the file.
 
 ## Keeping what was read
 
@@ -104,11 +136,11 @@ for saved scenes, in up to 12 files under `Library/`.
   changed tiles only.
 - What cannot be told after the fact (an object destroyed, a scene changed as a whole) counts as touching it.
 
-`VisibilityReadTimings` writes to the log where a read spent its time. To time the read itself, in one call against
-in steps, with a Cancel in the middle: *Tools ▸ Mesh Lab ▸ Diagnostics ▸ Visibility Walking Timing* on the open
-scenes, or `VisibilityWalkingBench.RunBatch` on a copy of a level (the arguments stand at the head of
-`Editor/Diagnostics/VisibilityWalkingBench.cs`). It saves nothing in the scene and writes
-`Library/MeshLab/VisibilityWalkingBench.json`.
+`VisibilityReadTimings` writes to the log where a read spent its time. To time the read itself, in one call against in
+steps, with a Cancel in the middle: *Tools ▸ Mesh Lab ▸ Diagnostics ▸ Visibility Walking Timing* on the open scenes
+(with **Show Debug UI** on in Project Settings, Mesh Lab), or `VisibilityWalkingBench.RunBatch` on a copy of a level
+(the arguments stand at the head of `Editor/Diagnostics/VisibilityWalkingBench.cs`). It saves nothing in the scene and
+writes `Library/MeshLab/VisibilityWalkingBench.json`.
 
 ## How to test
 
@@ -174,4 +206,5 @@ the objects two paths judge differently first, the false "Never seen" above all.
 - Moving objects are read as they stand in the editor. A door counts as open however it stands while **Doors are
   open** is on; with it off a door is read as it stands too. A skinned mesh is read in the pose of its bones.
 - A terrain blocks with at most 512 quads a side.
-- Beyond **Max view distance** nothing is seen.
+- Beyond **Max view distance** nothing is looked at. An object hidden from the eyes within it is Never seen, though an
+  eye further away may have it in the open.

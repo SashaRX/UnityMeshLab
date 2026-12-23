@@ -15,6 +15,11 @@ and without losing a file. The panel, its texts and its settings are in `Editor/
   mipmaps. The pixels are copied 4 MiB a step where the texture is RGBA32, and in steps of 2 ms where it is not.
 - **A file that changes while it is read is refused.** On Windows the file is held open for reading and its identity is
   compared; elsewhere its contents are hashed before and after.
+- **A file that changes later is read again.** Each source keeps the length and the write time it was read with
+  (`TexturePackingLoad.Stamp`). They are compared on a worker when the editor gets the focus back, and on the spot
+  before a save. The tab names a changed file, and a save waits for the new read and goes on by itself; a file that
+  changes once more meanwhile stops it. A file that is gone keeps what was read of it. **Read Files Again** reads every
+  file anew.
 
 What the decoders take. A file they refuse can be saved again as an RGB PNG or as a plain TIFF.
 
@@ -35,6 +40,11 @@ in its merged image.
 conversion, no crop, no new normalisation of normals. From 262,144 pixels on, the rows run in parallel on at most four workers. The
 outputs are made one after another, so that several large buffers are never held together. The preview is the same function at
 256 pixels at most.
+
+An empty A slot takes the alpha of a whole RGB image while **Alpha from RGB image** is on, else its constant. An image put
+into an A slot is read by its red channel when its own alpha is white in every pixel (`TexturePackingImage.Opaque`, found
+by the loader's worker), and by its alpha again when the next image has one. A channel chosen by hand, and those of the
+last session, stay as they are (`ChooseAlphaSource`).
 
 ## Writing
 
@@ -68,6 +78,12 @@ Non-Power of 2 set to None.
 
 ## The tab
 
+With **Follow selected model** the base name (without a leading `SM_`) and the folder come from the selected FBX, or
+from the one FBX a selected prefab or scene object is made from. Typing a name or choosing a folder turns it off, and a
+selection made during a save is taken up after it. Each slot remembers the name its image was dropped for: under another
+name the tab warns before one model's images are saved as another's. **Holds** is a note for the user and changes no
+texture.
+
 `Editor/Tools/TextureChannelPackerTool.cs` keeps the panel while a load or a save is running behind another tab, and lets go of
 it and its textures when nothing runs. Closing the window cancels, but not once files are swapped in. Settings are written to
 the project's editor preferences.
@@ -77,4 +93,4 @@ layout which holds it opens the tab with the old settings. They are written righ
 tab's own settings whenever it loses focus, and a save in between once wrote the defaults over them.
 
 Tests: `TextureChannelPackerTests`, `TexturePackingFormatIntegrationTests`, `TexturePackingLoadReviewTests`,
-`TexturePackingPsdTests`, `TexturePackingTiffTests`.
+`TexturePackingPsdTests`, `TexturePackingTiffTests`, `TextureChannelPackerTabTests`.

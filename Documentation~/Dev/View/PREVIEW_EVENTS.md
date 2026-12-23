@@ -1,7 +1,7 @@
 # What updates the preview, and what it keeps
 
-What the hub does to its UV canvas, its 3D view and its scene previews (Checker, 3D Shells, Lightmap) when the model, a
-mesh, a LOD or a file changes. How the views draw is in [VIEWPORT.md](VIEWPORT.md).
+What the hub does to its UV canvas, its 3D view and its scene previews (Checker, UV islands, Lightmap: the list
+**Scene preview** under the canvas) when the model, a mesh, a LOD or a file changes. How the views draw is in [VIEWPORT.md](VIEWPORT.md).
 
 One rule decides everything here. The preview mode, the UV channel and the camera are the user's choices and survive
 every event below. Meshes swapped in, materials, GPU textures and caches are derived from them and may be thrown away
@@ -35,13 +35,13 @@ a source.
 |---|---|---|
 | Transfer finished or repeated | The preview is taken off the renderers before the old result is released, then put back on the new one | The preferred channel comes back once the generated UV2 exists |
 | Repack, weld, symmetry split, reset of working copies | `UvTransferWorkflow.PreservePreviewDuringMeshChange` puts each entry's own mesh on its filter first | No renderer may point at a mesh that is about to be destroyed |
-| Full Pipeline, auto-tune | The preview stays off across all asynchronous stages; the winner's source atlas, its size and its transfers are restored together | Meshes of the attempts that lost are released |
+| Make Lightmap UVs (the full pipeline and its auto-tune) | The preview stays off across all asynchronous stages; the winner's source atlas, its size and its transfers are restored together | Meshes of the attempts that lost are released |
 | UV channel switched, or the channel is missing on what is shown | `OnPreviewChannelChanged`, `RestorePreferredChannel`, `EnsurePreviewChannel` | A temporary fallback never replaces the channel the user chose |
 | Another LOD shown | As above; the previous LOD gets its own meshes and materials back | Camera, pan and zoom stay |
 | Another model, a refresh of the context | `BeforeRefresh` (`PrepareModelSelection`) takes the previews off, resets the forced LOD and restores the working meshes; `OnMeshEntriesChanged` applies the mode again | A preview mesh must never be read as the model's own mesh |
 | Renderers of a LODGroup replaced, the count the same | `RefreshLodStructure` compares the renderers slot by slot, not only their number | Runs in the Layout event only, and not while a tab is busy |
 | Undo, Redo | A save in progress stops, previews and working meshes go back, the context is read again, the mode is applied | |
-| Any write: save, apply UV2, FBX export, vertex colours | `MeshAssetOperations.PreservePreviewDuringWrite`, a scope that nests. `BeforeWrite` takes the previews off, the outermost `WriteFinished` puts them back | No preview mesh or material reaches a file. A cancel, an early return and an exception also end the scope. A repaint during the write cannot put a preview back |
+| Any write: save, Try UV2 on the Model, FBX export, vertex colours | `MeshAssetOperations.PreservePreviewDuringWrite`, a scope that nests. `BeforeWrite` takes the previews off, the outermost `WriteFinished` puts them back | No preview mesh or material reaches a file. A cancel, an early return and an exception also end the scope. A repaint during the write cannot put a preview back |
 | A lightmap baked again | Seen through the content key | The scene preview is built from the context's mesh, not from `MeshFilter.sharedMesh`, which may be a preview |
 | Bounds of the content change | `FrameIfRequested` updates the content's radius on every draw, and with it the zoom limits and the far plane | It does not move the camera. Only Frame, F, Fit and the mouse do |
 | Window closed, scripts reloaded | The previews are taken off, the callbacks removed, everything derived is destroyed | |
@@ -60,7 +60,7 @@ a source.
   lightmap.
 - **Prefab instances are slow.** One read or write of a prefab instance's modifications took about 100 ms on a level.
   `CheckerTexturePreview.BatchReleases` gathers them into one per outermost instance.
-- **3D Shells arrive together.** The mode is applied to all meshes at once when the islands of all of them are ready.
+- **UV islands arrive together.** The mode is applied to all meshes at once when the islands of all of them are ready.
   Meshes without the chosen channel are skipped, otherwise the rest would wait for ever.
 
 ## Material channels in the view

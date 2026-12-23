@@ -4,11 +4,18 @@ Mesh Lab is under the MIT licence (`LICENSE`). The native libraries in `Plugins/
 
 | Project | In | Licence |
 |---|---|---|
-| xatlas | `xatlas-unity` | MIT |
+| xatlas, with thekla_atlas and Fast-BVH | `xatlas-unity` | MIT |
+| OpenNL, in xatlas | `xatlas-unity` | BSD-3-Clause |
 | meshoptimizer | `xatlas-unity` | MIT |
 | V-HACD | `xatlas-unity` | BSD-3-Clause |
 | CoACD | `xatlas-unity` | MIT |
-| CDT | `xatlas-unity` | MPL-2.0 |
+| Bullet's convex hull, in CoACD | `xatlas-unity` | Zlib |
+| nanoflann, in CoACD | `xatlas-unity` | BSD-2-Clause |
+| Sobol sequence, in CoACD | `xatlas-unity` | GNU LGPL |
+| QuickHull, in CoACD | `xatlas-unity` | public domain |
+| CDT, used by CoACD | `xatlas-unity` | MPL-2.0 |
+| Geometric predicates, in CDT | `xatlas-unity` | BSD-3-Clause |
+| libc++ `nth_element`, in CDT | `xatlas-unity` | Apache-2.0 WITH LLVM-exception |
 | foil | `meshlab_foil` | MIT |
 | Rust crates | `meshlab_foil` | Apache-2.0 |
 | Embree | `meshlab-rays` | Apache-2.0 |
@@ -45,11 +52,61 @@ MIT License
 https://github.com/Thekla/thekla_atlas
 Copyright (c) 2013 Thekla, Inc
 Copyright NVIDIA Corporation 2006 -- Ignacio Castano <icastano@nvidia.com>
+
+Fast-BVH
+MIT License
+https://github.com/brandonpelfrey/Fast-BVH
+Copyright (c) 2012 Brandon Pelfrey
+```
+
+Its solver is a part of OpenNL:
+
+```text
+Copyright (c) 2004-2010, Bruno Levy
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice,
+this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+* Neither the name of the ALICE Project-Team nor the names of its
+contributors may be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+
+If you modify this software, you should include a notice giving the
+name of the person performing the modification, the date of modification,
+and the reason for such modification.
+
+Contact: Bruno Levy
+
+   levy@loria.fr
+
+   ALICE Project
+   LORIA, INRIA Lorraine,
+   Campus Scientifique, BP 239
+   54506 VANDOEUVRE LES NANCY CEDEX
+   FRANCE
 ```
 
 ## meshoptimizer
 
-https://github.com/zeux/meshoptimizer
+https://github.com/zeux/meshoptimizer, its `remesher.cpp` changed (`Native~/third_party/meshoptimizer/README.md`)
 
 ```text
 MIT License
@@ -136,9 +193,103 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### Bullet's convex hull, in CoACD
+
+`src/btConvexHull/`, from https://github.com/bulletphysics/bullet3
+
+```text
+Copyright (c) 2011 Ole Kniemeyer, MAXON, www.maxon.net
+Copyright (c) 2003-2009 Erwin Coumans  http://bullet.googlecode.com
+Copyright (c) 2003-2006 Gino van den Bergen / Erwin Coumans  http://continuousphysics.com/Bullet/
+
+This software is provided 'as-is', without any express or implied warranty.
+In no event will the authors be held liable for any damages arising from the use of this software.
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it freely,
+subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the original software. If you use this software in a product, an acknowledgment in the product documentation would be appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```
+
+### nanoflann, in CoACD
+
+`src/nanoflann.hpp`, from https://github.com/jlblancoc/nanoflann
+
+```text
+Copyright 2008-2009  Marius Muja (mariusm@cs.ubc.ca). All rights reserved.
+Copyright 2008-2009  David G. Lowe (lowe@cs.ubc.ca). All rights reserved.
+Copyright 2011-2021  Jose Luis Blanco (joseluisblancoc@gmail.com).
+  All rights reserved.
+
+THE BSD LICENSE
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Sobol sequence, in CoACD
+
+`src/sobol.cpp`: "Original FORTRAN77 version by Bennett Fox. C++ version by John Burkardt." Each function says "This code is distributed under the GNU LGPL license" and names no version. The text of the licence is at https://www.gnu.org/licenses/lgpl-3.0.html. The file is used unmodified; to build the library with another version of it, see `Native~/CMakeLists.txt`, which takes it from CoACD's sources.
+
+### QuickHull, in CoACD
+
+`src/quickhull/`, by Antti Kuukka: "No copyrights. What follows is 100% Public Domain."
+
 ## CDT
 
 https://github.com/artem-ogre/CDT, used by CoACD, unmodified. It is subject to the terms of the Mozilla Public License, v. 2.0, a copy of which is at https://mozilla.org/MPL/2.0/. Its source is at the address above, at the commit CoACD names for its `3rd/cdt` submodule.
+
+Its `portable_nth_element.hpp` is copied from LLVM's libc++, a part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions (https://llvm.org/LICENSE.txt). Its `predicates.h`:
+
+```text
+Copyright (c) 2019, William C. Lenthe
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
 
 ## foil
 

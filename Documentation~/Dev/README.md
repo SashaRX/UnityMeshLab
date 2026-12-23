@@ -1,7 +1,7 @@
 # Engineering notes
 
 These are notes for people who change Mesh Lab's code: how a part works, what was measured, what was tried and turned down. To learn how to use
-the package, read the guide in `Documentation~/Guide` instead.
+the package, read the [guide](../Guide/en/README.md) instead.
 
 Each document is one of three kinds:
 
@@ -59,7 +59,7 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 | Document | What it answers | Kind |
 |---|---|---|
 | [LIGHTMAP_UV_QUALITY](Uv/LIGHTMAP_UV_QUALITY.md) | How the UV quality score is counted: formulas, weights, caps, which overlaps are allowed, what it does not see | Reference, how to measure |
-| [CHART_MERGE](Uv/CHART_MERGE.md) *(ru)* | How Merge charts works now, and the measurements behind its limits | Reference, then research |
+| [CHART_MERGE](Uv/CHART_MERGE.md) *(ru)* | How **Merge islands** works now, and the measurements behind its limits | Reference, then research |
 | [XATLAS_DEFAULTS](Uv/XATLAS_DEFAULTS.md) | Why the xatlas settings have the defaults they have ([all measurements](Uv/XATLAS_DEFAULTS_BENCHMARK.csv)) | Research, the defaults are current |
 | [SEAM_RESEARCH](Uv/SEAM_RESEARCH.md) *(ru)* | Which methods were tried to put seams where an artist would, what they scored, how a model is to be trained for it ([its data](Uv/LearnedSeamResearch/README.md)) | Research, still open |
 
@@ -67,7 +67,7 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 
 | Document | What it answers | Kind |
 |---|---|---|
-| [LOD_GENERATOR](Lod/LOD_GENERATOR.md) | How a LOD level is made and measured, what holds it above its ratio, how a run goes, where the code is | Reference |
+| [LOD_GENERATOR](Lod/LOD_GENERATOR.md) | How a LOD level is made and measured, what holds it above its triangle limit, how a run goes and levels are made again, where the code is | Reference |
 
 ## Collision
 

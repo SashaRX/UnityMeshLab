@@ -28,8 +28,7 @@ their CPU paths.
 
 `Tools~/graphics-api-validation/AndroidShaderBuild.cs` builds every `.shader` and `.compute` of `Shaders/` into asset
 bundles for OpenGL ES 3 and Vulkan, each with XYZ and DXT5nm, and writes a report with the compiled variants. It fails
-when a kernel of `BvhQueries`, `SourceAORayTrace` or `VertexAORayTrace` was not compiled for the target. The two
-kernels of `VisibilityMark` are built but not on that list.
+when a kernel of `BvhQueries`, `SourceAORayTrace`, `VertexAORayTrace` or `VisibilityMark` was not compiled for the target.
 
 - Copy it into `Assets/Editor` of a scratch project named `preview-lighting-urp` with Android as the build target. It
   refuses any other project, because it changes the project's graphics APIs and normal encoding.

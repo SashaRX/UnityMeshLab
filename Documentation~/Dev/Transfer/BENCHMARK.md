@@ -73,13 +73,14 @@ strip-parameterization.
 
 | Piece | Location | What it does |
 | --- | --- | --- |
-| `UvtLog.Category` | `Editor/Core/UvtLog.cs` | Per-subsystem log filter. Toggle in *Diagnostics → Log filters* (`DebugUi.LogFilters`). |
-| `BenchmarkRecorder` | `Editor/Bench/BenchmarkRecorder.cs` | Collects per-mesh metrics during `ExecFullPipeline` / `ExecTransferAll`; writes CSV + JSON into `<projectRoot>/BenchmarkReports/` on session end. Only records when *Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI* is on — with the toggle off `NewRun` returns a no-op scope and no report folder is created. |
+| `UvtLog.Category` | `Editor/Core/UvtLog.cs` | Per-subsystem log filter. Toggle in the **Log** box of the Diagnostics tab (`DebugUi.LogFilters`). |
+| `BenchmarkRecorder` | `Editor/Bench/BenchmarkRecorder.cs` | Collects per-mesh metrics of a UV2 run (**Make Lightmap UVs**, **Repack Only**, **Transfer to LODs**); writes CSV + JSON into `<projectRoot>/BenchmarkReports/` on session end. Only records when *Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI* is on; with the toggle off `NewRun` returns a no-op scope and no report folder is created. |
 | `SymmetrySplitShells.LastFallbackCount` / `LastTotalSplitCount` | `Editor/SymmetrySplitShells.cs` | Counters read by the recorder. |
 | `GroupedShellTransfer.LastTopologyIterations` / `LastTopologyFixed` / `LastTopologyCapHit` | `Editor/GroupedShellTransfer.cs` | Counters for the Laplacian topology pass. |
 | `UvCanvasView.ValidationFilterMask` | `Editor/Framework/UvCanvasView.cs` | Restricts the validation fill/overlay to selected `TriIssue` bits. |
-| `SweepRunner` / `BenchmarkRunner` | `Editor/Bench/SweepRunner.cs`, `Editor/Bench/BenchmarkRunner.cs` | The sweep and the multi-model benchmark as libraries: matrix → cells, per-cell pipeline runs through an `ISweepHost` / `IBenchmarkHost` (the tab implements them), artefact routing, aggregate, manifest, archive. Any tool with an end-to-end pipeline can host them. |
-| `DebugUi` / `BakeHealth` / `HierarchicalDiag` / `FbxMetricsExporter` | `Editor/Diagnostics/` | The Show Debug UI gate, banner and log-filter block; the Remesh & Bake health report; the hierarchical probe; the FBX characterization export. The **Diagnostics** tab (`Editor/Tools/DiagnosticsTool.cs`, shown with Show Debug UI on) hosts the sweep / benchmark buttons, the log filters and the report exports. |
+| `SweepRunner` / `BenchmarkRunner` | `Editor/Bench/SweepRunner.cs`, `Editor/Bench/BenchmarkRunner.cs` | The sweep and the multi-model benchmark as libraries: matrix → cells, per-cell pipeline runs through an `ISweepHost` / `IBenchmarkHost` (`UvTransferWorkflow` implements them), artefact routing, aggregate, manifest, archive. Both are steps of a `UiJob`: they go on behind other tabs and Cancel stops them. |
+| `BenchmarkStage` | `Editor/Bench/BenchmarkStage.cs` | Where the multi-model benchmark runs: a context and a UV workflow of its own with the settings of UV2 Transfer copied in, so that the window keeps its model. |
+| `DebugUi` / `BakeHealth` / `HierarchicalDiag` / `FbxMetricsExporter` | `Editor/Diagnostics/` | The Show Debug UI gate, banner and log-filter block; the Remesh & Bake health report; the hierarchical probe; the FBX characterization export. The **Diagnostics** tab (`Editor/Tools/DiagnosticsTool.cs`, shown with Show Debug UI on) hosts the captures, the sweep / benchmark buttons, the report exports and the log filters. |
 | `TestSuiteAsset` | `Editor/Bench/TestSuiteAsset.cs` | ScriptableObject registry of benchmark cases (FBX + LOD path + expected ranges). Create via `Assets → Create → Mesh Lab → Sweep Test Suite`. |
 
 ## Metrics (one CSV row per mesh × LOD)
@@ -87,7 +88,7 @@ strip-parameterization.
 Session-level (same across rows of one run):
 
 - `timestamp`, `runLabel`, `lodGroup`, `symSplitMode`, `repackPerMesh`, `splitTargets`
-- `atlasRes`, `shellPad`, `borderPad`, `sourceLod`
+- `atlasRes`, `shellPad`, `borderPad`, `arapEnabled`, `arapIterations`, `stretchThreshold`, `internalOversample`, `sourceLod`
 - `pipelineMs`, `repackMs`, `transferMs`, `validateMs` — accumulated stage timers.
 
 Pre/post repack overlap pair counts used to ride here as scalar fields, but
@@ -107,6 +108,10 @@ Per-row (snapshot of `TransferResult` / `ValidationReport` / static counters):
 - `texelDensityBadCount`, `texelDensityMedian`
 - `symSplitFallbackCount`, `symSplitTotalCount`
 - `topologyIterations`, `topologyFixed`, `topologyCapHit`
+- `atlasUtilization`: the share of the UV2 square the triangles cover
+
+`symSplitFallbackCount` and `symSplitTotalCount` are of the whole run and stand in its first row only, so that a sum over the
+rows counts them once.
 
 ### Visual-defect counters
 
@@ -139,31 +144,35 @@ every shell matched and no issue; the model at ×0.01 and at ×100 gives the sam
    at the FBX, and list your expected ranges in `expectations` (informational;
    not enforced automatically).
 
-2. **Pick a mode combination.** In `LightmapTransferTool`:
-   - `SymSplit thresholds` = `LegacyFixed` or `Adaptive`
-   - `Per-mesh repack` on/off
-   - `SymSplit target LODs (advanced)` on/off
+2. **Pick a mode combination** in the UV2 Transfer tab:
+   - **Separate halves by** (Fine-tuning, stage 3): **Best of three** is `LegacyFixed`,
+     **Island size** is `Adaptive`
+   - **Atlas per mesh** on/off, over the list of the meshes at the right of the canvas
+     (`repackPerMesh`)
+   - **Separate on every LOD** on/off (stage 3, only with Show Debug UI on; `splitTargets`)
 
 3. **Run the pipeline.** Enable *Project Settings ▸ Mesh Lab ▸ Debug ▸ Show
-   Debug UI* first — recording is skipped entirely while it is off. Then click
-   *Run Full Pipeline*. `BenchmarkRecorder` wraps
+   Debug UI* first: recording is skipped entirely while it is off. Then press
+   **Make Lightmap UVs**. `BenchmarkRecorder` wraps
    the call, writes `<projectRoot>/BenchmarkReports/run_{stamp}/{ts}_{lodGroup}_FullPipeline_{mode}.{csv,json}`
    when the run finishes.
 
-4. **Inspect visually.** Open *Transfer tab → Validation Overlay*. Toggle
-   `Inverted`, `Stretched`, `ZeroArea`, `OutOfBounds`, `Overlap`,
-   `TexelDensity` to isolate a category on the UV canvas. `None` selected =
-   every triangle drawn (original behavior).
+4. **Inspect visually.** Set the canvas's fill to **Validation** and open the page
+   **Check & Save**, box **Quality**, fold **Show only in the canvas**. Its ticks isolate
+   a category on the UV canvas: **Collapsed** (`ZeroArea`), **Outside the square**
+   (`OutOfBounds`), **Overlapping** (`Overlap`), **Stretched**, **Other density**
+   (`TexelDensity`), **Mirrored** (`Inverted`). None ticked: every face is drawn.
 
-5. **Compare.** Switch the mode combination, hit *Reset Pipeline State* →
-   *Run Full Pipeline* again. Each run produces a separate CSV — diff with
-   a spreadsheet / pandas.
+5. **Compare.** Switch the mode combination and press **Make Lightmap UVs** again: every
+   run starts from the meshes of the file, so nothing has to be reset. Each run produces a
+   separate CSV: diff with a spreadsheet / pandas.
 
 ### Provenance manifest + auto-archive
 
 Every sweep run writes a `manifest.json` into `sweep_<ts>/` alongside the
 `summary.csv` / `winner.json` / `index.html`, and copies the whole
-directory into `BenchmarkReports/Archive/<sweepDirName>.zip` so old runs
+directory into `Archive/<sweepDirName>.zip` beside it (`BenchmarkReports/Archive/`,
+or the case's own folder in a benchmark) so old runs
 stay organised even after many new sweeps. The source directory is left
 in place; the zip is non-destructive.
 
@@ -195,8 +204,9 @@ sort is free.
 For cross-model regression coverage — running the full sweep matrix on
 every case in the suite without manually switching FBXes — use **Run
 Benchmark on the Suite's Models (N)** in the *Diagnostics* tab. `N` is the
-number of `cases`. It runs on a context of its own: the model in Mesh Lab and
-what is not saved on it stay.
+number of `cases`. It runs on a context of its own (`BenchmarkStage`) with the
+settings UV2 Transfer has when it starts: the model in Mesh Lab and what is not
+saved on it stay.
 
 For each case the runner:
 
@@ -206,15 +216,17 @@ For each case the runner:
 2. Resolves the LODGroup: `lodGroupPath` first (if set), otherwise
    `GetComponentInChildren<LODGroup>`. Skips the case with a warning if
    none found.
-3. Calls `ctx.Refresh(lg) + OnRefresh()` to wire it into the tool.
+3. Binds the benchmark's workflow to it (`IBenchmarkHost.Bind`).
 4. Runs the suite's techniques into the case's own directory,
    `BenchmarkReports/bench_<ts>/<idx>_<label>/{legacy,hier}/`: the sweep's
    `summary.csv` + `winner.json` + `index.html` are under `legacy/`.
 5. Destroys the spawned root in a `finally` block and continues to the
-   next case. Cancel via the progress strip stops between cases.
+   next case. Cancel in the strip at the bottom of the window stops the run in
+   flight at its next look; the spawned root goes once that run has stopped.
 
-When the loop ends the operator's original `ctx.LodGroup` wiring is
-restored.
+A run switches Mesh Compression, Optimize Mesh and Weld Vertices off in the
+models' import settings; when the benchmark is over they are put back, but for a
+model that is also shown in the window.
 
 Cross-model analysis (pandas):
 
@@ -254,11 +266,14 @@ In the *Diagnostics* tab (Show Debug UI on), assign the asset to the **Test suit
 field (**New Suite** makes one); **Run Sweep on the Model in Mesh Lab (N)** iterates
 the cartesian product (N = product of array lengths). Each cell:
 
-1. Sets `ctx.AtlasResolution` / `ShellPaddingPx` / `BorderPaddingPx`.
-2. Calls `ResetWorkingCopies()` (no sidecar delete, no FBX reimport — just
-   restores `originalMesh = fbxMesh` and clears pipeline flags).
-3. Runs `ExecFullPipeline("sweep_res{R}_pad{S}_bdr{B}")` — each cell's CSV
-   + JSON carry the cell identifier in the filename and as the `runLabel`
+1. Sets the settings of the axes; every other setting of the pipeline is the one UV2
+   Transfer has when the sweep starts, the same in each cell. The layout has the cell's
+   resolution, also where UV2 Transfer takes its size from texels per meter.
+2. Calls `ResetWorkingCopies()` (no sidecar delete, no FBX reimport: it
+   restores the file's meshes and clears the pipeline's state), unless
+   `resetBetweenRuns` is off.
+3. Runs the whole pipeline under the cell's label: each cell's CSV
+   + JSON carry it in the filename and as the `runLabel`
    column. BenchmarkRecorder additionally dumps one PNG per recorded mesh
    into the active output's `uv2_png/` folder, showing the result UV2
    (repacked mesh on source LOD, transferred mesh on target LODs) with
@@ -269,14 +284,19 @@ the cartesian product (N = product of array lengths). Each cell:
    32 snapshots and skips meshes above 200,000 UV vertices or 600,000 triangle
    indices.
 
-Original atlas/padding values are restored when the sweep finishes or is
-cancelled. The sweep goes on when the tab is left; its progress and **Cancel** are
-at the bottom of the window.
+Before it starts the sweep asks what becomes of lightmap UVs that are not saved. Every
+setting of UV2 Transfer is restored when it finishes or is cancelled; the last run's UVs
+stay on the model, not saved (**Discard New UV2** in UV2 Transfer drops them). The sweep
+goes on when the tab is left; its progress and **Cancel** are at the bottom of the window.
+
+The comparison (`summary.csv`, `winner.json`, `index.html`) is rewritten after every cell.
+**Rebuild a Report…** makes it again from the CSVs of a run that Unity did not live to
+finish.
 
 Concatenate the output for analysis:
 
 ```
-pandas.concat([pd.read_csv(f) for f in glob('BenchmarkReports/*_sweep_*.csv')])
+pandas.concat([pd.read_csv(f) for f in glob('BenchmarkReports/sweep_*/*_sweep_*.csv')])
 ```
 
 ### FBX baseline metrics (run once before a sweep)
@@ -284,7 +304,7 @@ pandas.concat([pd.read_csv(f) for f in glob('BenchmarkReports/*_sweep_*.csv')])
 Before running a sweep, export the source-FBX characterization so the sweep
 numbers can be interpreted against each model's baseline.
 
-Menus:
+Menus (with Show Debug UI on; the same two exports are buttons of the Diagnostics tab, box **Reports**):
 - `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Project Selection)` — select one or more
   `.fbx` assets in the Project window, then run. Scans every LODGroup /
   Renderer inside each FBX.
@@ -310,23 +330,25 @@ each sweep cell (e.g. `overlapShellPairs=0` on a model with
 ### Log filters
 
 When a run is noisy (e.g. Adaptive threshold messages spam the console), open
-*Pipeline Settings → Log filters* and uncheck the offending `UvtLog.Category`.
-Verbosity (`Level`) still controls global threshold; the mask is an additional
+the **Log** box of the Diagnostics tab and untick the offending `UvtLog.Category`; its
+errors are hidden with it. Verbosity (**Level**, the same setting as **Log** at the top
+right of the window) still controls the global threshold; the mask is an additional
 silencer persisted per user in EditorPrefs
 (`UnityMeshLab_LogCategoryMask`).
 
 | Category | Typical messages |
 | --- | --- |
-| `General` | Default bucket for legacy `UvtLog.Info(msg)` calls. |
+| `General` | Default bucket for `UvtLog.Info(msg)` calls: every tab's messages that belong to no category below. |
 | `SymSplit` | Symmetry split detection + fallback matches. |
 | `Repack` | Atlas repack via xatlas. |
 | `Match` | Shell matching / similarity transform. |
-| `Dedup` | Source-shell dedup passes. |
-| `Overlap` | Post-transfer overlap detection & relocation. |
 | `Topology` | Laplacian displaced-vertex pass. |
 | `Validation` | `TransferValidator` summaries. |
-| `Export` | FBX / sidecar export. |
-| `Benchmark` | `BenchmarkRecorder` output paths. |
+| `Benchmark` | The Diagnostics tab and its menu: captures, replays, sweeps, benchmarks, reports. |
+| `TransferDiag` | A mesh's transfer in detail. |
+| `RemeshDiag` | Remesh & Bake: the health of the mesh, its islands and its atlas. |
+
+`Dedup`, `Overlap` and `Export` are in the enum and nothing writes to them, so the tab shows no switch for them.
 
 ## Test matrix (fill in per-run)
 

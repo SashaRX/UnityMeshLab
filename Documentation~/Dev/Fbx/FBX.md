@@ -35,21 +35,32 @@ Two ways still build a file from Unity's meshes, through the one call of `ModelE
 `FbxExport.ExportFile`: new geometry (Remesh & Bake, `WriteModelResultSteps`), which has no source polygons to keep, and
 the **rebuild**, offered in a dialog when the document edit refuses a file. The rebuild normalises the hierarchy,
 triangulates, splits points at seams, writes 8-bit colours, warns of the quads and n-gons lost and keeps a backup under
-`Library/MeshLab/`. A save that asks nothing (batch, Prepare) never takes it. The dialog has a third answer, **Save
-channels only** (`FbxChannelWrite.ChannelsOnly`): the UV sets and the vertex colours go into the file as an edit, the
-refused structure and the normals do not, and the rest of the file stays as it was.
+`Library/MeshLab/`. After it the importer's remaps of materials named `Lit` or `No Name` go, leftovers of collision
+nodes, except one whose material the model shows (`FbxExport.IsStrayRemap`). A save that asks nothing (batch, Prepare)
+never rebuilds. The dialog has a third answer, **Save channels only** (`FbxChannelWrite.ChannelsOnly`): the UV sets and
+the vertex colours go into the file as an edit, the refused structure and the normals do not, and the rest of the file
+stays as it was.
 
 ### The save of the footer
 
-A tab with results of its own implements `IUvToolFbxExport` and picks what it saves: Baking (the chosen UV channel or
-the vertex colours), Collision (staged sidecars and the collision), Foliage Normals (normals and tangents of the chosen
-submeshes), Remesh & Bake (a new model), Prefab Builder (checks, then the full save). Any other tab takes the full save,
-`FbxExportIntent.All`: one load, the channels and the structure together, one write. A tab never falls back to another
-tab's meshes, and never adds a save button or a file writer of its own.
+**Overwrite FBX** and **Export New FBX** stand at the foot of the sidebar on every tab with the canvas
+(`UvToolHub.Footer.cs`). A tab with results of its own implements `IUvToolFbxExport` and picks what they save: Baking
+(the chosen UV channel or the vertex colours), Collision (staged sidecars and the collision), Foliage Normals (normals
+and tangents of the chosen submeshes), LOD Setup (its quick checks, then the full save). Any other tab takes the full
+save, `FbxExportIntent.All`: one load, the channels and the structure together, one write. A tab never falls back to
+another tab's meshes and never writes a file by a way of its own. The line over the buttons says what a save writes, and
+why it is off: the tab's words come through `IUvToolSave`. A tab whose save is another one draws it beside its result
+and has no foot (`IUvToolOwnSave`): Remesh & Bake, which writes a new model or replaces the source file.
 
-The full save first finds the files with nothing to write and leaves them out, asks one question for all the rest,
-writes every file and then imports them together. When the save stops before that import (Cancel, an error), the files
-already written are put back.
+The full save takes every mesh that holds a new UV2, ticked for the run or not: a save releases the working meshes, and
+one left out would be lost. It renames, moves and normalises nothing in the file, but for the names that item 21 of
+section 12 speaks of. LOD Setup's **Normalize** works on the object in the scene; a file's hierarchy is normalised only
+by the rebuild.
+
+It first finds the files with nothing to write and leaves them out, asks one question for all the rest
+(`FbxOverwritePrompt`, with what changes in each file in the words of `FbxSaveChanges`), writes every file and then
+imports them together. When the save stops before that import (Cancel, an error), the files already written are put
+back.
 
 Saving a scene or a prefab is no export. `FbxSceneSaveGuard` puts the imported FBX meshes into what Unity saves and gives
 the open editor its edits back afterwards. An edit that was not saved into the FBX lives in the open session only.
@@ -201,7 +212,7 @@ Read this before changing any code that writes an FBX.
 5. The SDK loads on a worker, a copy and never the original. Unity's import and the exporter's call are the steps that
    cannot be split (`Tools~/main_thread_holds.txt`).
 6. The FBX version of the source is kept; older than 7.1 becomes 7.1, the oldest the SDK writes. The format is the
-   project's (Project Settings, Mesh Lab, FBX Export; Binary by default).
+   project's (Project Settings ▸ Mesh Lab ▸ Saving ▸ **FBX Format**; Binary by default).
 7. Only a corner whose value changed is written. Others keep their stored doubles bit for bit, and a set stays per
    control point where the change allows it.
 8. A new value is shared only between corners of one control point, so overlapping or mirrored shells are never welded
@@ -225,7 +236,8 @@ Read this before changing any code that writes an FBX.
 **The import.**
 
 16. UV1 written means Generate Lightmap UVs off, or Unity replaces it on the next import. That holds for the whole
-    model: every other mesh's generated UV1 is written too, or the save is refused.
+    model: every other mesh's generated UV1 is written too, or the save is refused. What a new UV2 turned off in the
+    import settings is remembered until a write puts the UV2 into the file (`UvTransferInputPreparation.Remember`).
 17. The marks for the next import (skip the sidecar, replay it once, a raw read) are files under
     `Library/MeshLab/ImportMarks`: with Parallel Import the postprocessor runs in another process, where a static set is
     empty.
@@ -239,7 +251,7 @@ Read this before changing any code that writes an FBX.
 20. Unity numbers a model's objects by their place in the hierarchy. A node renamed, moved or removed changes the IDs of
     itself and of what is under it, and every scene, prefab and asset that uses them loses them. Such a change goes
     through `FbxNodeRename`, which keeps the mesh IDs and rebinds the project's files, copies each file to
-    `Library/MeshLab/Backups/` first and refuses a project that does not save as text.
+    `Library/MeshLab/Backups/` first (`FileBackup`, the newest 30) and refuses a project that does not save as text.
 21. An LOD's source with no suffix takes `_LOD0` in the same write as its levels, and its uses are rebound with it.
 22. Collision goes in as `{key}_COL`, or a `{key}_COL` node with `{key}_COL_Hull{N}` under it, beside its source:
     positions, triangles, normals, nothing else.

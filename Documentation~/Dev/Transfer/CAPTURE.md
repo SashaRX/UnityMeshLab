@@ -9,11 +9,13 @@ It does not save mesh assets, sidecars or FBX files.
 
 1. Open Mesh Lab and select the LODGroup. Keep the settings that produce the issue.
 2. Enable **Capture the next UV2 run** in the Diagnostics tab, or invoke
-   **Tools > Mesh Lab > Diagnostics > Capture Next Transfer Run**.
-3. Run Full Pipeline. Alternatively, **Run UV2 Transfer and Capture It** in the tab
-   (**Run Captured Full Pipeline** in the menu) uses the current
-   UV Transfer workflow and settings. To isolate matching against an already packed
-   source, arm capture and run Transfer only.
+   **Tools > Mesh Lab > Diagnostics > Capture Next Transfer Run**. Both show only with
+   **Show Debug UI** on (Project Settings > Mesh Lab, part Debug).
+3. Press **Make Lightmap UVs** in UV2 Transfer. Alternatively, **Run UV2 Transfer and
+   Capture It** in the Diagnostics tab (**Run Captured Full Pipeline** in the menu) opens
+   UV2 Transfer and runs it with the settings of its tab. To isolate matching against an
+   already packed source, arm the capture and press **Transfer to LODs** (Fine-tuning,
+   stage 5).
 4. The tab says how the capture ended, with **Show File**; the Console prints the
    directory too. Preserve the whole directory, including
    `manifest.json`, `meshes/` and `details/`. The manifest alone cannot replay.
@@ -51,7 +53,10 @@ Captured pairs can also be compared across transfer methods with the
 [autonomous benchmark](COMPARISON.md), including a batch entry point,
 repeated timing runs and independent geometry/overlap metrics.
 
-Choose **Replay Last Transfer Capture** or **Replay Transfer Capture File**.
+Choose **Replay Last Capture (Twice)** or **Replay a Capture File…** in the tab
+(**Replay Last Transfer Capture** and **Replay Transfer Capture File** in the menu). The
+line over the two buttons says what the last capture holds: a capture of the model as it
+was, or of a run on a model with no other LODs, has nothing to replay.
 Replay uses owned temporary meshes and leaves the scene and source assets untouched.
 It uses the currently loaded transfer code with each captured pair's exact inputs.
 It does not rerun weld, symmetry split or repack: their stage snapshots locate where
@@ -75,8 +80,8 @@ Invalid checksums, unsafe blob names, unsupported formats and missing inputs are
 rejected. A current-state snapshot requires a new captured run before Replay works.
 
 All menu entry points are callable through Unity MCP `execute_menu_item` with the
-same complete menu path. They work only with **Project Settings > Mesh Lab > Show
-Debug UI** on. No MCP-specific assembly dependency is required.
+same complete menu path. They work only with **Show Debug UI** on. No MCP-specific
+assembly dependency is required.
 
 ## Rectangular source textures
 

@@ -46,8 +46,8 @@ first failed export and skips the rest.
 5. `sonar-unity-coverage.py` refuses a run with a failed test and a run whose hashes differ from the scanned checkout.
    A missing or stale measurement fails the scan. It is never replaced by an estimate.
 
-Only the assembly `SashaRX.UnityMeshLab.Editor` is measured (`-coverageOptions assemblyFilters` in the script). Code in
-the Core, Probes and Visibility assemblies gets no coverage from this run, whatever tests it has.
+Four assemblies are measured: Editor, Core, Probes and Visibility (`-coverageOptions assemblyFilters` in the script).
+Code in `Editor/Burst` (`SashaRX.UnityMeshLab.Burst.Editor`) gets no coverage from this run, whatever tests it has.
 
 **A new suite does not count until it is added to the script's lists.** This is separate from the Unity Tests workflow,
 which runs everything without coverage.

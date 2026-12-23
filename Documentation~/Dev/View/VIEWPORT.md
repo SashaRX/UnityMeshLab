@@ -48,8 +48,8 @@ islands' owners in this order:
 2. Without it, up to 32 faces of an island look for the nearest source face, and the island takes the source island
    with the most votes. This is a guess where surfaces overlap.
 
-The UV fill and the 3D Shells mode read the same result. It is made again when the context, the source LOD, the mesh,
-its islands or the transfer record change, never when the camera moves.
+The UV fill and the scene preview **UV islands** (`PreviewMode.Shells3D`) read the same result. It is made again when
+the context, the source LOD, the mesh, its islands or the transfer record change, never when the camera moves.
 
 ## 3D view: lines
 
@@ -86,7 +86,7 @@ Two traps are behind this table:
 
 ## 3D view: the island fill
 
-3D Shells and a fill by island draw a mesh with a colour per face. They do not sample a UV texture, so there are no
+The scene preview **UV islands** and a fill by island draw a mesh with a colour per face. They do not sample a UV texture, so there are no
 fringes when zoomed in and faces that overlap in UV keep their own colours. Where the target has no MSAA, the seam
 between two colours is smoothed in the shader. Creases, open and non-manifold edges, duplicate faces and grazing faces
 are left alone, so colours never mix there.

@@ -6,12 +6,13 @@ Why probes stand where they do was worked out in [PLACEMENT_AUDIT](PLACEMENT_AUD
 [PRIOR_ART](PRIOR_ART.md), how to test a change is in [TESTS](TESTS.md).
 
 **The placement is in active work.** Two ways of placing stand in the code side by side, for the rooms and for the
-open ground, each behind a `StructurePlacement` switch that the tab turns on by default:
+open ground, each behind a `StructurePlacement` switch that the tab turns on by default (**Placement** under
+**Fine-tuning**, on view only with Show Debug UI on or while the old way is chosen):
 
-| | By structure (today's) | The old way, to be removed |
+| | **By structure** (today's) | The old way, to be removed |
 |---|---|---|
-| Rooms | `ProbeRoomStructure` | *By candidates*: `ProbeCandidateGenerator.Run` |
-| Open ground | `ProbeStructurePlacement` over `ProbeAirField` | *By rounds*: `ProbeOutdoorPlacement`, then the rounds of `ProbeOutdoorOptimizer` |
+| Rooms | `ProbeRoomStructure` | **By candidates (old)**: `ProbeCandidateGenerator.Run` |
+| Open ground | `ProbeStructurePlacement` over `ProbeAirField` | **By rounds (old)**: `ProbeOutdoorPlacement`, then the rounds of `ProbeOutdoorOptimizer` |
 
 Do not build on the old ways. When they go, their settings (`ProbeOutdoorSettings` from the target down to the
 merge) and their part of the tab's Fine-tuning go with them. Not all of their files can go, because both ways share
@@ -35,12 +36,12 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | Part | Code | |
 |---|---|---|
 | One calculation, from the scene to a result | `ProbeRun`, `ProbeRunSettings`, `ProbeRunResult` | main (`Advance`) |
-| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreas` (areas drawn by hand, per scene), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
+| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
 | Reading geometry | `ProbeSceneCapture`, `ProbeGeometrySnapshot`, `ProbeColliderCapture`, `ProbeMeshReader`, `ProbeHierarchyWalk`, `ProbeBakeryLights`, `ProbeMovingCentres` | main |
 | Where the player walks | `ProbeNavMeshCapture`, `ProbeNavMeshBuild`, `ProbeAstarCache` | main; the A* cache's bytes on a worker |
 | A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together) | |
 | The open ground | `ProbeOutdoorScope` (its region; main), `ProbeOutdoorSurface` (columns with floors), `ProbeRoomFinder` (rooms from the geometry alone) | |
-| Placement | `ProbeAirField`, `ProbeOutline`, `ProbeStructurePlacement` (with `.Cover`, `.ShadowVolume`), `ProbeRoomStructure`, `ProbeCandidates` (openings, lamps), `ProbeDensity` | |
+| Placement | `ProbeAirField`, `ProbeOutline`, `ProbeStructurePlacement` (with `.Cover`, `.ShadowVolume`), `ProbeRoomStructure`, `ProbeCandidateGenerator` (openings, lamps), `ProbeDensity` | |
 | Placement, the old way (parts shared, see above) | `ProbeOutdoorPlacement`, `ProbeOutdoorOptimizer`, `ProbeShadowEdges`, `ProbeWallCorners`, `ProbeObjectCorners`, `ProbeSupportQueue` | the optimizer main |
 | What a probe is for and what it weighs | `ProbeRoles`, `ProbeWeights` | |
 | Checks | `ProbeLayout` (a room's), `ProbeQuality` (the whole set's), `ProbeFinalPass` | `ProbeLayout` main: the tetrahedra are an editor call |
@@ -51,14 +52,20 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | Measuring a point or a walk | `ProbeInfluence` (which four probes light a point, through which walls), `ProbeRoute` (a walk: where the probes' sun changes against the true sun; today the tests' only) | |
 
 The tab (`Editor/Tools/LightProbes*.cs`) drives a run and draws; it calls no stage itself, groups no points and
-tests no probe.
+tests no probe. It says before a run what would make it useless: a project on Adaptive Probe Volumes, where Unity
+ignores every Light Probe Group, and a Unity Terrain, whose ground is not read (`LightProbesPipeline.cs`).
+
+Words on the screen differ from the code's in places: a zone is a room, the open space the open ground, a redundant
+probe an unneeded one, a gap a missing probe, the structure of the Hierarchy the hierarchy.
 
 ## How a run goes
 
 `ProbeRun.Calculation` is one run: the ticked rooms first, then the open ground with the rooms' new probes (and the
 draft's kept ones) already standing. The owner calls `Advance` on the main thread until it returns false; the worker
-part goes on between the calls. Script reloads are held while it runs. The rooms take 85 % of the progress bar
-(`RoomsShare`): on Level_Plan they were about 380 s of 440.
+part goes on between the calls. Script reloads are held while it runs. A run goes on when another tab is shown, waits
+between its parts while that tab's job holds the strip, and stops when the window closes. Cancelled, it gives back the
+result that stood before it; with none before, the rooms stay when the cancel came in the open ground. The rooms take
+85 % of the progress bar (`RoomsShare`): on Level_Plan they were about 380 s of 440.
 
 Other entries: `Outdoor` (the open ground alone), `PlayerSpace` (only where the player can be: what the finder of
 rooms reads), and a run over boxes instead of zones for found rooms.
@@ -70,17 +77,20 @@ has it, else its path (`ProbeZoneKeys`): a level's buildings repeat a module's r
 
 Rooms come from three places:
 
-- **the rules and the areas**: `ProbeSceneRules` (one set per project, never a scene's name in code), corrected per
-  scene by `ProbeAreas`;
-- **the structure of the Hierarchy** (`ProbeSceneStructure`): contents, nesting, names, and a collider that stops
-  the player. It goes by mesh boxes. The tab adds such an area by itself at the first Calculate. A room nobody has
-  ticked or unticked is *undecided*: the run calculates it and its own space analysis decides (`NoteStanding`). With
-  no place to stand it gives its probes up before the open ground is read, and its box is the open ground's
+- **the rules and the areas**: `ProbeSceneRules` (one set per project in Project Settings, Mesh Lab, Scene Rules;
+  never a scene's name in code), corrected per scene by the areas (`ProbeAreaSet`);
+- **the structure of the Hierarchy** (`ProbeSceneStructure`, **Rooms from the hierarchy** in the tab): contents,
+  nesting, names, and a collider that stops the player. It goes by mesh boxes. The tab adds such an area by itself at
+  the first Calculate, once: switched off or deleted it stays away, but an Undo of the adding lets the next Calculate
+  add it again (`ProbeAreaSet.structureByDefault` goes into the Undo step with the areas). A room nobody has ticked or
+  unticked is *undecided*: the run calculates it and its own space analysis decides (`NoteStanding`). With no place to
+  stand it gives its probes up before the open ground is read, and its box is the open ground's
   (`LeaveRoomsNobodyStandsIn`);
-- **the geometry** (`ProbeRoomFinder`): open places the surface reads as a room (a ceiling over them, walls on most
-  sides, under 35 % of the sky), joined where the player steps from one to the next, split at doorways up to 1.8 m,
-  their shape as boxes. On by default in the tab: a `PlayerSpace` run comes before the calculation, and its unnamed
-  rooms are calculated as "Found room N". If that read fails, the named rooms are calculated without it.
+- **the geometry** (`ProbeRoomFinder`, **Rooms from the geometry**): open places the surface reads as a room (a ceiling
+  over them, walls on most sides, under 35 % of the sky), joined where the player steps from one to the next, split at
+  doorways up to 1.8 m, their shape as boxes. On by default in the tab: a `PlayerSpace` run comes before the
+  calculation, and its unnamed rooms are calculated as "Found room N". If that read fails, the named rooms are
+  calculated without it.
 
 `ProbeEnteredFloors` (from the same `PlayerSpace` read) limits where a room's walk may start: the floor of a garage
 behind a shut door is a place to stand that nobody comes to.
@@ -108,8 +118,9 @@ Market's hall 0.06 m, the Univer's 0.13 m).
 
 ### The open ground
 
-1. The region (`ProbeOutdoorScope`): the Street areas, everything outside the rooms, or the selection. Rooms in it
-   are left out.
+1. The region (`ProbeOutdoorScope`): the Street areas (**Streets**), everything outside the rooms (**Outside rooms**),
+   or the selection. A choice with nothing to take falls back to the streets, else to everything outside the rooms, and
+   the tab says so. Rooms in the region are left out.
 2. The floors (`ProbeOutdoorSurface`): rays down through the colliders every 0.5 m; a place has 1.7 m free over it
    and a slope of 45° at most. A bridge over a road is two floors.
 3. Where the player gets to: spread from the level's NavMesh (Unity's, else the A* graph; its unwalkable nodes are
@@ -160,8 +171,9 @@ that failed a check.
 | Support of a large volume | 12 m | **Fill every** (3 m) |
 | Merge distance; reach of the last pass | 1 m; 1.5 m | 0.5 m; 0.6 m |
 
-**Density** (`ProbeDensity`) multiplies the open ground's spacings (turn, edge, rim, support, the shadow's side) by
-1.5, 1, 0.7 or 0.5. It never touches the merge distance: that is what one probe is, not how many there are.
+**Open ground density** (`ProbeDensity`: Sparse, Balanced, Dense, Maximum) multiplies the open ground's spacings (turn,
+edge, rim, support, the shadow's side) by 1.5, 1, 0.7 or 0.5. It never touches the merge distance: that is what one
+probe is, not how many there are.
 
 What a room adds:
 
@@ -228,7 +240,7 @@ windows once made a clump of 17 probes. Larger than 6 m: none.
 order:
 
 1. **Embree** (`TriangleRays`, the `meshlab-rays` plugin; [EMBREE_RAYS](../Native/EMBREE_RAYS.md)). Agrees with the
-   tree up to ties. Switch: Project Settings, Mesh Lab, Ray Queries.
+   tree up to ties. Switch: **Fast Ray Queries** in Project Settings, Mesh Lab, Debug.
 2. **Burst** (`ProbeBurstRays`, com.unity.burst 1.8 and com.unity.collections 2.1 or later), through the hook
    `ProbeRayAcceleration`. Bit for bit the C# answers (`ProbeBurstRaysTests`).
 3. **C#** (`TriangleBvh`). Also a query whose filter is a delegate, and a tree deeper than the kernel's stack.
@@ -246,18 +258,21 @@ worker because the package's own load held the editor for 718 ms on Level_Plan (
 
 ## After a bake
 
-**Dark probes** (`BakedProbeCheck`): the average light (the constant SH term as luminance) at most 0.001, or under a
-fifth (a setting) of the median of the probes it shares an edge with.
+The thresholds below are the defaults of the step's **Fine-tuning**.
 
-**Interpolation** (`ProbeBakedPrediction`): each probe is taken out and its light predicted from the others as Unity
-would. The error is over 32 directions, relative to how bright the place is (at least 0.02); probe occlusion counts
-when the bake has it. Probes are coloured so that no two neighbours share a colour and each colour is taken out at
-once: a few dozen tetrahedralizations for a level, not one per probe.
+**Dark probes** (`BakedProbeCheck`, **Find Dark Probes**): the average light (the constant SH term as luminance) at most
+0.001, or under a fifth (**Dark: times darker**, 5) of the median of the probes it shares an edge with.
 
-- Error over 1, or occlusion off by a half: too few probes there. An edge of 3 m or more to a neighbour that differs
-  as much, no collider between, a floor within 2.6 m under its middle: a gap.
-- Error under 0.05: redundant. Colour counts too (shares of red, green, blue off by over 0.03): a probe by a warm
-  lamp among white ones of the same brightness holds what they do not.
+**Missing and unneeded probes** (`ProbeBakedPrediction`, **Find Missing and Unneeded Probes**): each probe is taken out
+and its light predicted from the others as Unity would. The error is over 32 directions, relative to how bright the
+place is (at least 0.02); probe occlusion counts when the bake has it. Probes are coloured so that no two neighbours
+share a colour and each colour is taken out at once: a few dozen tetrahedralizations for a level, not one per probe.
+
+- Error over 1 (**Missing: light off by**), or occlusion off by a half: too few probes there. An edge of 3 m or more
+  (**Missing: farther than**) to a neighbour that differs as much, no collider between, a floor within 2.6 m under its
+  middle: a gap.
+- Error under 0.05 (**Unneeded: off by less**): redundant. Colour counts too (shares of red, green, blue off by over
+  0.03): a probe by a warm lamp among white ones of the same brightness holds what they do not.
 - A probe on the hull has nothing to predict it and is never redundant.
 - `TakeOut` takes only probes no two of which are neighbours: each was measured with its neighbours in place.
 - A gap is called the sun's shadow only when `RenderSettings.sun` is a Mixed Shadowmask light, its channel is its
@@ -266,18 +281,21 @@ once: a few dozen tetrahedralizations for a level, not one per probe.
 On a baked level of 6,800 probes the median error was 0.25 and the 90th percentile 0.8; nearly every gap over 3 m
 crossed the sun's shadow on open ground.
 
-**Refine** (`ProbeBakedRefine`) does both checks' work on the draft at once. A dark probe moves towards a lit
-neighbour, 0.25 m a step and 1.5 m at most, to the first free place in its sight, 0.5 m from others; with none it is
-deleted when it stands in geometry. `ProbeRefinePath` checks the whole way: leaving the solid it starts in is no
-permission to cross the next wall. Redundant neighbours of a dark probe wait for the next bake. The draft's identity
-and version are checked before every resumed step.
+**Refine the Draft from the Bake** (`ProbeBakedRefine`) does both checks' work on the draft at once, and measures the
+bake first when that was not done. It is refused unless at least half of the draft's probes stand where a baked one
+does (`DraftNotBakedWords`): an empty draft, or another group's, would take the few missing probes alone, and the
+write would put them in place of the whole baked group. A dark probe moves towards a lit neighbour, 0.25 m a step and
+1.5 m at most, to the first free place in its sight, 0.5 m from others; with none it is deleted when it stands in
+geometry. `ProbeRefinePath` checks the whole way: leaving the solid it starts in is no permission to cross the next
+wall. Redundant neighbours of a dark probe wait for the next bake. The draft's identity and version are checked before
+every resumed step.
 
 The bake says where a probe is wrong, not what the light is a step away. So the loop is write, bake, refine, a round
 per bake.
 
-**The light debug export** (`ProbeLightDebug`, menu *Diagnostics ▸ Light Probes — Export Light Debug*) is for work
-on placement cues away from the project. It writes tab-separated files under `Logs/MeshLabLightDebug/`; about 1.5
-minutes on Level_Plan.
+**The light debug export** (`ProbeLightDebug`, *Tools ▸ Mesh Lab ▸ Diagnostics ▸ Light Probes — Export Light Debug*,
+with **Show Debug UI** on) is for work on placement cues away from the project. It writes tab-separated files under
+`Logs/MeshLabLightDebug/`; about 1.5 minutes on Level_Plan.
 
 | File | Holds |
 |---|---|
@@ -295,7 +313,14 @@ limit, the ray lengths are halved, down to 50 m, and the summary says so.
 `ProbeDraft` stands between a result and a `LightProbeGroup`, per scene under `Library/`. A new result replaces only
 generated probes nobody touched. Added, moved and pinned probes stay, and a place a probe was deleted from stays empty
 (within 0.1 m). A group carries no rooms and no purposes, so probes loaded from one count as placed by hand until the
-next result covers their place: a loaded probe that is not pinned stays only where the calculation did not work. A write is one Undo step and is read back and compared.
+next result covers their place: a loaded probe that is not pinned stays only where the calculation did not work. A
+write is one Undo step and is read back and compared. Whether a draft is written is read from its group (`IsHeldBy`:
+the same probes in the same places) and not remembered, so it holds after an Undo or an edit of the group by hand.
+
+Calculating and editing change nothing in the scene. What does, each as an Undo step: the write, and in the **Groups**
+step a group's tick and **Remove Duplicates**. The areas and the draft take part in Undo too, though they live outside
+the scene; each tells its own steps from the rest (`ProbeAreaUndo.Restore`, `ProbeDraft.TookUndo`), so an Undo elsewhere
+leaves them alone.
 
 `ProbeSceneChanges` says whether an editor change touches what a run read (geometry, colliders, the Hierarchy); a
 group or a light does not. A result out of date cannot be taken into the draft.
@@ -321,7 +346,8 @@ exists.
 
 ## Limits
 
-- Terrain colliders are not read: ground made of a Terrain is missing, and a note counts them.
+- Terrain colliders are not read: ground made of a Terrain is missing. The tab warns of it before a calculation and a note
+  counts them after.
 - The player's reach depends on colliders; a room without them is reachable everywhere.
 - A room's box is in world axes. Beside a room turned to the axes the open ground's probes keep further away than
   its walls are. Found rooms have turned boxes.

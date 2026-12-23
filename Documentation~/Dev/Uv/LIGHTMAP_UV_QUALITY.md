@@ -1,6 +1,8 @@
 # Lightmap UV quality
 
-How the **UV quality** badge of the canvas counts its score. The calculation is `Editor/Diagnostics/LightmapUvQuality.cs`
+How the **UV quality** badge of the canvas counts its score. A press on the badge opens a panel with a bar for each part
+(**Packing**, **Stretch**, **Density**, **Defects**, **LOD0 match**) and the map **Used space**: the rectangle around all the
+islands, with what they fill of it coloured. The calculation is `Editor/Diagnostics/LightmapUvQuality.cs`
 (`Measure`), pure data on a worker. The window's side, `Editor/Framework/UvToolHub.UvQuality.cs`, copies the displayed
 meshes a mesh a step, starts the worker and draws the badge and its panel. A new run starts when the preview's cache, the
 channel, the LOD, the meshes or their matrices change. A mesh edited in place with no change notice keeps its old score:
@@ -26,7 +28,7 @@ nothing: not the mesh, the FBX, the transfer or the packer.
   of 10¹² in the mean.
 - **LOD0 match** looks within 1% of the diagonal of LOD0's bounds, and takes the UVs as the same within 1% of the diagonal of
   LOD0's UV bounds. Another triangulation does not cost anything. A group LOD0 does not have lowers the coverage. When nothing
-  can be compared the panel shows n/a, and the total is divided by the other four weights.
+  can be compared the bar says "LOD0 match: none" and why, and the total is divided by the other four weights.
 
 ## Caps
 
