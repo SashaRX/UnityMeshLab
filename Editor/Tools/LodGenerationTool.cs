@@ -757,7 +757,7 @@ namespace SashaRX.UnityMeshLab
                 "Off and Generate again: the full mesh comes back, until the FBX is overwritten or Unity restarts.",
                 reduceSource);
             if (!reduceSource) return;
-            UiStatus.Line(UiState.Warning, $"Overwrite FBX will replace LOD{sourceLod}'s full mesh in the file. Keep a copy: Export New FBX, or version control.",
+            UiStatus.Line(UiState.Warning, $"Overwrite FBX will replace LOD{sourceLod}'s full mesh in the file. To keep it, save with Export New FBX instead, or have the file in version control.",
                 "Nothing in Unity keeps the full mesh after that.");
             bool changed = PercentSlider($"LOD{sourceLod} triangle limit, %", $"The most triangles LOD{sourceLod} may keep, in percent of its full mesh's. " +
                 "It stops earlier where its pixel error allows no more.", ref sourceRatio, MinSourceRatio, 1);
