@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 - The window: tabs in two rows. The first row is what you work on (**Model**, **Surface**, **Level**), the second holds that group's tabs in the order the work is usually done; before, 13 tabs stood in one row in no order. Each group opens the tab it was left on, and a tab's tooltip says what it is for.
 - The **Start** tab: every job Mesh Lab does as a card in plain words, with the tab that does it. It opens the first time the window is used.
-- The **Guide**: a button at the top of the window opens a guide beside the tab, in English or Russian. It shows the page of the open tab, explains the control under the pointer, and gives lessons that point at each control and go on by themselves once the step is done. The same pages are on GitHub (`Documentation~/Guide`). First come the page about the window and the lesson First steps in Mesh Lab; the pages of the tabs follow, and until then the pane says in a line what the open tab is for.
+- The **Guide**: a button at the top of the window opens a guide beside the tab, in English or Russian. It shows the page of the open tab, explains the control under the pointer, and gives lessons that point at each control and go on by themselves once the step is done. The same pages are on GitHub (`Documentation~/Guide`). Every tab has its page, and every tab of Model, Surface and Level a lesson; the lesson First steps in Mesh Lab is the tour of the window.
 - The window: **Auto** beside the LOD buttons lets the Scene view switch LODs by distance again after one was forced.
 - The window: closing it with work that is in no file asks first, naming the work and the tab, and an Undo that read the model again says what unsaved work went with it.
 - UV2 Transfer: Save UV2 into FBX (or Save UV2 (Sidecar) with Sidecar UV2 Mode on) stands under the run button and on the page Check & Save, and keeps the new lightmap UVs for good; a line under it names the file it writes.
@@ -237,6 +237,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.
 - 3D canvas, Holes: the arrow back from All holes led to the last hole but one.
 - Prepare and Collision: an empty Mesh Collider on the model's root (its mesh is gone from the file) counted as the model's collider; it is removed and the new one takes its place.
+- Start: the cards under **Whole jobs** were never shown, because no page of the guide was marked as one. The page Whole jobs has its card now.
+- Guide: the tab Diagnostics has a page, in English and Russian. Before, the pane said that the guide had no page about it.
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.

@@ -238,7 +238,10 @@ tab adds its id there; a test fails until it does.
   whose first column is the label in bold. Beside a tab with no page yet the guide says in
   a line what the tab is for and shows the page about the window. A label renamed, added
   or removed in code is changed on the page in both languages in the same pull request;
-  `Tools~/check_guide.py` (CI) holds the labels, the links and the two languages together.
+  `Tools~/check_guide.py` (CI) holds the labels, the links and the two languages together,
+  and refuses a tab with no page (but Start, whose page is the window's) and a mark it
+  does not know. A page marked `job=yes` takes a whole job over several tabs: the Start
+  tab shows it as a card under Whole jobs.
 - A lesson (`lessons/`) walks through a job and points at the controls. Each `##` heading
   is a step, and the comment under it says what the step points at and what makes it done
   (`Editor/Guide/GuideLesson.cs` lists every mark). What stands before the first heading

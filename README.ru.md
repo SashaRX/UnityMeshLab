@@ -80,7 +80,7 @@ https://github.com/SashaRX/UnityMeshLab.git#upm
 
 ## Документация
 
-- [Руководство](Documentation~/Guide/ru/README.md): страница и урок для каждой вкладки, [целые задачи от начала до конца](Documentation~/Guide/ru/jobs.md), настройки, словарь. Те же страницы открываются внутри окна.
+- [Руководство](Documentation~/Guide/ru/README.md): страница для каждой вкладки и урок для каждой вкладки групп Model, Surface и Level, [целые задачи от начала до конца](Documentation~/Guide/ru/jobs.md), настройки, словарь. Те же страницы открываются внутри окна.
 - [Знакомство с инструментами](https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Mesh-Lab-tools-RU-EN.pdf) (PDF, 31 страница, русский и английский рядом): коротко о каждой вкладке, для чего она, короткий путь по ней и куда сохраняется результат. Собрано из руководства версии 1.2.621.
 - [Инженерные заметки](https://github.com/SashaRX/UnityMeshLab/tree/main/Documentation~/Dev) (на английском): как всё устроено и что измерено. Чтобы менять код, начните с [DEVELOPMENT](https://github.com/SashaRX/UnityMeshLab/blob/main/Documentation~/Dev/DEVELOPMENT.md).
 - [История изменений](CHANGELOG.md) (на английском)
