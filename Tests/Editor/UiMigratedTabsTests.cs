@@ -67,6 +67,10 @@ namespace SashaRX.UnityMeshLab.Tests
             // Prefab Builder.
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",
+            // The Start tab, and the guide beside every tab.
+            "Editor/Tools/StartTool.cs",
+            "Editor/Guide/GuidePane.cs",
+            "Editor/Guide/GuidePageView.cs",
         };
 
         static readonly (string pattern, string instead)[] Banned =

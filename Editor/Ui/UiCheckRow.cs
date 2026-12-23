@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal();
             UiStatus.Icon(state, statusTip);
             EditorGUILayout.LabelField(new GUIContent(check.Name, check.Tooltip), GUILayout.Width(UiTheme.CheckNameWidth));
+            int name = UiLandmarks.MarkLast(check.Name, check.Tooltip);
             // The status takes what the row leaves and is cut there: long words never widen the sidebar.
             var status = new GUIContent(StatusText(check), statusTip);
             // The row's height, so the small text stands level with the name.
@@ -113,6 +114,7 @@ namespace SashaRX.UnityMeshLab
                     UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, blockedBy))
                 press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
             EditorGUILayout.EndHorizontal();
+            UiLandmarks.EndsRow(name);
             return press;
         }
 

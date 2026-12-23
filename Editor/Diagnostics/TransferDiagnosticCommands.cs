@@ -47,8 +47,11 @@ namespace SashaRX.UnityMeshLab
         internal static void RunCapturedPipeline()
         {
             try {
-                var workflow = FindHub().DiagnosticWorkflow;
+                var hub = FindHub();
+                var workflow = hub.DiagnosticWorkflow;
                 if (workflow == null) throw new InvalidOperationException("Enable the UV Transfer library first.");
+                // The tab takes the model shown when it is opened: it has none before.
+                hub.SelectToolById(((IUvTool)workflow).ToolId);
                 workflow.RunCapturedPipeline();
             }
             catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message); }

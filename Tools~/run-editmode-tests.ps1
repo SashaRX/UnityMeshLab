@@ -141,6 +141,13 @@ try {
         if (Test-Path -LiteralPath ($source + '.meta')) { Copy-Item -LiteralPath ($source + '.meta') -Destination $packageRoot }
     }
     Copy-Item -LiteralPath (Join-Path $Root 'package.json') -Destination $packageRoot
+    # The guide is part of the package: the window reads its pages from there.
+    $guide = Join-Path $Root 'Documentation~/Guide'
+    if (Test-Path -LiteralPath $guide) {
+        $documentation = Join-Path $packageRoot 'Documentation~'
+        New-Item -ItemType Directory -Force -Path $documentation | Out-Null
+        Copy-Item -LiteralPath $guide -Destination $documentation -Recurse
+    }
     foreach ($folder in @('Assets','ProjectSettings','Packages')) {
         Copy-Item -LiteralPath (Join-Path $TemplateProject $folder) -Destination $consumer -Recurse
     }

@@ -43,8 +43,10 @@ namespace SashaRX.UnityMeshLab
         static bool BoxFold(string key, GUIContent header, bool open, Action body)
         {
             bool now = EditorGUILayout.Foldout(open, header, true, BoxTitleStyle);
+            int title = UiLandmarks.MarkLast(header.text, header.tooltip);
             UiFolds.Set(key, now);
             if (now) body();
+            UiLandmarks.Ends(title);
             return now;
         }
 
@@ -83,6 +85,8 @@ namespace SashaRX.UnityMeshLab
         internal static bool Fold(ref bool open, string title, string summary = null)
         {
             open = EditorGUILayout.Foldout(open, HeaderText(title, summary, open), true, EditorStyles.foldoutHeader);
+            int mark = UiLandmarks.MarkLast(title);
+            if (!open) UiLandmarks.Ends(mark);
             return open;
         }
 
@@ -117,6 +121,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 open = EditorGUILayout.Foldout(open, TuningText(isDefault), true, EditorStyles.foldoutHeader);
+                int title = UiLandmarks.MarkLast(TuningTitle);
+                if (!open) UiLandmarks.Ends(title);
                 GUILayout.FlexibleSpace();
                 using (new EditorGUI.DisabledScope(isDefault))
                     if (GUILayout.Button(new GUIContent("Defaults", "Put every value of this section back to its default."),

@@ -49,8 +49,12 @@ namespace SashaRX.UnityMeshLab
 
         internal static void EndColumn(float outer) => column = outer;
 
-        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
+        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth)
+        {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
+            // The guide points at the setting with its field, not at the words alone.
+            UiLandmarks.MarkLast(label, tooltip, FieldWidth);
+        }
 
         internal static float Float(string label, string tooltip, float value)
         {
@@ -109,6 +113,7 @@ namespace SashaRX.UnityMeshLab
                 float text = GUI.skin.label.CalcSize(content).x;
                 float width = CheckLabelWidthIn(column, text);
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
+                UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }

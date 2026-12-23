@@ -218,6 +218,19 @@ namespace SashaRX.UnityMeshLab
         void ExportFbx(bool overwriteSource);
     }
 
+    /// <summary>
+    /// What the two save buttons at the foot of the sidebar mean on this tab. Without it the hub says that a save
+    /// writes the tab's result, and that there is none yet while <see cref="IUvToolFbxExport.CanExportFbx"/> is false.
+    /// </summary>
+    internal interface IUvToolSave
+    {
+        /// <summary>What a save writes, in one line; null for the hub's own words.</summary>
+        string SaveNote { get; }
+
+        /// <summary>What the user has to do before there is something to save; null for the hub's own words.</summary>
+        string SaveBlockedBy { get; }
+    }
+
     /// <summary>Optional hooks around shared asset writes. Only the active tool is called.</summary>
     public interface IUvToolAssetLifecycle
     {
