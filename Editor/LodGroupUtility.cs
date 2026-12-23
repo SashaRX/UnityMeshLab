@@ -219,6 +219,38 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// <paramref name="lods"/> with an empty level after the last one, at the heights of <see cref="AppendedTransitions"/>:
+        /// it ends where the model was hidden, and the level that was last becomes a switch between levels.
+        /// </summary>
+        internal static LOD[] WithAddedLevel(LOD[] lods)
+        {
+            var levels = new List<LOD>(lods);
+            float hidden = lods.Length > 0 ? lods[lods.Length - 1].screenRelativeTransitionHeight : 0f;
+            NormalizeSingleLodTransitionForGeneration(levels, lods.Length);
+            var heights = AppendedTransitions(levels.Select(lod => lod.screenRelativeTransitionHeight).ToArray(), hidden, 1);
+            levels.Add(new LOD(0f, System.Array.Empty<Renderer>()));
+            return AtHeights(levels, heights);
+        }
+
+        /// <summary>
+        /// <paramref name="lods"/> without the level at <paramref name="index"/>, at the heights of
+        /// <see cref="TransitionsAfterRemoval"/>: the model is hidden where it was.
+        /// </summary>
+        internal static LOD[] WithoutLevel(LOD[] lods, int index)
+        {
+            var heights = TransitionsAfterRemoval(lods.Select(lod => lod.screenRelativeTransitionHeight).ToArray(),
+                lods.Select((_, i) => i != index).ToArray());
+            return AtHeights(lods.Where((_, i) => i != index), heights);
+        }
+
+        static LOD[] AtHeights(IEnumerable<LOD> lods, float[] heights)
+        {
+            var levels = lods.ToArray();
+            for (int i = 0; i < levels.Length; i++) levels[i].screenRelativeTransitionHeight = heights[i];
+            return levels;
+        }
+
+        /// <summary>
         /// The transition heights of the levels kept when others are removed. When the last
         /// level goes, the last one kept takes its height: that was where the model is
         /// culled, and the kept level's own height was only a switch to the level removed.
@@ -235,7 +267,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static LODGroup CreateLodGroupFromRenderers(GameObject root)
-            => LodHierarchy.CreateFromRenderers(root, 0.01f, requireRenderers: true, out _);
+            => LodHierarchy.CreateFromRenderers(root, LodHierarchy.HiddenBelow, requireRenderers: true, out _);
 
         /// <summary>
         /// The loaded MeshFilters showing <paramref name="mesh"/> other than <paramref name="except"/>;

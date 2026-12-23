@@ -64,6 +64,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, Saved().GetComponent<LODGroup>().lodCount);
         }
 
+        static float[] Heights(LODGroup lodGroup) => lodGroup.GetLODs().Select(lod => lod.screenRelativeTransitionHeight).ToArray();
+
+        [Test]
+        public void AnAddedLevelHasRoomBeforeTheModelIsHidden()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            lods[1].screenRelativeTransitionHeight = .01f;
+            lodGroup.SetLODs(lods);
+
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .25f, .01f }).Within(1e-5f),
+                "Put after the last level's 1 %, the new one would show only between 0.5 % and 1 % of the screen.");
+            Assert.IsEmpty(lodGroup.GetLODs()[2].renderers);
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "A group made of one level gives the second its room too.");
+        }
+
+        [Test]
+        public void AfterARemovedLevelTheModelIsHiddenWhereItWas()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            LOD[] Three() => new[] { new LOD(.5f, lods[0].renderers), new LOD(.25f, lods[1].renderers), new LOD(.01f, new Renderer[0]) };
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 2, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The kept level's 25 % was only its switch to the level removed.");
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The other levels keep their distances.");
+        }
+
         [Test]
         public void RemoveIsRefusedWhereTheLevelCountDiffers()
         {

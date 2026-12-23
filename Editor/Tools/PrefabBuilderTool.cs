@@ -377,7 +377,7 @@ namespace SashaRX.UnityMeshLab
             "Else only adds the ending to those without: their level in the LODGroup. A mesh in no level stays as it is, drawn at every distance. " +
             "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
             "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
-            "else each is half of the one before. Changes the object in the scene only. One Undo step.";
+            "else each is half of the one before, and the last level is hidden below 1 % of the screen. Changes the object in the scene only. One Undo step.";
 
         /// <summary>
         /// Why Normalize cannot put every placement under <paramref name="root"/> into the meshes, with the object named; null
@@ -799,7 +799,7 @@ namespace SashaRX.UnityMeshLab
 
         // Every renderer below the root named _LOD{n} (meshes can sit inside group
         // containers): a compact slot list. The distances set by hand stay while the level count does;
-        // another count gets new ones, each half of the one before.
+        // another count gets new ones (LodHierarchy.Transition).
         void RebuildLodGroupFromNames()
             => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepDistances: true);
 
@@ -955,7 +955,8 @@ namespace SashaRX.UnityMeshLab
                 LodGroupUtility.ApplyLods(ctx.LodGroup, lods);
 
             UiSection.Gap();
-            if (UiActions.Button("+ Add LOD Level", "Add an empty level after the last one; move objects into it with the arrows. " +
+            if (UiActions.Button("+ Add LOD Level", "Add an empty level after the last one; move objects into it with the arrows. Until then the model is not drawn " +
+                        "where that level is shown. The level before it may switch earlier to make room for it; the model is hidden at the same distance as before. " +
                         "New lighter meshes are made in LOD Gen. " + UiEditTarget.UndoWords(target), UiRole.Neutral,
                     lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : ctx.ModelKeptBy))
                 AddLodLevel();
@@ -998,7 +999,7 @@ namespace SashaRX.UnityMeshLab
 
         static string RemoveTooltip(int level, EditTargetLink target) =>
             $"Remove this level. Its objects go to {(level > 0 ? "LOD" + (level - 1) : "the next level")} and are drawn together with that level's own: " +
-            "delete them in the Hierarchy if you do not need them. " + UiEditTarget.UndoWords(target);
+            "delete them in the Hierarchy if you do not need them. The model is hidden at the same distance as before. " + UiEditTarget.UndoWords(target);
 
         // The ends of a level's slider, in percent of the screen height.
         const float LeastDistance = .1f, MostDistance = 100f;

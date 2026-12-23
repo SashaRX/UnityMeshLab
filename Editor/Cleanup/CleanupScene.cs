@@ -425,7 +425,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Direct children named _LOD{n}, with what the levels show already: a level per index an object has, the
-        // distances kept while the level count is the same, else each half of the one before.
+        // distances kept while the level count is the same, else new ones (LodHierarchy.Transition).
         static void RebuildLodGroupFromHierarchy(LODGroup lodGroup)
         {
             int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepDistances: true);

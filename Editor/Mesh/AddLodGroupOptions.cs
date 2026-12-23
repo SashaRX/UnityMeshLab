@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
 
         internal const string AddTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. Their LODs that are " +
             "switched off go in too and are switched on. A part with fewer LODs than " +
-            "the others follows the switch \"" + Label + "\". Without such names all the meshes are one level, hidden only when the model is lower than 1 % of the screen. " +
+            "the others follows the switch \"" + Label + "\". Without such names all the meshes are one level. The model is hidden only when it is lower than 1 % of the screen. " +
             "Collision meshes and the meshes of a LODGroup further down stay as they are. One Undo step.";
 
         /// <summary>

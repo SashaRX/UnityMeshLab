@@ -84,12 +84,20 @@ namespace SashaRX.UnityMeshLab
             return byIndex.Values.Select((renderers, i) => new LOD(Transition(i, byIndex.Count), renderers.ToArray())).ToArray();
         }
 
+        /// <summary>The share of the screen's height under which a model with a new LODGroup is not drawn at all.</summary>
+        internal const float HiddenBelow = 0.01f;
+
         /// <summary>
         /// The transition height of slot <paramref name="index"/> of <paramref name="count"/> new ones, the one rule for a
-        /// LODGroup that is made or gets another number of levels: each half of the one before (0.5, 0.25, 0.125 …), and a
-        /// single level at 0.01, since half the screen would cull a model that has nothing else to show.
+        /// LODGroup that is made or gets another number of levels: each half of the one before (0.5, 0.25, 0.125 …), and the
+        /// last, where the model is hidden, at <see cref="HiddenBelow"/> as LOD Gen leaves it: a half there would hide a model
+        /// of two levels at a quarter of the screen.
         /// </summary>
-        internal static float Transition(int index, int count) => count <= 1 ? 0.01f : Mathf.Pow(0.5f, index + 1);
+        internal static float Transition(int index, int count)
+        {
+            float halved = Mathf.Pow(0.5f, index + 1);
+            return index < count - 1 ? halved : Mathf.Min(halved, HiddenBelow);
+        }
 
         /// <summary>
         /// The levels of <paramref name="lodGroup"/> as the names below it give them (<see cref="CollectByName"/>), and with them

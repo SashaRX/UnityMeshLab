@@ -75,6 +75,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AModelWithNewLevelsIsHiddenOnlyWhenItIsTiny()
+        {
+            for (int count = 1; count <= MeshHygieneUtility.MaxLodLevels; count++)
+            {
+                Assert.LessOrEqual(LodHierarchy.Transition(count - 1, count), .01f, $"the last of {count} levels hides the model");
+                for (int i = 1; i < count; i++)
+                    Assert.Less(LodHierarchy.Transition(i, count), LodHierarchy.Transition(i - 1, count), $"level {i} of {count}");
+            }
+            Assert.AreEqual(.125f, LodHierarchy.Transition(2, 4), 1e-6f, "the switches between levels are each half of the one before");
+            Assert.AreEqual(.01f, LodHierarchy.Transition(3, 4), 1e-6f);
+        }
+
+        [Test]
         public void LodsFromNamesCloseGapsAndHalveTheDistances()
         {
             var root = Node("Chair", null);
@@ -86,7 +99,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, lods.Length, "no empty level for the missing LOD1: the model would not be drawn in it");
             Assert.AreSame(a, lods[0].renderers[0]);
             Assert.AreSame(c, lods[1].renderers[0]);
-            Assert.AreEqual(new[] { .5f, .25f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
+            Assert.AreEqual(new[] { .5f, .01f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
             Assert.AreEqual(.01f, LodHierarchy.Transition(0, 1), 1e-6f, "a single level is hidden only when it is tiny");
             Assert.AreEqual(0, LodHierarchy.LodsFromNames(new SortedDictionary<int, List<Renderer>>()).Length);
         }
@@ -135,8 +148,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Node("Shelf_LOD2", root.transform, Tris(1));
             LodHierarchy.RebuildFromNames(lg, true, keepDistances: true);
-            Assert.AreEqual(new[] { .5f, .25f, .125f }, System.Array.ConvertAll(lg.GetLODs(), lod => lod.screenRelativeTransitionHeight),
-                "Another count: laid out anew, each half of the one before");
+            Assert.AreEqual(new[] { .5f, .25f, .01f }, System.Array.ConvertAll(lg.GetLODs(), lod => lod.screenRelativeTransitionHeight),
+                "Another count: laid out anew, each half of the one before and the last where the model is tiny");
         }
 
         [Test]
@@ -361,7 +374,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { body1, door1, shelf1, drawerFar }, lods[1].renderers);
             foreach (var lod in lods) CollectionAssert.DoesNotContain(lod.renderers, handle, "a mesh without LODs stays out");
             CollectionAssert.DoesNotContain(lods[0].renderers, collision);
-            Assert.AreEqual(new[] { .5f, .25f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
+            Assert.AreEqual(new[] { .5f, .01f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
             Assert.IsTrue(door1.enabled && door1Node.activeSelf, "a renderer that goes in is drawn");
             Assert.AreEqual(LODFadeMode.CrossFade, lg.fadeMode);
 
@@ -722,7 +735,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var fromSiblings = LodHierarchy.CreateFromSiblings(new List<(GameObject, int)> { (s0, 0), (s2, 2) });
             Assert.AreSame(parent, fromSiblings.gameObject);
             Assert.AreEqual(2, fromSiblings.GetLODs().Length, "gaps close up");
-            Assert.AreEqual(.25f, fromSiblings.GetLODs()[1].screenRelativeTransitionHeight);
+            Assert.AreEqual(.01f, fromSiblings.GetLODs()[1].screenRelativeTransitionHeight, "the last level ends where the model is tiny");
         }
 
         [Test]
