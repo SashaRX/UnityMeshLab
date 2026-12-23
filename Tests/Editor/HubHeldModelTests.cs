@@ -248,6 +248,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(ctx.UnsavedWork());
         }
 
+        [Test]
+        public void WorkThatStaysWithoutTheModelIsNeitherNamedNorDroppedWithIt()
+        {
+            var worker = new RootHolder { Unsaved = "a model", WorkRoot = crate, OutlivesRoot = true };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+            holder.Unsaved = "a bake";
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork());
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork(barrel));
+            ctx.DropUnsavedWork(barrel);
+            Assert.IsNull(holder.Unsaved);
+            Assert.AreEqual("a model", worker.Unsaved, "a remeshed model needs its original no more");
+
+            worker.OutlivesRoot = false;
+            worker.WorkRoot = lamp;
+            Assert.IsNull(ctx.UnsavedWork(), "work on another object");
+            ctx.DropUnsavedWork(barrel);
+            Assert.AreEqual("a model", worker.Unsaved);
+        }
+
         // A tab whose settings go back with Undo.
         sealed class Undoer : MeshLabTab, IUvToolUndo
         {

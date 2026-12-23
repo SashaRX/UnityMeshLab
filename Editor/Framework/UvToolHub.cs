@@ -132,8 +132,8 @@ namespace SashaRX.UnityMeshLab
             ctx.OnEditTargetCounted += Repaint;
             ctx.ShowModelIn3D = () => SetCanvas3D(true);
             ctx.KeepsModel = WhyModelIsKept;
-            ctx.NamesUnsaved = next => HeldWords(tools, next);
-            ctx.DropsUnsaved = DropUnsaved;
+            ctx.NamesUnsaved = next => HeldOnModel(tools, ShownModel, next);
+            ctx.DropsUnsaved = DropUnsavedOnModel;
             ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
@@ -2253,7 +2253,7 @@ namespace SashaRX.UnityMeshLab
             if (files.Count == 0) { UpdateSelectedSidecar(); return; }
             string busy = UiJob.BusyReason;
             if (busy != null) ShowNotification(new GUIContent(busy));
-            else if (SavedUv2Removal.Ask(ctx, files, HeldWords(tools)) && !SavedUv2Removal.Start(ctx, files))
+            else if (SavedUv2Removal.Ask(ctx, files, ctx.UnsavedWork()) && !SavedUv2Removal.Start(ctx, files))
                 ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
         }
 
@@ -2274,10 +2274,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
-        void DropUnsaved(GameObject next)
+        void DropUnsaved(GameObject next) => DropUnsaved(tool => !WorksOn(tool, next));
+
+        void DropUnsaved(Predicate<IUvTool> goes)
         {
             foreach (var tool in tools)
-                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, next)) holder.DropUnsaved();
+                if (HeldBy(tool) != null && goes(tool)) ((IUvToolUnsaved)tool).DropUnsaved();
+        }
+
+        // Only the work HeldOnModel names: next takes the shown model's place, and the rest goes on without it.
+        void DropUnsavedOnModel(GameObject next)
+        {
+            var shown = ShownModel;
+            DropUnsaved(tool => GoesWithModel(tool, shown, next));
         }
     }
 }

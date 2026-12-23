@@ -106,15 +106,18 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The work of <see cref="HeldWords(IReadOnlyList{IUvTool})"/> that may go when the shown model is read again: not
-        /// that of a tab that works on another object, nor work that outlives what it was made from.
+        /// that of a tab that works on another object, nor work that outlives what it was made from, nor that of a tab that
+        /// goes on where <paramref name="next"/> takes the model's place.
         /// </summary>
-        internal static string HeldOnModel(IReadOnlyList<IUvTool> tools, GameObject shown)
+        internal static string HeldOnModel(IReadOnlyList<IUvTool> tools, GameObject shown, GameObject next = null)
         {
             string words = null;
             for (int i = 0; i < (tools?.Count ?? 0); i++)
-                if (HeldBy(tools[i]) is string held && !StaysWithoutModel(tools[i], shown)) words = Named(words, held, tools[i]);
+                if (HeldBy(tools[i]) is string held && GoesWithModel(tools[i], shown, next)) words = Named(words, held, tools[i]);
             return words;
         }
+
+        static bool GoesWithModel(IUvTool tool, GameObject shown, GameObject next) => !StaysWithoutModel(tool, shown) && !WorksOn(tool, next);
 
         static bool StaysWithoutModel(IUvTool tool, GameObject shown)
         {
