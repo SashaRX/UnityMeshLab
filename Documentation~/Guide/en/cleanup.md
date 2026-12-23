@@ -39,7 +39,7 @@ What the tab says until then:
 2. Press **Check Model**. It runs every check of the tab and changes nothing. The folds with something found open by themselves.
 3. Read the lines in **Hierarchy**: each says what is wrong and what the fix does. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it.": the fix removes an object.
 4. Look at **Fix Scene to**, then press **Fix All**.
-5. In **Materials** and **Mesh Data** press **Fix** in each row that offers it.
+5. In **Materials** and **Mesh Data** press **Fix** in each row that offers it. If **Import Settings** is open too, read "Get import settings ready for lightmap UVs" below before you press **Fix and Reimport…**: it cannot be undone.
 6. Press **Overwrite FBX** and confirm in the window that opens. Repaired meshes are kept only this way.
 7. Save the scene (Ctrl+S): what was changed on the objects stays there.
 
@@ -153,7 +153,7 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 
 | Control | What it does |
 |---|---|
-| **Check Model** | Runs every check of the four folds, in the background. Changes nothing. The folds with something found open, and a line under the button counts the errors and observations of all of them. |
+| **Check Model** | Runs every check of the four folds, in the background. Changes nothing. The folds with something found open, and a line under the button says how many errors and observations there are in all. After a fix that leaves rows out of date the line is gone until you press the button again. |
 
 ### Every row
 
@@ -276,7 +276,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 
 ## If something is off
 
-- "Nothing found to fix: press Check All first." and "No ticked line below has a fix.": why **Fix All** is off.
+- "Not checked yet: press Check Model or Check All.", "Nothing found to fix." and "No ticked line below has a fix.": why **Fix All** is off.
 - **Fix** of the row **Scene**, **Fix All**, **Fix and Reimport…**, **Add LODGroup** or **Check These 5 Meshes** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
 - "2 lines stay after the fix: it could not mend what the object has. The Console may say why.": repair these by hand.
 - "1 line stays after the fix: the copy in the scene has a value of its own over Crate.prefab's.": the prefab is repaired, this copy keeps its own value. Set **Fix Scene to** to Instance and press **Fix** again.

@@ -143,30 +143,132 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void CheckModelRunsEveryCheckAndSaysWhatItCameTo()
+        public void CheckModelRunsEveryCheckAndOpensWhereItFoundSomething()
         {
-            var context = new UvToolContext { StandaloneMesh = true };
+            const string meshFold = "Cleanup.MeshData", importFold = "Cleanup.ImportSettings";
+            bool meshWasOpen = UiFolds.Get(meshFold, false), importWasOpen = UiFolds.Get(importFold, false);
+            var tool = OnTriangle(out _);
+            try
+            {
+                UiFolds.Set(meshFold, false);
+                UiFolds.Set(importFold, false);
+                Assert.IsFalse(EveryCheckRan(tool));
+
+                Call(tool, "StartCheckModel");
+                RunJob(tool);
+
+                Assert.IsTrue(EveryCheckRan(tool));
+                var (state, words) = tool.Verdict();
+                Assert.AreNotEqual(UiState.Ok, state, "a lone triangle has open edges: " + words);
+                Assert.IsTrue(UiFolds.Get(meshFold, false), "the fold with a finding opens");
+                Assert.IsFalse(UiFolds.Get(importFold, true), "the fold without one stays as it was");
+            }
+            finally
+            {
+                UiFolds.Set(meshFold, meshWasOpen);
+                UiFolds.Set(importFold, importWasOpen);
+                tool.OnDeactivate();
+            }
+        }
+
+        [Test]
+        public void ARunOfCheckModelCutShortHasNoVerdictOfTheRunBefore()
+        {
+            var tool = OnTriangle(out _);
+            CheckAll(tool);
+            Assert.IsTrue(EveryCheckRan(tool));
+
+            var steps = (System.Collections.IEnumerator)Call(tool, "CheckObjectSteps");
+            steps.MoveNext();
+
+            Assert.IsFalse(EveryCheckRan(tool));
+            tool.OnDeactivate();
+        }
+
+        [Test]
+        public void AModelChangedWhileAnotherTabWasShownHasNoVerdict()
+        {
+            var tool = OnTriangle(out var context);
+            CheckAll(tool);
+
+            tool.OnDeactivate();
+            tool.OnActivate(context, null);
+            Assert.IsTrue(EveryCheckRan(tool), "nothing changed: the results are kept");
+
+            tool.OnDeactivate();
+            context.ClearAllCaches();
+            tool.OnActivate(context, null);
+            Assert.IsFalse(EveryCheckRan(tool));
+            tool.OnDeactivate();
+        }
+
+        [Test]
+        public void AFixThatChangesTheLevelsLeavesTheMeshesToBeCheckedAgain()
+        {
+            var root = New("Crate");
+            var group = root.AddComponent<LODGroup>();
+            var full = Entry("Crate_LOD0", false);
+            var outside = Entry("Crate_LOD1", false);
+            foreach (var entry in new[] { full, outside }) entry.renderer.transform.SetParent(root.transform, false);
+            group.SetLODs(new[] { new LOD(.5f, new[] { full.renderer }) });
+            var context = new UvToolContext();
+            context.Refresh(group);
+            var tool = new CleanupTool();
+            tool.OnActivate(context, null);
+            CheckAll(tool);
+            Assert.IsTrue(((List<CleanupScene.Issue>)Get(tool, "sceneIssues")).Any(i => i.repair != null && !i.LeftOut), "the object outside the levels is found");
+
+            Call(tool, "FixScene");
+
+            Assert.IsFalse(EveryCheckRan(tool), "a mesh that is in the levels now was never read");
+            tool.OnDeactivate();
+        }
+
+        [Test]
+        public void TheVerdictPromisesNoCheckThatDidNotTakePlace()
+        {
+            Assert.AreEqual((UiState.Ok, "Nothing wrong found."), CleanupTool.Verdict(0, 0, false, 0));
+            var (state, words) = CleanupTool.Verdict(2, 1, false, 0);
+            Assert.AreEqual(UiState.Error, state);
+            StringAssert.StartsWith("2 errors, 1 observation.", words);
+            (state, words) = CleanupTool.Verdict(0, 3, false, 0);
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.StartsWith("No errors, 3 observations", words);
+
+            (state, words) = CleanupTool.Verdict(0, 0, true, 0);
+            Assert.AreEqual(UiState.Skipped, state, "only skinned meshes, or empty levels");
+            StringAssert.Contains("had no mesh to read", words);
+            (state, words) = CleanupTool.Verdict(0, 0, false, 1);
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.Contains("1 mesh could not be read", words);
+        }
+
+        CleanupTool OnTriangle(out UvToolContext context)
+        {
+            context = new UvToolContext { StandaloneMesh = true };
             context.MeshEntries.Add(Entry("Plain", lightmapUv: false));
             var tool = new CleanupTool();
             tool.OnActivate(context, null);
-            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"));
-
-            var steps = (System.Collections.IEnumerator)typeof(CleanupTool).GetMethod("CheckObjectSteps", Private).Invoke(tool, null);
-            while (steps.MoveNext()) { }
-            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"), "the meshes are not read yet");
-            Call(tool, "ScanMesh");
-            Assert.IsTrue((bool)Property(tool, "EveryCheckRan"));
-
-            tool.OnRefresh();
-            Assert.IsFalse((bool)Property(tool, "EveryCheckRan"), "another model has no verdict of the last one");
-            tool.OnDeactivate();
-
-            Assert.AreEqual("Nothing wrong found.", CleanupTool.ModelWords(0, 0));
-            StringAssert.Contains("2 errors, 1 observation", CleanupTool.ModelWords(2, 1));
-            StringAssert.StartsWith("No errors, 3 observations", CleanupTool.ModelWords(0, 3));
+            return tool;
         }
 
-        static object Property(object target, string name) => target.GetType().GetProperty(name, Private).GetValue(target);
+        static bool EveryCheckRan(CleanupTool tool) => (bool)typeof(CleanupTool).GetProperty("EveryCheckRan", Private).GetValue(tool);
+
+        static void CheckAll(CleanupTool tool)
+        {
+            var steps = (System.Collections.IEnumerator)Call(tool, "CheckObjectSteps");
+            while (steps.MoveNext()) { /* each step does its own check */ }
+            Call(tool, "ScanMesh");
+        }
+
+        static void RunJob(CleanupTool tool)
+        {
+            var job = (UiJob)Get(tool, "meshJob");
+            Assert.IsNotNull(job, UiJob.BusyReason);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
+            Assert.IsFalse(job.IsRunning);
+        }
 
         [Test]
         public void AnotherModelDropsTheImportSettingsFound()

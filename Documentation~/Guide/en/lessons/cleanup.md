@@ -22,10 +22,10 @@ The model stands in the middle of the window. On the left there are four folds: 
 
 Press **Check Model**. It runs the checks of all four folds. A large model takes a while: the strip at the bottom of the window shows how far it is, and Unity can be used meanwhile.
 
-The folds with something found open by themselves. Each row in them gets a mark: ✓ nothing is wrong, **!** worth a look, ✗ an error. The line under the button counts them.
-
 ## Read a line before you fix it
 <!-- step tab=cleanup target="Hierarchy > Scene" done=next -->
+
+The folds with something found are open now. The line under the button says how many errors and observations there are in all. Each row has a mark: ✓ nothing is wrong, **!** worth a look, ✗ an error.
 
 Open **Hierarchy** if it is closed. Under the row **Scene** stands a line for each finding, and it says two things: what is wrong, and what **Fix** will do. For example: "Crate_LOD2: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
 

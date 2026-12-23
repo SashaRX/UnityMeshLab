@@ -16,11 +16,12 @@ namespace SashaRX.UnityMeshLab
         {
             if (UiActions.Primary(CheckModelLabel, CheckModelTooltip, UiJob.BusyReason, UiRole.Check)) Later(StartCheckModel);
             if (!EveryCheckRan) return;
-            var (errors, observations) = ModelCounts();
-            UiStatus.Line(errors > 0 ? UiState.Error : observations > 0 ? UiState.Warning : UiState.Ok, ModelWords(errors, observations));
+            var (state, words) = Verdict();
+            UiStatus.Line(state, words);
         }
 
-        // A run that was cancelled leaves the model without a verdict, and so does a row that is out of date after a fix.
+        // Every row holds what it read of the model as it is now. A run that was cancelled leaves rows not checked or out of
+        // date, and so does a fix or a change of the model: there is no verdict then.
         bool EveryCheckRan => sceneIssues != null && colliderIssues != null && materialIssues != null && importIssues != null
             && meshReport != null && System.Array.TrueForAll(AllMeshChecks, check => StateOf(check) == CheckState.Checked);
 
@@ -35,12 +36,27 @@ namespace SashaRX.UnityMeshLab
             return (errors, observations);
         }
 
-        /// <summary>What the checks of a model came to, in one line under Check Model.</summary>
-        internal static string ModelWords(int errors, int observations)
+        internal (UiState state, string words) Verdict()
         {
-            if (errors == 0 && observations == 0) return "Nothing wrong found.";
-            return errors > 0 ? Counted(errors, observations) + ". Each line below says what is wrong and what Fix does."
-                : "No errors, " + Counted(0, observations) + ": worth a look, but it may be meant.";
+            var (errors, observations) = ModelCounts();
+            return Verdict(errors, observations, NothingRead != null, meshReport.unreadMeshes.Count);
+        }
+
+        /// <summary>
+        /// What the checks of a model came to, in one line under Check Model. A model whose meshes could not be checked is
+        /// never called sound: <paramref name="hierarchyOnly"/> when its levels hold no mesh the other checks read,
+        /// <paramref name="unread"/> the meshes that could not be read.
+        /// </summary>
+        internal static (UiState state, string words) Verdict(int errors, int observations, bool hierarchyOnly, int unread)
+        {
+            string found = errors > 0 ? Counted(errors, observations) + ". The open folds below name each one; Fix stands where the tab can repair it."
+                : observations > 0 ? "No errors, " + Counted(0, observations) + ": worth a look, often made so on purpose."
+                : hierarchyOnly ? "Nothing wrong in the hierarchy." : "Nothing wrong found.";
+            var state = errors > 0 ? UiState.Error : observations > 0 ? UiState.Warning : hierarchyOnly ? UiState.Skipped : UiState.Ok;
+            if (hierarchyOnly) found += " The other checks had no mesh to read.";
+            if (unread == 0) return (state, found);
+            string meshes = unread == 1 ? " 1 mesh could not be read and is not checked: see Mesh Data." : $" {unread:N0} meshes could not be read and are not checked: see Mesh Data.";
+            return (errors > 0 ? UiState.Error : UiState.Warning, (errors + observations > 0 ? found : "Nothing wrong found in the rest.") + meshes);
         }
 
         void StartCheckModel()
@@ -49,17 +65,24 @@ namespace SashaRX.UnityMeshLab
                 .Then((outcome, error) => { if (outcome == UiJobOutcome.Done) OpenFoundFolds(); }), "Check the model");
         }
 
-        // The checks that read no vertices, one a step.
+        // The checks of the objects and the files' settings, one a step. The mesh rows are out of date until the stage after
+        // this one has read them: a run cancelled here leaves no verdict of the run before.
         IEnumerator<float> CheckObjectSteps()
         {
+            if (meshReport != null) MarkStale(AllMeshChecks, null);
+            UiJob.Doing("the hierarchy");
             ScanScene();
             yield return .2f;
+            UiJob.Doing("the colliders");
             ScanColliders();
             yield return .4f;
+            UiJob.Doing("the materials");
             ScanMaterials();
             yield return .6f;
+            UiJob.Doing("the import settings");
             ScanImportSettings();
             yield return .8f;
+            UiJob.Doing("what can be split or merged");
             ScanSplitMerge();
             yield return 1f;
         }
@@ -69,13 +92,13 @@ namespace SashaRX.UnityMeshLab
         {
             OpenFold("Hierarchy", HierarchyCounts());
             OpenFold("Materials", MaterialCounts());
-            OpenFold("MeshData", MeshCounts());
+            OpenFold("MeshData", MeshCounts(), meshReport != null && meshReport.unreadMeshes.Count > 0);
             OpenFold("ImportSettings", ImportCounts());
         }
 
-        static void OpenFold(string group, (int errors, int observations) counts)
+        static void OpenFold(string group, (int errors, int observations) counts, bool unread = false)
         {
-            if (counts.errors + counts.observations > 0) UiFolds.Set(FoldKey + group, true);
+            if (unread || counts.errors + counts.observations > 0) UiFolds.Set(FoldKey + group, true);
         }
     }
 }

@@ -143,7 +143,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var chain = EditTargetChain.Resolve(instance);
             Assert.AreEqual(2, chain.Instance.Overrides, "A changed object and an added component.");
-            StringAssert.Contains("2 overrides", chain.Summary);
+            StringAssert.Contains("2 overrides", UiEditTarget.Describe(chain.Instance));
         }
 
         [Test]
@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var chain = EditTargetChain.Resolve(instance, false);
             Assert.AreEqual(EditTargetLink.NotCounted, chain.Instance.Overrides, "Not counted in the frame that asks");
-            StringAssert.DoesNotContain("override", chain.Summary);
+            StringAssert.DoesNotContain("override", UiEditTarget.Describe(chain.Instance));
 
             bool told = false;
             EditTargetOverrideCount.Start(chain.Instance, () => told = true);
@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(told);
             Assert.IsNull(EditTargetOverrideCount.Counting);
             Assert.AreEqual(EditTargetChain.Resolve(instance).Instance.Overrides, chain.Instance.Overrides);
-            StringAssert.Contains("2 overrides", chain.Summary);
+            StringAssert.Contains("2 overrides", UiEditTarget.Describe(chain.Instance));
         }
 
         [Test]
@@ -258,11 +258,10 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SummaryReadsFromTheInstanceToTheBase()
+        public void NamesReadFromTheInstanceToTheBase()
         {
             var instance = Instantiate(variant);
 
-            Assert.AreEqual("Barrier_Red (Prefab instance) → Barrier_Red.prefab → Barrier.prefab", EditTargetChain.Resolve(instance).Summary);
             Assert.AreEqual("Barrier_Red → Barrier_Red.prefab → Barrier.prefab", EditTargetChain.Resolve(instance).Names);
         }
     }
