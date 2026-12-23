@@ -87,6 +87,8 @@ namespace SashaRX.UnityMeshLab
         int _cachedLodCount;
         int _cachedRendererCount;
         int cachedLodRendererKey;
+        // The object of the LODGroup last shown, by its ID: an Undo destroys the component, and a Redo may make the object anew.
+        int shownGroupRoot;
         int _checkerUvChannel = 1;
         bool _checkerColorMode;
         bool _checkerShowR = true;
@@ -400,6 +402,7 @@ namespace SashaRX.UnityMeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
+            if (ctx.LodGroup) shownGroupRoot = ctx.LodGroup.gameObject.GetInstanceID();
             reapplyPreview = true;
         }
 
@@ -447,9 +450,10 @@ namespace SashaRX.UnityMeshLab
             RestoreWorkingMeshes();
             reapplyPreview = true;
 
-            if (ctx.LodGroup != null)
+            var group = ctx.LodGroup ? ctx.LodGroup : GroupPutBack();
+            if (group != null)
             {
-                ctx.Refresh(ctx.LodGroup);
+                ctx.Refresh(group);
                 _cachedLodCount = ctx.LodCount;
                 _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
                 ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
@@ -464,6 +468,16 @@ namespace SashaRX.UnityMeshLab
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
             SayUndoDropped(held);
             Repaint();
+        }
+
+        // The shown model's LODGroup as an Undo left it. A step that made the component anew (LodGroupUtility.Rebuild: Generate,
+        // Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model. Only on
+        // the same object: the LODGroups that Create LODGroup replaced below its root come back as models of their own.
+        LODGroup GroupPutBack()
+        {
+            if (ctx.StandaloneMesh || ctx.MeshEntries.Count == 0) return null;
+            var root = EditorUtility.InstanceIDToObject(shownGroupRoot) as GameObject;
+            return root ? root.GetComponent<LODGroup>() : null;
         }
 
         void OnGUI()

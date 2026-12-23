@@ -157,19 +157,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal string CurrentPreviewKey()
         {
-            var opts = BuildGenerationOptions(baselineStartLod);
+            var settings = new List<float>();
+            AddSettings(settings, BuildGenerationOptions(baselineStartLod));
             var key = new StringBuilder();
-            key.Append(groupVersion).Append('|').Append(baselineStartLod).Append('|').Append(opts.count);
-            for (int i = 0; i < opts.count && i < opts.ratios.Length; i++)
-                key.Append('|').Append(opts.ratios[i].ToString("R", CultureInfo.InvariantCulture))
-                   .Append('/').Append((opts.pixelErrors != null && i < opts.pixelErrors.Length ? opts.pixelErrors[i] : opts.core.pixelError).ToString("R", CultureInfo.InvariantCulture));
-            var c = opts.core;
-            key.Append('|').Append(c.shapeAngle.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.screenHeight)
-               .Append('|').Append(c.diagonalError.ToString("R", CultureInfo.InvariantCulture)).Append('|')
-               .Append(c.allowance.ToString("R", CultureInfo.InvariantCulture)).Append('|').Append(c.uv2Seams).Append('|').Append(c.freeShapeEdgesFrom).Append('|').Append(c.reachRatio);
-            if (opts.reduceSource)
-                key.Append("|source ").Append(opts.sourceRatio.ToString("R", CultureInfo.InvariantCulture))
-                   .Append('/').Append(opts.sourcePixelError.ToString("R", CultureInfo.InvariantCulture));
+            key.Append(groupVersion).Append('|').Append(baselineStartLod);
+            foreach (float setting in settings) key.Append('|').Append(setting.ToString("R", CultureInfo.InvariantCulture));
             // The group's transition heights: a level's error is set at the height it starts to show, and Commit
             // refuses a run planned for other heights, so a height changed in the Inspector makes another run.
             var group = Context?.LodGroup;
@@ -357,6 +349,7 @@ namespace SashaRX.UnityMeshLab
             previewRunKey = null;
             previewRequestedKey = null;
             DestroyPreviewMeshes();
+            NoteRunning(run.StartLod);
             return LodPipelineOps.JobFromRun(run, Finish, out _);
         }
     }

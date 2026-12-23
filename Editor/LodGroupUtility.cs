@@ -414,6 +414,8 @@ namespace SashaRX.UnityMeshLab
             ctx.LodGroup.SetLODs(kept);
             if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
                 PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            // The run may take this component away next (Rebuild): its levels are on the Undo stack before that.
+            Undo.FlushUndoRecordObjects();
             DestroyGeneratedLodObjects(ctx, objects);
             ctx.GeneratedLodObjects.RemoveAll(go => go == null || objects.Contains(go));
             ctx.MeshEntries.RemoveAll(entry => entry.renderer == null);
