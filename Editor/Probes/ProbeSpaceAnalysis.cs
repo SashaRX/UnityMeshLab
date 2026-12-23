@@ -707,27 +707,70 @@ namespace SashaRX.UnityMeshLab
         // with a room on both sides is no opening (ClassifyOpening).
         private void FaceOpeningsToThePlayer(CancellationToken cancel)
         {
+            var decided = new List<ProbeSpaceLeak>();
+            var open = new List<ProbeSpaceLeak>();
             foreach (var leak in Leaks)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (!leak.opening || Reached(leak, leak.inward) || !Reached(leak, -leak.inward))
+                if (!leak.opening)
                     continue;
-                var grid = Grid;
-                for (int k = 2; k <= 12; k++)
+                bool own = Reached(leak, leak.inward), other = Reached(leak, -leak.inward);
+                if (own == other)
                 {
-                    var point = leak.center - leak.inward * (k * grid.CellSize);
-                    if (!grid.TryCell(point, out int cell))
-                        break;
-                    if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
-                        continue;
-                    if (!grid.TryCell(point - leak.inward * .5f, out int inside))
-                        break;
-                    leak.inward = -leak.inward;
-                    leak.roomZone = ZoneBelow[cell];
-                    leak.floor = FloorBelow(inside);
-                    leak.window = leak.bottom - leak.floor > WindowSill;
-                    break;
+                    // On both sides (a door to a gallery) the opening stays as it was read; on neither it is its window's to say.
+                    if (!own)
+                        open.Add(leak);
+                    continue;
                 }
+                if (other)
+                    Turn(leak);
+                decided.Add(leak);
+            }
+            // A light before which the player stands on neither side (a table under it, a sash too narrow to stand before)
+            // looks the way the light beside it in the same wall does: the lights of one window look one way.
+            foreach (var leak in open)
+            {
+                var beside = decided.Where(other => Beside(leak, other)).OrderBy(other => (other.center - leak.center).sqrMagnitude)
+                    .ThenBy(other => other.center.x).ThenBy(other => other.center.y).ThenBy(other => other.center.z).FirstOrDefault();
+                if (beside != null && Vector3.Dot(beside.inward, leak.inward) < 0f)
+                    Turn(leak);
+            }
+        }
+
+        // Two openings of one wall with no more than a bar of a frame between them: one plane (the walls' faces parallel, the
+        // planes within WindowGap in depth), and within WindowGap of each other along the wall and in height.
+        private const float WindowGap = .25f;
+
+        private static bool Beside(ProbeSpaceLeak leak, ProbeSpaceLeak other)
+        {
+            if (Mathf.Abs(Vector3.Dot(leak.inward, other.inward)) < .95f)
+                return false;
+            var offset = other.center - leak.center;
+            if (Mathf.Abs(Vector3.Dot(offset, leak.inward)) > WindowGap)
+                return false;
+            float along = Mathf.Abs(Vector3.Dot(offset, leak.along)) - (leak.width + other.width) * .5f;
+            float over = Mathf.Max(leak.bottom, other.bottom) - Mathf.Min(leak.top, other.top);
+            return along <= WindowGap && over <= WindowGap;
+        }
+
+        // The opening turned to its other side: the room, its floor and whether it is a window read there.
+        private void Turn(ProbeSpaceLeak leak)
+        {
+            var grid = Grid;
+            for (int k = 2; k <= 12; k++)
+            {
+                var point = leak.center - leak.inward * (k * grid.CellSize);
+                if (!grid.TryCell(point, out int cell))
+                    return;
+                if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
+                    continue;
+                if (!grid.TryCell(point - leak.inward * .5f, out int inside))
+                    return;
+                leak.inward = -leak.inward;
+                leak.roomZone = ZoneBelow[cell];
+                leak.floor = FloorBelow(inside);
+                leak.window = leak.bottom - leak.floor > WindowSill;
+                return;
             }
         }
 
@@ -742,6 +785,9 @@ namespace SashaRX.UnityMeshLab
             for (int k = 2; k * grid.CellSize <= StandReach; k++)
             {
                 var point = leak.center + side * (k * grid.CellSize);
+                // A wall across the way at the opening's own height ends the look: what stands past it is another room's.
+                if (!grid.TryCell(point, out int level) || (grid.Solid[level] & (byte)ProbeGeometryClass.Architecture) != 0)
+                    return false;
                 for (float down = 0f; down <= depth; down += grid.CellSize)
                 {
                     if (!grid.TryCell(point + Vector3.down * down, out int cell) || Blocked(cell))
