@@ -135,7 +135,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var type in candidates)
             {
                 var metadata = Metadata(type);
-                if (ToolUnavailableReason(type) != null || duplicateIds.Contains(metadata.Id)) continue;
+                if (ToolUnavailableReason(type) != null) continue;
+                if (duplicateIds.Contains(metadata.Id))
+                {
+                    // Neither is shown: which of the two a project's settings mean by the id cannot be told.
+                    UvtLog.Warn($"[Modules] {type.Name} is not shown: another tab has the id '{metadata.Id}' too.");
+                    continue;
+                }
                 try
                 {
                     var tool = existing?.FirstOrDefault(t => t.GetType() == type) ?? (IUvTool)Activator.CreateInstance(type);

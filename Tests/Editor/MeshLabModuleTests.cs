@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -85,6 +87,10 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void DuplicateToolIdsDoNotDisplaceAnUnrelatedTool()
         {
+            // The log says which tabs are missing and why, one line for each of the two.
+            var said = new Regex($"{nameof(LightmapTransferTool)} is not shown: another tab has the id");
+            LogAssert.Expect(LogType.Warning, said);
+            LogAssert.Expect(LogType.Warning, said);
             var tools = new MeshLabModuleRegistry().CreateTools(new[] {
                 typeof(LightmapTransferTool), typeof(LightmapTransferTool), typeof(VertexColorBakingTool)
             }, null);
