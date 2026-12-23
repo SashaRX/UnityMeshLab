@@ -80,6 +80,9 @@ namespace SashaRX.UnityMeshLab
             public List<Pair> pairs = new List<Pair>();
         }
 
+        /// <summary>What the manifest of a capture of the model alone names as its run: there is none in it.</summary>
+        internal const string ModelOnly = "Current snapshot (no historical transfer inputs)";
+
         internal readonly string Folder;
         internal readonly Manifest Data;
         readonly UvToolContext context;
@@ -235,15 +238,32 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
             }
             finally { if (context.DiagnosticCapture == this) context.DiagnosticCapture = null; }
+            var (state, words) = Told(Data);
+            DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(Folder, "manifest.json"));
+        }
+
+        /// <summary>How a capture ended, for the Diagnostics tab.</summary>
+        internal static (UiState state, string words) Told(Manifest data)
+        {
+            if (data.status == "capture-failed") return (UiState.Error, "The capture is incomplete: " + DiagnosticResults.FirstLine(data.error));
+            int finished = data.pairs.Count(LastTransferCapture.IsFinished), pairs = data.pairs.Count(p => p.status != "superseded");
+            if (data.run == ModelOnly && data.status == "complete")
+                return (UiState.Ok, "The model was captured as it is now. No run is in it, so it cannot be replayed.");
+            if (pairs == 0 && data.status == "complete")
+                return (UiState.Ok, "The UV2 run was captured. The model has no other LODs, so there is no transfer to replay.");
+            string transfers = finished + " of " + pairs + (pairs == 1 ? " transfer" : " transfers");
+            return data.status == "complete"
+                ? (UiState.Ok, "The UV2 run was captured: " + transfers + " finished.")
+                : (UiState.Warning, "The captured UV2 run did not get to its end: " + transfers + " finished.");
         }
 
         internal static void CaptureCurrent(UvToolContext ctx)
         {
             if (UvProgress.IsActive || ctx.DiagnosticCapture != null) throw new InvalidOperationException("Wait for the active operation to finish.");
-            var capture = new TransferCaseCapture(ctx, "Current snapshot (no historical transfer inputs)");
+            var capture = new TransferCaseCapture(ctx, ModelOnly);
             capture.StageSafe(null, "current"); capture.Finish(true);
             if (capture.Data.status == "complete")
-                UvtLog.Info(UvtLog.Category.Benchmark, "[TransferCapture] Snapshot: " + capture.Folder + ". Arm the next run to capture exact hints and replay inputs.");
+                UvtLog.Info(UvtLog.Category.Benchmark, "[TransferCapture] Snapshot: " + capture.Folder + ". It holds the meshes only: tick Capture the next UV2 run for a capture that can be replayed.");
             else UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Snapshot incomplete: " + capture.Folder + ". " + capture.Data.error);
         }
 

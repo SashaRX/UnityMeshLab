@@ -1,9 +1,8 @@
 // UvTransferWorkflow.Panel.cs — the UV2 Transfer tab's sidebar, drawn through the shared layer (Editor/Ui,
-// Documentation~/UI_GUIDELINES.md): two pages, Setup (the model, its LODs and the pipeline's stages) and Transfer
-// (what each target LOD took, the quality report, Apply UV2). The pipeline's five stages are UiStageRow headers
-// like Remesh & Bake's and Foliage Normals': number, state, title, what the stage holds, "(settings changed)"
-// while its result is older than its settings, a switch for the Full Pipeline run. Every Repack setting stands
-// under the Repack stage and nowhere else.
+// Documentation~/UI_GUIDELINES.md), in two pages. Setup: the model, the two choices a bake needs (how fine, one
+// lightmap or one per LOD), the run, what came of it and the save, with the stages and their settings under
+// Fine-tuning (UvTransferWorkflow.Stages.cs). Check & Save: whether the result is good for a bake, each LOD's
+// problems, and the ways to keep the new UV2, try it or go back (UvTransferWorkflow.Result.cs).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -20,83 +19,186 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] Pages =
         {
-            new GUIContent("Setup", "The model, its LODs and the pipeline's stages with their settings."),
-            new GUIContent("Transfer", "What each target LOD took from the source, the quality report and Apply UV2."),
+            new GUIContent("Setup", "Choose the model and how fine its lightmap UVs are, make them, and save."),
+            new GUIContent("Check & Save", "See whether the new lightmap UVs are good for a bake, save them, try them on the model or go back."),
         };
 
-        static readonly string[] StageTitles = { "", "Analyze UV0", "Weld UV0", "Symmetry Split", "Repack (xatlas)", "Transfer to LODs" };
+        const string SweepHasSettings = "A sweep of the Diagnostics tab has the settings here for its runs. Yours come back when it is over.";
 
-        static readonly string[] StageTooltips =
+        public void OnDrawSidebar() => WatchSettings(() =>
         {
-            "",
-            "Diagnose UV0 seams and count shells. Cheap; recommended to leave on.",
-            "Merge false-seam vertices (UV0 verts that share a 3D edge + matching UV but were split). Instance-pair guard " +
-            "blocks welds across mirror / N-fold shells. Required for clean shell extraction in Repack and Transfer.",
-            "Split mirrored / overlapping UV0 shells in the source so each physical surface gets its own atlas tile. " +
-            "Auto-tunes the separation threshold across a few values and picks the best.",
-            "Pack source LOD UVs into a clean UV2 atlas using xatlas. Every Repack setting is here.",
-            "Project source UV2 onto every included target LOD.",
-        };
-
-        // The stage a single-stage run (Repack only, Transfer only) works on; 0 while none runs.
-        int soloStage;
-
-        // What each stage's settings were when its result was made: a result older than its settings is out of date.
-        readonly string[] stageSettingsAtRun = new string[kStageCount];
-
-        public void OnDrawSidebar()
-        {
+            ReadDueSettings();
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.FlexibleSpace();
                 tab = (Tab)UiActions.Segments((int)tab, Pages);
                 GUILayout.FlexibleSpace();
             }
             UiSection.Gap();
-            if (tab == Tab.Transfer) DrawTransfer();
+            if (HasModel) DrawPlaceLine();
+            if (tab == Tab.Check) DrawCheck();
             else DrawSetup();
-        }
+        });
 
         // ──────────────── Setup ────────────────
 
         void DrawSetup()
         {
-            EditorGUI.BeginChangeCheck();
-            var group = UiFields.Object("LODGroup",
-                "The model's LODGroup: its source LOD gets the new UV2 atlas, the other LODs take it by Transfer.", ctx.LodGroup);
-            if (EditorGUI.EndChangeCheck())
+            DrawModelField();
+            if (ctx.SettingsLent)
+                UiStatus.Line(UiState.Running, SweepHasSettings);
+            if (ctx.LodGroup == null)
             {
-                ctx.LodGroup = group;
-                ctx.Refresh(ctx.LodGroup);
-                OnRefresh();
+                if (!ctx.StandaloneMesh) { DrawMissingLodGroupSetup(); return; }
+                DrawWithoutLodGroupSetup();
             }
-
-            if (ctx.LodGroup != null)
-            {
-                // A run reads the source LOD target by target: it holds still while one is in flight.
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                    ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
-                        "The LOD whose UV0 is repacked into the new UV2 and transferred to the others.",
-                        ctx.SourceLodIndex, 0, ctx.LodCount - 1);
-                DrawSetupLods();
-            }
-            else if (ctx.StandaloneMesh) DrawWithoutLodGroupSetup();
-            else { DrawMissingLodGroupSetup(); return; }
-
-            if (selectedSidecarPath != null)
-                UiStatus.Line(UiState.Ok, "UV2 applied: " + selectedResetLabel, selectedSidecarPath);
-
-            if (ctx.MeshEntries.Any(e => e.wasWelded || e.repackedMesh != null || e.transferredMesh != null)
-                && UiActions.Button("Reset All Working Copies",
-                    "Drop every welded, repacked and transferred working mesh: the meshes go back to the model's own.",
-                    UiRole.Danger, PipelineBusy))
-                ResetWorkingCopies();
-
-            DrawPipelineSection();
+            DrawLayoutSize();
+            if (ctx.LodGroup != null) DrawWhoseLightmap();
+            DrawRun();
+            DrawRunResult();
+            EditorGUILayout.Space(UiTheme.RowGap);
+            DrawSaveButton();
+            DrawFineTuning();
+            DrawExperimental();
 
             // UV0 Analysis & Fix behind Show Debug UI; the sweep, the benchmark and the log filters are in Diagnostics.
             if (DebugUi.Enabled) DrawSetupDebugSection();
         }
+
+        void DrawModelField()
+        {
+            LODGroup group;
+            bool changed;
+            using (new EditorGUI.DisabledScope(Busy != null))
+            {
+                EditorGUI.BeginChangeCheck();
+                group = UiFields.Object("LODGroup",
+                    "The model. One LOD gets a new lightmap layout, LOD0 as a rule, and the other LODs take the same one. Selecting a model in the Hierarchy fills this.", ctx.LodGroup);
+                changed = EditorGUI.EndChangeCheck();
+            }
+            if (!changed || !MayDropResult(group ? group.gameObject : null)) return;
+            // The context takes the group itself: until then what the window does to the old one is on the old one.
+            ctx.Refresh(group);
+            OnRefresh();
+        }
+
+        // ──────────────── The two choices a bake needs ────────────────
+
+        // How fine the layout is: one row and one line under it, whichever way its size is given (Fine-tuning).
+        void DrawLayoutSize()
+        {
+            UiSection.Gap();
+            // A run in flight reads it mesh by mesh: it holds still until the run is over.
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
+            double area = GetSourceAreaPreview();
+            string surface = area.ToString("0.##", CultureInfo.InvariantCulture) + " m² of surface" + (SourceIsScaled ? " (at scale 1)" : "");
+            if (ctx.RepackResolutionMode == ResolutionMode.Manual)
+            {
+                ctx.AtlasResolution = UiFields.Int("Resolution (px)",
+                    "The side of the layout in pixels, a power of two (64 to 4096) as a rule. The size is fixed because Fine-tuning ▸ Layout size from says so.",
+                    ctx.AtlasResolution);
+                double density = area > 0.0 ? Mathf.Max(1, ctx.AtlasResolution) / Math.Sqrt(area / Mathf.Max(0.0001f, ctx.TargetUvCoverage)) : 0.0;
+                UiStatus.Note(surface + ", about " + density.ToString("0.#", CultureInfo.InvariantCulture) + " texels per meter.");
+                return;
+            }
+            ctx.LightmapDensity = UiFields.Slider("Texels per meter",
+                "How many lightmap pixels a meter of the model gets in the layout. Set it to your scene's Lightmap Resolution. It decides how fine the layout "
+                + "and the space between its islands are; the density of the bake itself is set in the Lighting window and by the object's Scale In Lightmap.\n"
+                + "More: finer, and a larger layout. Usual: 5 to 20 for props, 1 to 5 for large pieces of a scene.",
+                ctx.LightmapDensity, 0.5f, 100f);
+            UiStatus.Note(surface + ", a layout of at least " + MeshAreaHelper.ComputeAutoResolution(area, ctx.LightmapDensity, ctx.TargetUvCoverage) + " px.");
+        }
+
+        // The surface is measured on the mesh alone: one mesh at several scales has one layout.
+        bool SourceIsScaled => ctx.MeshEntries.Any(e => e.renderer != null && e.lodIndex == ctx.SourceLodIndex
+            && (e.renderer.transform.lossyScale - Vector3.one).sqrMagnitude > 1e-4f);
+
+        static readonly GUIContent[] LightmapOwners =
+        {
+            new GUIContent("Its own", "Every LOD is baked and has its own place in the lightmap: what Unity does. The default."),
+            new GUIContent("LOD0's", "Only LOD0 is baked. A part of a LOD that finds no place of its own takes the light of the LOD0 surface under it, over other parts if need be."),
+        };
+
+        void DrawWhoseLightmap()
+        {
+            EditorGUILayout.Space(UiTheme.RowGap);
+            // A run in flight reads the choice: it holds still until the run is over.
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
+            int shared = UiSetting.Segments(null, "Lightmap of each LOD",
+                ctx.LodsShareLod0Lightmap
+                    ? "All LODs show LOD0's lightmap: for Bakery, or a script that gives them LOD0's. Saves lightmap memory."
+                    : "Unity bakes every LOD into a place of its own. Right unless you know the LODs share one.",
+                ctx.LodsShareLod0Lightmap ? 1 : 0, LightmapOwners);
+            ctx.LodsShareLod0Lightmap = shared == 1;
+        }
+
+        // ──────────────── The run ────────────────
+
+        void DrawRun()
+        {
+            UiSection.Gap();
+            // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
+            var tickedOnly = TickedOnly;
+            string label = "Make Lightmap UVs";
+            string tooltip = "Makes the model's lightmap UV (UV2) from its texture UV: packs its islands anew without overlaps, then lays the same layout on "
+                + "the other LODs. It is the full pipeline, every stage switched on in Fine-tuning. Nothing is saved until you save.";
+            if (tickedOnly != null)
+            {
+                label += " (" + tickedOnly.Count + " / " + (panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count) + ")";
+                tooltip += "\nOnly the meshes ticked in the list at the right (" + Names(tickedOnly) + "), each with its LODs. The others keep the UV2 they have, except copies "
+                    + "of a ticked mesh, which take its result. " + (ctx.RepackPerMesh ? "Each mesh gets a layout of its own (Atlas per mesh)."
+                        : "The ticked meshes share one new layout of their own; tick every mesh for one layout over the whole model.");
+            }
+            if (_pipelineInFlight)
+            {
+                // Off without a line of its own: the line under it says what runs, and the column keeps its height.
+                using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, Busy);
+                if (Event.current.type == EventType.Repaint)
+                    UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
+                return;
+            }
+            string blocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
+                ? "No mesh is ticked in the list at the right. Tick the meshes to work on, or All." : null)
+                ?? NoSourceTicked(tickedOnly) ?? NothingToMake;
+            if (UiActions.Primary(label, tooltip, blocked)) FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
+        }
+
+        static string Names(List<string> keys) => string.Join(", ", keys.Take(5)) + (keys.Count > 5 ? ", …" : "");
+
+        // Why a run over keys (null: every mesh) has nothing to pack: none of their source-LOD meshes is ticked. Null when it has.
+        string NoSourceTicked(List<string> keys)
+        {
+            if (keys != null && keys.Count == 0) return null;
+            if (ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && (keys == null || keys.Contains(PartKey(e))))) return null;
+            return "LOD" + ctx.SourceLodIndex + (keys == null ? "" : " of " + Names(keys)) + " is not ticked, and the layout is made from it. Tick it "
+                + TicksPlace(TicksInMeshList) + ".";
+        }
+
+        // Why the stages switched on would leave no lightmap UV; null when they make one.
+        string NothingToMake
+        {
+            get
+            {
+                if (stageRunRepack) return null;
+                string off = StageTitles[4] + " is switched off in Fine-tuning";
+                if (WithoutLodGroup) return off + ": without other LODs there is nothing else to make.";
+                if (!stageRunTransfer) return off + ", and " + TransferToLods + " too: the run would make nothing.";
+                // The run starts from the imported mesh: its own UV2 is what Transfer would give to the LODs.
+                bool ownUv2 = ctx.ForLod(ctx.SourceLodIndex).All(e =>
+                {
+                    var mesh = e.Baseline ? e.Baseline : e.originalMesh;
+                    return mesh && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0)
+                        && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1);
+                });
+                return ownUv2 ? null : off + ", and LOD" + ctx.SourceLodIndex + " has no lightmap UV of its own to give to the other LODs.";
+            }
+        }
+
+        string RunBlockedBy => Busy ?? (HasModel ? null : NoModel);
+
+        // Why a button that makes a LODGroup is off: it reads the model anew, and what any tab holds of it unsaved would go.
+        string CreateLodGroupBlockedBy => Busy ?? ctx.ModelKeptBy;
+
+        // ──────────────── Setup without a model ────────────────
 
         void DrawMissingLodGroupSetup()
         {
@@ -126,8 +228,8 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (go, lodIndex, rendererCount, triangleCount) in cachedSetupDetectedLods)
                     UiStatus.Line(UiState.NotRun,
                         $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)");
-                if (!UiActions.Button("Add LOD Group", "Create a LODGroup from these LOD objects, to continue. With Undo.",
-                        UiRole.Apply, PipelineBusy)) return;
+                if (!UiActions.Button("Create LODGroup", "Create a LODGroup from these LOD objects, to continue. With Undo.",
+                        UiRole.Apply, CreateLodGroupBlockedBy)) return;
                 var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                 ctx.Refresh(lodGroup);
                 OnRefresh();
@@ -146,16 +248,15 @@ namespace SashaRX.UnityMeshLab
             }
             if (meshes == 0)
             {
-                UiStatus.Message(UiState.Warning, "No LOD siblings detected, but child renderers found. Add LOD Group gathers " +
+                UiStatus.Message(UiState.Warning, "The objects under it form no LODGroup yet. Create LODGroup gathers " +
                     "them into one LODGroup: names ending _LOD{N} go to LOD N, the rest of a chain to LOD0, a mesh with fewer LODs " +
-                    "than the group (none, or a chain that ends early) stays out of it or fills the levels it misses, by the switch below; LODGroups below are replaced, their levels kept.");
+                    "than the group (none, or a chain that ends early) stays out of it or fills the levels it misses, by the switch below; LODGroups below are replaced by the new one, their meshes parts with the LODs they have there.");
                 DrawAddLodGroupByNameButton(selected);
                 return;
             }
             // One block, two ways: a model without LODs needs no LODGroup, so that comes first.
             if (UiEmptyState.Draw("No LODGroup on '" + selected.name + "'",
-                    "Its " + MeshCount(meshes) + " can take a new UV2 as they are, with nothing to transfer, " +
-                    "or be gathered into a LODGroup to transfer to their LODs.",
+                    "Its " + MeshCount(meshes) + " can take a new lightmap UV as they are, or be gathered into a LODGroup so that their LODs take it too.",
                     "New UV2 Without LODGroup", TakeWithoutLodGroupTooltip(selected)))
                 TakeWithoutLodGroup(selected);
             EditorGUILayout.Space(UiTheme.RowGap);
@@ -165,10 +266,10 @@ namespace SashaRX.UnityMeshLab
         void DrawAddLodGroupByNameButton(GameObject selected)
         {
             AddLodGroupOptions.DrawCheck();
-            if (!UiActions.Button("Add LOD Group",
+            if (!UiActions.Button("Create LODGroup",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest of a chain to LOD0, a mesh with fewer LODs than the group stays out of it or fills the levels it misses (the switch); LODGroups below are " +
-                    "replaced, their levels kept. With Undo.", UiRole.Apply, PipelineBusy)) return;
+                    "replaced by the new one, their meshes parts with the LODs they have there. With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
             AddLodGroupByName(selected);
             GUIUtility.ExitGUI();
         }
@@ -176,10 +277,8 @@ namespace SashaRX.UnityMeshLab
         // ──────────────── Setup without a LODGroup ────────────────
         //
         // A model without LODs (an interior part, a prop): its meshes all count as LOD0 and the
-        // pipeline builds one new UV2 for them. Analyze, Weld, Symmetry Split and Repack run as for
-        // a LODGroup's source LOD; there is nothing to transfer, and Apply UV2 follows right here.
-
-        const string StandaloneMeshesFold = "Uv2Transfer.WithoutLodGroup.Meshes";
+        // pipeline builds one new UV2 for them. Its first four stages run as for a LODGroup's source
+        // LOD; there is nothing to transfer.
 
         void DrawWithoutLodGroupSetup()
         {
@@ -194,23 +293,13 @@ namespace SashaRX.UnityMeshLab
             {
                 bool takes = ctx.StandaloneTakesUv2;
                 if (takes)
-                    UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " as LOD0, a new UV2",
-                        "Run Full Pipeline builds one new UV2 atlas for these meshes (one per mesh with Atlas per mesh): " +
-                        "Analyze, Weld, Symmetry Split and Repack as for a LODGroup's source LOD. There are no LODs to transfer to; " +
-                        "Apply UV2 writes the result.");
+                    UiStatus.Line(UiState.Ok, model + ": " + MeshCount(count) + " without LODs",
+                        "These meshes get one new layout together, or one each with Atlas per mesh. There are no other LODs to give it to.");
                 else
-                    UiStatus.Message(UiState.Warning, model + " takes no new UV2: a collision mesh, a renderer turned off " +
+                    UiStatus.Message(UiState.Warning, model + " takes no lightmap UV: a collision mesh, a renderer turned off " +
                         "or one inside a LODGroup is only shown. Select the model it belongs to.");
 
                 DrawWithoutLodGroupOffers(selected, root, takes);
-
-                // Several meshes are listed in the column at the right of the canvas.
-                if (MeshParts(ctx.MeshEntries.Where(e => e.renderer != null && e.originalMesh != null)).Count > 1) return;
-                if (!UiSection.Fold(StandaloneMeshesFold, "Meshes", count <= 8, count.ToString())) return;
-                // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                    foreach (var e in ctx.MeshEntries)
-                        if (e.renderer != null && e.originalMesh != null) DrawSetupMeshRow(e);
             });
         }
 
@@ -221,10 +310,10 @@ namespace SashaRX.UnityMeshLab
             var (siblings, meshes) = SetupStandaloneSelection(selected);
             if (takes && siblings != null && siblings.Count > 0)
             {
-                UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup to transfer the UV2 to them.");
-                if (UiActions.Button("Add LOD Group",
-                        "Create a LODGroup from the LOD objects found next to the selection; the pipeline then transfers the UV2 to them.",
-                        UiRole.Apply, PipelineBusy))
+                UiStatus.Message(UiState.Warning, "LOD objects found next to it. Create a LODGroup, so that they take the lightmap UV too.");
+                if (UiActions.Button("Create LODGroup",
+                        "Create a LODGroup from the LOD objects found next to the selection; they then take the new lightmap UV too. With Undo.",
+                        UiRole.Apply, CreateLodGroupBlockedBy))
                 {
                     var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                     ctx.Refresh(lodGroup);
@@ -238,8 +327,8 @@ namespace SashaRX.UnityMeshLab
                 // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
                 var model = meshes > 1 ? selected : ParentOf(selected);
                 int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
-                if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
-                        TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy))
+                if (modelMeshes > 1 && UiActions.Button($"All {modelMeshes} Meshes Under '{model.name}'",
+                        TakeWithoutLodGroupTooltip(model), blockedBy: Busy) && MayDropResult(model))
                     TakeWithoutLodGroup(model);
             }
         }
@@ -250,7 +339,7 @@ namespace SashaRX.UnityMeshLab
 
         static string TakeWithoutLodGroupTooltip(GameObject selected) =>
             "Take every active mesh under '" + selected.name + "' outside a LODGroup, collision meshes left out, " +
-            "as one model without LODs: the pipeline builds a new UV2 for them and transfers nothing.";
+            "as one model without LODs: they get a new lightmap UV together.";
 
         void TakeWithoutLodGroup(GameObject selected)
         {
@@ -294,45 +383,8 @@ namespace SashaRX.UnityMeshLab
             ctx.Refresh(lodGroup);
             OnRefresh();
             RequestRepaint?.Invoke();
-            // The hierarchy changed under this draw: end it, as every other Add LOD Group here does.
+            // The hierarchy changed under this draw: end it, as every other Create LODGroup here does.
             GUIUtility.ExitGUI();
-        }
-
-        void DrawSetupLods()
-        {
-            for (int li = 0; li < ctx.LodCount; li++)
-            {
-                var ee = ctx.MeshEntries.Where(e => e.lodIndex == li).ToList();
-                if (ee.Count == 0) continue;
-                bool src = li == ctx.SourceLodIndex;
-                int included = ee.Count(e => e.include);
-                string summary = included == ee.Count ? MeshCount(ee.Count) : included + " of " + MeshCount(ee.Count);
-                if (!UiSection.Fold(Fold + "Lod" + li, "LOD " + li + (src ? " (source)" : " (target)"), false, summary)) continue;
-                if (ee.Count > 1) DrawLodIncludeRow(li, ee);
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                    foreach (var e in ee) DrawSetupMeshRow(e);
-            }
-        }
-
-        static void DrawSetupMeshRow(MeshEntry e)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                e.include = EditorGUILayout.Toggle(GUIContent.none, e.include, GUILayout.Width(UiTheme.CheckWidth));
-                var m = e.originalMesh;
-                string counts = "V:" + m.vertexCount + " T:" + MeshHygieneUtility.GetTriangleCount(m);
-                GUILayout.Label(new GUIContent(SetupMeshBadge(e) + e.renderer.name, e.renderer.name + "\n" + counts +
-                    "\n[R] repacked, [T] transferred, [W] welded, [UV2] has a UV2 of its own"), EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.FieldMinWidth));
-                GUILayout.Label(counts, EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowLabelWidth));
-            }
-        }
-
-        static string SetupMeshBadge(MeshEntry entry)
-        {
-            if (entry.repackedMesh != null) return "[R] ";
-            if (entry.transferredMesh != null) return "[T] ";
-            if (entry.wasWelded) return "[W] ";
-            return entry.hasExistingUv2 ? "[UV2] " : "";
         }
 
         // A button's stage that edits the working meshes: the inputs, when they still need preparing, are reimported
@@ -346,8 +398,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             DebugUi.Banner();
             if (!UiSection.Fold(Fold + "Uv0Analysis", "UV0 Analysis & Fix", false)) return;
-            if (UiActions.Button("Analyze UV0", "Count the shells and false seams of every included mesh's UV0.",
-                    UiRole.Check, PipelineBusy))
+            if (UiActions.Button("Analyze UV0", "Count the islands and false seams of every ticked mesh's texture UV.",
+                    UiRole.Check, Busy))
                 RunAfterPreparedInputs(ExecAnalyzeUv0, "Analyze UV0");
             if (!uv0Analyzed) return;
             bool anyIssues = DrawUv0Reports();
@@ -355,7 +407,7 @@ namespace SashaRX.UnityMeshLab
             if ((anyIssues || hasTargetLods) && !uv0Welded)
             {
                 if (UiActions.Button("Weld (false seams + source-guided)", "Weld the false seams found, guided by the source LOD.",
-                        UiRole.Overwrite, PipelineBusy))
+                        UiRole.Overwrite, Busy))
                     RunAfterPreparedInputs(() => ExecWeldUv0(runMeshoptFirst: stageWeldRunMeshopt), "Weld UV0");
             }
             else if (uv0Welded) UiStatus.Line(UiState.Ok, "UV0 welded");
@@ -368,689 +420,123 @@ namespace SashaRX.UnityMeshLab
             {
                 bool seams = r.falseSeamPairs > 0;
                 anyIssues |= seams;
-                string text = r.meshName + ": " + r.totalShells + " shells";
+                string text = r.meshName + ": " + r.totalShells + " islands";
                 if (seams) text += ", " + r.falseSeamPairs + " false seams";
                 UiStatus.Line(r.HasIssues ? UiState.Warning : UiState.Ok, r.HasIssues ? text : text + ", no issues");
             }
             return anyIssues;
         }
 
-        // ──────────────── Pipeline (Setup page) ────────────────
-        //
-        // The five stages as UiStageRow headers: the switch puts a stage in Run Full Pipeline, the stage's settings
-        // follow its header while it is on. Run Full Pipeline drives every stage on, in order.
+        // ──────────────── Check & Save page ────────────────
 
-        void DrawPipelineSection()
+        void DrawCheck()
         {
-            // The stages without folds: a stage switched on shows its settings at once (Sasha: folds only added clicks).
+            if (!HasModel)
+            {
+                UiEmptyState.Draw("No model", "Select a model in the Hierarchy, or set its LODGroup on the Setup page.");
+                return;
+            }
+            DrawRunResult();
             UiSection.Gap();
-            UiStageRow.Switch(Stage(1), ref stageRunAnalyzeUv0);
-
-            if (UiStageRow.Switch(Stage(2), ref stageRunWeldUv0))
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                    stageWeldRunMeshopt = UiFields.Check("Pre-optimize order",
-                    "Order triangles for GPU cache/overdraw locality while preserving vertex identity, UV streams and chart seams. " +
-                    "The UV-aware edge weld follows this step.", stageWeldRunMeshopt);
-
-            bool runSym = !skipSymmetrySplitStep;
-            if (UiStageRow.Switch(Stage(3), ref runSym)) DrawSymmetryStageSettings();
-            skipSymmetrySplitStep = !runSym;
-
-            // Repack only stays at hand with the stage switched off for the full run: the switch is not the action.
-            if (UiStageRow.Switch(Stage(4), ref stageRunRepack)) DrawRepackStage();
-            else DrawRepackOnlyAction();
-
             if (WithoutLodGroup)
+                UiStatus.Line(UiState.Skipped, "No other LODs to check",
+                    "To check the layout itself, show UV1 in the canvas and choose Validation as its fill.");
+            else if (!HasTransferSource())
             {
-                // Repack makes the new UV2 here: without it the run ends with nothing to apply.
-                if (!stageRunRepack)
-                    UiStatus.Message(UiState.Warning, "Repack is off: without a LODGroup the pipeline then builds no new UV2.");
-                // The step stays in the list, marked as not needed, so the order reads the same.
-                UiStatus.Line(UiState.Skipped, "5  Transfer to LODs: no LODGroup, nothing to transfer",
-                    "A model without a LODGroup has only LOD0: its new UV2 is the result of Repack.");
-            }
-            else if (UiStageRow.Switch(Stage(5), ref stageRunTransfer)) DrawTransferStage();
-
-            UiSection.Gap();
-            // With some meshes unticked in the list the run takes only the ticked ones; the others keep their UV2.
-            // Two runs: Run Full Pipeline over the ticked meshes (every mesh when all are ticked), and beside it,
-            // for a model of several meshes, Run Selected Only over the mesh picked in the list, isolated. The second
-            // is always drawn (off until a mesh is picked) so nothing moves when a row is clicked.
-            var tickedOnly = TickedOnly;
-            int partCount = panelParts?.Count ?? MeshParts(ctx.MeshEntries).Count;
-            string atlasWords = ctx.RepackPerMesh ? "Each mesh run gets an atlas of its own (Atlas per mesh)."
-                : "The meshes run share one new atlas of their own; run every mesh for one atlas over the whole model.";
-            string runLabel = tickedOnly == null ? "Run Full Pipeline" : "Run Full Pipeline  (" + tickedOnly.Count + " / " + partCount + ")";
-            string runTooltip = tickedOnly == null
-                ? "Run every stage switched on, in order: Analyze, Weld, Symmetry Split, Repack, Transfer, for every mesh."
-                : "Run every stage switched on for the meshes ticked in the list at the right (" + Names(tickedOnly) + "), each with "
-                    + "its LODs. The unticked meshes keep the UV2 they have, except copies of a ticked mesh (same FBX file, name and "
-                    + "content), which take its result. " + atlasWords;
-            string runBlocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
-                ? "No mesh is ticked in the list at the right. Tick the meshes to run, or All." : null)
-                ?? NoSourceTicked(tickedOnly);
-            if (UiActions.Primary(runLabel, runTooltip, runBlocked))
-                FireAndForget(ExecRunPipelineAsync, runLabel.Trim());
-
-            if (partCount > 1)
-            {
-                var selectedKeys = selectedOnly;
-                string selLabel = selectedKeys == null ? "Run Selected Only"
-                    : "Run Selected Only  (" + (selectedKeys.Count == 1 ? selectedKeys[0] : selectedKeys.Count + " / " + partCount) + ")";
-                string selTooltip = "Run every stage switched on for the mesh picked in the Meshes list only (click its name; or the "
-                    + "model's meshes selected in the Hierarchy), with its LODs: an isolated run. The other meshes keep the UV2 they "
-                    + "have, except copies of it (same FBX file, name and content) and their LODs, which take its result. " + atlasWords;
-                string selBlocked = RunBlockedBy ?? (selectedKeys == null
-                    ? "No mesh is picked: click a mesh's name in the Meshes list at the right (it must be ticked)." : null)
-                    ?? NoSourceTicked(selectedKeys);
-                if (UiActions.Button(selLabel, selTooltip, UiRole.Primary, selBlocked))
-                    FireAndForget(ExecRunSelectedAsync, selLabel.Trim());
-            }
-            if (partialRunRefused != null) UiStatus.Message(UiState.Warning, partialRunRefused);
-
-            if (!WithoutLodGroup)
-            {
-                UiSection.Gap();
-                if (UiSection.Fold(Fold + "ReverseUv", "Reverse UV: coarse → fine (experimental)", false))
-                    DrawReverseTransferActions();
-            }
-            // Without a LODGroup the result is final after Repack: apply it from Setup.
-            if (WithoutLodGroup && CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
-        }
-
-        static string Names(List<string> keys) => string.Join(", ", keys.Take(5)) + (keys.Count > 5 ? ", …" : "");
-
-        // Why a run over keys has nothing to pack: none of their source-LOD meshes is ticked. Null when it has.
-        string NoSourceTicked(List<string> keys)
-        {
-            if (keys == null || keys.Count == 0) return null;
-            if (ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && keys.Contains(PartKey(e)))) return null;
-            return "No LOD" + ctx.SourceLodIndex + " (source) mesh of " + Names(keys) + " is ticked: there is nothing to pack. "
-                + "Tick its LOD" + ctx.SourceLodIndex + " in the list at the right.";
-        }
-
-        string RunBlockedBy => PipelineBusy ?? (HasModel ? null : NoModel);
-
-        UiStage Stage(int n)
-        {
-            var row = new UiStage { Number = n, Title = StageTitles[n], Tooltip = StageTooltips[n], Summary = StageSummary(n) };
-            var outcome = stageOutcome[n];
-            if (outcome == StageStatus.Running || _pipelineInFlight && soloStage == n)
-            {
-                row.State = UiState.Running;
-                row.Progress = UvProgress.IsActive ? UvProgress.Current.fraction : -1f;
-                return row;
-            }
-            row.State = outcome switch
-            {
-                StageStatus.Success => UiState.Ok,
-                StageStatus.Failed => UiState.Error,
-                StageStatus.Skipped => UiState.Skipped,
-                _ => StageHolds(n) ? UiState.Ok : UiState.NotRun,
-            };
-            if (row.State == UiState.Ok && stageSettingsAtRun[n] != null && stageSettingsAtRun[n] != StageSettings(n))
-                row.State = UiState.Stale;
-            // Transfer alone takes the atlas as it is: an out-of-date atlas leaves the Transfer made from it out of date.
-            if (n == 5 && row.State == UiState.Ok && Stage(4).State == UiState.Stale)
-                row.State = UiState.Stale;
-            return row;
-        }
-
-        // A stage run on its own (Repack only, Transfer only, the debug Analyze / Weld) holds a result the
-        // Full Pipeline's outcome does not record.
-        bool StageHolds(int n) => n switch
-        {
-            1 => uv0Analyzed,
-            2 => uv0Welded,
-            4 => HasModel && HasForwardSourceAtlas(),
-            5 => ctx.HasTransfer,
-            _ => false,
-        };
-
-        string StageSummary(int n)
-        {
-            switch (n)
-            {
-                case 1:
-                    if (!uv0Analyzed) return null;
-                    int shells = uv0Reports.Values.Sum(r => r.totalShells);
-                    int seams = uv0Reports.Values.Sum(r => r.falseSeamPairs);
-                    return shells + " shells" + (seams > 0 ? ", " + seams + " false seams" : "");
-                case 3:
-                    return lastSymmetrySplitLods.Count > 0
-                        ? "split on LOD " + string.Join(", ", lastSymmetrySplitLods.OrderBy(l => l)) : null;
-                case 4:
-                    return ctx.RepackResolutionMode == ResolutionMode.Manual
-                        ? Mathf.Max(1, ctx.AtlasResolution) + " px"
-                        : ctx.LightmapDensity.ToString("0.#", CultureInfo.InvariantCulture) + " tex/m";
-                case 5:
-                    var totals = GetTransferTotals(ctx.MeshEntries.Where(e => e.lodIndex != ctx.SourceLodIndex));
-                    return totals.vertices > 0 ? (totals.transferred * 100f / totals.vertices).ToString("F0", CultureInfo.InvariantCulture) + "% verts" : null;
-            }
-            return null;
-        }
-
-        // A stage's settings as one string, compared with the string taken when its result was made. Transfer takes
-        // Repack's atlas, so its result is out of date with Repack's settings too.
-        string StageSettings(int n)
-        {
-            var c = CultureInfo.InvariantCulture;
-            switch (n)
-            {
-                case 2: return stageWeldRunMeshopt.ToString();
-                case 3: return SymmetrySplitMode + "|" + splitTargetsInSymmetryStep;
-                case 4:
-                    return string.Join("|", ctx.SourceLodIndex, SourceMeshesKey(), ctx.RepackResolutionMode, ctx.AtlasResolution, ctx.LightmapDensity.ToString(c),
-                        ctx.ShellPaddingPx, ctx.BorderPaddingPx, ctx.RepackPerMesh, ctx.CutNarrowUvJunctions, ctx.UnfoldMirroredUvShells,
-                        ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
-                        ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
-                        ctx.XatlasRotateCharts, ctx.XatlasRotateChartsToAxis, ctx.InternalOversample, ctx.XatlasMaxChartSize,
-                        ctx.XatlasBilinear, ctx.XatlasBlockAlign, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
-                        ctx.XatlasTexelsPerUnit.ToString(c));
-                case 5:
-                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
-                        TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
-            }
-            return null;
-        }
-
-        // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
-        string SourceMeshesKey() => IncludedMeshesKey(e => e.lodIndex == ctx.SourceLodIndex);
-
-        // The target LODs' meshes: one included after the Transfer has no UV2 from it yet.
-        string TargetMeshesKey() => IncludedMeshesKey(e => e.lodIndex != ctx.SourceLodIndex);
-
-        // The meshes the user included, a copy of one FBX mesh that a full run sets aside counted as included.
-        string IncludedMeshesKey(Func<MeshEntry, bool> where) => string.Join(",", ctx.MeshEntries
-            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)) && where(e))
-            .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
-
-        HashSet<MeshEntry> setAsideCopies;
-
-        void DrawSymmetryStageSettings()
-        {
-            // A run in flight reads a stage's settings as it reaches the stage: they hold still until it is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
-            SymmetrySplitMode = UiFields.Choice("Threshold mode",
-                "Strategy for picking the SymSplit separation threshold. Legacy Fixed uses 0.10; Adaptive picks per-shell from area.",
-                SymmetrySplitMode);
-            SymmetrySplitShells.CurrentThresholdMode = SymmetrySplitMode;
-            // Advanced / debug-only toggle — hidden from production UI.
-            if (DebugUi.Enabled)
-                splitTargetsInSymmetryStep = UiFields.Check("Split other LODs",
-                    "Debug. Off: only the source LOD's mirrored shells are split; the other LODs take their UV2 from it in Transfer. " +
-                    "On: the split is also run on every included LOD's own mesh. Coordinated across LODs so each surface keeps its identity.",
-                    splitTargetsInSymmetryStep);
-        }
-
-        void DrawTransferStage()
-        {
-            bool hasTargets = HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
-            // A run in flight reads the switch: it holds still until the run is over.
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                DrawShareLightmapSwitch();
-            // Why Transfer cannot run is the button's tooltip, never a line of its own: the column keeps its height
-            // whatever is ticked (Sasha: a line that comes and goes makes the panel jump).
-            string blocked = PipelineBusy;
-            if (blocked == null && !hasTargets) blocked = "No target LOD is included: tick a mesh of another LOD (the meshes at the right of the canvas).";
-            else if (blocked == null && !HasTransferSource()) blocked = "Run Repack on the source LOD first, or give it a UV2 of its own.";
-            if (UiStageRow.Action("Transfer only", "Re-run Transfer against the source UV2: the repacked atlas, else the source LOD's own UV2.",
-                    Stage(5), blocked))
-                RunStage(5, ExecTransferAllAsync, "Run Transfer only");
-        }
-
-        void DrawShareLightmapSwitch()
-        {
-            EditorGUI.BeginChangeCheck();
-            bool share = UiFields.Check("One lightmap for LODs",
-                "On: the model is baked once, for LOD0, and every other LOD reads that same lightmap, so its UV2 must lie over " +
-                "LOD0's (one atlas and scale/offset for the LODGroup, as Bakery's shared LOD UVs). Off: each LOD is baked into a lightmap of its own. " +
-                "A target shell collapsed to a point or a line (a rejected shell stays at 0,0) would read one texel; " +
-                "its faces take the UV2 of the source LOD's surface under them instead (LOD0 unless Source LOD is set to another), overlapping other faces there. " +
-                "Reverse UV: an island of a coarser LOD that continues on no LOD0 face takes the UV2 of the LOD0 surface under it, and no atlas space. " +
-                "Leave off when each LOD bakes into a lightmap of its own. Saved in the sidecar.",
-                ctx.LodsShareLod0Lightmap);
-            if (EditorGUI.EndChangeCheck())
-            {
-                ctx.LodsShareLod0Lightmap = share;
-                // A refresh of the same model before the next save must not restore the stored value.
-                lodsShareLod0LightmapChanged = true;
-            }
-        }
-
-        void RunStage(int n, Func<System.Threading.Tasks.Task> run, string label)
-        {
-            if (_pipelineInFlight) return;
-            soloStage = n;
-            FireAndForget(() => RunStageRecorded(n, run), label);
-            if (!_pipelineInFlight) soloStage = 0;
-        }
-
-        /// <summary>
-        /// A stage run on its own records its outcome as the Full Pipeline does: Running meanwhile,
-        /// Failed on an error, OK only when it left a result, and only then are its settings the ones
-        /// its result was made with. A cancel or a failure drops the earlier result, so it never stays OK.
-        /// </summary>
-        async System.Threading.Tasks.Task RunStageRecorded(int n, Func<System.Threading.Tasks.Task> run)
-        {
-            string settings = StageSettings(n);
-            SetStageOutcome(n, StageStatus.Running);
-            try
-            {
-                await run();
-            }
-            catch
-            {
-                SetStageOutcome(n, StageStatus.Failed);
-                throw;
-            }
-            finally
-            {
-                // A Repack, done or not, has dropped the atlas the earlier Transfer was made from.
-                if (n == 4) ForgetTransferOutcome();
-            }
-            // No result without an error is a cancel: the row says what is held now, nothing.
-            bool holds = StageHolds(n);
-            SetStageOutcome(n, holds ? StageStatus.Success : StageStatus.Idle);
-            if (holds) stageSettingsAtRun[n] = settings;
-        }
-
-        void SetStageOutcome(int n, StageStatus status) => stageOutcome[n] = status;
-
-        /// <summary>The working copies are gone: no stage holds a result, whatever it did before.</summary>
-        void ForgetStageOutcomes()
-        {
-            for (int i = 0; i < stageOutcome.Length; i++) stageOutcome[i] = StageStatus.Idle;
-            System.Array.Clear(stageSettingsAtRun, 0, stageSettingsAtRun.Length);
-        }
-
-        /// <summary>
-        /// A new atlas leaves a Transfer made from the old one behind: held, it is out of date
-        /// (a fingerprint no settings match), else not run.
-        /// </summary>
-        void ForgetTransferOutcome()
-        {
-            stageOutcome[5] = StageStatus.Idle;
-            stageSettingsAtRun[5] = string.Empty;
-        }
-
-        // ──────────────── Repack: every setting, in one place ────────────────
-
-        // Atlas per mesh stands over the meshes' list at the right of the canvas (UvTransferWorkflow.MeshParts.cs).
-
-        void DrawRepackStage()
-        {
-            // Per-mesh repack reads these group by group: they hold still while a run is in flight.
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
-                DrawRepackSettings();
-            DrawRepackOnlyAction();
-            if (HasForwardSourceAtlas())
-                UiStatus.Line(UiState.Ok, WithoutLodGroup ? "Repacked: preview UV1, then Apply UV2" : "Repacked: preview UV1, then Transfer",
-                    WithoutLodGroup ? "Without a LODGroup there is nothing to transfer: the repacked UV2 is the result." : null);
-        }
-
-        void DrawRepackSettings()
-        {
-            DrawRepackResolutionControls();
-            if (UiSection.Fold(Fold + "Repack.Quality", "Pack quality", false, QualitySummary())) DrawRepackQualityControls();
-            if (UiSection.Fold(Fold + "Repack.Islands", "Islands & density", false)) DrawRepackDensityControls();
-            if (UiSection.Fold(Fold + "Repack.Compression", "Compression", false,
-                    ctx.XatlasBlockAlign ? ctx.XatlasBlockSize + "×" + ctx.XatlasBlockSize + " blocks" : null))
-                DrawRepackCompressionControls();
-            if (DebugUi.Enabled && UiSection.Fold(Fold + "Repack.Advanced", "Advanced (debug)", false)) DrawRepackAdvancedControls();
-        }
-
-        void DrawRepackOnlyAction()
-        {
-            // Copies of one FBX mesh are packed once, as in the full pipeline.
-            if (UiStageRow.Action("Repack only", "Skip Analyze / Weld / Symmetry Split and run only Repack on the source LOD.",
-                    Stage(4), RunBlockedBy))
-                RunStage(4, ExecRepackOnlyAsync, "Run Repack only");
-        }
-
-        string QualitySummary()
-        {
-            int oversample = Mathf.Max(1, ctx.InternalOversample);
-            string packer = ctx.XatlasBruteForce && IsBruteForcePackAvailable(ctx.InternalOversample) ? "brute force" : "heuristic";
-            return oversample > 1 ? packer + ", " + oversample + "× oversample" : packer;
-        }
-
-        void DrawRepackResolutionControls()
-        {
-            int modeIdx = ctx.RepackResolutionMode == ResolutionMode.AutoFromTexelDensity ? 1 : 0;
-            modeIdx = UiFields.Popup("Mode",
-                "Manual: pick atlas resolution (power of two), tool shows effective density.\n" +
-                "Auto from texel density: pick target texels/m, tool sizes atlas from total 3D area " +
-                "rounded up to next power of two, clamped to [64, 4096].",
-                modeIdx, new[] { "Manual", "Auto from density" });
-            ctx.RepackResolutionMode = modeIdx == 1 ? ResolutionMode.AutoFromTexelDensity : ResolutionMode.Manual;
-
-            double total3DArea = GetSourceAreaPreview();
-            if (ctx.RepackResolutionMode == ResolutionMode.Manual)
-            {
-                ctx.AtlasResolution = UiFields.Int("Resolution (px)",
-                    "Atlas resolution in pixels. Power-of-two values recommended (64..4096).", ctx.AtlasResolution);
-                int resForDisplay = Mathf.Max(1, ctx.AtlasResolution);
-                double effDensity = total3DArea > 0.0
-                    ? resForDisplay / Math.Sqrt(total3DArea / Mathf.Max(0.0001f, ctx.TargetUvCoverage))
-                    : 0.0;
-                UiStatus.Note($"area {total3DArea:F2} m² · effective ≈ {effDensity:F1} tex/m");
+                if (UiEmptyState.Draw("LOD" + ctx.SourceLodIndex + " has no lightmap UV yet", "Make it on the Setup page first; the other LODs take it from there.",
+                        "Go to Setup", "Show the page with the button Make Lightmap UVs."))
+                {
+                    tab = Tab.Setup;
+                    GUIUtility.ExitGUI();
+                }
             }
             else
             {
-                ctx.LightmapDensity = UiFields.Slider("Texels per meter",
-                    "Target density. Atlas size = ceil_pow2(sqrt(area × density² / coverage)); when the charts " +
-                    "and the shell padding overflow it, Repack packs them at this density instead and takes the " +
-                    "power of two their atlas needs. Typical: 5–20 for props, 1–5 for large environment pieces.",
-                    ctx.LightmapDensity, 0.5f, 100f);
-                uint autoRes = MeshAreaHelper.ComputeAutoResolution(total3DArea, ctx.LightmapDensity, ctx.TargetUvCoverage);
-                UiStatus.Note($"area {total3DArea:F2} m² · at least {autoRes} px");
+                UiSection.Draw("Quality", DrawQuality, "How the other LODs took the source LOD's lightmap UV, checked when it was laid on them.");
+                EditorGUILayout.Space(UiTheme.RowGap);
+                DrawTransferAction();
             }
-
-            ctx.ShellPaddingPx = UiFields.IntSlider("Shell padding (px)",
-                "Inter-shell padding in atlas pixels. Prevents bleed between neighbours.", ctx.ShellPaddingPx, 0, 16);
-            ctx.BorderPaddingPx = UiFields.IntSlider("Border padding (px)", "Atlas-edge padding in pixels.", ctx.BorderPaddingPx, 0, 16);
-        }
-
-        void DrawRepackQualityControls()
-        {
-            bool bruteForceAvailable = IsBruteForcePackAvailable(ctx.InternalOversample);
-            using (new EditorGUI.DisabledScope(!bruteForceAvailable))
-                ctx.XatlasBruteForce = UiFields.Check("Brute force pack",
-                    "Run xatlas's exhaustive packer (slower, tighter atlas). Only active when Internal oversample is 1×; " +
-                    "2×+ forces the heuristic packer." + (bruteForceAvailable ? "" : "\nNow: heuristic packer forced by oversample > 1."),
-                    ctx.XatlasBruteForce);
-
-            ctx.XatlasRotateCharts = UiFields.Check("Rotate charts", "xatlas may rotate charts to fit better (recommended).",
-                ctx.XatlasRotateCharts);
-            using (new EditorGUI.DisabledScope(!ctx.XatlasRotateCharts))
-                ctx.XatlasRotateChartsToAxis = UiFields.Check("Align charts to axis",
-                    "Rotate each chart toward its compact bounding-box axes before packing. " +
-                    "With this off, Rotate charts still permits quarter-turn placement.", ctx.XatlasRotateChartsToAxis);
-
-            int[] osValues = { 1, 2, 4, 8, 16 };
-            string[] osLabels = { "1× (off)", "2×", "4×", "8×", "16×" };
-            int osIdx = Math.Max(0, Array.IndexOf(osValues, Mathf.Max(1, ctx.InternalOversample)));
-            osIdx = UiFields.Popup("Internal oversample",
-                "Internal atlas = user resolution × this factor. Mitigates xatlas's per-chart ceil(extents) stretch that breaks " +
-                "uniform density for sub-pixel shells. The pack budget may reduce this factor while retaining the requested resolution. " +
-                "4× cuts density spread from ~14× down to ~2×. 2×+ forces heuristic packer.",
-                osIdx, osLabels);
-            ctx.InternalOversample = osValues[Mathf.Clamp(osIdx, 0, osValues.Length - 1)];
-
-            ctx.XatlasMaxChartSize = Mathf.Max(0, UiFields.Int("Max chart size (px)",
-                "Hard cap on individual chart dimension. 0 = unbounded — one huge chart could force atlas growth past requested " +
-                "resolution. Cap to atlas resolution or smaller.", ctx.XatlasMaxChartSize));
-        }
-
-        void DrawRepackDensityControls()
-        {
-            ctx.CutNarrowUvJunctions = UiFields.Check("Cut narrow junctions",
-                "Experimental. Separate U/T/F/E/H/O/X/C branches and frame corners along paths of existing mesh edges before Repack " +
-                "or Reverse UV preparation. Requires a compactness improvement. With mirrored halves unfolded or cut pieces sewn, " +
-                "the cuts are made in the joined islands. Source UV0 and geometry are preserved.", ctx.CutNarrowUvJunctions);
-            ctx.UnfoldMirroredUvShells = UiFields.Check("Unfold mirrored halves",
-                "Experimental. Two shells mirrored in UV0 that meet along an edge of the model in one plane (a table top mirrored down " +
-                "its middle) are packed as one island: one half is turned over across the shared edge and laid against the other, so " +
-                "the lightmap has no seam and no padding there. The mesh's vertices on the mirror line stay as they are unless they are " +
-                "the same on both sides. A shell folded over itself (both halves on the vertices of the mirror line) is unfolded the " +
-                "same way, with or without Symmetry Split. Nothing is joined where the unfolded half would overlap. Source UV0 is preserved.",
-                ctx.UnfoldMirroredUvShells);
-            ctx.SewCutUvShells = UiFields.Check("Sew cut pieces",
-                "Experimental. A flat surface cut into pieces so each fits the texture atlas (no tiling) is packed as one island: " +
-                "pieces that share an edge of the model in one plane but lie elsewhere in UV0 are laid side by side, so the lightmap " +
-                "has no seam at the cuts. A piece at another UV0 density is made larger or smaller to its neighbour's, up to twice; " +
-                "nothing is joined where it would overlap. Source UV0 and the mesh's vertices are preserved.", ctx.SewCutUvShells);
-            ctx.CorrectSourceTextureAspect = UiFields.Check("Correct texture aspect",
-                "Use source texture width/height and material tiling before packing UV2 into a square lightmap. Source UV0 is preserved.",
-                ctx.CorrectSourceTextureAspect);
-            ctx.NormalizeTexelDensity = UiFields.Check("Normalize texel density",
-                "Per-shell UV0 rescale so UV-area is proportional to 3D surface area. " +
-                "Produces uniform texels-per-world-unit in the baked lightmap.", ctx.NormalizeTexelDensity);
-            using (new EditorGUI.DisabledScope(!ctx.NormalizeTexelDensity))
-            {
-                ctx.ReparameterizeStretchedShells = UiFields.Check("Fix stretched (ARAP)",
-                    "Auto-fix stretched shells: test ARAP when mean Sander L² exceeds the threshold or local triangle anisotropy " +
-                    "exceeds 1.25. Keep candidates only when they improve quality without adding collapsed faces or overlaps.",
-                    ctx.ReparameterizeStretchedShells);
-                using (new EditorGUI.DisabledScope(!ctx.ReparameterizeStretchedShells))
-                {
-                    ctx.StretchThreshold = UiFields.Slider("L² stretch threshold",
-                        "1.0 = isometric, 1.5 = typical unwrap (default), 2.0 = noticeable, 3.0+ = severe.", ctx.StretchThreshold, 1.0f, 3.0f);
-                    ctx.ArapIterations = UiFields.IntSlider("ARAP iterations",
-                        "Local-global iteration count. 50 default; 100–200 for highly twisted strips.", ctx.ArapIterations, 10, 200);
-                }
-                ctx.TargetUvCoverage = UiFields.Slider("UV coverage budget",
-                    "Fraction of [0,1]² normalized UVs sum to. Lower → safer fit, smaller charts; " +
-                    "higher → tighter pack but risk of overflow + downscale.", ctx.TargetUvCoverage, 0.3f, 0.95f);
-            }
-        }
-
-        void DrawRepackCompressionControls()
-        {
-            ctx.XatlasBilinear = UiFields.Check("Bilinear-safe padding",
-                "Pad each chart by 1 extra texel so bilinear sampling doesn't leak neighbours. Default ON for lightmap use.",
-                ctx.XatlasBilinear);
-            ctx.XatlasBlockAlign = UiFields.Check("Block-align",
-                "Snap chart placement to compression blocks (BC/DXT 4×4, ASTC). Required for compressed lightmaps to avoid colour " +
-                "bleed across block boundaries. Costs ~3-8% packing.", ctx.XatlasBlockAlign);
-            using (new EditorGUI.DisabledScope(!ctx.XatlasBlockAlign))
-            {
-                int[] blockSizes = { 4, 5, 6, 8, 10, 12 };
-                string[] blockLabels = { "4×4 (BC/ETC/DXT)", "5×5 (ASTC)", "6×6 (ASTC)", "8×8 (ASTC)", "10×10 (ASTC)", "12×12 (ASTC)" };
-                int currentIdx = Math.Max(0, Array.IndexOf(blockSizes, ctx.XatlasBlockSize));
-                int newIdx = UiFields.Popup("Block size", "Compression block size. 4×4 covers BC1/BC3/BC5/BC7/ETC2/DXT*.",
-                    currentIdx, blockLabels);
-                ctx.XatlasBlockSize = blockSizes[Mathf.Clamp(newIdx, 0, blockSizes.Length - 1)];
-            }
-        }
-
-        void DrawRepackAdvancedControls()
-        {
-            ctx.PostPackDensityCorrection = UiFields.Check("Post-pack density fix",
-                "Experimental post-pack density correction: after pack, shrink over-dense shells toward the median around each " +
-                "packed chart's UV2 centroid. Each chart stays inside its packed bounds. Shrink-only; leaves gaps.",
-                ctx.PostPackDensityCorrection);
-            ctx.XatlasTexelsPerUnit = Mathf.Max(0f, UiFields.Float("Texels per UV unit",
-                "Override xatlas's auto-derived texel density. 0 = auto-derive from atlas resolution. " +
-                "Manual value pins a fixed texels-per-UV-unit for cross-lightmap density parity.", ctx.XatlasTexelsPerUnit));
-        }
-
-        // ──────────────── Reverse UV (experimental) ────────────────
-
-        void DrawReverseTransferActions()
-        {
-            UiStatus.Note("Freeze ordinary Transfer, cut the coarsest foundation, then match whole islands towards LOD0. " +
-                "Repack the completed groups together.");
-            // A run in flight reads these: they hold still until it is over.
-            using (new EditorGUI.DisabledScope(PipelineBusy != null))
-                DrawReverseTransferSettings();
-            bool twoLods = ctx.LodGroup && ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() >= 2;
-            if (UiActions.Button("Run Reverse UV", "Match whole islands of the coarser LODs towards LOD0, then repack the groups together.",
-                    UiRole.Neutral, PipelineBusy ?? (twoLods ? null : "Include meshes of at least two LODs."))
-                && ConfirmReverseReimport())
-                FireAndForget(() => RunReverseTransfer(true), "Reverse UV");
-            if (!string.IsNullOrEmpty(reverseSummary)) UiStatus.Line(UiState.Ok, reverseSummary);
-        }
-
-        void DrawReverseTransferSettings()
-        {
-            reversePrepareSeed = UiFields.Check("Prepare with Transfer",
-                "Prepare with ordinary Transfer: run Analyze / Weld / Symmetry / Repack / Transfer on detached copies. " +
-                "Uses the Repack junction-cut settings. Disable to regroup an existing forward result.", reversePrepareSeed);
-            reversePreserveOverlap = UiFields.Check("Allow detail overlap",
-                "Allow projected detail overlap: details can inherit the light under them. " +
-                "Overlap ancestry is saved; ordered baking is not implemented yet.", reversePreserveOverlap);
-            reverseFillAtlas = UiFields.Check("Fill atlas uniformly",
-                "After packing at the requested density, try denser atlases whose padding grows by the same factor, so a bake at the " +
-                "requested density keeps the padding between charts. A denser atlas is kept only when it packs tighter.", reverseFillAtlas);
-            reverseReach = UiFields.Float("Projection reach", "How far a detail projects onto the finer LOD, in model units.", reverseReach);
-        }
-
-        // ──────────────── Transfer page ────────────────
-
-        void DrawTransfer()
-        {
-            if (WithoutLodGroup)
-            {
-                UiStatus.Line(UiState.Skipped, "No LODGroup: nothing to transfer",
-                    "The new UV2 is built by Run Full Pipeline in Setup or by Repack, and applied from there or here.");
-                if (CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
-                return;
-            }
-            if (ctx.LodGroup == null) { UiEmptyState.Draw("No LODGroup", "Set the model's LODGroup on the Setup page first."); return; }
-            if (!HasTransferSource())
-            {
-                UiStatus.Message(UiState.Warning, "Run Repack on the selected forward source LOD first, or give it a UV2 of its own.");
-                return;
-            }
-
-            UiSection.Draw("Targets", DrawTransferTargets);
-
             UiSection.Gap();
-            if (UiActions.Primary("Transfer All Targets", "Project the source UV2 onto every included target LOD.", PipelineBusy))
-                RunStage(5, ExecTransferAllAsync, "Transfer All Targets");
-
-            if (ctx.HasTransfer) DrawTransferQualityReport();
-            if (CanApplyUv2(ctx.HasRepack, ctx.HasTransfer)) DrawApplyUv2Actions();
-        }
-
-        void DrawTransferTargets()
-        {
-            for (int li = 0; li < ctx.LodCount; li++)
+            UiSection.Draw("Keep it or go back", () =>
             {
-                if (li == ctx.SourceLodIndex) continue;
-                var ee = ctx.ForLod(li);
-                if (ee.Count > 0) DrawTransferLodCard(li, ee);
-            }
-        }
-
-        static void DrawTransferLodCard(int li, List<MeshEntry> ee)
-        {
-            int done = ee.Count(e => e.transferredMesh != null);
-            var totals = GetTransferTotals(ee);
-            string summary = done + " of " + ee.Count;
-            if (done == ee.Count) summary = "done";
-            else if (done == 0) summary = "not run";
-            summary += ", " + MeshCount(ee.Count);
-            if (totals.vertices > 0) summary += ", " + (totals.transferred * 100f / totals.vertices).ToString("F0", CultureInfo.InvariantCulture) + "% verts";
-            if (!UiSection.Fold(Fold + "Target" + li, "LOD" + li, false, summary)) return;
-            foreach (var e in ee) DrawTransferMeshRow(e);
-        }
-
-        static void DrawTransferMeshRow(MeshEntry e)
-        {
-            string extra = "";
-            if (e.shellTransferResult != null)
-            {
-                var r = e.shellTransferResult;
-                float p = r.verticesTotal > 0 ? r.verticesTransferred * 100f / r.verticesTotal : 0f;
-                extra = $"  ·  {r.shellsMatched} sh  ·  {p:F0}%";
-            }
-            UiStatus.Line(e.transferredMesh != null ? UiState.Ok : UiState.NotRun, e.renderer.name + extra);
-        }
-
-        void DrawTransferQualityReport()
-        {
-            UiSection.Gap();
-            UiSection.Draw("Quality Report", () =>
-            {
-                reportScroll = EditorGUILayout.BeginScrollView(reportScroll, GUILayout.MaxHeight(UiTheme.StackedListHeight));
-                for (int li = 0; li < ctx.LodCount; li++)
-                {
-                    if (li == ctx.SourceLodIndex) continue;
-                    var ee = ctx.ForLod(li);
-                    if (!ee.Any(e => e.shellTransferResult != null)) continue;
-                    if (!UiSection.Fold(Fold + "Report" + li, "LOD" + li, false)) continue;
-                    foreach (var e in ee) DrawTransferQualityRow(e);
-                }
-                EditorGUILayout.EndScrollView();
-                DrawValidationOverlay();
+                DrawSaveButton();
+                DrawTryButton();
+                DrawGoBackButtons();
             });
         }
 
-        static void DrawTransferQualityRow(MeshEntry e)
+        void DrawQuality()
         {
-            if (e.shellTransferResult == null) return;
-            var r = e.shellTransferResult;
-            UiStatus.Note(e.renderer.name);
-            Bar("OK", r.verticesTransferred, r.verticesTotal, UvCanvasView.cAccept);
-            Bar("Miss", r.verticesTotal - r.verticesTransferred, r.verticesTotal, UvCanvasView.cReject);
-            var vr = e.validationReport;
-            if (vr != null)
+            var targets = ctx.MeshEntries.Where(e => e != null && e.include && e.lodIndex != ctx.SourceLodIndex).ToList();
+            var verdict = ctx.HasTransfer ? UvTransferQuality.Verdict(targets, ctx.LodsShareLod0Lightmap) : null;
+            if (verdict.HasValue) UiStatus.Line(verdict.Value.state, verdict.Value.words);
+            else if (ctx.HasTransfer) UiStatus.Line(UiState.NotRun, "Not checked: Reverse UV writes its own report to the Console.");
+            else UiStatus.Line(UiState.NotRun, "No new UV2 on the other LODs yet.", "Make Lightmap UVs or " + TransferToLods + " lays it on them and checks it.");
+
+            reportScroll = EditorGUILayout.BeginScrollView(reportScroll, GUILayout.MaxHeight(UiTheme.StackedListHeight));
+            for (int li = 0; li < ctx.LodCount; li++)
             {
-                Bar("Clean", vr.cleanCount + vr.invertedCount, vr.totalTriangles, UvCanvasView.cValClean);
-                if (vr.stretchedCount > 0) Bar("Str", vr.stretchedCount, vr.totalTriangles, UvCanvasView.cValStretch);
-                if (vr.zeroAreaCount > 0) Bar("0A", vr.zeroAreaCount, vr.totalTriangles, UvCanvasView.cValZero);
-                if (vr.oobCount > 0) Bar("OB", vr.oobCount, vr.totalTriangles, UvCanvasView.cValOOB);
-                if (vr.overlapShellPairs > 0) Bar("Ov", vr.overlapTriangleCount, vr.totalTriangles, UvCanvasView.cValOverlap);
+                if (li == ctx.SourceLodIndex) continue;
+                var entries = ctx.ForLod(li);
+                if (entries.Count == 0) continue;
+                if (!UiSection.Fold(Fold + "Report" + li, "LOD" + li, false, UvTransferQuality.Short(entries, ctx.LodsShareLod0Lightmap))) continue;
+                foreach (var e in entries) DrawQualityRow(e);
+            }
+            EditorGUILayout.EndScrollView();
+            DrawProblemFilter();
+        }
+
+        void DrawQualityRow(MeshEntry e)
+        {
+            var result = e.shellTransferResult;
+            meshProblems.TryGetValue(e, out string why);
+            string name = e.renderer ? e.renderer.name : e.meshGroupKey;
+            if (!HasNewUv2(e)) UiStatus.Line(why != null ? UiState.Error : UiState.NotRun, name + ": " + (why ?? "no new UV2"));
+            else UiStatus.Note(name);
+            if (result == null) return;
+            Bar(UvTransferQuality.Placed, UvTransferQuality.PlacedHelp, result.verticesTransferred, result.verticesTotal, UvCanvasView.cAccept);
+            if (result.verticesTransferred < result.verticesTotal)
+                Bar(UvTransferQuality.NotPlaced, UvTransferQuality.NotPlacedHelp, result.verticesTotal - result.verticesTransferred, result.verticesTotal, UvCanvasView.cReject);
+            var report = e.validationReport;
+            if (report != null)
+            {
+                Bar(UvTransferQuality.Good, UvTransferQuality.GoodHelp, report.cleanCount, report.totalTriangles, UvCanvasView.cValClean);
+                foreach (var (issue, count) in UvTransferQuality.Found(new[] { report }).found)
+                    Bar(UvTransferQuality.Name(issue), UvTransferQuality.Help(issue), count, report.totalTriangles, IssueColour(issue));
             }
             EditorGUILayout.Space(UiTheme.RowGap);
         }
 
         // A share of a mesh as a bar in the canvas's colour for it, over the shared progress track.
-        static void Bar(string label, int n, int total, Color colour)
+        static void Bar(string label, string tooltip, int n, int total, Color colour)
         {
-            float pct = total > 0 ? (float)n / total : 0;
+            float share = total > 0 ? (float)n / total : 0;
             var r = GUILayoutUtility.GetRect(0, UiTheme.RowButtonHeight, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint)
             {
                 EditorGUI.DrawRect(r, UiTheme.TabProgressTrack);
-                EditorGUI.DrawRect(new Rect(r.x, r.y, r.width * pct, r.height), colour);
+                EditorGUI.DrawRect(new Rect(r.x, r.y, r.width * share, r.height), colour);
             }
             GUI.Label(new Rect(r.x + UiTheme.RowGap * 2, r.y, r.width, r.height),
-                label + ": " + n + " (" + (pct * 100).ToString("F0", CultureInfo.InvariantCulture) + "%)", EditorStyles.miniLabel);
+                UiContent.Temp(label + ": " + UvTransferQuality.Share(n, total) + " (" + n.ToString("N0", CultureInfo.InvariantCulture) + ")", tooltip), EditorStyles.miniLabel);
         }
 
-        void DrawValidationOverlay()
+        void DrawProblemFilter()
         {
-            if (!UiSection.Fold(Fold + "ValidationOverlay", "Validation Overlay", false)) return;
-            var mask = canvas != null ? canvas.ValidationFilterMask : TransferValidator.TriIssue.None;
-            bool changed = false;
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.Inverted, "Inverted");
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.Stretched, "Stretched");
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.ZeroArea, "Zero area");
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.OutOfBounds, "Out of bounds");
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.Overlap, "Overlap");
-            changed |= ToggleIssueBit(ref mask, TransferValidator.TriIssue.TexelDensity, "Texel density");
-            if (changed && canvas != null)
+            if (canvas == null) return;
+            var mask = canvas.ValidationFilterMask;
+            if (!UiSection.Fold(Fold + "ValidationOverlay", "Show only in the canvas", false, mask == TransferValidator.TriIssue.None ? null : "on")) return;
+            var before = mask;
+            foreach (var issue in UvTransferQuality.Issues)
             {
-                canvas.ValidationFilterMask = mask;
-                RequestRepaint?.Invoke();
+                bool on = (mask & issue) != 0;
+                if (UiFields.Check(UvTransferQuality.Name(issue), UvTransferQuality.Help(issue), on) == on) continue;
+                mask ^= issue;
             }
-            UiStatus.Note(mask == TransferValidator.TriIssue.None ? "(all triangles drawn)" : $"mask: {mask}");
-        }
-
-        static bool ToggleIssueBit(ref TransferValidator.TriIssue mask, TransferValidator.TriIssue bit, string label)
-        {
-            bool on = (mask & bit) != 0;
-            bool newOn = UiFields.Check(label, "Draw only the triangles with this problem in the UV canvas.", on);
-            if (newOn == on) return false;
-            if (newOn) mask |= bit;
-            else mask &= ~bit;
-            return true;
-        }
-
-        // It ends the pipeline both with a LODGroup and without one. The source LOD can be applied right after
-        // Repack, with no LOD to transfer to.
-        void DrawApplyUv2Actions()
-        {
-            UiSection.Gap();
-            UiSection.Draw("Apply UV2", () =>
-            {
-                if (UiActions.Button("Apply UV2 to FBX",
-                        "Write the new UV2 into the model: stored for its import (the sidecar when sidecars are on) and the FBX reimported. " +
-                        "Runs on the main thread: the reimport cannot be split.", UiRole.Apply, PipelineBusy))
-                    ApplyUv2ToFbx();
-                EditorGUILayout.Space(UiTheme.RowGap);
-                if (UiActions.Button("Reset UV2 (Delete Sidecar)",
-                        "Delete the model's sidecar, keeping collision placement, and reimport: the FBX's own UV2 comes back.", UiRole.Danger, PipelineBusy))
-                    ResetUv2FromFbx();
-                EditorGUILayout.Space(UiTheme.RowGap);
-                if (UiActions.Button("Reset Pipeline State",
-                        "Delete every sidecar of the model and reimport, after a confirmation.", UiRole.Danger, PipelineBusy))
-                    ResetPipelineState();
-            });
+            UiStatus.Note(mask == TransferValidator.TriIssue.None ? "None ticked: every face is drawn." : "Only faces with a ticked problem are drawn.");
+            if (mask == before) return;
+            canvas.ValidationFilterMask = mask;
+            RequestRepaint?.Invoke();
         }
 
         static (int vertices, int transferred, int rejected, int overlaps) GetTransferTotals(IEnumerable<MeshEntry> entries)

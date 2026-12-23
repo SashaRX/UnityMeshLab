@@ -9,6 +9,13 @@ Open it with **Tools > Mesh Lab > Open Mesh Lab**. If you have never used it, ta
 
 Most tabs work on the object selected in the **Hierarchy**: a mesh, or a LODGroup with its meshes. The window shows that model until you select another one. A click on something without a mesh (a light, a camera) changes nothing.
 
+While a tab holds work on the model that is not saved, a click on another object does not drop it. The model stays, and a line under the tabs says what is not saved:
+
+| Control | What it does |
+|---|---|
+| **Work on** | Drops the unsaved work and shows the object you selected. |
+| **Go Back** | Selects the model again. Nothing is lost. |
+
 The tabs of the group **Level** work on the open scenes, not on the selected object. Texture Packer works on image files.
 
 ## The rows at the top

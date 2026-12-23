@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             RemeshNative.CheckAvailable();
             var settings = new RemeshSettings { voxelResolution = resolution, solve = false, shell = false, trimToSource = false, simplify = false };
-            var result = RemeshNative.Voxelize(primitives.positions, primitives.indices, settings, token);
+            var result = RemeshNative.Voxelize(primitives.positions, primitives.indices, settings, token, FoliageNormalsWords.Detail);
             FoliageProxyBuilder.Validate(result, token, true);
             var before = FoliageProxyBuilder.BoundsOf(primitives.positions);
             var after = FoliageProxyBuilder.BoundsOf(result.positions);
@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
         internal int TriangleCount { get; }
         internal int Limit { get; }
         internal FoliageProxyBudgetException(int triangleCount, int limit)
-            : base($"Proxy triangle budget exceeded: {triangleCount:N0} triangles; limit {limit:N0}. Reduce Voxel resolution or increase Proxy triangle budget.")
+            : base($"Proxy triangle budget exceeded: {triangleCount:N0} triangles; limit {limit:N0}. Lower {FoliageNormalsWords.Detail} or raise {FoliageNormalsWords.TriangleLimit}.")
         {
             TriangleCount = triangleCount;
             Limit = limit;

@@ -126,10 +126,12 @@ namespace SashaRX.UnityMeshLab
         internal static string Report(Outcome outcome)
         {
             int failed = outcome.results.Count(r => r.Refused != null || (outcome.preview && r.BlocksApply));
-            int changed = outcome.results.Count(r => r.Changes);
-            var text = new StringBuilder($"[{PrepareRunner.Tag}] batch {(outcome.preview ? "preview" : "apply")}: ")
-                .Append($"{MeshValidation.Plural(outcome.results.Count, "model", "models")} prepared, {changed} with changes, ")
-                .Append($"{failed} {(outcome.preview ? "blocked" : "not applied")}, {outcome.unmatched} matched no recipe");
+            int changed = outcome.results.Count(r => outcome.preview ? r.Changes : r.ChangesMade);
+            string models = MeshValidation.Plural(outcome.results.Count, "model", "models");
+            var text = new StringBuilder($"[{PrepareRunner.Tag}] batch {(outcome.preview ? "preview" : "apply")}: ").Append(outcome.preview
+                    ? $"{models} checked, {changed} would change, {failed} would be stopped by errors"
+                    : $"{models} prepared, {changed} changed, {failed} not applied")
+                .Append($", {outcome.unmatched} matched no recipe");
             foreach (var result in outcome.results) text.Append('\n').Append(result);
             return text.ToString();
         }

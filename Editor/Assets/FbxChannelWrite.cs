@@ -552,7 +552,8 @@ namespace SashaRX.UnityMeshLab
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
-                run.outcome = FbxWriteOutcome.Unchanged;
+                // A mesh skipped above is not in the file: what it carries was not saved, and a caller must not take it so.
+                run.outcome = donorsMissing > 0 ? FbxWriteOutcome.NotWritten : FbxWriteOutcome.Unchanged;
                 run.over = true;
                 yield break;
             }
@@ -745,6 +746,9 @@ namespace SashaRX.UnityMeshLab
             if (configured && !isVariant)
                 foreach (var entry in entryList)
                     if (entry?.fbxMesh != null) VertexChannels.ForgetWritten(entry.fbxMesh);
+            // The UV1 now in the file was made for the import as it is: the settings turned off for it are no longer
+            // offered back, whichever tab the save was made from.
+            if (uv1Written && !isVariant) UvTransferInputPreparation.Keep(new[] { targetFbxPath });
             run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
             run.over = true;
         }
@@ -1196,6 +1200,7 @@ namespace SashaRX.UnityMeshLab
             var hash = new Hash128();
             hash.Append(sourceFbxPath);
             hash.Append((int)intent);
+            var replayed = ReplayedNames(sourceFbxPath);
             for (int i = 0; i < entries.Count; i++)
             {
                 var entry = entries[i];
@@ -1212,27 +1217,35 @@ namespace SashaRX.UnityMeshLab
                 {
                     // A mesh that cannot be read is told apart by its object: a new one is a new edit.
                     hash.Append(working.GetInstanceID());
-                    continue;
+                    // One the sidecar replays onto is read too: a new UV2 beside the FBX comes in the same object.
+                    if (replayed == null || entry.fbxMesh == null || !replayed.Contains(entry.fbxMesh.name)) continue;
                 }
-                hash.Append(working.vertices);
-                var uvs = new List<Vector4>();
-                for (int ch = 0; ch < 8; ch++)
-                {
-                    if (!working.HasVertexAttribute((VertexAttribute)((int)VertexAttribute.TexCoord0 + ch))) continue;
-                    working.GetUVs(ch, uvs);
-                    hash.Append(ch);
-                    hash.Append(uvs.ToArray());
-                }
-                // Colours at full precision: a float colour stream is written and compared as floats.
-                if (working.HasVertexAttribute(VertexAttribute.Color))
-                {
-                    hash.Append((int)working.GetVertexAttributeFormat(VertexAttribute.Color));
-                    hash.Append(working.colors);
-                }
-                if (working.HasVertexAttribute(VertexAttribute.Normal)) hash.Append(working.normals);
-                if (working.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(working.tangents);
+                var mesh = MeshAccess.Readable(working, out bool isCopy);
+                try { AppendChannels(ref hash, mesh); }
+                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(mesh); }
             }
             answer(hash);
+        }
+
+        static void AppendChannels(ref Hash128 hash, Mesh mesh)
+        {
+            hash.Append(mesh.vertices);
+            var uvs = new List<Vector4>();
+            for (int ch = 0; ch < 8; ch++)
+            {
+                if (!mesh.HasVertexAttribute((VertexAttribute)((int)VertexAttribute.TexCoord0 + ch))) continue;
+                mesh.GetUVs(ch, uvs);
+                hash.Append(ch);
+                hash.Append(uvs.ToArray());
+            }
+            // Colours at full precision: a float colour stream is written and compared as floats.
+            if (mesh.HasVertexAttribute(VertexAttribute.Color))
+            {
+                hash.Append((int)mesh.GetVertexAttributeFormat(VertexAttribute.Color));
+                hash.Append(mesh.colors);
+            }
+            if (mesh.HasVertexAttribute(VertexAttribute.Normal)) hash.Append(mesh.normals);
+            if (mesh.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(mesh.tangents);
         }
 
         /// <summary>Whether <paramref name="targetFbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
@@ -1327,7 +1340,9 @@ namespace SashaRX.UnityMeshLab
             // A Read/Write-disabled import is untouched and edited nothing; when UV1 is baked
             // its generated UV1 still goes into the file, read through a copy. So does a channel
             // the tool says it wrote: in the editor a tool writes a Read/Write-disabled mesh too.
-            if (!working.isReadable && !capture.bakeUv1 && (entry.writtenChannels & capture.intent) == 0) return null;
+            // Nor is a mesh the sidecar replays its UV2 onto untouched: the file may not have that UV2.
+            bool replayed = capture.replayed != null && capture.replayed.Contains(identity.name) && capture.intent.IncludesUv(1);
+            if (!working.isReadable && !capture.bakeUv1 && !replayed && (entry.writtenChannels & capture.intent) == 0) return null;
             var mesh = MeshAccess.Readable(working, out bool isCopy);
             try { return CaptureDonor(entry, identity.name, working, mesh, capture); }
             finally { if (isCopy) UnityEngine.Object.DestroyImmediate(mesh); }

@@ -24,11 +24,13 @@ namespace SashaRX.UnityMeshLab
             // The draft changed since it was last written or loaded, as far as this session saw.
             public bool unwritten;
             // A group was written with no bake since; the baked probes of the scene; the two checks of the bake, each made or
-            // not; what they found that a refinement acts on: dark probes, gaps, redundant probes that can go.
+            // not; what they found that a refinement acts on: dark probes, gaps, unneeded probes that can go.
             public bool writtenAfterBake;
             public int baked;
             public bool darkLooked, interpolationMeasured;
             public int findings;
+            // The project lights with Adaptive Probe Volumes: no bake lights the probes of a group.
+            public bool probeVolumes;
         }
 
         internal static Kind Of(Facts facts)
@@ -41,6 +43,8 @@ namespace SashaRX.UnityMeshLab
                 return !facts.hasResult || facts.stale ? Kind.Calculate : Kind.None;
             if (facts.unwritten)
                 return Kind.Write;
+            if (facts.probeVolumes)
+                return Kind.None;
             if (facts.writtenAfterBake || facts.baked == 0)
                 return Kind.Bake;
             if (!facts.darkLooked || !facts.interpolationMeasured)
@@ -55,28 +59,31 @@ namespace SashaRX.UnityMeshLab
                 case Kind.Calculate:
                     return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
-                case Kind.Take: return "Next: take the result into the draft.";
-                case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3).";
-                case Kind.Bake: return "Next: bake the lighting in Unity (Window > Rendering > Lighting), then check it in After a Bake.";
-                case Kind.Check: return "Next: check the bake (step 4): " + Checks(facts) + ".";
+                case Kind.Take: return "Next: Take Result puts the calculated probes into the draft. Until then they are not kept: they go when the window closes, another scene is opened, Play starts or scripts compile.";
+                case Kind.Write: return "Next: write the draft to a Light Probe Group (step 3). Until then the scene has none of it.";
+                case Kind.Bake: return "Next: save the scene (Ctrl+S) and bake the lighting (Window > Rendering > Lighting), then check it in After a Bake.";
+                case Kind.Check:
+                    return "Next: Refine the Draft from the Bake (step 4) checks the bake and mends the draft in one step. To look first: " + Checks(facts) + ".";
                 case Kind.Refine: return "Next: Refine the Draft from the Bake (step 4), then write it and bake again.";
                 default: return null;
             }
         }
 
+        const string MissingCheck = "Find Missing and Unneeded Probes";
+
         // The checks of the bake not made yet.
         static string Checks(Facts facts)
         {
             if (facts.darkLooked)
-                return "Measure Interpolation";
-            return facts.interpolationMeasured ? "Find Dark Probes" : "Find Dark Probes, Measure Interpolation";
+                return MissingCheck;
+            return facts.interpolationMeasured ? "Find Dark Probes" : "Find Dark Probes, " + MissingCheck;
         }
     }
 
     internal sealed partial class LightProbesTool
     {
         // The scenes whose draft changed since it was last written to a group or loaded from one: the change is not in the
-        // group yet. By scene, not by the draft's object: leaving the tab releases the draft and coming back loads a new one.
+        // group yet. By scene, not by the draft's object: another scene releases the draft and coming back loads a new one.
         // Known for this session only; a draft of a session before is taken as written until it changes.
         static readonly HashSet<string> UnwrittenDrafts = new HashSet<string>(System.StringComparer.Ordinal);
 
@@ -163,22 +170,42 @@ namespace SashaRX.UnityMeshLab
                 UnwrittenDrafts.Add(UnwrittenKey());
         }
 
+        // Whether the draft holds what its group does not. An edit, and every Undo of the editor, marks it unwritten: the group
+        // itself says whether it is, asked once for a version of the draft.
+        bool DraftUnwritten()
+        {
+            if (draft == null || !UnwrittenDrafts.Contains(UnwrittenKey()))
+                return false;
+            var asked = (draft, draft.version, draft.writeTarget);
+            if (!heldAskedFor.Equals(asked))
+            {
+                heldAskedFor = asked;
+                if (draft.probes.Count > 0 && draft.IsHeldBy(draft.writeTarget))
+                    DraftIsWritten();
+            }
+            return UnwrittenDrafts.Contains(UnwrittenKey());
+        }
+
+        (ProbeDraft draft, int version, LightProbeGroup target) heldAskedFor;
+
         void ReadNext()
         {
             var facts = new LightProbesNext.Facts
             {
-                running = run != null,
+                running = Calculating,
                 hasResult = result != null,
                 stale = result != null && sceneChanged,
                 canTake = CanTakeResult,
                 taken = result != null && draft != null && draft.takenResultId == result.Id,
                 draftProbes = draft != null ? draft.probes.Count : 0,
-                unwritten = draft != null && UnwrittenDrafts.Contains(UnwrittenKey()),
+                unwritten = DraftUnwritten(),
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
-                darkLooked = dark != null,
+                // A refinement looks for the dark probes itself: one that ran through leaves nothing to look for.
+                darkLooked = dark != null || refined != null,
                 interpolationMeasured = prediction != null,
                 findings = RefinementFindings(),
+                probeVolumes = probeVolumes,
             };
             next = LightProbesNext.Of(facts);
             nextWords = LightProbesNext.Words(next, facts);
@@ -218,7 +245,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.NotRun, nextWords);
                 if (next == LightProbesNext.Kind.Take)
                 {
-                    if (UiActions.Row("Take", "Take Result: the calculated probes go into the draft and the Draft step opens.", UiTheme.RowButtonWidth))
+                    if (UiActions.Row("Take Result", "The calculated probes go into the draft and the Draft step opens.", UiTheme.RowLabelWidth))
                         Later(TakeResultIntoDraft);
                 }
                 else if (StepOf(next) != (Step)state.step

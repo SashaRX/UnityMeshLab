@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
         internal const float MeshGroupCanvasMin = 160f;
 
         const string MeshGroupPanelTooltip =
-            "Atlas per mesh is on (UV2 Transfer, Repack): every mesh, its LODs together, has a UV2 atlas of its own "
+            "Atlas per mesh is on (UV2 Transfer, over the Meshes list): every mesh, its LODs together, has a UV2 atlas of its own "
             + "over the whole [0,1] square, so the canvas would draw them on top of each other. "
             + "Pick a mesh to see its atlas alone, or All to see them together. "
             + "Turn Atlas per mesh off to pack every mesh into one shared atlas; the list then goes.";
@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab
                     bool on = ctx.IsolatedMeshGroup == i;
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        // The mesh's colour, as the Prefab Builder's hierarchy shows the same mesh.
+                        // The mesh's colour, as LOD Setup's hierarchy shows the same mesh.
                         Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight,
                             GUILayout.Width(UiTheme.SwatchSize));
                         if (Event.current.type == EventType.Repaint)

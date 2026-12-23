@@ -22,7 +22,10 @@ namespace SashaRX.UnityMeshLab
         static bool CreateAsset_Validate() => DebugUi.Enabled;
 
         [MenuItem(CreateMenuPath, priority = 600)]
-        static void CreateAsset()
+        static void CreateFromMenu() => CreateAsset();
+
+        /// <summary>A new suite with the default matrix, in the folder selected in the Project window; it is selected there.</summary>
+        internal static TestSuiteAsset CreateAsset()
         {
             var asset = CreateInstance<TestSuiteAsset>();
             // Resolve target folder: selected Project-window folder, or the
@@ -40,6 +43,7 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.SaveAssets();
             EditorUtility.FocusProjectWindow();
             Selection.activeObject = asset;
+            return asset;
         }
 
 
@@ -59,8 +63,7 @@ namespace SashaRX.UnityMeshLab
             [Tooltip("Short human label for this case; appears in CSV/JSON runLabel column.")]
             public string label = "";
 
-            [Tooltip("Source FBX asset. The custom inspector's Open button will look for the " +
-                     "first LODGroup or MeshRenderer under this asset and wire it into the tool.")]
+            [Tooltip("Source FBX asset. Ping FBX in the inspector shows it in the Project window.")]
             public Object fbxAsset;
 
             [Tooltip("Optional hierarchy path inside the FBX prefab (e.g. 'Root/LOD_root') — " +
@@ -85,9 +88,9 @@ namespace SashaRX.UnityMeshLab
         public string description = "";
 
         /// <summary>
-        /// Parameter sweep configuration — drives ExecSweep to run the Full Pipeline across
-        /// the cartesian product of the listed atlas resolutions / paddings. One CSV + JSON
-        /// per cell, each with a runLabel of sweep_res{R}_pad{S}_bdr{B}.
+        /// Parameter sweep configuration: SweepRunner runs the full pipeline across the cartesian
+        /// product of the listed values. One CSV + JSON per cell, its runLabel naming the value of
+        /// every axis.
         /// </summary>
         [System.Serializable]
         public class SweepMatrix
@@ -125,12 +128,12 @@ namespace SashaRX.UnityMeshLab
             public SymmetrySplitShells.ThresholdMode[] symSplitThresholdModeVariants =
                 { SymmetrySplitShells.ThresholdMode.LegacyFixed };
 
-            [Tooltip("Call ResetPipelineState between sweep cells so each cell starts from the " +
+            [Tooltip("Drop the working copies between sweep cells so each cell starts from the " +
                      "unmodified FBX meshes. Disable only for debugging a single cell.")]
             public bool resetBetweenRuns = true;
         }
 
-        [Tooltip("Parameter sweep driven by LightmapTransferTool.ExecSweep (Run Sweep button).")]
+        [Tooltip("Parameter sweep run by the Diagnostics tab (Run Sweep).")]
         public SweepMatrix sweep = new SweepMatrix();
 
         /// <summary>
@@ -141,7 +144,7 @@ namespace SashaRX.UnityMeshLab
         [System.Serializable]
         public class BenchTechniques
         {
-            [Tooltip("Legacy xatlas parameter sweep (atlas res × shell pad × border pad × ARAP × stretch × oversample × symSplit). Output: legacy_sweep/* CSVs + winner/summary aggregate.")]
+            [Tooltip("Legacy xatlas parameter sweep (atlas res × shell pad × border pad × ARAP × stretch × oversample × symSplit). Output: legacy/* CSVs + winner/summary aggregate.")]
             public bool legacyXatlasSweep = true;
 
             [Tooltip("Probe v3 — per-face stay/promote classification on every fine-LOD face vs the deepest LOD. Output: hier_probe.csv.")]
@@ -193,8 +196,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             EditorGUILayout.LabelField("Quick actions", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
-                "Open a case to select the FBX LODGroup in the scene; wire it into " +
-                "LightmapTransferTool manually from there (no automatic scene spawn).",
+                "Ping FBX shows the file of a case in the Project window. To try it by hand, drag it into a scene and " +
+                "select it: Mesh Lab follows the selection.",
                 MessageType.Info);
 
             for (int i = 0; i < asset.cases.Count; i++)

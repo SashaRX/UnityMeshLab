@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
         const float VersionFromWidth = 1000f;
 
         static readonly GUIContent SettingsLabel = new GUIContent("Settings",
-            "Open Project Settings > Mesh Lab: which tabs are shown, how a save writes FBX files, the project's naming and prefab rules.");
+            "Open Project Settings > Mesh Lab: which tabs are shown, how files are saved, the values new work starts with, how a level is read, the recipes of Prepare.");
         static readonly GUIContent LogLabel = new GUIContent("Log",
             "How much Mesh Lab writes to the Console. Verbose is for a report to its author.");
         static readonly GUIContent GroupMenuLabel = new GUIContent("", "The tabs of this group: the window is too narrow to show every one in the row.");
@@ -42,8 +42,8 @@ namespace SashaRX.UnityMeshLab
 
         static float TabRowHeight => EditorGUIUtility.singleLineHeight + 2;
 
-        /// <summary>The height of the rows over a tab's body.</summary>
-        static float HubToolbarHeight => TabRowHeight * 2f;
+        /// <summary>The height of what stands over a tab's body: the rows of tabs, and the line on a model that is kept.</summary>
+        float HubToolbarHeight => TabRowHeight * 2f + heldStripHeight;
 
         void DrawHubToolbar()
         {
@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 x += version;
             }
             if (GUI.Button(new Rect(x, rect.y, SettingsButtonWidth, rect.height), SettingsLabel, EditorStyles.toolbarButton))
-                SettingsService.OpenProjectSettings("Project/Mesh Lab");
+                MeshLabProjectSettingsPage.Open();
             UiLandmarks.Mark(SettingsLabel.text, SettingsLabel.tooltip, new Rect(x, rect.y, SettingsButtonWidth, rect.height));
             x += SettingsButtonWidth + 2f;
             GUI.Label(new Rect(x, rect.y, LogLabelWidth, rect.height), LogLabel, EditorStyles.miniLabel);

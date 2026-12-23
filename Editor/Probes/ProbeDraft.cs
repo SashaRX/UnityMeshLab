@@ -40,6 +40,8 @@ namespace SashaRX.UnityMeshLab
     {
         // A recalculated probe this close to a kept one, to the original place of a moved one or to a deleted one is not added.
         public const float SameSpot = .1f;
+        // A probe written to a group and read back this close stands where it stood: the group's transform rounds a little.
+        public const float SamePlace = .001f;
         // A probe at a room's opening stands a little past the room's box (the far side of a door is the neighbour's).
         public const float RoomBoxMargin = .5f;
         // A neighbour's own probe this close to the far side of an opening means the neighbour was calculated there.
@@ -60,6 +62,10 @@ namespace SashaRX.UnityMeshLab
         public LightProbeGroup writeTarget;
         // Bumped on every change, so cached checks know when to run again.
         [NonSerialized] public int version;
+        // The number of the last edit, in the Undo snapshot with the probes, and the one this draft last stood at: another
+        // number after an Undo or a Redo means that the step was the draft's.
+        [SerializeField] private int edit;
+        [NonSerialized] private int knownEdit;
         // The scene's file was there and could not be read (held by another program): the first save keeps it aside.
         [NonSerialized] private bool _keepOldFile;
         // What the file at savedFile holds: this draft at savedVersion, its write target and taken result then. A copy made by
@@ -68,6 +74,21 @@ namespace SashaRX.UnityMeshLab
         [NonSerialized] private int savedVersion;
         [NonSerialized] private LightProbeGroup savedTarget;
         [NonSerialized] private string savedResultId;
+
+        // A copy and a draft that lived through a script reload stand where their numbers say.
+        void OnEnable() => knownEdit = edit;
+
+        /// <summary>An edit was made: called between the edit's Undo.RecordObject and the end of its event.</summary>
+        public void Edited() => edit = knownEdit = knownEdit + 1;
+
+        /// <summary>Whether the Undo or the Redo just made was a step of this draft; asked again, it is not.</summary>
+        public bool TookUndo()
+        {
+            if (edit == knownEdit)
+                return false;
+            knownEdit = edit;
+            return true;
+        }
 
         public static ProbeDraft Create(string scenePath)
         {
@@ -494,35 +515,56 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException("The draft has no probes: nothing to write.");
             Undo.IncrementCurrentGroup();
             int undo = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Write probes to a LightProbeGroup");
+            Undo.SetCurrentGroupName("Write probes to a Light Probe Group");
             if (target == null)
             {
                 var gameObject = new GameObject(newName);
-                Undo.RegisterCreatedObjectUndo(gameObject, "Create a LightProbeGroup");
+                Undo.RegisterCreatedObjectUndo(gameObject, "Create a Light Probe Group");
                 target = Undo.AddComponent<LightProbeGroup>(gameObject);
             }
-            Undo.RecordObject(target, "Write probes to a LightProbeGroup");
+            Undo.RecordObject(target, "Write probes to a Light Probe Group");
             target.probePositions = probes.Select(probe => target.transform.InverseTransformPoint(probe.position)).ToArray();
             // A group inside a prefab instance keeps the probes as an override only when told so.
             if (PrefabUtility.IsPartOfPrefabInstance(target))
                 PrefabUtility.RecordPrefabInstancePropertyModifications(target);
-            EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
+            // The group, not its scene: told only that the scene changed, the tab could not tell that the walls did not
+            // (ProbeSceneChanges), and the result would be out of date by its own write.
+            EditorUtility.SetDirty(target);
 
             var back = target.probePositions.Select(local => target.transform.TransformPoint(local)).ToArray();
             if (back.Length != probes.Count)
                 throw new InvalidOperationException($"The group {target.name} holds {back.Length} probes after the write instead of {probes.Count}.");
             float worst = probes.Select((probe, i) => (probe.position - back[i]).magnitude).Max();
-            if (writeTarget != target)
-            {
-                Undo.RecordObject(this, "Set the draft's write target");
-                writeTarget = target;
-            }
+            Undo.RecordObject(this, "Set the draft's write target");
+            writeTarget = target;
+            Edited();
             Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(undo);
             written = target;
-            return $"{probes.Count} {(probes.Count == 1 ? "probe" : "probes")} written to {target.name} (one Undo step). "
-                + $"Largest difference of a coordinate read back: {(worst * 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} mm. "
-                + "The probes are not baked yet.";
+            return WrittenWords(probes.Count, target.name, worst);
+        }
+
+        // What a write says: what is left to do for the probes to give light. The coordinates read back are named only when they
+        // moved further than a group's own rounding.
+        internal static string WrittenWords(int probes, string group, float worst) =>
+            $"{probes} {(probes == 1 ? "probe" : "probes")} written to {group}. Save the scene (Ctrl+S), then bake the lighting: the probes hold no light until then."
+            + (worst <= SamePlace ? "" : $" Read back from the group, a probe stands {(worst * 1000f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} mm "
+                + "from its place in the draft: look at the group's transform (its scale).");
+
+        // Whether the group holds the draft's probes and no others, each where the draft has it and in its order (as Write and
+        // Import leave them): a write to it would change nothing.
+        public bool IsHeldBy(LightProbeGroup group)
+        {
+            if (group == null)
+                return false;
+            var held = group.probePositions;
+            if (held.Length != probes.Count)
+                return false;
+            var transform = group.transform;
+            for (int i = 0; i < held.Length; i++)
+                if ((transform.TransformPoint(held[i]) - probes[i].position).sqrMagnitude > SamePlace * SamePlace)
+                    return false;
+            return true;
         }
 
         // How many of the group's probes the draft holds none of: what a write to the group takes away. A draft probe within

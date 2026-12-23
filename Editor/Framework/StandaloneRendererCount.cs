@@ -2,7 +2,7 @@
 // (UvToolContext.StandaloneRenderers), counted a few objects an editor tick: Cleanup and UV2 Transfer word it for the
 // selection and its parent on their first frame, and on a level's root one count took 140–310 ms of that frame.
 // A count stands until the hierarchy or the selection changes; then the old one is given while the object is counted
-// again.
+// again. The skinned meshes, which such a model does not take, are counted beside them, for a tab to say so.
 
 using System;
 using System.Collections.Generic;
@@ -17,13 +17,13 @@ namespace SashaRX.UnityMeshLab
         const double StepSeconds = 0.008;
 
         // Counts by object, and whether the hierarchy changed since; the objects asked for, in order; the count in flight.
-        static readonly Dictionary<int, int> known = new Dictionary<int, int>();
+        static readonly Dictionary<int, (int meshes, int skinned)> known = new Dictionary<int, (int meshes, int skinned)>();
         static readonly HashSet<int> stale = new HashSet<int>();
         static readonly List<GameObject> asked = new List<GameObject>();
         static readonly List<Action> told = new List<Action>();
         static GameObject countingRoot;
         static IEnumerator<bool> counting;
-        static int count;
+        static int count, skinned;
         // The hierarchy changed while the count in flight ran: it is kept, as stale, and counted again when asked.
         static bool changedMeanwhile, watching;
 
@@ -45,13 +45,21 @@ namespace SashaRX.UnityMeshLab
                 watching = true;
             }
             int id = root.GetInstanceID();
-            bool has = known.TryGetValue(id, out int value);
-            if (has && !stale.Contains(id)) return value;
+            bool has = known.TryGetValue(id, out var value);
+            if (has && !stale.Contains(id)) return value.meshes;
             if (!asked.Contains(root) && root != countingRoot) asked.Add(root);
             if (repaint != null && !told.Contains(repaint)) told.Add(repaint);
             Ticks(true);
-            return has ? value : -1;
+            return has ? value.meshes : -1;
         }
+
+        /// <summary>The skinned meshes under <paramref name="root"/>, as counted with its meshes (<see cref="Of"/>); 0 before that.</summary>
+        internal static int SkinnedOf(GameObject root) =>
+            root != null && known.TryGetValue(root.GetInstanceID(), out var value) ? value.skinned : 0;
+
+        /// <summary>A skinned mesh that is drawn and in no LODGroup: such a one's meshes are asked for at its LODGroup.</summary>
+        internal static bool CountsAsSkinned(SkinnedMeshRenderer renderer) => renderer != null && renderer.enabled
+            && renderer.gameObject.activeInHierarchy && renderer.sharedMesh != null && renderer.GetComponentsInParent<LODGroup>(true).Length == 0;
 
         /// <summary>Tests: every count asked for, done now.</summary>
         internal static void RunToEnd() => Step(long.MaxValue);
@@ -74,7 +82,7 @@ namespace SashaRX.UnityMeshLab
                 if (countingRoot != null)
                 {
                     int id = countingRoot.GetInstanceID();
-                    known[id] = count;
+                    known[id] = (count, skinned);
                     if (changedMeanwhile) stale.Add(id);
                     else stale.Remove(id);
                 }
@@ -107,7 +115,7 @@ namespace SashaRX.UnityMeshLab
         // Every active renderer under root, in steps, as UvToolContext.StandaloneRenderers takes them.
         static IEnumerator<bool> Count(GameObject root)
         {
-            count = 0;
+            count = skinned = 0;
             var stack = new Stack<Transform>();
             stack.Push(root.transform);
             int read = 0;
@@ -120,6 +128,7 @@ namespace SashaRX.UnityMeshLab
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
                 var renderer = t.GetComponent<MeshRenderer>();
                 if (renderer != null && UvToolContext.TakesNewUv2(renderer, root.transform)) count++;
+                if (t.TryGetComponent(out SkinnedMeshRenderer bent) && CountsAsSkinned(bent)) skinned++;
             }
         }
 

@@ -1,6 +1,6 @@
 // ColliderStep.cs — the Colliders step. Every collision node (MeshNaming.IsCollision: _COL,
-// _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects) that
-// carries a mesh gets a collider over it. A hull (_COL_Hull{N}) is a convex MeshCollider, and
+// _COL_Hull{N}, _Collider, _Collision; found by MeshHygieneUtility.FindCollisionObjects, or at any
+// depth: AnyDepth) that carries a mesh gets a collider over it. A hull (_COL_Hull{N}) is a convex MeshCollider, and
 // a primitive when its mesh is one (CollisionHullShape): a BoxCollider for a box along its
 // node's axes, a SphereCollider for a mesh around a sphere, a CapsuleCollider for a mesh around
 // a capsule along one of the axes (the round ones only under a scale equal along the axes, which
@@ -17,7 +17,9 @@
 // A model whose root already has a MeshCollider or a solid primitive collider (a second run, or one set
 // up by hand) keeps it as its main collider, with its surface read from its mesh's name as a
 // part's; no node is moved onto the root. The collision nodes it does not stand for (a node added to the model since)
-// get their colliders and surfaces on their nodes, as the ones that are not the main do.
+// get their colliders and surfaces on their nodes, as the ones that are not the main do. A MeshCollider on the root
+// whose mesh is gone (another export took it out of the FBX) collides with nothing: it is no main collider, and it is
+// removed once the model has its colliders.
 //
 // Each collider's object is given its surface through the surface binding (SurfaceBinding):
 // from the part's name, else its materials (a collision node's own, read before its renderer
@@ -59,9 +61,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The LOD level a model without collision nodes collides with; -1, or a level it lacks, for its coarsest.</summary>
         internal int FallbackLod { get; set; } = -1;
 
+        /// <summary>Whether collision nodes are looked for under the whole root, not in its two first levels alone.</summary>
+        internal bool AnyDepth { get; set; }
+
         public string Name => StepName;
 
-        public string Purpose => "Every _COL node gets a collider (a hull a convex one, a hull that is a box, a sphere or a capsule that primitive), the largest on the root, and loses its renderer; each collider gets its surface.";
+        public string Purpose => "Adds a collider for each collision mesh (_COL), the largest on the root, and stops these meshes from being drawn. "
+            + "A mesh named _COL becomes a Mesh Collider that is not convex. A hull (_COL_Hull0, _COL_Hull1…) is convex, and one shaped like "
+            + "a box, a sphere or a capsule becomes that simple collider. Each collider can get its surface.";
 
         public string SkipReason(PrepareContext context) => context.Root == null ? context.NoRoot ?? "there is no hierarchy to change" : null;
 
@@ -118,11 +125,22 @@ namespace SashaRX.UnityMeshLab
             if (binding?.Unavailable != null)
                 report.Add(PrepareLevel.Unchanged, Subject(root, root), ComponentSurfaceBinding.Check, $"surfaces are not bound: {binding.Unavailable}");
             foreach (var source in sources) Prepare(context, report, apply, source, source == main);
+            RemoveEmpty(context, report, apply, root);
         }
 
-        // A MeshCollider, or a primitive that stops things (a trigger is no collider of the model's).
+        // A MeshCollider with a mesh, or a primitive that stops things (a trigger is no collider of the model's).
         static bool HasMainCollider(Transform root)
-            => root.TryGetComponent(out MeshCollider _) || Primitive(root) != null;
+            => root.GetComponents<MeshCollider>().Any(c => c.sharedMesh != null) || Primitive(root) != null;
+
+        // The root's MeshColliders whose mesh is gone. Last, when the root has its new collider: a component that needs one there keeps it.
+        static void RemoveEmpty(PrepareContext context, PrepareReport report, bool apply, Transform root)
+        {
+            foreach (var collider in root.GetComponents<MeshCollider>().Where(c => c.sharedMesh == null).ToList())
+            {
+                report.Add(PrepareLevel.Changed, Subject(root, root), Check, "a MeshCollider without a mesh removed: it collided with nothing (its mesh is gone from the model, or it never had one)");
+                if (apply) context.Destroy(collider);
+            }
+        }
 
         // The node's box, sphere or capsule that stops things.
         static Collider Primitive(Transform node)
@@ -134,14 +152,14 @@ namespace SashaRX.UnityMeshLab
         void KeepRootCollider(PrepareContext context, PrepareReport report, bool apply)
         {
             var root = context.Root.transform;
-            var colliders = root.GetComponents<MeshCollider>();
-            var owned = colliders.Select(c => c.sharedMesh).Where(m => m != null).ToList();
+            var colliders = root.GetComponents<MeshCollider>().Where(c => c.sharedMesh != null).ToList();
+            var owned = colliders.Select(c => c.sharedMesh).ToList();
             string mesh = owned.Count > 0 ? $" ('{owned[0].name}')" : "";
-            string kind = colliders.Length > 0 ? "MeshCollider" : Primitive(root).GetType().Name;
+            string kind = colliders.Count > 0 ? "MeshCollider" : Primitive(root).GetType().Name;
             report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"the root already has a {kind}{mesh}: it stays the main collider");
             // A hull that went onto the root before hulls were made convex.
             foreach (var collider in colliders)
-                if (collider.sharedMesh != null && !collider.convex && IsHull(collider.sharedMesh.name) && !IsFlat(collider.sharedMesh))
+                if (!collider.convex && IsHull(collider.sharedMesh.name) && !IsFlat(collider.sharedMesh))
                     MakeConvex(context, report, apply, collider, Subject(root, root));
             bool bind = binding != null && binding.Unavailable == null;
             if (binding?.Unavailable != null)
@@ -152,9 +170,12 @@ namespace SashaRX.UnityMeshLab
                 var (surface, origin) = SurfaceBinding.Resolve(part, PartMaterials(root, part), context.Target.Name, vocabulary);
                 binding.Bind(context, root.gameObject, surface, origin, Subject(root, root), report, apply);
             }
+            // By the name alone only near the root: deep in a model another part can have the same.
+            var near = MeshHygieneUtility.FindCollisionObjects(root);
             var others = CollisionSources(root.gameObject)
-                .Where(s => !owned.Any(m => m == s.mesh || m.name == s.mesh?.name || m.name == s.node.name)).ToList();
+                .Where(s => !owned.Any(m => m == s.mesh || near.Contains(s.node.gameObject) && (m.name == s.mesh?.name || m.name == s.node.name))).ToList();
             foreach (var source in others) Prepare(context, report, apply, source, false);
+            RemoveEmpty(context, report, apply, root);
         }
 
         // The collision nodes with a mesh, else one LOD level's render nodes; each with its volume.
@@ -440,19 +461,32 @@ namespace SashaRX.UnityMeshLab
         /// container of hulls has none); and each hull without one that collides as a box, a
         /// sphere or a capsule, as an earlier run left it.
         /// </summary>
-        static List<Source> CollisionSources(GameObject root)
+        List<Source> CollisionSources(GameObject root)
         {
             var sources = new List<Source>();
-            foreach (var node in MeshHygieneUtility.FindCollisionObjects(root.transform))
+            var nodes = AnyDepth
+                ? root.GetComponentsInChildren<Transform>(true).Where(t => t != root.transform && MeshNaming.IsCollision(t.name)).Select(t => t.gameObject).ToList()
+                : MeshHygieneUtility.FindCollisionObjects(root.transform);
+            foreach (var node in nodes)
             {
                 bool hull = IsHull(node.name);
                 var mesh = node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).FirstOrDefault(m => m != null);
                 if (mesh == null && node.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
+                if (AnyDepth && mesh != null && CollidesAbove(root.transform, node.transform, mesh)) continue;
                 var primitive = mesh == null && hull ? Primitive(node.transform) : null;
                 if (mesh != null || primitive != null)
                     sources.Add(new Source { node = node.transform, mesh = mesh, primitive = primitive, collisionNode = true, hull = hull });
             }
             return sources;
+        }
+
+        // Deep in a model can stand an object with a collider of its own (a lamp in a street): the collision mesh under it
+        // that this collider has collides already, and its node stays as it is. The root's collider is KeepRootCollider's.
+        static bool CollidesAbove(Transform root, Transform node, Mesh mesh)
+        {
+            for (var over = node.parent; over != null && over != root; over = over.parent)
+                if (over.GetComponents<MeshCollider>().Any(c => c.sharedMesh == mesh)) return true;
+            return false;
         }
 
         /// <summary>

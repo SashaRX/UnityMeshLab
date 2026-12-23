@@ -40,34 +40,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Counts of a validation report for the status bar: the problems a lightmap shows.</summary>
-        internal static string Summary(IEnumerable<TransferValidator.ValidationReport> reports)
-        {
-            int meshes = 0, tris = 0, overlap = 0, oob = 0, inverted = 0, zero = 0, stretched = 0, texel = 0;
-            foreach (var r in reports)
-            {
-                if (r == null) continue;
-                meshes++;
-                tris += r.totalTriangles;
-                overlap += r.overlapTriangleCount;
-                oob += r.oobCount;
-                inverted += r.invertedCount;
-                zero += r.zeroAreaCount;
-                stretched += r.stretchedCount;
-                texel += r.texelDensityBadCount;
-            }
-            if (meshes == 0) return "";
-            if (overlap + oob + inverted + zero + stretched + texel == 0) return $"UV2 clean ({tris} tri)";
-            var parts = new List<string>();
-            if (overlap > 0) parts.Add($"Overlap {overlap}");
-            if (oob > 0) parts.Add($"Outside 0-1 {oob}");
-            if (inverted > 0) parts.Add($"Inverted {inverted}");
-            if (zero > 0) parts.Add($"Zero area {zero}");
-            if (stretched > 0) parts.Add($"Stretched {stretched}");
-            if (texel > 0) parts.Add($"Texel {texel}");
-            return string.Join(", ", parts) + " tri";
-        }
-
         /// <summary>The fill data each shown mesh is painted with, computed when first shown and
         /// kept while the mesh's arrays are the same ones (the canvas's cached UVs and triangles
         /// change with the mesh).</summary>

@@ -1,7 +1,8 @@
 // UvToolHub.Footer.cs — the foot of the sidebar: the two buttons that write the model's FBX.
 //
 // They are the same on every tab, and what they save is not: the line over them says it
-// (IUvToolSave, or the hub's own words), and a button that is off says why.
+// (IUvToolSave, or the hub's own words), and a button that is off says why. A tab whose save
+// is another one draws it beside its result, and has no foot (IUvToolOwnSave).
 using System;
 using System.IO;
 using UnityEditor;
@@ -15,14 +16,22 @@ namespace SashaRX.UnityMeshLab
             "Write the changes into the model's own FBX. Asks first and lists the files; Undo does not bring the old file back.";
         const string ExportTooltip = "Write the model with the changes into a new FBX file. The old one stays as it is.";
         const string MainVersionTooltip =
-            "Save the FBX as it is on the git branch main beside this one, under the same name with _main at its end: to compare with, or to go back to.";
+            "Save the FBX as it is on the git branch main beside this one, under the same name with _main at its end: to compare with, or to go back to. Asks before it replaces a copy saved so before.";
 
         void DrawSidebarFooter()
         {
+            if (ActiveTool is IUvToolOwnSave) return;
             var exporter = ActiveTool as IUvToolFbxExport;
             bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
             bool hasFbx = ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
-            if ((!hasMeshEntries && exporter == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
+            if (modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
+            if (!hasMeshEntries && exporter == null)
+            {
+                // A tab that works on the whole hierarchy (reStruct) says "press Overwrite FBX below" for such a model too.
+                if (onlyMeshesBelow)
+                    UiStatus.Note($"To save changes of '{onlyMeshesBelow.name}' into its FBX, click one of its meshes in the Hierarchy: the save buttons then stand here.");
+                return;
+            }
 
             EditorGUILayout.Space(2);
             EditorGUI.DrawRect(GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true)), UiTheme.StateColor(UiState.NotRun));
@@ -52,8 +61,30 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Message(UiState.NotRun, "To save into FBX files, install the package FBX Exporter (com.unity.formats.fbx) in the Package Manager.");
 #endif
 
-            if (exporter == null && hasFbx && InGitRepository && UiActions.Button("Get Version from main", MainVersionTooltip))
-                BackupFbxFromGitMain(ctx.SourceFbxPath);
+            if (exporter == null && hasFbx && InGitRepository
+                && UiActions.Button("Get Version from main", MainVersionTooltip, blockedBy: UiJob.BusyReason))
+            {
+                GetVersionFromMain(ctx.SourceFbxPath);
+                GUIUtility.ExitGUI();
+            }
+        }
+
+        // A copy saved before may have been changed or be in use since, and no Undo brings it back: asked about first.
+        static void GetVersionFromMain(string fbxPath)
+        {
+            string copy = MainVersionPath(fbxPath);
+            if (File.Exists(copy) && !UiDialogs.Ask("Replace the Copy", "'" + Path.GetFileName(copy) + "' is already there, saved before. "
+                    + "It is replaced by the file as it is on the branch main now. Undo does not bring it back.", "Replace", CancelLabel))
+                return;
+            BackupFbxFromGitMain(fbxPath);
+        }
+
+        /// <summary>Where Get Version from main saves an asset's file: beside it, with _main at the end of its name.</summary>
+        internal static string MainVersionPath(string assetPath)
+        {
+            string path = assetPath.Replace('\\', '/');
+            string ext = Path.GetExtension(path);
+            return path.Substring(0, path.Length - ext.Length) + "_main" + ext;
         }
 
         /// <summary>What a save from this tab writes.</summary>
@@ -69,7 +100,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Why nothing can be saved now; null when it can.</summary>
         internal static string SaveBlockedBy(IUvTool tool, bool working)
         {
-            if (working) return "Work is in flight: wait until the strip at the bottom of the window is empty.";
+            if (working) return "Work is in flight: wait for it to finish, or cancel it at the bottom of the window.";
             if (!(tool is IUvToolFbxExport exporter) || exporter.CanExportFbx) return null;
             string said = (tool as IUvToolSave)?.SaveBlockedBy;
             return string.IsNullOrEmpty(said) ? "There is no result to save yet." : said;

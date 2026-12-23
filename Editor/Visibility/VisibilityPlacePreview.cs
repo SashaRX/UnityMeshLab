@@ -216,7 +216,7 @@ namespace SashaRX.UnityMeshLab
                 if (outcome == UiJobOutcome.Cancelled)
                 {
                     walking = null;
-                    error = "Cancelled: change a setting or Refresh to read the places again.";
+                    error = "Cancelled: change a setting or press Read Again to read the places again.";
                 }
                 else if (outcome == UiJobOutcome.Failed)
                 {
@@ -287,7 +287,7 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
             Layout = done.Result;
-            Error = Layout == null ? "The NavMesh is too large for the place limit even at a wide spacing." : null;
+            Error = Layout == null ? VisibilityPlaces.TooManyWords : null;
             return true;
         }
 

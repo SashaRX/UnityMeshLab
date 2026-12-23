@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// When non-zero, validation fill/overlay draws only triangles whose TriIssue
         /// intersects this mask. When zero (default) every triangle is drawn.
-        /// Toggle bits via the Validation Overlay UI in LightmapTransferTool.
+        /// Set by UV2 Transfer's Quality box (Show only in the canvas).
         /// </summary>
         public TransferValidator.TriIssue ValidationFilterMask = TransferValidator.TriIssue.None;
 
@@ -1626,17 +1626,17 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>();
             bool pinned = SelectedShellDebug != null;
             lines.Add(pinned ? "[Pinned]" : "[Hover]");
-            lines.Add($"Shell #{hit.shellId}  ch={hit.uvChannel}");
+            lines.Add($"UV island {hit.shellId}, channel UV{hit.uvChannel}");
             lines.Add($"UV: ({hit.hoverUv.x:F4}, {hit.hoverUv.y:F4})");
             lines.Add($"Tile: ({hit.tileU}, {hit.tileV})");
             lines.Add($"Local: ({hit.localUv.x:F4}, {hit.localUv.y:F4})");
             if (hit.shell != null)
             {
-                lines.Add($"Faces: {hit.shell.faceIndices.Count}");
-                lines.Add($"Verts: {hit.shell.vertexIndices.Count}");
+                lines.Add($"Triangles: {hit.shell.faceIndices.Count}");
+                lines.Add($"Vertices: {hit.shell.vertexIndices.Count}");
             }
             if (hit.mesh != null) lines.Add($"Mesh: {hit.mesh.name}");
-            if (hit.entry?.renderer != null) lines.Add($"Obj: {hit.entry.renderer.name}");
+            if (hit.entry?.renderer != null) lines.Add($"Object: {hit.entry.renderer.name}");
 
             float lineH = 14f, padX = 6f, padY = 4f;
             float maxW = 0f;

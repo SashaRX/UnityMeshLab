@@ -250,9 +250,7 @@ namespace SashaRX.UnityMeshLab
         {
             string why = HolderOf(plan.model, instance, out holder);
             if (why != null) return why;
-            var data = SidecarStore.Load(plan.modelPath);
-            if (data != null && (data.entries.Count > 0 || data.collisionEntries.Count > 0))
-                return "the sidecar keeps UV2 or collision for the model's meshes, made for their points as they stand now";
+            if (SidecarStore.KeptFor(SidecarStore.Load(plan.modelPath)) is string kept) return kept;
             timings.Lap("the holder and the sidecar");
             SaveAssets();
             timings.Lap("saving the assets");

@@ -26,9 +26,9 @@ namespace SashaRX.UnityMeshLab
         internal static void CheckImporter(ModelImporter importer, string subject, ModelRequirements requirements, PrepareReport report)
         {
             foreach (var finding in ImportScaleFindings(importer.globalScale, importer.useFileScale))
-                report.Add(requirements.importScale, subject, "Import scale", finding);
+                report.Add(requirements.importScale, subject, ModelRequirements.ImportScaleCheck, finding);
             if (!IsOne(importer.fileScale))
-                report.Add(requirements.fileUnits, subject, "Units",
+                report.Add(requirements.fileUnits, subject, ModelRequirements.UnitsCheck,
                     $"the file is in {UnitName(importer.fileScale)} (file scale {importer.fileScale.ToString("G6", CultureInfo.InvariantCulture)}), not metres; export it in metres");
         }
 
@@ -68,8 +68,8 @@ namespace SashaRX.UnityMeshLab
                 if (finding != null) found.Add($"'{node.name}' {finding}");
             }
             if (found.Count > 0)
-                report.Add(requirements.nodeScale, $"'{root.name}'", "Node scale",
-                    $"{MeshValidation.Plural(found.Count, "node is", "nodes are")} not at scale 1: {List(found)}; apply the scale in the DCC");
+                report.Add(requirements.nodeScale, $"'{root.name}'", ModelRequirements.NodeScaleCheck,
+                    $"{MeshValidation.Plural(found.Count, "node is", "nodes are")} not at scale 1: {List(found)}; apply the scale in the 3D program");
         }
 
         /// <summary>"mirrored (x, y, z)" for a negative axis, "at (x, y, z)" for another scale, null at 1.</summary>
@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
             float? size = RenderSize(root);
             if (size == null) return;
             if (size < requirements.minSize || size > requirements.maxSize)
-                report.Add(requirements.modelSize, $"'{root.name}'", "Size",
+                report.Add(requirements.modelSize, $"'{root.name}'", ModelRequirements.SizeCheck,
                     $"the model is {F(size.Value)} m at its largest, outside {F(requirements.minSize)}–{F(requirements.maxSize)} m; check the units");
         }
 
@@ -126,12 +126,12 @@ namespace SashaRX.UnityMeshLab
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException
                 || error is ArgumentException || error is IndexOutOfRangeException)
             {
-                report.Add(PrepareLevel.Warning, assetPath, "Smoothing groups", $"the file could not be read: {error.Message}");
+                report.Add(PrepareLevel.Warning, assetPath, ModelRequirements.SmoothingCheck, $"the file could not be read: {error.Message}");
                 return;
             }
             var missing = WithoutSmoothing(smoothing, collisionOnly);
             if (missing.Count > 0)
-                report.Add(requirements.smoothingGroups, assetPath, "Smoothing groups",
+                report.Add(requirements.smoothingGroups, assetPath, ModelRequirements.SmoothingCheck,
                     $"{MeshValidation.Plural(missing.Count, "mesh has", "meshes have")} no smoothing groups in the FBX: {List(missing.Select(n => $"'{n}'").ToList())}; export with smoothing groups");
         }
 
@@ -147,7 +147,10 @@ namespace SashaRX.UnityMeshLab
 
         static string List(List<string> items) => items.Count <= Named
             ? string.Join(", ", items)
-            : $"{string.Join(", ", items.Take(Named))} and {items.Count - Named} more";
+            : $"{string.Join(", ", items.Take(Named))} and {items.Count - Named}{More}";
+
+        /// <summary>What a list cut short ends with: not every node is named.</summary>
+        internal const string More = " more";
 
         static bool IsOne(float value) => Math.Abs(value - 1f) <= ScaleTolerance;
         static bool Near(float value, float target) => Math.Abs(value - target) <= target * 1e-3f;

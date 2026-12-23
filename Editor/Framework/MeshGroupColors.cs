@@ -1,5 +1,5 @@
 // MeshGroupColors.cs — deterministic per-mesh-group palette.
-// Both the Prefab Builder hierarchy and the UV2 Transfer per-mesh repack
+// Both the LOD Setup hierarchy and the UV2 Transfer per-mesh repack
 // panel surface "mesh groups" identified by a stripped base-name key
 // (UvToolContext.ExtractGroupKey). Routing both surfaces through the same
 // hash → palette lookup means a given group always gets the same colour

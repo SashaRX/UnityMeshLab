@@ -74,10 +74,10 @@ namespace SashaRX.UnityMeshLab
                 new HubTabInfo("prefab_builder", "Arrange a model's LOD levels",
                     "Sets the distance of each LOD level, moves objects between levels, renames them and checks the model before a save."),
                 new HubTabInfo("prepare", "Prepare many models at once",
-                    "Runs the project's whole chain of steps (checks, import settings, materials, LODs, colliders, prefab) over the models selected.")),
+                    "Checks the selected models against your project's recipe and makes them ready: repairs in the FBX, import settings, materials, LODs, a lightmap UV, collision, colliders and a prefab.")),
             new HubTabGroup("surface", "Surface", "What a model's surface carries: baked shading, new textures, normals, packed maps.",
                 new HubTabInfo("vertex_color_baking", "Bake shading into vertex colours or a texture",
-                    "Bakes ambient occlusion and gradients into a mesh's vertex colours, or occlusion into a texture."),
+                    "Bakes soft shadows, the scene's light or layers of colour into a mesh's vertices or a texture, and saves colour variants of a model."),
                 new HubTabInfo("remesh_bake", "Rebuild a mesh and bake its textures anew",
                     "Makes one clean mesh of a complex model, unwraps it and bakes the old textures onto it."),
                 new HubTabInfo("foliage_normals", "Soften the shading of foliage",
@@ -90,7 +90,8 @@ namespace SashaRX.UnityMeshLab
                 new HubTabInfo("visibility", "Find what the player never sees",
                     "Marks the objects of a scene that cannot be seen from anywhere the player can walk.")),
             new HubTabGroup("developer", "Developer", "Measurements and reports for whoever works on Mesh Lab itself (Show Debug UI is on).",
-                new HubTabInfo("diagnostics", "Measure Mesh Lab", "Sweeps, benchmarks, log filters and reports.", worksInUv: true)),
+                new HubTabInfo("diagnostics", "Measure Mesh Lab",
+                    "Captures UV2 runs for the developer, compares settings and methods, writes reports and filters the log.", worksInUv: true)),
         };
 
         static readonly HubTabGroup Other = new HubTabGroup(OtherId, "Other", "Tabs this project added to Mesh Lab.");

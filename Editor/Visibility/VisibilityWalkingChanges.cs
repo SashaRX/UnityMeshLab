@@ -162,7 +162,16 @@ namespace SashaRX.UnityMeshLab
         internal static bool Walked(Component component)
         {
             if (component is Collider || component is Terrain) return true;
+            // Every component of a level is asked: a type's name is read once.
             var type = component.GetType();
+            if (!WalkedTypes.TryGetValue(type, out bool walked)) WalkedTypes[type] = walked = Walked(type);
+            return walked;
+        }
+
+        static readonly Dictionary<Type, bool> WalkedTypes = new Dictionary<Type, bool>();
+
+        static bool Walked(Type type)
+        {
             string name = type.Name, space = type.Namespace ?? "";
             // Unity's NavMesh components (NavMeshSurface, NavMeshModifier, NavMeshLink, NavMeshObstacle, OffMeshLink) and
             // A* Pathfinding's (its graphs, AstarPath), by name: neither assembly is referenced.

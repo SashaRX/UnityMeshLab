@@ -1,7 +1,9 @@
 // LodGenerationTool.cs — the LOD Gen tab: levels made by the LOD core (Editor/Lod), every
 // level from the source, its error from the screen, its triangle ratio a ceiling.
 //
-// Workflow: UV2 Transfer (Analyze → Weld → Repack → Transfer) → LOD Gen → shared Overwrite FBX
+// The user's order is the tab's: what the LODGroup holds (Levels), the new levels with a live preview
+// (LodGenerationTool.Preview.cs), Generate, and what came of it (Result). Overwrite FBX and Export New
+// FBX below save the levels; a level that belongs to the model already is made again by starting at it.
 //
 // Generate is a UiJob (LodPipelineOps.Job): the sources are read a mesh a step, the levels
 // made on a worker (Cancel in the strip stops them), the objects and the LODGroup written in
@@ -11,13 +13,15 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
-    internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences, IUvToolPreviewLod
+    internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences, IUvToolPreviewLod, IUvToolSave
     {
         public override string ToolName  => "LOD Gen";
         public override string ToolId    => "lod_generation";
@@ -26,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         // ── Settings ──
         int generateLodCount = 2;
         LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
+        /// <summary>
+        /// Each level's triangle limit as a share of the level the run starts after (<see cref="LimitsAfter"/>); of the
+        /// source while the model holds no other level.
+        /// </summary>
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
         /// <summary>Each level's error in pixels at the height it starts to show.</summary>
         float[] generateLodPixelErrors = { 1, 1, 1, 1 };
@@ -41,6 +49,8 @@ namespace SashaRX.UnityMeshLab
         string lastGenerationError;
         UiState lastGenerationState;
         readonly List<GeneratedLodInfo> lastResults = new List<GeneratedLodInfo>();
+        /// <summary>The source objects the last run gave the suffix _LOD0, as the Result box says it; null for none.</summary>
+        string lastRenamed;
         List<GameObject> generatedObjects => Context.GeneratedLodObjects;
 
         struct GeneratedLodInfo
@@ -58,17 +68,34 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── What the tab shows of the group and the selection, read on an event ──
-        struct LevelRow { public int lod, triangles, vertices; public bool source; }
+        struct LevelRow { public int lod, triangles, vertices; public bool source, made; }
         readonly List<LevelRow> levelRows = new List<LevelRow>();
+        /// <summary>The first level the run makes: <see cref="baselineFreeLod"/>, or an earlier one the user starts at.</summary>
         int baselineSourceTris, baselineStartLod;
+        /// <summary>The first level after those the model holds: free, or made by this tab and replaced by the next run.</summary>
+        int baselineFreeLod;
         float baselineLastRatio = 1;
         bool groupStale = true;
+        /// <summary>
+        /// Where the runs of a LODGroup start, by its object: what the user chose, or where the last run started. After a
+        /// save the generated levels belong to the model, and the button still makes the same levels again.
+        /// </summary>
+        readonly Dictionary<int, int> startByGroup = new Dictionary<int, int>();
+        /// <summary>The group's switching heights as they are, and as they are after the run (read on a layout event).</summary>
+        float[] groupHeights, plannedHeights;
+        /// <summary>The group holds levels this tab made; it stands in a prefab, whose save would lose their meshes; its source level is a reduced one.</summary>
+        bool holdsGenerated, inPrefab, sourceReduced;
+        /// <summary>What making the LODGroup left out, for the group it was made on.</summary>
+        string createdWords;
+        LODGroup createdGroup;
 
         enum Found { Nothing, Siblings, Chains, Renderers }
         Found found;
         GameObject foundFor;
         List<(GameObject go, int lodIndex)> foundSiblings;
         readonly List<string> foundLines = new List<string>();
+        // LODGroups below the selection, which Create LODGroup replaces by one.
+        int groupsBelow;
         bool selectionStale = true;
 
         // ── Lifecycle ──
@@ -113,6 +140,7 @@ namespace SashaRX.UnityMeshLab
             PreviewGroupChanged();
             lastGenerationError = null;
             lastResults.Clear();
+            lastRenamed = null;
             ValidateGeneratedObjects();
             groupStale = selectionStale = true;
         }
@@ -146,6 +174,8 @@ namespace SashaRX.UnityMeshLab
         {
             public bool saved;
             public float[] generateLodRatios;
+            /// <summary>The limits are shares of the level a run starts after. An older store has them as the last start had lowered them.</summary>
+            public bool limitsAfterStart;
             /// <summary>Each level's pixel error; an older store has none and takes its core pixel error for every level.</summary>
             public float[] generateLodPixelErrors;
             /// <summary>Live preview was turned off: an older store has the field false, so it stores the switch inverted.</summary>
@@ -177,9 +207,11 @@ namespace SashaRX.UnityMeshLab
             preferencesRestored = true;
             var saved = LoadPreferences<SavedSettings>();
             if (!saved.saved) return;
-            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length)) generateLodRatios = saved.generateLodRatios;
             generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
             generateReductionStep = MeshLabWindowPreferences.Clamp(saved.generateReductionStep, 2, 8, generateReductionStep);
+            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length))
+                generateLodRatios = saved.limitsAfterStart ? saved.generateLodRatios
+                    : LimitsOfOlderStore(saved.generateLodRatios, generateReductionStep, generateLodCount);
             if (saved.coreSaved) core = RestoredCore(saved);
             generateLodPixelErrors = RestoredPixelErrors(saved.generateLodPixelErrors, core.pixelError, generateLodPixelErrors.Length);
             livePreview = !saved.previewOff;
@@ -190,6 +222,13 @@ namespace SashaRX.UnityMeshLab
                 sourcePixelError = MeshLabWindowPreferences.Clamp(saved.sourcePixelError, MinPixelError, MaxPixelError, DefaultSourcePixelError);
             }
         }
+
+        /// <summary>
+        /// The limits of a store that kept them as the last start had lowered them: ones the step slider set, for a start
+        /// after a light level, are its own again; others stay as they are.
+        /// </summary>
+        internal static float[] LimitsOfOlderStore(float[] saved, float step, int count)
+            => count > 1 && saved[0] * step <= 1.01f && Evenly(saved, saved[0] * step, step, count) ? SteppedRatios(1, step, saved.Length) : saved;
 
         /// <summary>The levels' pixel errors as stored, each kept in the slider's range; missing ones take <paramref name="fallback"/>.</summary>
         internal static float[] RestoredPixelErrors(float[] saved, float fallback, int count)
@@ -233,7 +272,7 @@ namespace SashaRX.UnityMeshLab
             if (!preferencesRestored) return;
             SavePreferences(new SavedSettings {
                 saved = true,
-                generateLodRatios = generateLodRatios,
+                generateLodRatios = generateLodRatios, limitsAfterStart = true,
                 generateLodCount = generateLodCount,
                 generateReductionStep = generateReductionStep,
                 generateLodPixelErrors = generateLodPixelErrors,
@@ -258,34 +297,60 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (groupStale) ReadGroup();
+            if (plannedHeights == null || Event.current.type == EventType.Layout) ReadHeights();
 
             UiSection.Gap();
             DrawLevels();
             UiSection.Gap();
+            NormalizeRatios();
             EditorGUI.BeginChangeCheck();
-            DrawRatios();
-            UiSection.Gap();
-            DrawCoreSettings();
+            UiSection.Draw("New levels", DrawNewLevels,
+                "How many levels to make, and for each the most triangles it may keep and the error it may make.");
             if (EditorGUI.EndChangeCheck()) MarkPreviewStale();
             PreviewWhenStale();
             UiSection.Gap();
-            int startLod = baselineStartLod;
-            string blocked = JobBlockedBy ?? (baselineSourceTris == 0 ? "The source LOD has no mesh to reduce" : null);
-            if (UiActions.Primary($"Generate LOD{startLod}–LOD{startLod + generateLodCount - 1}",
-                    "Write the levels into the LODGroup: the ones the live preview made for these settings, else made now in the " +
-                    "background (Cancel in the strip below). The levels this tab made before are replaced; Undo takes the run back.", blocked))
+            string blocked = JobBlockedBy ?? (baselineSourceTris == 0 ? $"LOD{ctx.SourceLodIndex} has no mesh to make levels from" : null);
+            if (UiActions.Primary($"Generate {LevelRange(baselineStartLod, generateLodCount)}",
+                    "Put the levels into the LODGroup, in the open scene: the previewed ones, else made now in the background (Cancel at the " +
+                    "bottom of the window). Levels made here before are replaced, except those before Start at. An object whose name has no LOD in it gets the suffix _LOD0. " +
+                    "Undo takes the run back.", blocked, landmark: "Generate"))
                 Later(StartGenerate);
             UiStatus.Message(lastGenerationState, lastGenerationError);
-            if (lastResults.Count > 0 || generatedObjects.Count > 0)
+            if (holdsGenerated)
             {
                 UiSection.Gap();
                 DrawResult();
             }
         }
 
+        /// <summary>"LOD1–LOD3", or "LOD1" for one level.</summary>
+        internal static string LevelRange(int first, int count) => count > 1 ? $"LOD{first}–LOD{first + count - 1}" : $"LOD{first}";
+
+        /// <summary>A share in percent, with a decimal where a whole number would say too little.</summary>
+        static string Percent(float share) => share.ToString(share < .1f ? "P1" : "P0");
+
+        // ── What a save from this tab writes ──
+
+        public string SaveNote
+        {
+            get
+            {
+                if (Context?.LodGroup == null) return null;
+                string reduced = sourceReduced ? $" LOD{Context.SourceLodIndex}'s full mesh in the file is replaced by the reduced one." : "";
+                return holdsGenerated
+                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + reduced
+                    : "Saves what is on this model's meshes into its FBX. " + HeldElsewhere +
+                      " The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
+            }
+        }
+
+        const string HeldElsewhere = "A result another tab still holds is saved from that tab.";
+
+        public string SaveBlockedBy => null;
+
         public override IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
         {
-            yield return new UvCanvasView.FillModeEntry { name = "Shells" };
+            yield return new UvCanvasView.FillModeEntry { name = "Islands" };
         }
 
         // ── No LODGroup: what the selection offers ──
@@ -296,35 +361,50 @@ namespace SashaRX.UnityMeshLab
             switch (found)
             {
                 case Found.Siblings:
-                    if (UiEmptyState.Draw("LOD objects found",
-                            $"'{foundFor.name}' has LOD siblings named _LOD{{N}}. Create a LODGroup over them to generate more levels.",
-                            "Create LODGroup", "Make a LODGroup on the objects' parent with each object at its LOD, with Undo."))
+                    if (UiEmptyState.Draw("LODs without a LODGroup", LodsHint(foundFor.name, foundSiblings.Count), CreateLabel,
+                            "Make a LODGroup on the objects' parent with each object at its LOD. Undo takes it back.",
+                            Context.ModelKeptBy))
                         Later(CreateFromSiblings);
                     foreach (string line in foundLines) UiStatus.Note(line);
                     break;
                 case Found.Chains:
-                    if (UiEmptyState.Draw("Several LOD chains",
-                            "Select a mesh of one chain to make its LODGroup, or gather every chain into one LODGroup by the _LOD{N} names.",
-                            "Add LOD Group", AddByNameTooltip))
+                    if (UiEmptyState.Draw("Several models with LODs",
+                            $"Below '{foundFor.name}' stand the LODs of more than one model. Select an object of one of them to give it a LODGroup " +
+                            "of its own, or create one LODGroup for all of them." + AddLodGroupOptions.ReplacedWords(groupsBelow),
+                            CreateLabel, AddLodGroupOptions.CreateTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
                 case Found.Renderers:
                     if (UiEmptyState.Draw("No LODGroup",
-                            "The selection has renderers but no LOD siblings. Add LOD Group gathers them into one LODGroup.",
-                            "Add LOD Group", AddByNameTooltip))
+                            $"'{foundFor.name}' has meshes and no LODGroup. Create one: its meshes named _LOD{{N}} go to LOD N; without such names all " +
+                            "go to LOD0." + AddLodGroupOptions.ReplacedWords(groupsBelow),
+                            CreateLabel, AddLodGroupOptions.CreateTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
                     AddLodGroupOptions.DrawCheck();
                     break;
                 default:
                     UiEmptyState.Draw("No model selected",
-                        "Select a LODGroup in the UV2 Transfer tab, or an object named with a LOD suffix (MyObject_LOD0) to find its LOD siblings.");
+                        "Select a model in the Hierarchy: an object with a LODGroup, or any object with meshes (Mesh Lab can add the LODGroup).");
                     break;
             }
         }
 
-        const string AddByNameTooltip = "Names ending _LOD{N} go to LOD N, the rest of a chain to LOD0; a mesh with fewer LODs than the group " +
-            "(none, or a chain that ends early) stays out of it or fills the levels it misses (the switch); LODGroups below are replaced, their levels kept. With Undo.";
+        const string CreateLabel = "Create LODGroup";
+
+        /// <summary>
+        /// What the tab says of the objects named _LOD{N} it found (<see cref="LodGroupUtility.FindLodSiblings"/>): the selected
+        /// one and those of its name beside it, or those under a selected object that has no such name itself.
+        /// </summary>
+        internal static string LodsHint(string selected, int count)
+        {
+            bool itself = MeshNaming.HasLodSuffix(selected);
+            if (count == 1)
+                return (itself ? $"'{selected}' has no other LOD of its name beside it." : $"One object under '{selected}' is named _LOD{{N}}.") +
+                    " Create a LODGroup with this one level.";
+            return (itself ? $"'{selected}' and the objects of its name beside it are named _LOD{{N}}."
+                    : $"{count:N0} objects under '{selected}' are named _LOD{{N}}.") + " Create the LODGroup that switches between them.";
+        }
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
         void ReadSelection()
@@ -333,6 +413,7 @@ namespace SashaRX.UnityMeshLab
             foundFor = Selection.activeGameObject;
             foundSiblings = null;
             foundLines.Clear();
+            groupsBelow = 0;
             found = Found.Nothing;
             if (foundFor == null) return;
             var siblings = LodGroupUtility.FindLodSiblings(foundFor);
@@ -354,6 +435,8 @@ namespace SashaRX.UnityMeshLab
             }
             else if (LodGroupUtility.HasAmbiguousLodChains(foundFor)) found = Found.Chains;
             else if (foundFor.GetComponentInChildren<Renderer>() != null) found = Found.Renderers;
+            if (found == Found.Chains || found == Found.Renderers)
+                groupsBelow = foundFor.GetComponentsInChildren<LODGroup>(true).Count(group => group.gameObject != foundFor);
         }
 
         void CreateFromSiblings()
@@ -361,9 +444,9 @@ namespace SashaRX.UnityMeshLab
             if (foundSiblings == null || foundSiblings.Count == 0) return;
             var lodGroup = CreateLodGroupStatic(foundSiblings);
             if (lodGroup == null) return;
+            int levels = foundSiblings.Select(sibling => sibling.lodIndex).Distinct().Count();
             Context.Refresh(lodGroup);
-            UvtLog.Info($"[LOD Gen] Created LODGroup on '{lodGroup.gameObject.name}' with {foundSiblings.Count} LODs.");
-            MarkAllStale();
+            Created(lodGroup, levels, "");
         }
 
         void CreateByName()
@@ -375,26 +458,35 @@ namespace SashaRX.UnityMeshLab
                 out int shortChains, out int chainsLeftOut, out int turnedOff);
             if (lodGroup == null) return;
             Context.Refresh(lodGroup);
-            UvtLog.Info($"[LOD Gen] Created LODGroup on '{selected.name}': {levels} LOD level(s) by name" +
-                (removed > 0 ? $", {removed} LODGroup(s) below replaced" : "") +
-                AddLodGroupOptions.Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel) + ".");
+            Created(lodGroup, levels, (removed > 0 ? $", {removed} LODGroup{(removed == 1 ? "" : "s")} below replaced" : "") +
+                AddLodGroupOptions.Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel));
+        }
+
+        // What the new group holds and leaves out, in the log and over the tab's levels until the next run.
+        void Created(LODGroup lodGroup, int levels, string rest)
+        {
+            createdGroup = lodGroup;
+            createdWords = $"LODGroup made: {levels} level{(levels == 1 ? "" : "s")}{rest}.";
+            UvtLog.Info($"[LOD Gen] '{lodGroup.gameObject.name}': {createdWords}");
             MarkAllStale();
         }
 
         // ── The group's levels ──
 
         /// <summary>
-        /// The group's levels as the tab shows them, and where Generate starts: after the last level
-        /// with a mesh that this tab did not make (the levels it made are replaced by the next run, so
-        /// they neither move the start nor clamp the ratio sliders). Read on an event, not a repaint.
+        /// The group's levels as the tab shows them, and where Generate starts. Read on an event, not a repaint.
         /// </summary>
         internal void ReadGroup()
         {
             groupStale = false;
             PreviewGroupChanged();
-            levelRows.Clear();
-            GetGenerationBaseline(out baselineSourceTris, out baselineStartLod, out baselineLastRatio);
+            ReadStart();
             var ctx = Context;
+            var generated = new HashSet<GameObject>(generatedObjects.Where(go => go != null));
+            holdsGenerated = generated.Count > 0;
+            inPrefab = InPrefab(ctx.LodGroup.gameObject);
+            sourceReduced = false;
+            levelRows.Clear();
             for (int li = 0; li < ctx.LodCount; li++)
             {
                 var entries = ctx.ForLod(li);
@@ -404,28 +496,88 @@ namespace SashaRX.UnityMeshLab
                 {
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
                     if (m == null) continue;
+                    row.made |= e.renderer != null && generated.Contains(e.renderer.gameObject);
                     row.triangles += GetTriangleCount(m);
                     row.vertices += m.vertexCount;
+                    if (row.source && LodSourceReductions.FullOf(e.originalMesh) != null) sourceReduced = true;
                 }
                 levelRows.Add(row);
             }
         }
 
+        // A prefab holds no mesh that is in no file: opened in Prefab Mode, or an instance whose changes can be applied to
+        // it. An instance of the model file alone is neither: nothing can be applied to an FBX.
+        static bool InPrefab(GameObject root)
+        {
+            if (PrefabStageUtility.GetPrefabStage(root) != null) return true;
+            if (!PrefabUtility.IsPartOfPrefabInstance(root)) return false;
+            var type = PrefabUtility.GetPrefabAssetType(root);
+            return type == PrefabAssetType.Regular || type == PrefabAssetType.Variant;
+        }
+
+        /// <summary>
+        /// Where the run starts and what it starts from: after the last level the model holds, or at the earlier
+        /// level the user starts at (<see cref="startByGroup"/>), which the run then replaces.
+        /// </summary>
+        void ReadStart()
+        {
+            GetGenerationBaseline(out baselineSourceTris, out baselineFreeLod, out baselineLastRatio);
+            baselineStartLod = baselineFreeLod;
+            var ctx = Context;
+            if (startByGroup.TryGetValue(ctx.LodGroup.gameObject.GetInstanceID(), out int chosen) && chosen > ctx.SourceLodIndex && chosen < baselineFreeLod)
+            {
+                baselineStartLod = chosen;
+                baselineLastRatio = LastRatioBefore(chosen);
+            }
+            plannedHeights = null;
+        }
+
+        internal void StartAt(int lod)
+        {
+            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = lod;
+            ReadStart();
+        }
+
+        internal int StartLod => baselineStartLod;
+
+        // The heights are the LODGroup's own: changed in its Inspector they raise no event the tab hears, so a layout
+        // event looks at the component again.
+        void ReadHeights()
+        {
+            var lods = Context.LodGroup.GetLODs();
+            groupHeights = Array.ConvertAll(lods, lod => lod.screenRelativeTransitionHeight);
+            var remade = LodPipelineOps.MadeAgain(lods, generatedObjects, baselineStartLod);
+            var kept = LodPipelineOps.LodsBeforeGeneration(lods, remade, out float cull);
+            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(kept, baselineStartLod);
+            plannedHeights = LodPipelineOps.PlannedTransitions(kept, cull, baselineStartLod, generateLodCount);
+        }
+
         // Generate replaces the objects owned by this context. They must not
-        // change the next run's level numbers or clamp its ratio sliders.
+        // change the next run's level numbers or its limits.
         internal void GetGenerationBaseline(out int sourceTris, out int startLod, out float lastRatio)
+            => BaselineBefore(int.MaxValue, countMade: false, out sourceTris, out startLod, out lastRatio);
+
+        // The share of the source the level before a chosen start keeps: a level made here stays when the run starts after it.
+        float LastRatioBefore(int startLod)
+        {
+            BaselineBefore(startLod, countMade: true, out _, out _, out float lastRatio);
+            return lastRatio;
+        }
+
+        // The baseline of a run whose first level is before the level `before`: the levels from there on do not count.
+        void BaselineBefore(int before, bool countMade, out int sourceTris, out int startLod, out float lastRatio)
         {
             var ctx = Context;
             sourceTris = 0;
             int lastExistingLod = -1, lastLodTris = 0;
             var generated = new HashSet<GameObject>(generatedObjects);
-            for (int li = 0; li < ctx.LodCount; li++)
+            for (int li = 0; li < ctx.LodCount && li < before; li++)
             {
                 int tris = 0;
                 bool hasExistingMesh = false;
                 foreach (var e in ctx.ForLod(li))
                 {
-                    if (e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
+                    if (!countMade && e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
                     // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
                     if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
@@ -445,129 +597,229 @@ namespace SashaRX.UnityMeshLab
 
         void DrawLevels() => UiSection.Draw("Levels", () =>
         {
+            if (createdGroup != null && createdGroup == Context.LodGroup)
+                UiStatus.Line(UiState.Ok, createdWords, "What became of the model's parts when Create LODGroup made this LODGroup.");
             int sourceTris = 0;
             foreach (var row in levelRows) if (row.source) sourceTris = row.triangles;
             foreach (var row in levelRows)
             {
                 float share = sourceTris > 0 ? (float)row.triangles / sourceTris : 1f;
-                string text = $"LOD{row.lod}: {row.triangles:N0} tris, {row.vertices:N0} verts" + (row.source ? " (source)" : $" ({share:P0})");
+                string text = $"LOD{row.lod}: {row.triangles:N0} tris" + (row.source ? "" : $" ({Percent(share)})") +
+                    $", {row.vertices:N0} verts, from {Percent(LodPipelineOps.EntryHeight(groupHeights, row.lod))} of the screen";
+                string whose = row.source ? "The new levels are made from this one."
+                    : !row.made ? "Belongs to the model."
+                    : row.lod < baselineStartLod ? $"Made here. It stays: the next Generate starts at LOD{baselineStartLod}."
+                    : "Made here: the next Generate replaces it.";
                 UiStatus.Line(row.source ? UiState.Ok : UiState.NotRun, text,
-                    row.source ? "The levels are reduced from this one." : "A level of the group, as it is now.");
+                    whose + " It shows from this height of the model on the screen down; the heights are the LODGroup's (its Inspector, or LOD Setup > LOD Levels).");
             }
-        }, "The LODGroup's levels now, triangles and vertices of each.");
+        }, "What the LODGroup holds now: each level's triangles and vertices, and how tall the model is on the screen when the level takes over.");
 
-        // ── Ratios ──
-
-        void DrawRatios()
-        {
-            NormalizeRatios();
-            UiSection.Draw($"Generate LOD{baselineStartLod}+", DrawRatioFields,
-                "How many levels, and for each the most triangles it may keep and the error it may make.");
-        }
+        // ── The new levels ──
 
         /// <summary>
-        /// Each ratio below the last kept level's and below the one before it. Run whether or not
-        /// the box is open: a folded box must not leave the ratios of another group's baseline.
+        /// Each limit below the one before it. Run whether or not the box is open: a folded box must not leave limits
+        /// out of order.
         /// </summary>
         void NormalizeRatios()
         {
-            float lastRatio = baselineLastRatio;
-            if (lastRatio < 1f)
-                for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
-                    if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
-                        generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
             for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
             {
-                float maxRatio = MaxRatio(i, lastRatio);
-                if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
+                float maxRatio = i == 0 ? .99f : generateLodRatios[i - 1] * .99f;
+                // A limit dragged to its slider's end is the most allowed, give or take the rounding of its percent.
+                if (generateLodRatios[i] > maxRatio * 1.0001f) generateLodRatios[i] = maxRatio / generateReductionStep;
             }
         }
 
-        float MaxRatio(int i, float lastRatio)
-        {
-            float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
-            return maxRatio < 0.001f ? 0.001f : maxRatio;
-        }
+        const float MinLimit = .001f;
 
-        void DrawRatioFields()
+        /// <summary>
+        /// The limits of a run as shares of the source: <paramref name="ratios"/> are shares of the level it starts
+        /// after, which keeps <paramref name="lastRatio"/> of the source. So a start after a light level lowers them
+        /// for that run only, and an earlier start has them back.
+        /// </summary>
+        internal static float[] LimitsAfter(float[] ratios, float lastRatio)
+            => Array.ConvertAll(ratios, ratio => Mathf.Clamp(ratio * Share(lastRatio), MinLimit, 1));
+
+        // A level heavier than the source sets no limit above it.
+        static float Share(float lastRatio) => Mathf.Clamp(lastRatio, MinLimit, 1);
+
+        void DrawNewLevels()
         {
-            float lastRatio = baselineLastRatio;
-            generateLodCount = UiFields.IntSlider("Count", "How many levels to make after the last one kept.", generateLodCount, 1, 4);
-            DrawPreviewChoice(generateLodCount);
+            DrawStart();
+            generateLodCount = UiFields.IntSlider("Count", "How many levels to make.", generateLodCount, 1, 4);
+            DrawStep();
+            for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++) DrawLevelFields(i);
+            DrawTooHeavy();
             DrawSourceReduction();
-            generateReductionStep = UiFields.Slider("Reduction per LOD", "How many times fewer triangles each level may keep than the one before.",
-                generateReductionStep, 2, 8, "Set", $"Set every ratio to {generateReductionStep:F1}× fewer triangles than the level before.", out bool setRatios);
-            if (setRatios) generateLodRatios = SteppedRatios(lastRatio, generateReductionStep, 4);
-            NormalizeRatios();
+            DrawPreviewChoice(generateLodCount);
+            DrawTuning();
+        }
 
-            for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
+        /// <summary>Which level the run makes first, where the model holds levels that can be made again.</summary>
+        void DrawStart()
+        {
+            int first = Context.SourceLodIndex + 1;
+            if (baselineFreeLod <= first) return;
+            var options = new string[baselineFreeLod - first + 1];
+            for (int i = 0; i < options.Length; i++) options[i] = "LOD" + (first + i) + (first + i == baselineFreeLod ? " (new)" : "");
+            int now = Mathf.Clamp(baselineStartLod - first, 0, options.Length - 1);
+            int picked = UiFields.Popup("Start at", "The first level to make. A level the model already holds is made again and replaced; " +
+                "the levels before it stay.", now, options);
+            if (picked != now) StartAt(first + picked);
+            var held = levelRows.Where(row => !row.made && row.lod >= first).Select(row => row.lod).ToList();
+            string replaced = Replaced(held, baselineStartLod, generateLodCount);
+            if (replaced != null) UiStatus.Line(UiState.Warning, replaced + " of the model will be replaced.",
+                "Undo brings the levels back in the scene. The FBX keeps them until Overwrite FBX.");
+            else UiStatus.Note(Staying(held));
+        }
+
+        /// <summary>The note on the model's own levels when a run touches none of them.</summary>
+        internal static string Staying(IReadOnlyList<int> held) =>
+            held.Count == 0 ? null
+            : held.Count == 1 ? $"LOD{held[0]} belongs to the model and stays. To make it again, start at LOD{held[0]}."
+            : $"{Replaced(held, held.Min(), int.MaxValue)} belong to the model and stay. To make them again, start at LOD{held.Min()}.";
+
+        /// <summary>Which of the levels <paramref name="held"/> a run over <paramref name="start"/> and <paramref name="count"/> takes the place of, in words; null for none.</summary>
+        internal static string Replaced(IEnumerable<int> held, int start, int count)
+        {
+            var levels = held.Where(lod => lod >= start && lod - start < count).OrderBy(lod => lod).ToList();
+            if (levels.Count == 0) return null;
+            return levels[levels.Count - 1] - levels[0] == levels.Count - 1
+                ? LevelRange(levels[0], levels.Count)
+                : string.Join(", ", levels.Select(lod => "LOD" + lod));
+        }
+
+        /// <summary>One slider that sets every level's limit at once; a limit moved by hand stays until it is moved again.</summary>
+        void DrawStep()
+        {
+            float step = UiFields.Slider("Lighter per level", "How many times fewer triangles each level may keep than the one before. " +
+                "Moving it sets the triangle limit of every level below.", generateReductionStep, 2, 8);
+            if (!Mathf.Approximately(step, generateReductionStep))
             {
-                float maxRatio = MaxRatio(i, lastRatio);
-                if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
-                generateLodRatios[i] = UiFields.Slider($"LOD{baselineStartLod + i} ratio",
-                    "The most triangles the level keeps, as a share of the source's: a ceiling. The level stops earlier where its pixel error allows no more.",
-                    generateLodRatios[i], 0.001f, maxRatio);
-                UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * generateLodRatios[i]):N0} tris ({generateLodRatios[i]:P1} of the source)");
-                generateLodPixelErrors[i] = UiFields.Slider($"LOD{baselineStartLod + i} pixel error",
-                    "How far the level may move the surface, in pixels of the screen below, at the height it starts to show. " +
-                    "One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
-                    generateLodPixelErrors[i], MinPixelError, MaxPixelError);
-                DrawPreviewLine(i);
+                generateReductionStep = step;
+                generateLodRatios = SteppedRatios(1, step, 4);
             }
+            if (!Evenly(generateLodRatios, 1, generateReductionStep, generateLodCount))
+                UiStatus.Note("The limits below are set level by level. Moving this slider sets them all.");
+        }
+
+        /// <summary>Whether the first <paramref name="count"/> limits are the ones the step sets.</summary>
+        internal static bool Evenly(float[] ratios, float lastRatio, float step, int count)
+        {
+            var even = SteppedRatios(lastRatio, step, count);
+            for (int i = 0; i < count && i < ratios.Length; i++)
+                if (Mathf.Abs(ratios[i] - even[i]) > .0005f + even[i] * .01f) return false;
+            return true;
+        }
+
+        void DrawLevelFields(int i)
+        {
+            int lod = baselineStartLod + i;
+            var limits = LimitsAfter(generateLodRatios, baselineLastRatio);
+            bool changed = PercentSlider($"LOD{lod} triangle limit, %",
+                $"The most triangles LOD{lod} may keep, in percent of LOD{Context.SourceLodIndex}'s. The level stops earlier where its pixel error allows no more.",
+                ref limits[i], MinLimit, Mathf.Max(MinLimit, (i == 0 ? Share(baselineLastRatio) : limits[i - 1]) * .99f));
+            if (changed)
+            {
+                generateLodRatios[i] = limits[i] / Share(baselineLastRatio);
+                NormalizeRatios();
+            }
+            float pixels = UiFields.Slider($"LOD{lod} pixel error",
+                $"How far LOD{lod} may stand off the surface, in pixels of a screen {core.screenHeight} pixels high (Fine-tuning > Screen height), at the size " +
+                "the model has when the level takes over. One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
+                generateLodPixelErrors[i], MinPixelError, MaxPixelError);
+            changed |= !Mathf.Approximately(pixels, generateLodPixelErrors[i]);
+            generateLodPixelErrors[i] = pixels;
+            // What the user tunes is what the view shows.
+            if (changed) previewShown = i;
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * limits[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
+            DrawPreviewLine(i);
+        }
+
+        // A share kept as 0..1 and shown in percent to one decimal: written back only when the slider was moved, so
+        // showing it never rounds it.
+        static bool PercentSlider(string label, string tooltip, ref float share, float min, float max)
+        {
+            float shown = Mathf.Round(share * 1000) / 10;
+            float moved = UiFields.Slider(label, tooltip, shown, min * 100, max * 100);
+            if (Mathf.Approximately(moved, shown)) return false;
+            share = Mathf.Clamp(moved / 100, min, max);
+            return true;
+        }
+
+        static readonly string[] TooHeavyOptions = { "Give Up Seams", "Keep All Seams" };
+
+        /// <summary>What a level does that cannot come near its limit: the one choice that can cost texture and lightmap seams.</summary>
+        void DrawTooHeavy()
+        {
+            int picked = UiFields.Popup("If still too heavy", "What a level does when it stays over 1.5 times its triangle limit. " +
+                "Give Up Seams: it lets go one thing after another, as far as its error allows: small parts, vertex colour seams, lightmap seams, " +
+                "texture seams, then hard edges. Keep All Seams: it stays as heavy as they make it and says what holds it.",
+                core.reachRatio ? 0 : 1, TooHeavyOptions);
+            core.reachRatio = picked == 0;
+            UiStatus.Note(core.reachRatio
+                ? "Lightmap or texture seams may go on such a level: the result says which, and a level that lost its lightmap seams needs UV2 Transfer before baking."
+                : "Textures and lightmap UVs stay as they are; a level may end far over its limit.");
         }
 
         /// <summary>The source level's own reduction: off by default, the source stays as it is.</summary>
         void DrawSourceReduction()
         {
-            int sourceLod = Context != null ? Context.SourceLodIndex : 0;
+            int sourceLod = Context.SourceLodIndex;
             if (baselineStartLod != sourceLod + 1)
             {
-                UiStatus.Line(UiState.NotRun, $"LOD{sourceLod} is not reduced: kept levels stand between it and the generated ones",
-                    $"Reduce LOD{sourceLod} works when the generated levels follow it directly.");
+                UiStatus.Line(UiState.NotRun, $"LOD{sourceLod} can be reduced only together with LOD{sourceLod + 1}: start at LOD{sourceLod + 1}",
+                    $"Reduce LOD{sourceLod} makes the source level lighter in the same run. The level after it is then made again too.");
                 return;
             }
-            reduceSource = UiFields.Check($"Reduce LOD{sourceLod}", $"Make LOD{sourceLod} lighter too: its renderers take the reduced mesh " +
-                "(saved into the FBX like any edit), and the other levels are still made from the full mesh. Off, a reduction made before is undone.",
+            reduceSource = UiFields.Check($"Reduce LOD{sourceLod}", $"Make LOD{sourceLod} lighter too. The other levels are still made from its full mesh. " +
+                "Off and Generate again: the full mesh comes back, until the FBX is overwritten or Unity restarts.",
                 reduceSource);
             if (!reduceSource) return;
-            sourceRatio = UiFields.Slider($"LOD{sourceLod} ratio", $"The most triangles LOD{sourceLod} keeps, as a share of the full mesh's: a ceiling. " +
-                "It stops earlier where its pixel error allows no more.", sourceRatio, MinSourceRatio, 1);
-            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris ({sourceRatio:P1} of the full mesh)");
-            sourcePixelError = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may move the surface, in pixels of the screen below, " +
-                "with the object filling the screen's height: the closest it is ever seen. Below one pixel it is not seen.",
+            UiStatus.Line(UiState.Warning, $"Overwrite FBX will replace LOD{sourceLod}'s full mesh in the file. To keep it, save with Export New FBX instead, or have the file in version control.",
+                "Nothing in Unity keeps the full mesh after that.");
+            bool changed = PercentSlider($"LOD{sourceLod} triangle limit, %", $"The most triangles LOD{sourceLod} may keep, in percent of its full mesh's. " +
+                "It stops earlier where its pixel error allows no more.", ref sourceRatio, MinSourceRatio, 1);
+            float pixels = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may stand off the surface, in pixels of a screen " +
+                $"{core.screenHeight} pixels high, with the model filling its height: the closest it is ever seen. Below one pixel it is not seen.",
                 sourcePixelError, MinPixelError, MaxPixelError);
+            changed |= !Mathf.Approximately(pixels, sourcePixelError);
+            sourcePixelError = pixels;
+            if (changed) previewShown = -1;
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris");
             DrawPreviewLine(-1);
         }
 
-        /// <summary>The core's settings: the error in pixels, what counts as a shape edge, lightmap seams; the rest under Fine-tuning.</summary>
-        void DrawCoreSettings()
+        const int LastLodIndex = 7;
+
+        /// <summary>What rarely changes: what counts as a hard edge, lightmap seams, the screen, how far a level may go.</summary>
+        void DrawTuning()
         {
-            UiSection.Draw("Reduction", () =>
-            {
-                core.shapeAngle = UiFields.Slider("Shape angle", "Faces meeting at more than this angle (degrees) make a shape edge, " +
-                    "which levels keep while it is larger than the error.", core.shapeAngle, 5, 90);
-                core.uv2Seams = UiFields.Choice("UV2 seams", "Keep: lightmap seams hold like texture seams, the level's UV2 stays the source's. " +
-                    "Free: levels go lighter across them; run UV2 Transfer for each level before baking.", core.uv2Seams);
-                core.reachRatio = UiFields.Check("Reach ratio", "A level more than 1.5× its ratio lets go what holds it, one thing at a time " +
-                    "and only within its allowance: small parts, vertex colour seams, UV2 seams, texture seams, then shape edges. " +
-                    "The result says what each level let go. Off: every seam stays and the level says what holds it.", core.reachRatio);
-                var defaults = LodPipelineOps.CoreOptions.Default;
-                bool isDefault = core.screenHeight == defaults.screenHeight && Mathf.Approximately(core.allowance, defaults.allowance) &&
-                    core.freeShapeEdgesFrom == defaults.freeShapeEdgesFrom;
-                if (UiSection.Tuning("LodGen.CoreTuning", isDefault, () =>
-                    {
-                        core.screenHeight = defaults.screenHeight; core.allowance = defaults.allowance;
-                        core.freeShapeEdgesFrom = defaults.freeShapeEdgesFrom;
-                    }))
+            var defaults = LodPipelineOps.CoreOptions.Default;
+            bool isDefault = Mathf.Approximately(core.shapeAngle, defaults.shapeAngle) && core.uv2Seams == defaults.uv2Seams &&
+                core.screenHeight == defaults.screenHeight && Mathf.Approximately(core.allowance, defaults.allowance) &&
+                core.freeShapeEdgesFrom == defaults.freeShapeEdgesFrom;
+            if (!UiSection.Tuning("LodGen.CoreTuning", isDefault, () =>
                 {
-                    core.screenHeight = UiFields.Int("Screen height", "The screen the pixel error is counted on, in pixels.", core.screenHeight);
-                    core.screenHeight = Mathf.Clamp(core.screenHeight, 240, 4320);
-                    core.allowance = UiFields.Slider("Allowance", "How far past its error a level may go to reach its triangle ratio " +
-                        "(2: twice). A level that needs more stops at its error and says what holds it.", core.allowance, 1, 4);
-                    core.freeShapeEdgesFrom = UiFields.IntSlider("Free shape edges from", "From this LOD on, shape edges go where they alone " +
-                        "hold a level above its ratio; its error still bounds the shape. 0: never.", core.freeShapeEdgesFrom, 0, 8);
-                }
-            }, "How the levels are reduced: every level from the source, its error from the screen, its ratio a ceiling. Each level's pixel error is set above.");
+                    core.shapeAngle = defaults.shapeAngle; core.uv2Seams = defaults.uv2Seams;
+                    core.screenHeight = defaults.screenHeight; core.allowance = defaults.allowance;
+                    core.freeShapeEdgesFrom = defaults.freeShapeEdgesFrom;
+                })) return;
+            core.shapeAngle = UiFields.Slider("Hard edge angle", "Faces that meet at more than this angle, in degrees, make a hard edge. " +
+                "Levels keep hard edges while they are larger than the error.", core.shapeAngle, 5, 90);
+            var from = new string[LastLodIndex + 1];
+            from[0] = "Never";
+            for (int lod = 1; lod <= LastLodIndex; lod++) from[lod] = "LOD" + lod;
+            int shown = core.freeShapeEdgesFrom > LastLodIndex ? 0 : core.freeShapeEdgesFrom;
+            int picked = UiFields.Popup("Hard edges may go", "From which LOD on hard edges are let go when they alone hold a level over its triangle limit. " +
+                "The level's error still bounds its shape.", shown, from);
+            if (picked != shown) core.freeShapeEdgesFrom = picked;
+            core.uv2Seams = UiFields.Choice("Lightmap seams", "Keep: a level keeps the borders of its lightmap islands, unless If still too heavy is Give Up Seams and " +
+                "they hold it far over its limit. Free: levels go lighter across them; run UV2 Transfer for each level before baking.", core.uv2Seams);
+            core.screenHeight = Mathf.Clamp(UiFields.Int("Screen height, px", "The height of the screen the pixel errors are counted on, in pixels.", core.screenHeight), 240, 4320);
+            core.allowance = UiFields.Slider("Extra error, times", "How many times its pixel error a level may make to reach its triangle limit (2: twice; 1: none extra). " +
+                "A level that needs more stops there and says what holds it.", core.allowance, 1, 4);
         }
 
         // ── Result ──
@@ -575,34 +827,40 @@ namespace SashaRX.UnityMeshLab
         void DrawResult() => UiSection.Draw("Result", () =>
         {
             foreach (var r in lastResults) DrawCoreResult(r);
-            // One label: with a report shown this read "Clear Results" and still deleted the levels.
-            if (generatedObjects.Count > 0 &&
-                UiActions.Button("Delete Generated LODs", "Removes the levels this tab generated from the LODGroup and destroys their objects " +
-                    "and meshes (Undo brings them back). The report goes with them.", UiRole.Danger, JobBlockedBy))
+            if (lastRenamed != null)
+                UiStatus.Line(UiState.NotRun, lastRenamed, "The levels of one model share a name and end in _LOD{N}. What looks the object up by its old name no longer finds it.");
+            if (inPrefab)
+                UiStatus.Line(UiState.Warning, "These levels are in no file yet. Press Overwrite FBX before you save or apply the prefab, or their meshes will be missing.",
+                    "A prefab holds a reference to a mesh in a file, never a mesh of the open scene.");
+            else UiStatus.Note("These levels are only in the open scene. Overwrite FBX or Export New FBX below writes them into a file.");
+            if (UiActions.Button("Delete Generated LODs", "Take the levels made here out of the LODGroup and delete their objects and meshes. " +
+                    "The levels that belong to the model stay. Undo brings the deleted ones back.", UiRole.Danger, JobBlockedBy))
                 Later(ClearGeneratedLods);
-            UiStatus.Note("Save into the FBX with the footer below: Overwrite FBX or Export New FBX.");
         });
 
         /// <summary>
-        /// A core level's account: its state, triangles against its ceiling, and the note that
-        /// says what held it where it stopped above its ceiling.
+        /// A core level's account: its state, its triangles, and the note that
+        /// says what held it where it stopped above its limit.
         /// </summary>
         static void DrawCoreResult(GeneratedLodInfo r)
         {
             var level = r.core;
-            UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {level.triangles:N0} tris ({r.actualRatio:P0} of the source)",
-                $"Ceiling {level.ceiling:N0} tris; {level.runs} runs, {level.milliseconds:0} ms.");
+            UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {level.triangles:N0} tris ({Percent(r.actualRatio)} of the source)",
+                $"Limit {level.ceiling:N0} tris; {level.runs} runs, {level.milliseconds:0} ms.");
+            if (LodReport.LightmapSeamsLetGo(level))
+                UiStatus.Line(UiState.Warning, $"Lightmap UVs changed: run UV2 Transfer for LOD{r.lodLevel} before baking.",
+                    "The level gave up its lightmap seams to come near its triangle limit (If still too heavy: Give Up Seams).");
             if (!string.IsNullOrEmpty(r.reductionNote)) UiStatus.Note(r.reductionNote);
         }
 
         /// <summary>
         /// A core level's state: Error when it is the source's surface, Warning when it stopped
-        /// above its ceiling, went past its error or is no lighter than the level before.
+        /// above its limit, went past its error, is no lighter than the level before or lost its lightmap seams.
         /// </summary>
         internal static UiState CoreState(LodLevel level)
         {
             if (level.unreduced) return UiState.Error;
-            if (level.triangles > level.ceiling || level.noLighter || level.overTolerance) return UiState.Warning;
+            if (level.triangles > level.ceiling || level.noLighter || level.overTolerance || LodReport.LightmapSeamsLetGo(level)) return UiState.Warning;
             return UiState.Ok;
         }
 
@@ -617,6 +875,7 @@ namespace SashaRX.UnityMeshLab
             if (Context == null) return;
             LodGroupUtility.ClearGeneratedLods(Context);
             lastResults.Clear();
+            lastRenamed = null;
             lastGenerationError = null;
             MarkAllStale();
             SceneView.RepaintAll();
@@ -629,21 +888,26 @@ namespace SashaRX.UnityMeshLab
             if (Context?.LodGroup == null) return;
             lastGenerationError = null;
             var job = JobFromPreview() ?? GenerateJob(baselineStartLod);
-            if (job != null) Run(job);
+            // Refused (the message says why): a lesson that waits for the levels does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
             Repaint();
         }
 
         /// <summary>
         /// The generation as a job, or null (the reason in the tab's message) when there is nothing
         /// to generate. A level the tab made before is replaced, so the run starts where those
-        /// levels began.
+        /// levels began, or before them.
         /// </summary>
         internal UiJob GenerateJob(int startLod)
         {
             var ctx = Context;
             if (ctx?.LodGroup == null) return null;
             lastGenerationError = null;
-            if (generatedObjects.Count > 0) GetGenerationBaseline(out _, out startLod, out _);
+            if (generatedObjects.Count > 0)
+            {
+                GetGenerationBaseline(out _, out int free, out _);
+                startLod = Mathf.Min(startLod, free);
+            }
             var job = LodPipelineOps.Job(ctx, startLod, BuildGenerationOptions(startLod), replaceGenerated: true, Finish, out string error);
             if (job == null) Report(UiState.Error, error);
             return job;
@@ -655,7 +919,9 @@ namespace SashaRX.UnityMeshLab
             MarkPreviewStale();
             if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
-                lastResults.Clear();
+                // The levels before the start stayed, and so does what their own run said of them.
+                int first = result.perLod.Min(info => info.lodLevel);
+                lastResults.RemoveAll(r => r.lodLevel >= first || Context == null || first <= Context.SourceLodIndex + 1);
                 foreach (var info in result.perLod)
                     lastResults.Add(new GeneratedLodInfo
                     {
@@ -669,13 +935,28 @@ namespace SashaRX.UnityMeshLab
                         reductionNote = info.reductionNote,
                         core = info.core
                     });
+                lastRenamed = Renamed(result.renamed);
+                createdGroup = null;
+                // After a save the levels belong to the model: the next run still starts where this one did (a reduced
+                // source level is in the report too, and is no start).
+                if (Context?.LodGroup != null && result.perLod.Any(info => info.lodLevel > Context.SourceLodIndex))
+                    startByGroup[Context.LodGroup.gameObject.GetInstanceID()] =
+                        result.perLod.Where(info => info.lodLevel > Context.SourceLodIndex).Min(info => info.lodLevel);
             }
             else if (outcome == UiJobOutcome.Cancelled || result != null && result.cancelled)
-                Report(UiState.Warning, "Generation cancelled: the LODGroup is as it was.");
+                Report(UiState.Warning, "Cancelled: the LODGroup is as it was.");
             else
-                Report(UiState.Error, failed?.Message ?? result?.error ?? "Generation failed.");
+                Report(UiState.Error, failed?.Message ?? result?.error ?? "The levels could not be made. The Console says why.");
             SceneView.RepaintAll();
             Repaint();
+        }
+
+        /// <summary>The objects a run gave the suffix _LOD0: "Renamed: Crate → Crate_LOD0", the first three of many; null for none.</summary>
+        internal static string Renamed(List<(string from, string to)> renamed)
+        {
+            if (renamed == null || renamed.Count == 0) return null;
+            string words = "Renamed: " + string.Join(", ", renamed.Take(3).Select(r => $"{r.from} → {r.to}"));
+            return renamed.Count > 3 ? words + $" and {renamed.Count - 3} more" : words;
         }
 
         void Report(UiState state, string error)
@@ -689,7 +970,7 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
+            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), firstGeneratedLod = startLod, core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };

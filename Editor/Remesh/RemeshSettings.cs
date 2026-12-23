@@ -186,7 +186,7 @@ namespace SashaRX.UnityMeshLab
         public float chartMaxCost = 2;
         public float chartNormalDeviation = 2;
         // Measured balanced preset: compact charts avoid slivers without increasing
-        // cost/iterations globally. Corpus and packing comparisons: EXPERIMENTS.md.
+        // cost/iterations globally. Corpus and packing comparisons: Documentation~/Dev/Uv/XATLAS_DEFAULTS.md.
         public float chartRoundness = 0.5f;
         public float chartStraightness = 6;
         public float chartNormalSeam = 4;

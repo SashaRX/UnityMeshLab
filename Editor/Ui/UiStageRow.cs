@@ -31,6 +31,11 @@ namespace SashaRX.UnityMeshLab
         public UiState State;
         /// <summary>The stage's work in flight, 0..1, below 0 while not known; null while none runs.</summary>
         public float? Progress;
+        /// <summary>
+        /// Why a <see cref="UiState.Stale"/> result is out of date, in brackets after the header; null for the usual reason,
+        /// its own settings changed. A stage whose settings stand but whose input is out of date says so here.
+        /// </summary>
+        public string StaleWords;
     }
 
     internal static class UiStageRow
@@ -42,7 +47,7 @@ namespace SashaRX.UnityMeshLab
         {
             string text = stage.Number > 0 ? stage.Number + "  " + stage.Title : stage.Title;
             if (!string.IsNullOrEmpty(stage.Summary)) text += ": " + stage.Summary;
-            if (stage.State == UiState.Stale) text += StaleWords;
+            if (stage.State == UiState.Stale) text += string.IsNullOrEmpty(stage.StaleWords) ? StaleWords : " (" + stage.StaleWords + ")";
             return text;
         }
 
@@ -102,7 +107,7 @@ namespace SashaRX.UnityMeshLab
             var title = new Rect(x, row.y, Mathf.Max(0f, row.xMax - x), row.height);
             bool open = UiFolds.Get(key, openByDefault);
             using (new EditorGUI.DisabledScope(switchable && !enabled))
-                open = EditorGUI.Foldout(title, open, new GUIContent(HeaderText(stage), stage.Tooltip), true, EditorStyles.foldoutHeader);
+                open = UiSection.Foldout(title, open, new GUIContent(HeaderText(stage), stage.Tooltip), EditorStyles.foldoutHeader);
             int mark = UiLandmarks.Mark(stage.Title, stage.Tooltip, row);
             if (!open || !enabled) UiLandmarks.Ends(mark);
             UiFolds.Set(key, open);

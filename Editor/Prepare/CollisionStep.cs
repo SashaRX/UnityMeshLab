@@ -11,7 +11,7 @@
 // The making is the Collision tab's own (ModelCollision.Make: the same parts, the same cache, the
 // same save as Overwrite FBX), on an instance of the model in a preview scene. It takes seconds, so it runs
 // in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu items, a recipe's Run on
-// Import: PrepareJob) the parts are built and the FBX is read on workers, the editor drawing meanwhile, and only
+// First Import: PrepareJob) the parts are built and the FBX is read on workers, the editor drawing meanwhile, and only
 // the write with its import is one step. In batch mode the same runs in the call. One call in the editor itself
 // (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing and says where
 // to run it.
@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         internal const string StepName = "Collision";
         const string Check = "Collision";
 
-        /// <summary>The kind of object a recipe starts with: the Collision tab's default preset.</summary>
+        /// <summary>The kind of object a recipe starts with.</summary>
         internal const string DefaultKind = "Static Prop";
 
         readonly string kind;
@@ -54,8 +54,8 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "A model with no collision gets it made and written into its FBX: by the plan saved with it in the Collision tab, "
-            + "else as the recipe's kind of object. A model that has collision is left as it is.";
+        public string Purpose => "Makes collision for a model that has none and writes it into its FBX: as set up for the model in the Collision tab, "
+            + "else as the recipe's Kind of Object. A model with collision stays as it is.";
 
         public string SkipReason(PrepareContext context)
         {
@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
             string has = collisionOf(model);
             if (has != null)
             {
-                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has collision ('{has}'): it is left as it is");
+                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has collision ('{has}'): it stays as it is");
                 return null;
             }
             var plan = CollisionPresets.PlanFor(savedPlan(model), kind, out bool fromSaved);

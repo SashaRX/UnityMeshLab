@@ -59,6 +59,7 @@ namespace SashaRX.UnityMeshLab
     /// <summary>What a palette is picked by.</summary>
     internal enum VertexColorPaletteBy
     {
+        [InspectorName("Piece")]
         Element,  // a connected piece of the mesh, its vertices welded by position: random colour of the palette
         Submesh,  // the submesh's index, in palette order
         Mesh,     // the mesh's index in the model, in palette order
@@ -71,7 +72,8 @@ namespace SashaRX.UnityMeshLab
         Radial,     // distance from an axis through the centre (a cylinder), 1 at the farthest corner of the bounds
         Spherical,  // distance from the centre, 1 at the farthest corner of the bounds
         Noise,      // 3D gradient noise in model units, in octaves
-        Element,    // a random value per element, the same over the element
+        [InspectorName("Piece")]
+        Element,    // a random value per piece of the mesh, the same over the piece
         Submesh,    // the submesh's index over the last index
         Channel,    // a channel the mesh carries: a vertex colour component or a UV component
         Facing,     // how much the normal faces a direction: 0 away, ½ across, 1 towards
@@ -318,6 +320,16 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
         }
+
+        /// <summary>
+        /// The colours the meshes carry come into the result: laid over its own result such a stack would count twice.
+        /// </summary>
+        public bool ReadsColours => startFromExisting || layers != null && layers.Exists(l => l != null && l.enabled &&
+            (l.source == VertexColorSourceKind.Existing || l.source == VertexColorSourceKind.Ramp && ReadsColour(l.field) ||
+             l.masks != null && l.masks.Exists(term => term != null && term.enabled && ReadsColour(term.field))));
+
+        static bool ReadsColour(VertexColorField field) =>
+            field != null && field.kind == VertexColorFieldKind.Channel && VertexChannels.IsColor(field.channel);
 
         /// <summary>A deep copy, to hand to a worker while the settings stay editable.</summary>
         public VertexColorStack Clone()

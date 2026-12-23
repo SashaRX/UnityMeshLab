@@ -41,7 +41,8 @@ namespace SashaRX.UnityMeshLab
     /// <summary>Public only for Unity -executeMethod.</summary>
     public static class SmokeRun
     {
-        const string Menu = "Tools/Mesh Lab/Diagnostics/Smoke Run/";
+        const string Menu = DiagnosticsMenu.Root + "Smoke Run/";
+        internal const string EditListPath = Menu + "Edit the List";
         internal const string Tag = "[Smoke]";
 
         /// <summary>Where the copies go: a run's own folder under it, a model's folder under that.</summary>
@@ -55,9 +56,9 @@ namespace SashaRX.UnityMeshLab
         internal static bool Running => running != null;
 
         [MenuItem(Menu + "Run the List", validate = true)]
-        static bool CanRunList() => running == null && UiJob.BusyReason == null;
+        static bool CanRunList() => DebugUi.Enabled && running == null && UiJob.BusyReason == null;
 
-        [MenuItem(Menu + "Run the List")]
+        [MenuItem(Menu + "Run the List", false, DiagnosticsMenu.Smoke)]
         static void RunList()
         {
             if (!File.Exists(SmokeList.DefaultPath))
@@ -70,30 +71,31 @@ namespace SashaRX.UnityMeshLab
         }
 
         [MenuItem(Menu + "Run Selected Models", validate = true)]
-        static bool CanRunSelected() => running == null && UiJob.BusyReason == null && Selection.assetGUIDs.Length > 0;
+        static bool CanRunSelected() => DebugUi.Enabled && running == null && UiJob.BusyReason == null && Selection.assetGUIDs.Length > 0;
 
-        [MenuItem(Menu + "Run Selected Models")]
+        [MenuItem(Menu + "Run Selected Models", false, DiagnosticsMenu.Smoke + 1)]
         static void RunSelected()
             => Start(Selection.assetGUIDs.Select(AssetDatabase.GUIDToAssetPath).Where(p => !string.IsNullOrEmpty(p)).ToList(),
                 SmokeList.DefaultLimit, null, batch: false);
 
-        [MenuItem(Menu + "Edit the List")]
+        [MenuItem(EditListPath, false, DiagnosticsMenu.Smoke + 2)]
         static void EditList()
         {
             if (!File.Exists(SmokeList.DefaultPath)) WholeFile.WriteAllText(SmokeList.DefaultPath, SmokeList.Template);
             EditorUtility.OpenWithDefaultApp(Path.GetFullPath(SmokeList.DefaultPath));
         }
 
+        // A run in flight can be stopped whatever the setting says by now.
         [MenuItem(Menu + "Stop", validate = true)]
         static bool CanStop() => running != null;
 
-        [MenuItem(Menu + "Stop")]
+        [MenuItem(Menu + "Stop", false, DiagnosticsMenu.Smoke + 3)]
         static void StopFromMenu() => running?.Stop("Stop was chosen in the menu");
 
         [MenuItem(Menu + "Delete the Copies", validate = true)]
-        static bool CanDeleteCopies() => running == null && AssetDatabase.IsValidFolder(CopiesRoot);
+        static bool CanDeleteCopies() => DebugUi.Enabled && running == null && AssetDatabase.IsValidFolder(CopiesRoot);
 
-        [MenuItem(Menu + "Delete the Copies")]
+        [MenuItem(Menu + "Delete the Copies", false, DiagnosticsMenu.Smoke + 4)]
         static void DeleteCopies()
         {
             if (UiDialogs.Ask("Delete the smoke run's copies", $"Delete {CopiesRoot} and every copy the smoke runs made in it? The listed models are not touched.", "Delete", "Cancel"))

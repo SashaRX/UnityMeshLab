@@ -38,7 +38,7 @@ namespace SashaRX.UnityMeshLab {
         }
 
         // foil's packer leaves at most MaxPadding between islands and, on meshes with thousands of tiny islands,
-        // less than asked. Where the gap falls short of Atlas padding, foil's islands are packed again by xatlas
+        // less than asked. Where the gap falls short of Space between islands, foil's islands are packed again by xatlas
         // (each island kept as foil cut it, at its texel density), the packer the xatlas path uses. Says what it did.
         static string KeepPadding(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token) {
             if (settings.foilPacking == RemeshFoilPacking.Foil) {
@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab {
             int limit = MaxPadding(settings.textureResolution);
             string reason = null;
             if (settings.foilPacking == RemeshFoilPacking.Xatlas) {
-                reason = "Final packing is xatlas";
+                reason = "Pack islands is Pack again";
             } else if (settings.padding > limit) {
                 reason = $"foil leaves at most {limit} px between islands at {settings.textureResolution} px";
             } else {
@@ -62,12 +62,12 @@ namespace SashaRX.UnityMeshLab {
             }
             if (UvChartMerge.RepackForRepair(geometry, settings, token)) {
                 UvtLog.Info(settings.foilPacking == RemeshFoilPacking.Xatlas
-                    ? "[Remesh] Final packing is xatlas: foil's islands were packed again by xatlas."
-                    : $"[Remesh] {reason}, under Atlas padding {settings.padding} px: its islands were packed again by xatlas.");
+                    ? "[Remesh] Pack islands is Pack again: foil's islands were packed again by xatlas."
+                    : $"[Remesh] {reason}, under Space between islands, {settings.padding} px: its islands were packed again by xatlas.");
                 return "re-packed by xatlas";
             }
             UvtLog.Warn(settings.foilPacking == RemeshFoilPacking.Xatlas
-                ? "[Remesh] Final packing is xatlas, but xatlas could not pack foil's islands: foil's own layout is kept."
+                ? "[Remesh] Pack islands is Pack again, but xatlas could not pack foil's islands: foil's own layout is kept."
                 : $"[Remesh] {reason}, and xatlas could not pack foil's islands again: foil's layout is kept.");
             return "gaps short, kept";
         }

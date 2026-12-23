@@ -33,8 +33,13 @@ namespace SashaRX.UnityMeshLab
         {
             switch (check)
             {
-                case "Flipped normals": case "Degenerate faces": case "Tiny faces": case "Short edges":
-                case "Unused vertices": case "Non-manifold edges": case "Lightmap UV":
+                case ModelRequirements.FlippedNormalsCheck:
+                case ModelRequirements.DegenerateFacesCheck:
+                case ModelRequirements.TinyFacesCheck:
+                case ModelRequirements.ShortEdgesCheck:
+                case ModelRequirements.UnusedVerticesCheck:
+                case ModelRequirements.NonManifoldEdgesCheck:
+                case ModelRequirements.LightmapUvCheck:
                     return true;
                 default:
                     return false;
@@ -54,26 +59,26 @@ namespace SashaRX.UnityMeshLab
             var shape = new FindingShape { positions = positions };
             switch (check)
             {
-                case "Flipped normals":
+                case ModelRequirements.FlippedNormalsCheck:
                     AddFaces(shape, triangles, MeshValidation.FlippedFaceMask(positions, mesh.normals, triangles));
                     break;
-                case "Degenerate faces":
+                case ModelRequirements.DegenerateFacesCheck:
                     // Without area a face shows as nothing: its edges and corners are drawn too.
                     AddFaces(shape, triangles, MeshValidation.DegenerateFaceMask(positions, triangles), outline: true);
                     break;
-                case "Tiny faces":
+                case ModelRequirements.TinyFacesCheck:
                     AddFaces(shape, triangles, TinyFaceMask(positions, triangles, requirements.maxFaceArea), outline: true);
                     break;
-                case "Short edges":
+                case ModelRequirements.ShortEdgesCheck:
                     AddPoints(shape, MeshValidation.ShortEdges(positions, triangles, requirements.maxEdgeLength).vertices);
                     break;
-                case "Unused vertices":
+                case ModelRequirements.UnusedVerticesCheck:
                     AddUnused(shape, triangles);
                     break;
-                case "Non-manifold edges":
+                case ModelRequirements.NonManifoldEdgesCheck:
                     foreach (var (a, b) in MeshValidation.NonManifoldEdgeList(positions, triangles)) { shape.edges.Add(a); shape.edges.Add(b); }
                     break;
-                case "Lightmap UV":
+                case ModelRequirements.LightmapUvCheck:
                     AddLightmapOutside(shape, mesh, triangles);
                     break;
             }

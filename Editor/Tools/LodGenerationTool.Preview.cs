@@ -26,6 +26,8 @@ namespace SashaRX.UnityMeshLab
         LodPipelineOps.Run previewRun;
         string previewRunKey, previewRequestedKey, previewError;
         bool previewStale = true;
+        /// <summary>The settings whose preview the user stopped: it is not made for them again until Make Again; null while none is.</summary>
+        string previewStoppedKey;
         int groupVersion;
         /// <summary>The level the 3D view shows: -1 the source, else an index into the levels made.</summary>
         int previewShown = -1;
@@ -43,7 +45,12 @@ namespace SashaRX.UnityMeshLab
 
         protected override bool OwnWork => PreviewPending;
         protected override string OwnWorkWords => "Previewing levels";
-        protected override void CancelOwnWork() => StopPreview();
+        protected override void CancelOwnWork()
+        {
+            string key = previewRequestedKey;
+            StopPreview();
+            previewStoppedKey = key;
+        }
 
         /// <summary>The settings changed, or the group: the levels are made again once the next event lets the tab ask.</summary>
         void MarkPreviewStale()
@@ -81,9 +88,10 @@ namespace SashaRX.UnityMeshLab
         {
             if (!livePreview || Context?.LodGroup == null) return;
             string key = CurrentPreviewKey();
-            if (key == previewRequestedKey) return;
+            if (key == previewRequestedKey || key == previewStoppedKey) return;
             previewRequestedKey = key;
             previewError = null;
+            previewStoppedKey = null;
             var run = LodPipelineOps.Run.Plan(Context, baselineStartLod, BuildGenerationOptions(baselineStartLod), replaceGenerated: true, out string error);
             if (run == null)
             {
@@ -189,7 +197,7 @@ namespace SashaRX.UnityMeshLab
             var run = CurrentPreview;
             if (run == null || level >= run.Count || (level < 0 && !run.ReducesSource))
             {
-                UiStatus.Line(UiState.NotRun, PreviewPending ? "making the level…" : "not made yet",
+                UiStatus.Line(UiState.NotRun, PreviewPending ? "making the level…" : previewStoppedKey != null ? "preview stopped" : "not made yet",
                     "The level is made in the background a moment after its settings change.");
                 return;
             }
@@ -209,32 +217,47 @@ namespace SashaRX.UnityMeshLab
             }
             string error = worstPixels > 0 ? $", error {worstPixels:0.##} px" : "";
             UiStatus.Line(state, $"→ {triangles:N0} tris{error}", worst != null ? LodReport.Note(worst) : null);
+            // The reason of a warning where the slider is: a limit that looks ignored is held by something.
+            if (worst != null && state != UiState.Ok) UiStatus.Note(LodReport.Short(worst));
         }
 
         /// <summary>Which level the tab's 3D view shows, and whether levels are made as the settings change.</summary>
         void DrawPreviewChoice(int count)
         {
-            bool live = UiFields.Check("Live preview", "Make the levels in the background a moment after each change, and show them " +
-                "in the 3D view: Generate then only writes them.", livePreview);
+            bool live = UiFields.Check("Live preview", "Make the levels in the background a moment after each change and show them " +
+                "in the 3D view. Generate then only puts them into the LODGroup.", livePreview);
             if (live != livePreview)
             {
                 livePreview = live;
+                previewStoppedKey = null;
                 if (!live) StopPreview();
                 MarkPreviewStale();
             }
             if (!livePreview) return;
+            int source = Context.SourceLodIndex;
             var options = new GUIContent[count + 1];
-            options[0] = new GUIContent("Source", "The 3D view shows the source LOD: reduced, when Reduce is on.");
+            options[0] = new GUIContent($"LOD{source}", $"Show LOD{source}, reduced when Reduce LOD{source} is on.");
             for (int i = 0; i < count; i++)
-                options[i + 1] = new GUIContent($"LOD{baselineStartLod + i}", $"The 3D view shows LOD{baselineStartLod + i} as the preview made it.");
+                options[i + 1] = new GUIContent($"LOD{baselineStartLod + i}", $"Show LOD{baselineStartLod + i} as the preview made it.");
             int shown;
             using (new UnityEditor.EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label("Show", "Which level the 3D view shows.");
+                UiFields.Label("Show", "Which level the 3D view shows (3D under the canvas, beside UV). Moving a level's slider shows that level.");
                 shown = UiActions.Segments(Mathf.Clamp(previewShown + 1, 0, count), options) - 1;
                 GUILayout.FlexibleSpace();
             }
             if (shown != previewShown) { previewShown = shown; Repaint(); }
+            UiStatus.Note("Shown in the 3D view, not in the scene. Moving a level's slider shows that level.");
+            if (previewStoppedKey != null && !PreviewPending)
+                using (new UnityEditor.EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Line(UiState.NotRun, "Preview stopped", "Cancel at the bottom of the window stopped it.");
+                    if (UiActions.Row("Make Again", "Make the previewed levels for the settings as they are.", UiTheme.RowWideButtonWidth))
+                    {
+                        previewStoppedKey = null;
+                        MarkPreviewStale();
+                    }
+                }
             if (!string.IsNullOrEmpty(previewError)) UiStatus.Message(UiState.Warning, previewError);
         }
 
