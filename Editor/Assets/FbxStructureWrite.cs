@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab
             public Mesh mesh;
             /// <summary>The generated renderer's materials where they differ from its source renderer's; null when they do not.</summary>
             public Material[] materials, replaced;
+            /// <summary>The file has a node of this name beside the source: the write takes it out and puts the level in its place.</summary>
+            public bool takesPlace;
         }
 
         /// <summary>A renderer whose materials differ from the ones its mesh's node gives it.</summary>
@@ -287,6 +289,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.lods.Count == 0) return;
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             if (model == null) return;
+            NoteTakenPlaces(plan, model.transform);
             var changes = new List<FbxNodeRename.Change>();
             var planned = new HashSet<Transform>();
             foreach (var lod in plan.lods)
@@ -308,6 +311,22 @@ namespace SashaRX.UnityMeshLab
             if (refusal != null)
                 plan.refusals.Add($"{string.Join(", ", changes.Select(c => $"'{CollisionHierarchyAnalyzer.NodeName(c.path)}'"))} must take the suffix _LOD0 " +
                     $"for the generated levels to group with it, and the rename cannot be made: {refusal}");
+        }
+
+        // Which levels take the place of a node of the file: one of the level's name beside the node of its source, as
+        // Apply looks for it (RemoveNamed). The overwrite question says replaced of these, and added of the others.
+        internal static void NoteTakenPlaces(FbxStructurePlan plan, Transform model)
+        {
+            var bySource = plan.lods.ToLookup(l => l.sourceName, StringComparer.Ordinal);
+            if (bySource.Count == 0) return;
+            var nodes = model.GetComponentsInChildren<Transform>(true).Where(t => t != model).ToList();
+            var names = new HashSet<(Transform parent, string name)>(nodes.Select(t => (t.parent, t.name)));
+            foreach (var node in nodes)
+            {
+                var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                if (mesh == null) continue;
+                foreach (var lod in bySource[mesh.name]) lod.takesPlace |= names.Contains((node.parent, lod.name));
+            }
         }
 
         // The split node's mesh leaves the file with the save: a part left out of it (not loaded, not

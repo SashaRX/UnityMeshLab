@@ -41,18 +41,21 @@ namespace SashaRX.UnityMeshLab
         internal static string OfIntent(FbxExportIntent intent)
             => Join(Channels(intent), (intent & (FbxExportIntent.Hierarchy | FbxExportIntent.LodGroup)) != 0 ? "LOD hierarchy rebuilt" : null);
 
-        /// <summary>New LOD meshes by name: "LOD1–2 added", "LOD1, LOD3 added", or "2 LODs added" when the names carry no level.</summary>
-        internal static string Lods(IEnumerable<string> names)
+        /// <summary>
+        /// LOD meshes written, by name: "LOD1–2 added", "LOD1, LOD3 added", or "2 LODs added" when the names carry no level.
+        /// <paramref name="how"/>: "replaced" for those that take the place of the file's own.
+        /// </summary>
+        internal static string Lods(IEnumerable<string> names, string how = "added")
         {
             var list = (names ?? Enumerable.Empty<string>()).ToList();
             if (list.Count == 0) return null;
             var levels = list.Select(MeshNaming.LodIndex).ToList();
-            if (levels.Any(l => l < 0)) return Count(list.Count, "LOD", "LODs") + " added";
+            if (levels.Any(l => l < 0)) return Count(list.Count, "LOD", "LODs") + " " + how;
             var distinct = levels.Distinct().OrderBy(l => l).ToList();
-            if (distinct.Count == 1) return $"LOD{distinct[0]} added";
+            if (distinct.Count == 1) return $"LOD{distinct[0]} {how}";
             bool run = distinct[distinct.Count - 1] - distinct[0] == distinct.Count - 1;
-            return run ? $"LOD{distinct[0]}–{distinct[distinct.Count - 1]} added"
-                : string.Join(", ", distinct.Select(l => "LOD" + l)) + " added";
+            return run ? $"LOD{distinct[0]}–{distinct[distinct.Count - 1]} {how}"
+                : string.Join(", ", distinct.Select(l => "LOD" + l)) + " " + how;
         }
 
         /// <summary>Collision meshes written and collision nodes taken out: "collision +3 / −1"; null for neither.</summary>
@@ -95,7 +98,8 @@ namespace SashaRX.UnityMeshLab
             int pivots = Math.Max(plan.nodeMoves.Count, plan.pointShifts.Count);
             return Join(
                 Channels(channels),
-                Lods(plan.lods.Select(l => l.name)),
+                Lods(plan.lods.Where(l => l.takesPlace).Select(l => l.name), "replaced"),
+                Lods(plan.lods.Where(l => !l.takesPlace).Select(l => l.name)),
                 Join(reduced.Select(r => Reduced(r.name, LodMeshData.TriangleCount(r.full), LodMeshData.TriangleCount(r.mesh)))),
                 faces > 0 ? "faces of " + Count(faces, "mesh", "meshes") : null,
                 merged > 0 ? Count(plan.merges.Sum(m => m.absorbed.Count + 1), "node", "nodes") + " merged into " + merged : null,
