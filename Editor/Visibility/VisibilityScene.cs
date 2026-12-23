@@ -486,7 +486,7 @@ namespace SashaRX.UnityMeshLab
                 var layout = VisibilityPlaces.Place(walking.vertices, walking.indices, settings, cancel);
                 if (layout == null)
                 {
-                    Error = "The NavMesh is too large for the place limit even at a wide spacing.";
+                    Error = VisibilityPlaces.TooManyWords;
                     return;
                 }
                 scene.spacingUsed = layout.spacing;

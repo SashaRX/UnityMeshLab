@@ -287,7 +287,7 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
             Layout = done.Result;
-            Error = Layout == null ? "The NavMesh is too large for the place limit even at a wide spacing." : null;
+            Error = Layout == null ? VisibilityPlaces.TooManyWords : null;
             return true;
         }
 
