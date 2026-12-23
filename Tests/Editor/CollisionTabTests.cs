@@ -184,6 +184,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AfterGenerate_TheModelIsStillInThe3DView_UnderItsCollision()
+        {
+            Model(2);
+            Generate();
+            var items = new List<MeshViewport3D.Item>();
+            Assert.IsTrue(tool.Get3DContent(items));
+            CollectionAssert.AreEqual(ctx.MeshEntries.ConvertAll(entry => entry.originalMesh), items.ConvertAll(item => item.mesh));
+        }
+
+        [Test]
         public void AMeshInNoFbxFile_IsSaidBeforeTheSaveButtonsAreOn()
         {
             Model(1);

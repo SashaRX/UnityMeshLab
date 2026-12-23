@@ -73,6 +73,8 @@ namespace SashaRX.UnityMeshLab.Tests
             ctx.MeshEntries.Add(new MeshEntry { renderer = renderer, originalMesh = Tetrahedron(), include = true, lodIndex = 0 });
             tool = new CollisionMeshTool();
             tool.OnActivate(ctx, null);
+            // The collision alone, as surfaces: what most tests here look at.
+            typeof(CollisionMeshTool).GetField("previewSource", Private).SetValue(tool, false);
             var mode = typeof(CollisionMeshTool).GetField("generatedMode", Private);
             mode.SetValue(tool, Enum.ToObject(mode.FieldType, convex ? 1 : 0));
             var info = typeof(CollisionMeshTool).GetNestedType("GeneratedCollisionInfo", BindingFlags.NonPublic);

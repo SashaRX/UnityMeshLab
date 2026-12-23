@@ -95,7 +95,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
-        bool previewSource;
+        // The 3D view shows the model with its collision over it, or the collision alone. It starts on the model: a model
+        // gone from the view once Generate is over reads as a model lost.
+        bool previewSource = true;
 
         struct GeneratedCollisionInfo
         {
