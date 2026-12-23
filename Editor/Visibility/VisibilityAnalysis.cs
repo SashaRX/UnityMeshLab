@@ -201,6 +201,9 @@ namespace SashaRX.UnityMeshLab
             // A view showed a pixel of it that no point of it reached: a sliver may show.
             if (result.seen == 0 && shown && Sliver(target, scene.vertices, eyes, grid, shownFrom, maxDistance, backFaces, bvh, cancel, ref rays, ref nearest, from))
                 result.state = VisibilityState.MostlyHidden;
+            // The bounds of a sky dome, a ring of mountains or a backdrop hold the eyes though all of its surface stands past
+            // the distance: every line failed for its length, and nobody looked at it.
+            if (result.state == VisibilityState.Hidden && !result.tooFar) result.tooFar = PastEveryEye(points, grid, maxDistance);
             // The places that saw it: the eyes its rays reached and, confirmed by a line of sight, those whose views showed it
             // (the views' own list: an object with glass keeps it, though its rays took every eye).
             // Those rays only mark the places, they judge nothing: they are kept out of the run's ray count, which measures the
@@ -217,6 +220,15 @@ namespace SashaRX.UnityMeshLab
             if (unshown && result.seen == 0) Interlocked.Increment(ref progress.byRender);
             if (trusted && result.seen == 0) Interlocked.Increment(ref progress.trustedHidden);
             return result;
+        }
+
+        // Whether none of the points has an eye within the distance (float.MaxValue: no limit).
+        static bool PastEveryEye(Vector3[] points, VisibilityEyeGrid grid, float maxDistance)
+        {
+            if (maxDistance == float.MaxValue) return false;
+            foreach (var point in points)
+                if (grid.NearestDistance(new Bounds(point, Vector3.zero)) <= maxDistance) return false;
+            return true;
         }
 
         // What an object's rays found: the eyes they reached, and its points that reached none of the eyes they tried. A

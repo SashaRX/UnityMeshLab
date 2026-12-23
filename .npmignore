@@ -3,10 +3,7 @@ AGENTS.md
 AGENTS.md.meta
 CLAUDE.md
 CLAUDE.md.meta
-REVIEW.md
-REVIEW.md.meta
 .claude/
-.codex/
 
 # Editor/workspace config — git only
 .vscode/
@@ -26,8 +23,6 @@ Tests/
 Tests.meta
 
 # Dev/build files
-CONFLICT_CHECK_LAST_5_PRS.md
-CONFLICT_CHECK_LAST_5_PRS.md.meta
 .gitignore
 *.bat
 

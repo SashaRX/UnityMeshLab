@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public string Name => FixStep.StepName;
             public string Purpose => "";
             public string SkipReason(PrepareContext context) => null;
-            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
             public void Apply(PrepareContext context, PrepareReport report)
             {
                 using var steps = ApplySteps(context, report);
@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     UiJob.RestOfFrame();
                     yield return .6f;
                     record.made.Add("fix " + context.Target.Name);
-                    report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                    report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
                     over = true;
                 }
                 finally

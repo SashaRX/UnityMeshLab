@@ -53,10 +53,20 @@ namespace SashaRX.UnityMeshLab
             return now;
         }
 
-        static GUIStyle boxTitleStyle;
+        static GUIStyle boxTitleStyle, headerStyle;
 
         /// <summary>A box's title: bold as a section's title, with the fold's arrow before it.</summary>
-        static GUIStyle BoxTitleStyle => boxTitleStyle ??= new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Bold };
+        static GUIStyle BoxTitleStyle => boxTitleStyle ??= new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Bold, clipping = TextClipping.Clip };
+
+        // A header longer than its place ends there: over the Defaults beside it, or past the pane, neither is read.
+        static GUIStyle HeaderStyle => headerStyle ??= new GUIStyle(EditorStyles.foldoutHeader) { clipping = TextClipping.Clip };
+
+        // Closed, the header may be cut in a narrow pane: the tooltip has the whole of it.
+        static GUIContent Header(string title, string summary, bool open)
+        {
+            string text = HeaderText(title, summary, open);
+            return new GUIContent(text, open || string.IsNullOrEmpty(summary) ? null : text);
+        }
 
         /// <summary>
         /// Where a box's fold is kept when the caller names no key: the file and member
@@ -87,7 +97,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A fold; closed, its header carries the summary of what is inside.</summary>
         internal static bool Fold(ref bool open, string title, string summary = null)
         {
-            open = EditorGUILayout.Foldout(open, HeaderText(title, summary, open), true, EditorStyles.foldoutHeader);
+            open = EditorGUILayout.Foldout(open, Header(title, summary, open), true, HeaderStyle);
             int mark = UiLandmarks.MarkLast(title);
             if (!open) UiLandmarks.Ends(mark);
             return open;
@@ -111,7 +121,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 bool open = UiFolds.Get(key, openByDefault);
-                return BoxFold(key, new GUIContent(HeaderText(title, open ? null : summary?.Invoke(), open)), open, body);
+                return BoxFold(key, Header(title, open ? null : summary?.Invoke(), open), open, body);
             }
         }
 
@@ -128,7 +138,7 @@ namespace SashaRX.UnityMeshLab
                 int mark;
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    now = EditorGUILayout.Foldout(open, HeaderText(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open),
+                    now = EditorGUILayout.Foldout(open, Header(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open),
                         true, BoxTitleStyle);
                     mark = UiLandmarks.MarkLast(title);
                     DefaultsButton(isDefault, reset);
@@ -141,10 +151,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Always there, off while nothing differs: a control that came and went would move the keyboard's field while a value is typed.
-        static void DefaultsButton(bool isDefault, Action reset)
+        static void DefaultsButton(bool isDefault, Action reset, string blockedBy = null)
         {
-            string help = isDefault ? "Every value of this section is at its default." : DefaultsHelp;
-            using (new EditorGUI.DisabledScope(isDefault))
+            string help = isDefault ? "Every value of this section is at its default." : blockedBy ?? DefaultsHelp;
+            using (new EditorGUI.DisabledScope(isDefault || blockedBy != null))
             {
                 bool pressed = GUILayout.Button(new GUIContent(DefaultsLabel, help), EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth));
                 UiLandmarks.MarkLast(DefaultsLabel, help);
@@ -164,24 +174,24 @@ namespace SashaRX.UnityMeshLab
         /// The fold for what rarely changes. Its header says "(changed)" while a value
         /// differs from the defaults, and Defaults puts them back.
         /// </summary>
-        internal static bool Tuning(ref bool open, bool isDefault, Action reset)
+        internal static bool Tuning(ref bool open, bool isDefault, Action reset, string blockedBy = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                open = EditorGUILayout.Foldout(open, TuningText(isDefault), true, EditorStyles.foldoutHeader);
+                open = EditorGUILayout.Foldout(open, TuningText(isDefault), true, HeaderStyle);
                 int title = UiLandmarks.MarkLast(TuningTitle, TuningHelp);
                 if (!open) UiLandmarks.Ends(title);
                 GUILayout.FlexibleSpace();
-                DefaultsButton(isDefault, reset);
+                DefaultsButton(isDefault, reset, blockedBy);
             }
             return open;
         }
 
-        /// <summary><see cref="Tuning(ref bool, bool, Action)"/> kept between sessions under <paramref name="key"/>.</summary>
-        internal static bool Tuning(string key, bool isDefault, Action reset)
+        /// <summary><see cref="Tuning(ref bool, bool, Action, string)"/> kept between sessions under <paramref name="key"/>.</summary>
+        internal static bool Tuning(string key, bool isDefault, Action reset, string blockedBy = null)
         {
             bool open = UiFolds.Get(key, false);
-            bool now = Tuning(ref open, isDefault, reset);
+            bool now = Tuning(ref open, isDefault, reset, blockedBy);
             UiFolds.Set(key, now);
             return now;
         }
@@ -193,7 +203,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Debug(ref bool open, string title = DebugTitle)
         {
             if (!DebugUi.Enabled) return false;
-            open = EditorGUILayout.Foldout(open, title, true, EditorStyles.foldoutHeader);
+            open = EditorGUILayout.Foldout(open, title, true, HeaderStyle);
             if (open) DebugUi.Banner();
             return open;
         }

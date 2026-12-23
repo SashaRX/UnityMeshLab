@@ -45,6 +45,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 while (!run.IsCompleted) yield return null;
                 Assert.IsTrue(run.Result, pipeline.Status);
                 Assert.AreEqual("the remeshed model", unsaved.Unsaved);
+                Assert.AreSame(house, ((IUvToolWorkRoot)tool).WorkRoot, "The window goes back to the original the result was made from.");
                 foreach (var stage in Stages)
                     Assert.That(tool.StageRow(stage).State, Is.EqualTo(UiState.Ok).Or.EqualTo(UiState.Warning), stage.ToString());
 
@@ -66,6 +67,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
 
                 unsaved.DropUnsaved();
                 Assert.IsNull(unsaved.Unsaved); Assert.AreEqual(0, pipeline.Nodes.Count);
+                Assert.IsNull(((IUvToolWorkRoot)tool).WorkRoot);
                 Assert.AreSame(tree, tool.Source, "The selection the work kept back is taken once it is dropped.");
             }
             finally
@@ -92,6 +94,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 Assert.IsTrue(run.Result, pipeline.Status);
                 pipeline.MarkSaved();
                 Assert.IsNull(((IUvToolUnsaved)tool).Unsaved);
+                Assert.IsNull(((IUvToolWorkRoot)tool).WorkRoot, "A saved result keeps the window with no model.");
                 Selection.activeGameObject = tree; tool.FollowSelection();
                 Assert.AreSame(tree, tool.Source);
                 Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Bake), "The result is still there to look at.");
@@ -137,12 +140,110 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             s.bakeMode = RemeshBakeMode.Beauty; Assert.AreEqual("lit look", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Bake, s));
         }
 
-        [Test]
-        public void MissedTextureNamesTheSliderOfTheShape()
+        // A box has no search distance to draw: its bake looks straight in, by the search depth.
+        [UnityTest]
+        public IEnumerator TheSearchDistanceIsShownOnlyWhereTheBakeUsesIt()
         {
-            StringAssert.StartsWith("0.4% of the texture found no original (magenta).", RemeshBakeTool.MissedWords(.004, RemeshShape.LOD0));
-            StringAssert.Contains("'Search distance'", RemeshBakeTool.MissedWords(.004, RemeshShape.LOD0));
-            StringAssert.Contains("'Search depth'", RemeshBakeTool.MissedWords(.004, RemeshShape.Hull));
+            var house = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var tool = new RemeshBakeTool(); var pipeline = Field<RemeshPipeline>(tool, "pipeline"); var settings = Field<RemeshSettings>(tool, "settings");
+            string saved = JsonUtility.ToJson(settings);
+            try
+            {
+                Quick(settings);
+                tool.SetSource(house);
+                var run = pipeline.Run(house, settings, RemeshPipeline.Stage.Prepare, RemeshPipeline.Stage.Bake);
+                while (!run.IsCompleted) yield return null;
+                Assert.IsTrue(run.Result, pipeline.Status);
+                float Shown()
+                {
+                    tool.GetUvContent(new System.Collections.Generic.List<MeshEntry>());
+                    return Field<RemeshPreview.Data>(tool, "previewData").cageDistance;
+                }
+                Assert.AreEqual(0, Shown());
+                settings.sourceShape = RemeshShape.LOD0;
+                Assert.Greater(Shown(), 0);
+            }
+            finally
+            {
+                JsonUtility.FromJsonOverwrite(saved, settings);
+                tool.OnWindowClosing();
+                Object.DestroyImmediate(house);
+            }
+        }
+
+        [Test]
+        public void TextureWithoutAnOriginalNamesTheSliderThatHelps()
+        {
+            Assert.IsNull(RemeshBakeTool.MissedWords(0)); Assert.IsNull(RemeshBakeTool.EmptyWords(0));
+            StringAssert.StartsWith("0.4% of the texture found no original (magenta).", RemeshBakeTool.MissedWords(.004));
+            StringAssert.Contains("'Search distance'", RemeshBakeTool.MissedWords(.004));
+            StringAssert.StartsWith("12% of the texture has nothing of the original behind it", RemeshBakeTool.EmptyWords(.12));
+            StringAssert.Contains("'Search depth'", RemeshBakeTool.EmptyWords(.12));
+        }
+
+        [Test]
+        public void TheStatusOfABakeSaysHowMuchFoundTheOriginal()
+        {
+            Assert.AreEqual("The whole texture found its original.", RemeshPipeline.FoundWords(1000, 0, 0, 0));
+            Assert.AreEqual("The whole texture found its original. 5 pixels at edges found it in part.", RemeshPipeline.FoundWords(1000, 0, 5, 0));
+            Assert.AreEqual("0.4% of the texture found no original (magenta).", RemeshPipeline.FoundWords(1000, 4, 0, 0));
+            Assert.AreEqual("12% of the texture has nothing of the original behind it and takes the colour beside it.", RemeshPipeline.FoundWords(1000, 0, 0, 120));
+        }
+
+        [Test]
+        public void ASaveThatFailedAfterTheOriginalWasReplacedSaysSo()
+        {
+            Assert.AreEqual("Not saved: no room.", RemeshBakeTool.SaveErrorWords(null, "no room."));
+            string replaced = RemeshBakeTool.SaveErrorWords("Assets/Models/House.fbx", "Prefab save failed.");
+            StringAssert.StartsWith("House.fbx is replaced by the new model already", replaced);
+            StringAssert.Contains("Prefab save failed.", replaced);
+            StringAssert.DoesNotContain("Not saved", replaced);
+        }
+
+        [Test]
+        public void AModelWrittenOverItsOriginalIsPlacedAsTheOriginalStands()
+        {
+            var street = new GameObject("Street"); var original = new GameObject("House"); var saved = new GameObject("Saved");
+            try
+            {
+                street.transform.localScale = Vector3.one * 2;
+                original.transform.SetParent(street.transform);
+                original.transform.localPosition = new Vector3(1, 2, 3);
+                original.transform.localRotation = Quaternion.Euler(-90, 30, 0);
+                original.transform.localScale = new Vector3(1, 3, .5f);
+                RemeshBakeTool.PlaceAsOriginal(saved.transform, original.transform, replacedFbx: true);
+                var corner = new Vector3(.3f, -.7f, 1.1f);
+                Assert.Less(Vector3.Distance(original.transform.TransformPoint(corner), saved.transform.TransformPoint(corner)), 1e-4f);
+
+                // A model of its own holds the rotation and scale it needs.
+                saved.transform.localRotation = Quaternion.Euler(0, 45, 0); saved.transform.localScale = Vector3.one * 5; saved.transform.position = Vector3.zero;
+                RemeshBakeTool.PlaceAsOriginal(saved.transform, original.transform, replacedFbx: false);
+                Assert.AreEqual(original.transform.position, saved.transform.position);
+                Assert.Less(Quaternion.Angle(Quaternion.Euler(0, 45, 0), saved.transform.rotation), .01f);
+                Assert.AreEqual(Vector3.one * 5, saved.transform.localScale);
+            }
+            finally { Object.DestroyImmediate(street); Object.DestroyImmediate(saved); }
+        }
+
+        [Test]
+        public void TheFolderSaidBeforeASaveIsTheOneTheSaveMakes()
+        {
+            string name = "MeshLabRemeshFolder-" + System.Guid.NewGuid().ToString("N"), folder = "Assets/" + name;
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", name);
+                string first = RemeshExporter.FolderToBe(folder + "/House.fbx", null, "House");
+                Assert.AreEqual(folder + "/remesh/House_Remesh", first);
+                Assert.IsFalse(AssetDatabase.IsValidFolder(folder + "/remesh"), "saying it makes nothing");
+
+                AssetDatabase.CreateFolder(folder, "remesh");
+                AssetDatabase.CreateFolder(folder + "/remesh", "House_Remesh");
+                string second = RemeshExporter.FolderToBe(folder + "/House.fbx", null, "House");
+                Assert.AreNotEqual(first, second);
+                Assert.AreEqual(second, AssetDatabase.GenerateUniqueAssetPath(first), "the number the save asks for");
+                Assert.IsFalse(AssetDatabase.IsValidFolder(second));
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
         }
 
         [TestCase(12.34f, "12.3 m")] [TestCase(1.25f, "1.25 m")] [TestCase(.078f, "7.8 cm")] [TestCase(.003f, "3 mm")]

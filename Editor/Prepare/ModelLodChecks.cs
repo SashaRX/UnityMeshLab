@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                         report.Add(requirements.lodReduction, $"'{part}'", ModelRequirements.LodTrianglesCheck,
                             $"LOD{lod} has {triangles} triangles, not fewer than LOD{previousLod}'s {previous}");
                     else if (triangles > requirements.maxLodRatio * previous)
-                        report.Add(requirements.lodRatio, $"'{part}'", ModelRequirements.LodTrianglesCheck,
+                        report.Add(requirements.lodRatio, $"'{part}'", ModelRequirements.LodRatioCheck,
                             $"LOD{lod} keeps {100.0 * triangles / previous:F0}% of LOD{previousLod}'s {previous} triangles (at most {requirements.maxLodRatio * 100f:F0}%)");
                 }
                 previousLod = level.Key; previous = level.Value;

@@ -226,11 +226,15 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
+        // Where the list's rooms come from; no prefix set: none by name.
+        internal static string RoomCountHelp(string prefix) => (string.IsNullOrEmpty(prefix) ? "The rooms" : $"The objects named {prefix}* (Scene Rules), the rooms")
+            + " of your areas and the rooms read from the hierarchy. The ticked ones are calculated.";
+
         // How many rooms are ticked, and the two buttons that tick the rooms shown or none.
         void DrawRoomTicks(Dictionary<string, Bounds> all, ProbeSceneRules rules)
         {
             GUILayout.Label(new GUIContent($"Rooms: {state.zones.Count(all.ContainsKey)} of {all.Count} ticked",
-                $"The objects named {rules.zonePrefix}* (Scene Rules), the rooms of your areas and the rooms read from the hierarchy. The ticked ones are calculated."),
+                RoomCountHelp(rules.zonePrefix)),
                 EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
             if (UiActions.Row("All shown", "Tick every room in the list below", TickShownWidth))
                 foreach (string zone in Shown(all).ToList())
@@ -262,7 +266,8 @@ namespace SashaRX.UnityMeshLab
                 HealthState(ProbeRoomHealth.Problems));
             UiActions.Chip(ref state.filterNotCalculated, "Not calculated", "Rooms the last calculation did not take", HealthState(ProbeRoomHealth.NotCalculated));
             UiActions.Chip(ref state.onlyReferenceZones, "By hand",
-                $"Rooms where probes were placed by hand (under {rules.referenceRoot}): there the result can be compared with them");
+                "Rooms where probes were placed by hand" + (string.IsNullOrEmpty(rules.referenceRoot) ? "" : $" (under {rules.referenceRoot})")
+                + ": there the result can be compared with them");
         }
 
         void DrawRoomClick()

@@ -406,7 +406,7 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button($"Add {predictionToAdd.Count} Missing to the Draft",
                     "A probe, pinned, at each place listed (the room chosen), in the room of the probe beside it. "
                     + "Write the draft and bake, then look again for what is left.",
-                    UiRole.Neutral, predictionToAdd.Count == 0 ? "Every place listed has got its probe." : null, GUILayout.ExpandWidth(false)))
+                    UiRole.Neutral, predictionToAdd.Count == 0 ? "Every place listed has got its probe." : DraftNotBaked(), GUILayout.ExpandWidth(false)))
                 Later(AddAtGaps);
         }
 

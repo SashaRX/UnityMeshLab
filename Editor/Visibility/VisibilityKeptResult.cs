@@ -67,6 +67,29 @@ namespace SashaRX.UnityMeshLab
             return Scenes(paths);
         }
 
+        /// <summary>
+        /// The loaded scenes by their handles in this editor session, in order: the same for scenes saved under other paths,
+        /// and known of a scene never saved. A scene opened again is another one.
+        /// </summary>
+        internal static string Loaded()
+        {
+            var handles = new List<int>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded) handles.Add(scene.handle);
+            }
+            handles.Sort();
+            return string.Join(",", handles);
+        }
+
+        /// <summary>Whether the scenes of an earlier <see cref="Loaded"/> are all loaded still, others beside them or not.</summary>
+        internal static bool StillLoaded(string loaded)
+        {
+            string[] now = Loaded().Split(',');
+            return Array.TrueForAll(loaded.Split(','), handle => Array.IndexOf(now, handle) >= 0);
+        }
+
         internal static string Scenes(List<string> paths)
         {
             if (paths.Count == 0) return null;
@@ -254,23 +277,44 @@ namespace SashaRX.UnityMeshLab
 
         // ── Whether the scene still is what the result describes ──
 
-        const string WatchedKey = "MeshLab.Visibility.KeptResult.Watched", ChangeKey = "MeshLab.Visibility.KeptResult.Change";
+        internal const string WatchedKey = "MeshLab.Visibility.KeptResult.Watched", ChangeKey = "MeshLab.Visibility.KeptResult.Change";
 
-        /// <summary>The tab is there and watches the scenes itself (it knows more of what its run read): this watch waits.</summary>
+        /// <summary>The tab shows a result and watches the scenes itself (it knows more of what its run read): this watch waits.</summary>
         internal static bool TabWatches;
 
-        /// <summary>The kept result of these scenes describes them now: watched from here on, over a reload of the scripts too.</summary>
-        internal static void Fresh(Kept kept)
+        /// <summary>
+        /// The kept result is watched from here on, over a reload of the scripts too. change: what is known to have changed
+        /// since it was calculated (null: nothing); "": whether anything did is not known, and no watch from now on can tell.
+        /// </summary>
+        internal static void Fresh(Kept kept, string change = null)
         {
-            SessionState.SetString(WatchedKey, kept.scenes + "\n" + kept.when);
             SessionState.EraseString(ChangeKey);
+            if (change != null && change.Length == 0)
+            {
+                SessionState.EraseString(WatchedKey);
+                return;
+            }
+            SessionState.SetString(WatchedKey, kept.scenes + "\n" + kept.when);
+            Changed(change);
         }
 
         /// <summary>The scenes changed since: the kept result is out of date, and what says so is remembered with it.</summary>
         internal static void Changed(string what)
         {
-            if (SessionState.GetString(WatchedKey, "").Length > 0 && SessionState.GetString(ChangeKey, "").Length == 0)
+            if (!string.IsNullOrEmpty(what) && SessionState.GetString(WatchedKey, "").Length > 0 && SessionState.GetString(ChangeKey, "").Length == 0)
                 SessionState.SetString(ChangeKey, what);
+        }
+
+        /// <summary>An import or a deletion of assets that may change what a run read, told to the tab in the words after "since the result".</summary>
+        internal static event Action<string> GeometryImported;
+
+        /// <summary>Assets were imported or deleted: a model exported again gives the scenes other walls, and no scene changed for it.</summary>
+        internal static void AssetsChanged(string[] imported, string[] deleted)
+        {
+            string what = VisibilitySceneChanges.Imported(imported, deleted, AssetDatabase.GetMainAssetTypeAtPath);
+            if (what == null) return;
+            Changed(what);
+            GeometryImported?.Invoke(what);
         }
 
         /// <summary>

@@ -69,12 +69,14 @@ namespace SashaRX.UnityMeshLab
         {
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.newSceneCreated -= OnSceneCreated;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             Undo.undoRedoPerformed -= QueueTurnedOff;
             EditorApplication.playModeStateChanged -= OnPlayMode;
             if (!on) return;
             EditorSceneManager.sceneOpened += OnSceneOpened;
             EditorSceneManager.sceneClosed += OnSceneClosed;
+            EditorSceneManager.newSceneCreated += OnSceneCreated;
             EditorSceneManager.sceneSaved += OnSceneSaved;
             Undo.undoRedoPerformed += QueueTurnedOff;
             EditorApplication.playModeStateChanged += OnPlayMode;
@@ -92,6 +94,12 @@ namespace SashaRX.UnityMeshLab
             Later(ScenesChanged);
         }
 
+        void OnSceneCreated(Scene scene, NewSceneSetup setup, NewSceneMode mode)
+        {
+            QueueTurnedOff();
+            Later(ScenesChanged);
+        }
+
         // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
         void OnSceneSaved(Scene scene)
         {
@@ -100,8 +108,11 @@ namespace SashaRX.UnityMeshLab
             turnedOffScenePaths[scene.handle] = scene.path;
             PruneSaved(scene);
             QueueTurnedOff();
-            // A scene saved for the first time, or under another path: the result can be kept for it now.
-            if (results != null && !Running && VisibilityKeptResult.OpenScenes() != resultScenes) Keep(resultTime);
+            // A scene saved for the first time, or under another path: the result can be kept for it now. Only while the scenes
+            // loaded are those it was calculated in: with others opened or closed since, it would take the place of theirs.
+            string scenes = VisibilityKeptResult.OpenScenes();
+            if (results != null && !Running && scenes != null && scenes != resultScenes && VisibilityKeptResult.Loaded() == resultLoaded)
+                Keep(resultTime);
         }
 
         // Save As: the scene under its new path holds the same objects as the old file (their ids differ only by the scene

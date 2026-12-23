@@ -106,7 +106,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(making.asked.Single().sliced, "one call");
             var line = applied.Lines.Single();
             Assert.AreEqual(PrepareLevel.Changed, line.level, applied.ToString());
-            StringAssert.Contains("Full Pipeline and applied", line.message);
+            StringAssert.Contains("made as UV2 Transfer makes it, and applied", line.message);
             StringAssert.Contains("1 mesh of the source LOD repacked", line.details[0]);
             StringAssert.Contains("2 meshes of the other levels transferred", line.details[1]);
         }

@@ -593,6 +593,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(tool.HasBakedFindings);
         }
 
+        // Refined, a draft without the baked probes would take the missing ones alone; written to the baked group it would put
+        // those few in place of the whole of it.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADraftWithoutTheBakedProbesIsNotRefined(bool empty)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            draft.probes.Clear();
+            if (!empty)
+                for (int i = 0; i < 3; i++)
+                    draft.Add(new Vector3(40f + 2f * i, 1f, 0f), "Another group's room");
+            tool.DraftChanged();
+            string unchanged = EditorJsonUtility.ToJson(draft);
+
+            CallTool("RefineFromBake");
+
+            Assert.IsNull(UiJob.Current, "no job is started");
+            StringAssert.StartsWith(empty ? "The draft is empty" : "The draft is not the group that was baked", ReadToolField<string>("bakedError"));
+            Assert.AreEqual(unchanged, EditorJsonUtility.ToJson(draft));
+        }
+
+        // The draft is put away with the tab: a refinement still planned by then changes nothing, and says so on the return.
+        [Test]
+        public void LeavingTheTabWhileTheDraftIsRefinedIsSaid()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out _);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            tool.OnDeactivate();
+            CollisionGenerateJobTests.Pump(job);
+            StringAssert.Contains("nothing was changed", ReadToolField<string>("bakedError"));
+            Assert.IsNull(ReadToolField<string>("refined"));
+
+            tool.OnActivate(null, null);
+            Select(b);
+            StringAssert.Contains("nothing was changed", ReadToolField<string>("bakedError"));
+        }
+
         [TestCase(-1)]
         [TestCase(0)]
         [TestCase(1)]
@@ -615,7 +656,7 @@ namespace SashaRX.UnityMeshLab.Tests
             bool edited = false;
             if (editStage >= 0)
             {
-                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity's tetrahedra";
+                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity joins the probes";
                 InsertBeforePhase(job, phase, () =>
                 {
                     edited = true;

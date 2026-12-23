@@ -35,6 +35,7 @@ namespace SashaRX.UnityMeshLab
     public class VertexAOSettings
     {
         public int sampleCount    = 256;
+        // Nothing reads it: the GPU traces rays. It stays for the code that sets it.
         public int depthResolution = 512;
         public float maxRadius    = 10f;
         public float intensity    = 1.0f;

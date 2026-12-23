@@ -209,7 +209,10 @@ tab adds its id there; a test fails until it does.
   holds such work names it (`IUvToolUnsaved`: "the new lightmap UVs"), and the window keeps
   the model until it is saved or the user lets it go (`UvToolHub.Model.cs`). Work on an
   object of the tab's own choice names that object too (`IUvToolWorkRoot`). Closing the
-  window with such work asks first, and an Undo that drops it says so.
+  window with such work asks first, and an Undo that drops it says so. A button that reads
+  the model again is off while a tab holds such work, with that work named
+  (`blockedBy: ctx.ModelKeptBy`). A tab whose own settings take part in Undo says which
+  steps were its own (`IUvToolUndo`), so that they do not read the model again.
 - A tab whose next click is on the model while the canvas shows the UV layout says so and
   offers the turn (`UvToolContext.ShowModelIn3D`), instead of words that send the user to
   the switch.

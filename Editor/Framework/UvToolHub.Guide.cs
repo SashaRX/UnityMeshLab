@@ -153,7 +153,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type != EventType.MouseMove) return;
             if (Event.current.mousePosition.x >= BodyWidth && Event.current.mousePosition.y > HubToolbarHeight) return;
             if (!UiLandmarks.At(UiLandmarks.Shown, Event.current.mousePosition, out var now)) return;
-            if (underPointer.HasValue && underPointer.Value.Key == now.Key) return;
+            if (underPointer.HasValue && underPointer.Value.Key == now.Key && underPointer.Value.Label == now.Label) return;
             underPointer = now;
             Repaint();
         }

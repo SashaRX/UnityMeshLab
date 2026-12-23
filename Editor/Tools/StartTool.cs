@@ -199,7 +199,8 @@ namespace SashaRX.UnityMeshLab
                 Rect bar = GUILayoutUtility.GetRect(0f, UiTheme.CardBarHeight, GUILayout.ExpandWidth(true));
                 if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(bar, accent);
                 GUILayout.Label(title, CardTitleStyle);
-                GUILayout.Label(text, CardTextStyle, GUILayout.MinHeight(UiTheme.CardTextHeight));
+                // No minimum height: Unity then shrinks wrapped text to it, its last line cut, with room left under it.
+                GUILayout.Label(text, CardTextStyle);
                 GUILayout.FlexibleSpace();
                 using (new EditorGUILayout.HorizontalScope()) buttons();
             }

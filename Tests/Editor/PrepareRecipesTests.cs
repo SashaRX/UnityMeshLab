@@ -220,17 +220,78 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (var level in new[] { RequirementLevel.Error, RequirementLevel.Off, RequirementLevel.Warning })
                 {
                     row.Set(requirements, level);
-                    Assert.AreEqual(level, row.Get(requirements), row.Label);
+                    Assert.AreEqual(level, row.Get(requirements), row.Check);
                 }
                 foreach (var limit in row.Limits)
                 {
                     limit.Set(requirements, 12f);
-                    Assert.AreEqual(12f, limit.Get(requirements), 1e-3f, row.Label + ", " + limit.Label);
+                    Assert.AreEqual(12f, limit.Get(requirements), 1e-3f, row.Check + ", " + limit.Label);
                 }
             }
             foreach (var field in fields) Assert.AreEqual(RequirementLevel.Warning, field.GetValue(requirements), field.Name + " has no row");
-            requirements.lodRatio = RequirementLevel.Error;
-            Assert.AreEqual("LOD triangles: too many kept", requirements.RowOf(ModelRequirements.LodTrianglesCheck, RequirementLevel.Error).Label, "the row whose level it is, of two under one name");
+        }
+
+        [Test]
+        public void AFindingsName_IsThatOfItsRow_AndOfNoOther()
+        {
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => row.Check));
+            // What the guide points at is found by its words without their numbers and what stands in brackets.
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => UiLandmarks.Key(row.Check)));
+
+            // A LOD with too many triangles kept is not one with none taken off: each error leads to its own row.
+            var requirements = new ModelRequirements { lodReduction = RequirementLevel.Error, lodRatio = RequirementLevel.Error };
+            var report = new PrepareReport("Bench");
+            ModelLodChecks.CheckLods(new[] { ("Seat_LOD0", 1000), ("Seat_LOD1", 950), ("Back_LOD0", 100), ("Back_LOD1", 100) }, requirements, report);
+            var kept = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Seat'").check);
+            var same = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Back'").check);
+
+            kept.Set(requirements, RequirementLevel.Off);
+            Assert.AreEqual(RequirementLevel.Off, requirements.lodRatio);
+            Assert.AreEqual(RequirementLevel.Error, requirements.lodReduction);
+            same.Set(requirements, RequirementLevel.Warning);
+            Assert.AreEqual(RequirementLevel.Warning, requirements.lodReduction);
+            Assert.IsNull(ModelRequirements.RowOf("a mesh that could not be read"));
+        }
+
+        [Test]
+        public void ARecipeOfTheirOwn_IsACopyBeforeTheGeneralOne_ForThatFolderAlone()
+        {
+            var walls = new PrepareRecipe { name = "Walls", namePattern = "SM_Wall*" };
+            var general = new PrepareRecipe { lods = true, lodCount = 2 };
+            general.requirements.maxLodRatio = .5f;
+            var recipes = new List<PrepareRecipe> { walls, general };
+
+            var own = PrepareRecipes.AddOwn(recipes, "Assets/Props/Doors", general);
+
+            CollectionAssert.AreEqual(new[] { walls, own, general }, recipes);
+            Assert.AreEqual("Doors", own.name);
+            Assert.AreEqual("SM_*", own.namePattern);
+            Assert.AreEqual("Assets/Props/Doors", own.folderPattern);
+            Assert.IsTrue(own.lods && own.prefabStatic);
+            Assert.AreEqual(2, own.lodCount);
+            Assert.AreEqual(.5f, own.requirements.maxLodRatio, 1e-6f);
+            own.requirements.maxLodRatio = .9f;
+            own.prefabStatic = false;
+            Assert.AreEqual(.5f, general.requirements.maxLodRatio, 1e-6f, "the general recipe keeps its own requirements");
+            Assert.IsTrue(general.prefabStatic);
+
+            Assert.AreSame(own, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Door", "Assets/Props/Doors") }, recipes).recipe);
+            Assert.AreSame(general, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Bench", "Assets/Props") }, recipes).recipe);
+        }
+
+        [Test]
+        public void AFoldersOwnRecipe_IsOfferedOnlyWhereItWouldTakeTheModel()
+        {
+            var general = new PrepareRecipe();
+            PrepareRecipes.Subject Named(string name, string folder) => new PrepareRecipes.Subject("the name", name, folder);
+
+            Assert.AreEqual("Assets/Doors", PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }));
+            Assert.IsNull(PrepareRecipes.OwnFolder(null, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "no recipe takes it");
+            Assert.IsNull(PrepareRecipes.OwnFolder(new PrepareRecipe { folderPattern = "Assets/Doors" }, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "it has one");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets", new[] { Named("SM_Door", "Assets") }), "that is the whole project");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "", new[] { Named("SM_Door", "") }), "a scene object made from no model");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Scenes"), Named("Door", "Assets/Doors") }),
+                "the recipe takes the object by its own name, and the model in the folder has another");
         }
 
         [Test]
@@ -344,7 +405,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void Settings_GiveARecipeFromBeforeSceneCleanupAllOfItAndKeepItsOtherChoices()
+        public void Settings_GiveARecipeFromBeforeSceneCleanupWhatANewOneTakesOut_AndKeepItsOtherChoices()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
             owned.Add(settings);
@@ -355,9 +416,23 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsTrue(settings.MigrateRecipes());
 
-            Assert.AreEqual(FbxSceneFaults.All, recipe.fixScene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, recipe.fixScene);
+            Assert.AreEqual(FbxSceneFaults.None, recipe.fixScene & (FbxSceneFaults.HiddenObjects | FbxSceneFaults.Animation), "nobody asked for these to be taken out");
             Assert.IsFalse(recipe.prefabLodComponents, "a later choice is kept");
-            Assert.AreEqual(FbxSceneFaults.All, ((FixStep)recipe.Steps()[1]).Scene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, ((FixStep)recipe.Steps()[1]).Scene);
+        }
+
+        [Test]
+        public void SettingsFromBeforeRecipes_StartWithTheRecipeANewProjectHas()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"atlasResolution\":512}", settings);
+
+            settings.MigrateRecipes();
+
+            Assert.AreEqual(1, settings.recipes.Count);
+            Assert.AreEqual(JsonUtility.ToJson(PrepareRecipe.StaticMeshes()), JsonUtility.ToJson(settings.recipes[0]));
         }
 
         [Test]

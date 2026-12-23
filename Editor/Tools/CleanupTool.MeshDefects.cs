@@ -281,7 +281,7 @@ namespace SashaRX.UnityMeshLab
                 int zero = Defects(MeshCheck.Normals).Sum(d => d.extra);
                 if (zero > 0)
                     UiStatus.Message(UiState.Warning, $"{zero:N0} zero tangent(s) stay: a tangent comes from the UVs the normal map was baked on. "
-                        + "Press Tangents under Recalculate / Optimize below, or export the model again with tangents.");
+                        + "Press Recalculate Tangents under Recalculate / Optimize below, or export the model again with tangents.");
             }
         }
 

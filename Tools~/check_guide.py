@@ -55,7 +55,8 @@ def key(label):
                 space = False
             out.append(c.lower())
         i += 1
-    return ''.join(out)
+    # A setting each LOD has is one control, whichever LOD it stands for.
+    return re.sub(r'^lod\d+ ', 'lod ', ''.join(out))
 
 
 def stands_for_a_count(label, at):
@@ -225,9 +226,11 @@ def check(root):
 
 def self_test():
     for drawn, named in [('Fix 3 meshes', 'Fix 12 meshes'), ('Fix 3 meshes', 'Fix N meshes'), ('NaN / Inf', 'nan / inf'), ("Work on 'Crate'", 'Work on'), ('Fine-tuning (changed)', 'Fine-tuning'), ('Target: UV0', 'Target'),
-                         ('Save\u2026', 'Save'), ('\u25b8 Source', 'Source'), ('<b>Check All</b>', 'check all')]:
+                         ('Save\u2026', 'Save'), ('\u25b8 Source', 'Source'), ('<b>Check All</b>', 'check all'),
+                         ('LOD2 pixel error', 'LOD0 pixel error'), ('LOD12 triangle limit, %', 'LOD N triangle limit, %')]:
         assert key(drawn) == key(named), (drawn, key(drawn), key(named))
     assert key('UV1') != key('UV2') and key('3D') == '3d'
+    assert key('LOD0') != key('LOD1') and key('LOD0 (S)') == 'lod0' and key('LOD1 pixel error') != key('LOD1 triangle limit, %')
     assert labels_in('var a = $"Fix {n} meshes"; // "Not a label"') == {'fix meshes'}
     assert labels_in(r'x("Quote \"a\"", @"C:""b""", "Tools/Mesh Lab/Open")') >= {'quote "a"', 'open'}
 

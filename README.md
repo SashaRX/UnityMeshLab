@@ -93,7 +93,7 @@ Build a new low-poly static model with fresh UV0 and reprojected maps from a hig
 * **Keep hierarchy** remeshes and bakes every renderer as its own node and saves a rebuilt root prefab; the weld saves one `_LOD0` mesh.
 * **Save** writes an FBX (or mesh asset) + material + prefab + BaseColor / Normal / MetallicSmoothness / Occlusion PNGs and an HDR Emission EXR into a new folder; Built-in and URP.
 
-Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/REMESH_AND_BAKE.md).
+Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md).
 
 ## Foliage Normals
 
@@ -151,7 +151,7 @@ Runs the prepare chain on what is selected in the Project window or a scene: **V
 
 **Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply** run the same on the selection without the tab: as a background job, the progress and Cancel in the editor's Background Tasks (and the Mesh Lab window's strip when it is open), each target's result in the Console.
 
-A recipe can also run by itself: with **Run on Import** on (off by default) a model it matches is prepared the first time it is imported, the new models one after another in a background job of the same kind (a run you cancel is not started again by itself). For a whole project or folder from the command line:
+A recipe can also run by itself: with **Run on First Import** on (off by default) a model it matches is prepared the first time it is imported, the new models one after another in a background job of the same kind (a run you cancel is not started again by itself). For a whole project or folder from the command line:
 
 ```
 Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" [-preparePreview] [-prepareReport prepare.txt]
@@ -196,7 +196,7 @@ Ambient occlusion from a source model into a texture in the target's UVs.
 
 ## Diagnostics and debug surfaces
 
-The **Diagnostics** tab (parameter sweep, multi-model benchmark, report rebuild, log filters, hierarchical probe, FBX metrics export) and the other debug surfaces (UV0 Analysis & Fix in UV2 Transfer, the FBX Metrics menus, the Sweep Test Suite asset) are hidden by default. Enable them with **Edit → Project Settings → Mesh Lab → Developer → Show Debug UI**. The same settings page holds the project-wide defaults (sidecar mode, repack per mesh, the default AO target channel).
+The **Diagnostics** tab (parameter sweep, multi-model benchmark, report rebuild, log filters, hierarchical probe, FBX metrics export) and the other debug surfaces (UV0 Analysis & Fix in UV2 Transfer, the FBX Metrics menus, the Sweep Test Suite asset) are hidden by default. Enable them with **Edit → Project Settings → Mesh Lab → Debug → Show Debug UI**. The same settings page holds the project-wide defaults (sidecar mode, repack per mesh, the default AO target channel).
 
 ## Key characteristics
 
@@ -341,12 +341,13 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 
 ## Documentation
 
-* [Remesh & Bake](Documentation~/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
-* [Solid voxel recovery](Documentation~/REMESH_SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
-* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/TRANSFER_BENCHMARK.md)
+* [Remesh & Bake](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
+* [Solid voxel recovery](Documentation~/Dev/Remesh/SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
+* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
 * [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
+* [Engineering notes](Documentation~/Dev/README.md) — how the transfer, Remesh & Bake and their UV work inside, what was measured, what was tried
 * [CHANGELOG](CHANGELOG.md)
 
 ## License

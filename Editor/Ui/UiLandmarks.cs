@@ -278,7 +278,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A label as it is compared: what stands before a colon, a bracket, a quoted name or a ▸, without rich text, digits that count
         /// something, an ellipsis or a star, in lower case. "Fix 3 meshes" and "Fix 12 meshes" are one control, and
-        /// "Fix N meshes" names it on a page.
+        /// "Fix N meshes" names it on a page. A setting each LOD has ("LOD2 pixel error") is one control too, whichever
+        /// LOD it stands for; a level's own button ("LOD2") is not.
         /// </summary>
         internal static string Key(string label)
         {
@@ -300,7 +301,17 @@ namespace SashaRX.UnityMeshLab
                 if (space) { key.Append(' '); space = false; }
                 key.Append(char.ToLowerInvariant(c));
             }
-            return key.ToString();
+            return OfAnyLod(key.ToString());
+        }
+
+        // "lod2 pixel error" as "lod pixel error"; "lod2" alone, and "lod2–lod3", as they are.
+        static string OfAnyLod(string key)
+        {
+            const string Lod = "lod";
+            if (!key.StartsWith(Lod, StringComparison.Ordinal)) return key;
+            int at = Lod.Length;
+            while (at < key.Length && char.IsDigit(key[at])) at++;
+            return at > Lod.Length && at < key.Length && key[at] == ' ' ? Lod + key.Substring(at) : key;
         }
 
         static bool StartsTag(string label, int at) =>

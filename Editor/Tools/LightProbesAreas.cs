@@ -244,6 +244,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ReferenceEquals(areaScopeJob, job))
                     areaScopeJob = null;
+                // A calculation's read that went on behind another tab: the rooms are not watched any longer.
+                if (then != null && !IsActive)
+                    WatchRooms(false);
                 // Dropped meanwhile (the tab left, a read in one call): what it read is not the tab's.
                 if (ReferenceEquals(areaScopeDropped, job))
                 {
@@ -272,10 +275,18 @@ namespace SashaRX.UnityMeshLab
             var previous = areaScopeJob;
             areaScopeJob = job;
             if (Run(job))
+            {
+                areaScopeForStart = then != null;
                 return true;
+            }
             areaScopeJob = previous;
             return false;
         }
+
+        // The read in flight is a calculation's own, not the view's: leaving the tab, or coming back to it, does not stop it.
+        bool areaScopeForStart;
+
+        bool StartReads => areaScopeForStart && areaScopeJob != null && areaScopeJob.IsRunning && !ReferenceEquals(areaScopeDropped, areaScopeJob);
 
         // A read of the areas cancelled (declined until the areas or the scene change) or failed, said in the status.
         void SayReadEnd(UiJobOutcome outcome, Exception error, ProbeAreaSet set, Scene scene)
@@ -294,15 +305,14 @@ namespace SashaRX.UnityMeshLab
         // status says so, not a button that did nothing.
         void NotStarted(Action then)
         {
-            if (then != null && IsActive)
+            if (then != null && !closed)
                 SetStatus("The areas or the scene changed while they were read: nothing was started. Start it again.", false);
         }
 
         // Another of the tab's jobs starts now, or once the view's read of the areas in flight is over (it is short): the strip
         // holds one job at a time, and a read cancelled for it would leave the job waiting for its end anyway.
-        // A start left waiting is dropped when the tab is left or the window closes meanwhile (DropDeferredStarts): leaving
-        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone; and when
-        // another scene is active by then.
+        // A start left waiting goes on when the tab is left, as soon as the view's read, cancelled then, is over. It is dropped
+        // when the window closes meanwhile (DropDeferredStarts), and when another scene is active by then.
         internal void AfterAreaRead(Action start)
         {
             var reading = ViewRead();
@@ -315,7 +325,7 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             reading.Then((outcome, error) =>
             {
-                if (asked != deferredStarts || !IsActive)
+                if (asked != deferredStarts)
                     return;
                 // Asked in another scene than the one now active: what it would start is not the scene the user asked about.
                 if (scene == SceneManager.GetActiveScene())
@@ -328,7 +338,7 @@ namespace SashaRX.UnityMeshLab
         // The view's read in flight, of the areas or of the probe groups (a dropped one until it is over): the strip holds one job.
         UiJob ViewRead() => new[] { areaScopeJob, groupsJob, groupsDropped }.FirstOrDefault(job => job != null && job.IsRunning);
 
-        // Counts the times the tab was left: a start waiting for a read from before is out of date.
+        // Counts the times the window closed: a start waiting for a read from before is out of date.
         int deferredStarts;
 
         void DropDeferredStarts() => deferredStarts++;
@@ -358,7 +368,7 @@ namespace SashaRX.UnityMeshLab
         static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => UiLater.Cancel(callback);
 
         // A read in one call, a calculation's own read or leaving the tab supersedes the view's read, queued or in flight: the
-        // scene is not read twice.
+        // scene is not read twice. A calculation's own read ends here too when what it reads is forgotten (ForgetZones).
         void CancelAreaScopeRefresh()
         {
             UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
@@ -660,7 +670,7 @@ namespace SashaRX.UnityMeshLab
             if (room != null)
             {
                 row.state = UiState.Warning;
-                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
+                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, roofs one walks on). "
                     + "Its room's box still keeps the open ground's probes out.";
             }
             return row;

@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         void OnPreviewLodPicked(int lod);
     }
 
-    /// <summary>Optional input before the shared viewport handles orbit and spot selection.</summary>
+    /// <summary>Optional input before the shared viewport handles orbit and spot selection, and before Pick and Holes of its bar.</summary>
     internal interface IUvTool3DInput
     {
         void On3DInput(MeshViewport3D view, UnityEngine.Event input);
@@ -262,6 +262,9 @@ namespace SashaRX.UnityMeshLab
     {
         /// <summary>The object the unsaved work is on; null where it is the shown model. A look at a field.</summary>
         UnityEngine.GameObject WorkRoot { get; }
+
+        /// <summary>The work no longer reads that object (a remeshed model is a mesh of its own): it stays when the object is read again.</summary>
+        bool OutlivesRoot { get; }
     }
 
     /// <summary>

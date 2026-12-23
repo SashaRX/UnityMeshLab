@@ -613,7 +613,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade, "None takes the one made by hand out too");
             Assert.AreEqual(1, tool.HandMadeReport.Count);
             Assert.IsFalse(tool.HandMadeReport[0].stays);
-            Assert.IsTrue(tool.CanExportFbx, "a result that only takes collision away is saved");
+            Assert.IsTrue(tool.ResultStands, "a result that only takes collision away is saved");
         }
 
         [Test]
@@ -891,11 +891,11 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Model(1);
             Parts(CollisionPlan.Method.None);
-            Assert.IsFalse(tool.CanExportFbx, "nothing was generated yet");
+            Assert.IsFalse(tool.ResultStands, "nothing was generated yet");
             RunToEnd(tool.GenerateJob());
             Assert.IsEmpty(Generated);
             Assert.AreEqual(1, tool.ClearedSources);
-            Assert.IsTrue(tool.CanExportFbx, "what was saved for the part goes with the save, though no mesh was made");
+            Assert.IsTrue(tool.ResultStands, "what was saved for the part goes with the save, though no mesh was made");
         }
 
         [Test]
@@ -1019,7 +1019,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             typeof(CollisionMeshTool).GetMethod("StartGenerate", Private).Invoke(tool, null);
             Assert.IsTrue(tool.Busy);
-            Assert.IsFalse(tool.CanExportFbx, "no save while a generation is in flight");
+            Assert.IsFalse(tool.ResultStands, "no save while a generation is in flight");
         }
     }
 }

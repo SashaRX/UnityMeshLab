@@ -1,7 +1,8 @@
 // VisibilityTool.Kept.cs — the Visibility tab's last result over a reload of the scripts, Play Mode, a closed window and a
 // restart: kept for the open scenes after every run (VisibilityKeptResult) and shown again when the tab opens over them with
 // nothing to show. A result taken back is marked with its time, and as out of date unless the scenes were watched all along
-// and nothing that matters changed. Writing and reading go a few ms a step from the editor's update, the file on a worker.
+// and nothing that matters changed. Writing and reading go a few ms a step from the editor's update, the file on a worker;
+// the scripts reload only once a result is written: a run of minutes ends more often than not with a reload waiting for it.
 
 using System;
 using System.Collections.Generic;
@@ -16,11 +17,23 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<float> keeping;
         const float NextUpdate = -1f;
         const double KeepSliceSeconds = .004;
-        // The open scenes the result shown was calculated in (VisibilityKeptResult.OpenScenes; null: one was never saved),
-        // when, and whether it was taken back from disk.
+        // What is in flight writes: the scripts' reload waits for it (reloadHeld), up to this long, and what is left of it is
+        // then written before the reload, up to that long.
+        bool keepingWrites, reloadHeld;
+        double reloadHeldUntil;
+        const double HoldReloadSeconds = 60.0, FinishSeconds = 1.0;
+        // The open scenes the result shown is kept for (VisibilityKeptResult.OpenScenes; null: it is not, one was never saved),
+        // when it was calculated, and whether it was taken back from disk.
         string resultScenes;
         DateTime resultTime;
         bool resultKept;
+        // The loaded scenes the result shown was calculated in, and those of the run in flight (VisibilityKeptResult.Loaded).
+        string resultLoaded, runLoaded;
+        // Scenes were opened or closed during a run or a job of the tab: looked at once it is over.
+        bool scenesWaiting;
+        const string OtherScenes = "other scenes are open";
+        // The loaded scenes the user was last told of as other ones than the result's.
+        string toldLoaded;
         // Play Mode is on and a result of these scenes waits on disk: its objects are found again once Play Mode is over.
         bool keptForLater;
 
@@ -28,7 +41,6 @@ namespace SashaRX.UnityMeshLab
         void Keep(DateTime when)
         {
             resultTime = when;
-            resultKept = false;
             resultScenes = EditorApplication.isPlaying ? null : VisibilityKeptResult.OpenScenes();
             if (resultScenes == null) return;
             var kept = new VisibilityKeptResult.Kept
@@ -38,15 +50,23 @@ namespace SashaRX.UnityMeshLab
             if (runDetails != null) kept.notes.Add(runDetails);
             kept.notes.AddRange(resultScene.notes);
             kept.warnings.AddRange(resultScene.warnings);
-            VisibilityKeptResult.Fresh(kept);
-            if (stale) VisibilityKeptResult.Changed(staleWhy);
-            InSteps(Keeping(kept, results));
+            // One taken back whose age is not known does not become a result of now by being saved again.
+            VisibilityKeptResult.Fresh(kept, stale ? staleWhy ?? "" : null);
+            InSteps(Keeping(kept, results), writes: true);
         }
 
         static IEnumerator<float> Keeping(VisibilityKeptResult.Kept kept, List<VisibilityResult> all)
         {
+            string loaded = VisibilityKeptResult.Loaded();
             var gather = VisibilityKeptResult.Gather(all, kept);
             while (gather.MoveNext()) yield return gather.Current;
+            // A scene closed meanwhile took objects of the result with it: what is left is no result of these scenes, and must
+            // not take the place of the one kept for them.
+            if (!VisibilityKeptResult.StillLoaded(loaded) || kept.rows.Count == 0 && all.Count > 0)
+            {
+                UvtLog.Info("[Visibility] The result was not kept: its scenes were closed before it was written.");
+                yield break;
+            }
             string folder = VisibilityKeptResult.Folder;
             using (var write = UiJob.Wait("Keeping the Visibility result", _ => { VisibilityKeptResult.Write(folder, kept); return true; }, _ => { }, NextUpdate))
                 while (write.MoveNext()) yield return write.Current;
@@ -57,20 +77,48 @@ namespace SashaRX.UnityMeshLab
         void ScenesChanged()
         {
             keptForLater = false;
-            if (Running) return;
+            // Asked for before the window closed.
+            if (!watching) return;
+            if (Running)
+            {
+                // The run goes on with the scenes it read. It gives a result of those, whatever is open when it ends.
+                if (!removing && VisibilityKeptResult.Loaded() != runLoaded) runStaleWhy ??= OtherScenes;
+                if (scenesWaiting) return;
+                scenesWaiting = true;
+                WhenIdle(ScenesSettled);
+                return;
+            }
             string scenes = VisibilityKeptResult.OpenScenes();
             if (results != null)
             {
                 if (!Gone())
                 {
-                    if (scenes != resultScenes && resultScenes != null) MarkStale("other scenes are open");
+                    MarkOtherScenes();
                     return;
                 }
                 Drop();
             }
             if (scenes == null || !VisibilityKeptResult.Exists(VisibilityKeptResult.Folder, scenes)) return;
             keptForLater = EditorApplication.isPlayingOrWillChangePlaymode;
-            if (!keptForLater) InSteps(TakingBack(scenes));
+            if (!keptForLater) InSteps(TakingBack(scenes), writes: false);
+        }
+
+        // Said once for each set of scenes: a result the user took all the same is not asked about again for the same ones each
+        // time the tab is shown.
+        void MarkOtherScenes()
+        {
+            string loaded = VisibilityKeptResult.Loaded();
+            if (loaded == resultLoaded || loaded == toldLoaded) return;
+            MarkStale(OtherScenes);
+            if (staleWhy == OtherScenes) toldLoaded = loaded;
+        }
+
+        // A run or a job of the tab is over: the scenes opened or closed meanwhile are looked at now.
+        void ScenesSettled()
+        {
+            if (!scenesWaiting || Running) return;
+            scenesWaiting = false;
+            Later(ScenesChanged);
         }
 
         void OnPlayMode(PlayModeStateChange change)
@@ -104,7 +152,9 @@ namespace SashaRX.UnityMeshLab
             scene.notes.AddRange(kept.notes);
             scene.warnings.AddRange(kept.warnings);
             runDetails = null;
+            VisibilitySceneChanges.ForgetMade();
             Take(all, scene, kept.settings);
+            resultLoaded = VisibilityKeptResult.Loaded();
             resultScenes = scenes;
             resultTime = kept.Time;
             resultKept = true;
@@ -113,23 +163,63 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One at a time: a new result replaces one still being written, whose file it would overwrite.
-        void InSteps(IEnumerator<float> steps)
+        void InSteps(IEnumerator<float> steps, bool writes)
         {
             StopKeeping();
             keeping = steps;
+            keepingWrites = writes;
+            if (writes)
+            {
+                EditorApplication.LockReloadAssemblies();
+                reloadHeld = true;
+                reloadHeldUntil = EditorApplication.timeSinceStartup + HoldReloadSeconds;
+                FinishBeforeTheEnd(true);
+            }
             Updates(KeepStep, true);
         }
 
+        // Whatever is in flight ends here, written, given up or failed, and the reload it held goes with it.
         void StopKeeping()
         {
             Updates(KeepStep, false);
-            keeping?.Dispose();
+            FinishBeforeTheEnd(false);
+            var steps = keeping;
             keeping = null;
+            keepingWrites = false;
+            try { steps?.Dispose(); }
+            finally { LetReload(); }
+        }
+
+        void LetReload()
+        {
+            if (!reloadHeld) return;
+            reloadHeld = false;
+            EditorApplication.UnlockReloadAssemblies();
+        }
+
+        // What ends the tab with a result half written: a reload that did not wait (Play Mode, or a write that took longer
+        // than the reload is held for) and the editor closing.
+        void FinishBeforeTheEnd(bool on)
+        {
+            AssemblyReloadEvents.beforeAssemblyReload -= FinishKeeping;
+            EditorApplication.quitting -= FinishKeeping;
+            if (!on) return;
+            AssemblyReloadEvents.beforeAssemblyReload += FinishKeeping;
+            EditorApplication.quitting += FinishKeeping;
+        }
+
+        // The rest of the writing now, as far as it gets in the time: the tab does not come back to it.
+        void FinishKeeping()
+        {
+            double until = EditorApplication.timeSinceStartup + FinishSeconds;
+            while (keeping != null && EditorApplication.timeSinceStartup < until) KeepStep();
+            StopKeeping();
         }
 
         void KeepStep()
         {
             double until = EditorApplication.timeSinceStartup + KeepSliceSeconds;
+            if (reloadHeld && until > reloadHeldUntil) LetReload();
             try
             {
                 do

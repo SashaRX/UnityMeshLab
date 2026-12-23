@@ -253,7 +253,8 @@ namespace SashaRX.UnityMeshLab
         // Also the corners of walls that stand aslant to the world's axes, read from the walls' outline (ProbeWallCorners).
         public bool OutlineCorners;
         // The air over the places is read in layers with the light of each cell and joined into volumes of one light
-        // (ProbeAirField): for the run's author to look at; no probe is placed by it yet.
+        // (ProbeAirField) for the run's author to look at, also where the probes are placed by the rounds. With
+        // StructurePlacement they are read in any case: the probes come from them.
         public bool AirLayers;
         // The probes are read from the structure of the air (ProbeStructurePlacement): the vertices of its volumes of one
         // light and of its outline, one selection by weight, the last pass; the rounds, the clean-up and the passes across the

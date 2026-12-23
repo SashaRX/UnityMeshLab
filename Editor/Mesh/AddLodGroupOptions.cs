@@ -1,8 +1,10 @@
 // AddLodGroupOptions.cs — how making a LODGroup by name treats a mesh with fewer LOD levels than the group (none at all,
 // or a chain that ends early: Slat_LOD0/1 beside Frame_LOD0/1/2): left out of the group, or its last level carried
-// into every level it misses. One per-user switch (EditorPrefs), shared by UV2 Transfer's Setup and LOD Gen.
+// into every level it misses. One per-user switch (EditorPrefs), shared by UV2 Transfer's Setup, LOD Gen, LOD Setup and
+// Cleanup; and the Add LODGroup button of the last two, a LODGroup of the meshes their screen has counted.
 
 using UnityEditor;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -42,6 +44,24 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(value
                 ? "A part with fewer LODs shows its last one at the levels it misses, and goes when the model goes."
                 : "A part with fewer LODs stays out of the LODGroup: always drawn, never switched.");
+        }
+
+        internal const string AddTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. A part with fewer LODs than " +
+            "the others follows the switch \"" + Label + "\". Without such names all the meshes are one level, hidden only when the model is lower than 1 % of the screen. " +
+            "Collision meshes and the meshes of a LODGroup further down stay as they are. One Undo step.";
+
+        /// <summary>
+        /// Add LODGroup: a LODGroup on <paramref name="model"/> of the meshes a model without one is counted by
+        /// (<see cref="UvToolContext.StandaloneRenderers"/>), each at the level its name says. Null, and nothing changed, when
+        /// it has none; <paramref name="words"/> says what the group holds and leaves out.
+        /// </summary>
+        internal static LODGroup AddTo(GameObject model, out string words)
+        {
+            bool everyLevel = NoLodsInEveryLevel;
+            var lodGroup = LodHierarchy.CreateByName(model, UvToolContext.StandaloneRenderers(model), everyLevel, out int levels,
+                out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff);
+            words = lodGroup == null ? "" : $"{levels} level{(levels == 1 ? "" : "s")}" + Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel);
+            return lodGroup;
         }
 
         /// <summary>What became of the parts with fewer LODs than a new group, for the log and the tab: "" for none.</summary>

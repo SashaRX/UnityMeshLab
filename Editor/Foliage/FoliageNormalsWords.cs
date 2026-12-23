@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab
             SmoothStage = "Smooth the Shape", EvenOutStage = "Even Out the Shape", NormalsStage = "Leaf Normals";
 
         // The fields a sentence below sends the user to.
-        internal const string LeavesAre = "Leaves are", ChooseObjects = "Choose objects", Detail = "Detail", Softness = "Softness",
+        internal const string LeavesAre = "Leaves are", CrownShape = "Crown shape", ChooseObjects = "Choose objects", Detail = "Detail", Softness = "Softness",
             SetByCount = "Set by count", SphereCount = "Sphere count", MostSpheres = "Most spheres", Spacing = "Spacing",
             OnVertices = "On vertices", InTriangleCentres = "In triangle centres", MergeCloser = "Merge closer than",
             SphereSize = "Sphere size", SizeVariation = "Size variation", SphereRoundness = "Sphere roundness",
@@ -39,7 +39,6 @@ namespace SashaRX.UnityMeshLab
             ("Scatter exceeds one million", $"Too many places for spheres. Raise {Spacing} under {SpheresStage}."),
             ("Scatter candidate budget", $"Too many places for spheres. Raise {Spacing}, or turn {OnVertices} and {InTriangleCentres} off, under {SpheresStage}."),
             ("Voxel envelope bounds exceed", $"The shape came out too far from its spheres. Raise {Detail}, or {SphereSize} under {SpheresStage}."),
-            ("Proxy triangle budget must be", $"{TriangleLimit} must be between 4 and {FoliageNormalsSettings.HardProxyTriangleCap:N0}."),
             ("Proxy triangle budget exceeded", $"The shape needs more triangles than the limit. Lower {Detail}, or raise {TriangleLimit} under {ShapeStage}."),
             ("half its volume", $"Smoothing changed the shape too much. Lower {Softness}, or {Strength} under {SmoothStage}."),
             ("Smoothing inverted", $"Smoothing turned the shape inside out. Lower {Softness}, or {Strength} under {SmoothStage}."),

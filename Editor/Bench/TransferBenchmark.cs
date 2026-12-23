@@ -191,7 +191,7 @@ namespace SashaRX.UnityMeshLab
                     load = () => Task.FromResult(LoadCapture(file, manifest.schema, captured)) });
                 ++added;
             }
-            if (added == 0) throw new InvalidDataException("Capture has no completed transfer pairs. Use Capture next run, then Transfer or Full Pipeline: " + path);
+            if (added == 0) throw new InvalidDataException("The capture has no finished run: tick Capture the next UV2 run in Diagnostics, then run UV2 Transfer. " + path);
         }
 
         static void AddAssetJobs(Config config, List<Job> jobs)

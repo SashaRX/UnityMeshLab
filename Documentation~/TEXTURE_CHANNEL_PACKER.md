@@ -3,7 +3,7 @@
 Open **Tools → Mesh Lab → Open Mesh Lab**, then select the **Texture Packer** tab.
 The tool is available only inside Mesh Lab; there is no standalone window or menu entry.
 
-Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot, anywhere on its row, or use its `…` button.
+Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot, anywhere on its row, or use its **Choose…** button.
 Files can come from anywhere on disk. Source files are read directly; they are
 never copied into the project and their Unity import settings are never changed.
 TGA inputs support raw/RLE 24/32-bit true color and 8-bit grayscale, with either
@@ -27,7 +27,10 @@ albedo in RGB, a mask in A, then choose R on the mask slot. An assigned alpha
 slot overrides the RGB image's alpha. Empty scalar slots use an editable byte
 constant (255 initially). With whole RGB, an empty alpha slot uses the RGB alpha
 when enabled (the slot then offers no value), otherwise the alpha constant. Files without
-alpha are opaque. MRCA channel meaning is determined by your shader; no channel is
+alpha are opaque, so an image without an alpha (or with one that is white all over) put into
+an A slot is read by its R instead, and the slot says so; the next image with an alpha is read
+by it again. R, G or B chosen by hand, and the channels kept from the last session, stay as
+they are. MRCA channel meaning is determined by your shader; no channel is
 inverted. **Holds** in each mask channel is a note for you, such as "Metallic": it is
 kept with the tab's settings and changes no texture.
 

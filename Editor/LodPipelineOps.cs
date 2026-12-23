@@ -487,9 +487,11 @@ namespace SashaRX.UnityMeshLab
                     sources.Add((e, src));
                 }
                 if (sources.Count == 0) { error = "No source meshes found"; return null; }
-                var lods = LodsBeforeGeneration(ctx.LodGroup.GetLODs(), replaceGenerated ? ctx.GeneratedLodObjects : null, out float cull);
+                var slots = ctx.LodGroup.GetLODs();
+                var remade = MadeAgain(slots, replaceGenerated ? ctx.GeneratedLodObjects : null, startLod);
+                var lods = LodsBeforeGeneration(slots, remade, out float cull);
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
-                try { RefuseUnsafeReplacement(ctx.LodGroup, lods, startLod, opts.count); }
+                try { RefuseUnsafeReplacement(ctx.LodGroup, lods, startLod, opts.count, remade); }
                 catch (System.InvalidOperationException refused) { error = refused.Message; return null; }
                 return new Run(ctx, startLod, opts, replaceGenerated, sources, PlannedTransitions(lods, cull, startLod, opts.count));
             }
@@ -578,6 +580,8 @@ namespace SashaRX.UnityMeshLab
                     }
                     else
                     {
+                        // A run that starts later keeps the levels before it, the reduced source level among them.
+                        if (startLod != ctx.SourceLodIndex + 1) break;
                         if (entry.repackedMesh != null) continue;
                         shown = LodSourceReductions.FullOf(filter.sharedMesh);
                         if (shown == null) continue;
@@ -713,17 +717,20 @@ namespace SashaRX.UnityMeshLab
             bool committed = false;
             var pendingMeshes = new List<Mesh>();
             List<SourceSwap> sourceSwaps = null;
+            int[] slotNow = null;
             try
             {
                 CheckGenerationCancellation(cancelled);
-                if (replaceGenerated) LodGroupUtility.ClearGeneratedLods(ctx, refreshContext: false);
-                UvToolContext.CompactLodArray(ctx.LodGroup, removeEmptySlots: true);
-                var newLods = new List<LOD>(ctx.LodGroup.GetLODs());
-                // Where the model is culled today: the last appended level takes it over.
+                // The levels the run keeps, each in its own slot: a slot emptied before one of them is filled again by
+                // its number, never by the level after it moving up. The cull height goes to the last appended level.
+                var slots = ctx.LodGroup.GetLODs();
+                var remade = MadeAgain(slots, replaceGenerated ? ctx.GeneratedLodObjects : null, startLod);
+                var newLods = LodsBeforeGeneration(slots, remade, out float cullHeight);
                 int existingLods = newLods.Count;
-                float cullHeight = existingLods > 0 ? newLods[existingLods - 1].screenRelativeTransitionHeight : 0;
+                RefuseUnsafeReplacement(ctx.LodGroup, newLods, startLod, opts.count, remade);
+                if (remade.Count > 0) LodGroupUtility.TakeOutGenerated(ctx, remade, newLods.ToArray());
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(newLods, startLod);
-                RefuseUnsafeReplacement(ctx.LodGroup, newLods, startLod, opts.count);
+                var staying = RenderersOutside(newLods, startLod, opts.count);
                 // The heights the levels' errors were worked out with (Plan): the group must still end with them,
                 // or a level would show at another size than its error was set for.
                 var heightsNow = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
@@ -821,9 +828,11 @@ namespace SashaRX.UnityMeshLab
                             var oldRenderers = newLods[lodLevel].renderers;
                             if (oldRenderers != null)
                                 foreach (var oldR in oldRenderers)
-                                    if (oldR != null && oldR.gameObject != null)
+                                    // A part shown at a level that stays too (a trunk in LOD0 and LOD1) only leaves this one.
+                                    if (oldR != null && oldR.gameObject != null && !staying.Contains(oldR))
                                         LodGroupUtility.RemoveLevelObject(oldR.gameObject);
-                            newLods[lodLevel] = new LOD(newLods[lodLevel].screenRelativeTransitionHeight, lodRenderers.ToArray());
+                            newLods[lodLevel] = new LOD(newLods[lodLevel].screenRelativeTransitionHeight, lodRenderers.ToArray())
+                                { fadeTransitionWidth = newLods[lodLevel].fadeTransitionWidth };
                         }
                         else
                         {
@@ -844,6 +853,7 @@ namespace SashaRX.UnityMeshLab
                     for (int i = Mathf.Max(0, existingLods - 1); i < newLods.Count; i++)
                         newLods[i] = new LOD(heights[i], newLods[i].renderers) { fadeTransitionWidth = newLods[i].fadeTransitionWidth };
                 }
+                newLods = WithoutEmptyLevels(newLods, slots.Length, out slotNow);
                 ctx.LodGroup = LodGroupUtility.Rebuild(ctx.LodGroup.gameObject, newLods.ToArray());
                 AssetDatabase.SaveAssets();
                 committed = true;
@@ -902,7 +912,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             FinishSourceSwaps(sourceSwaps);
-            DropReplacedEntries(ctx, startLod, opts.count);
+            MoveEntries(ctx, slotNow, startLod, opts.count);
             RegisterNewLodEntries(ctx);
             ctx.GeneratedLodObjects.RemoveAll(go => go == null);
             ctx.GeneratedLodObjects.AddRange(result.generatedObjects);
@@ -939,11 +949,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The levels a run appends to, without touching the group: <paramref name="lods"/> with
-        /// the renderers of <paramref name="generated"/> (null: none) taken out as
-        /// <see cref="LodGroupUtility.ClearGeneratedLods"/> takes them, then emptied slots dropped as
-        /// <see cref="UvToolContext.CompactLodArray"/> drops them. <paramref name="cull"/>: the last
-        /// height left, where the model is culled.
+        /// The generated objects a run from <paramref name="startLod"/> makes again: those shown at that level or a
+        /// later one, and those no level shows. One shown before the start stays, as every level before it does.
+        /// </summary>
+        internal static HashSet<GameObject> MadeAgain(LOD[] lods, IEnumerable<GameObject> generated, int startLod)
+        {
+            var again = new HashSet<GameObject>();
+            if (generated == null) return again;
+            foreach (var go in generated)
+                if (go != null) again.Add(go);
+            for (int i = 0; i < lods.Length && i < startLod; i++)
+                if (lods[i].renderers != null)
+                    foreach (var renderer in lods[i].renderers)
+                        if (renderer != null) again.Remove(renderer.gameObject);
+            return again;
+        }
+
+        /// <summary>
+        /// The levels a run keeps, without touching the group: <paramref name="lods"/> with the renderers of
+        /// <paramref name="generated"/> (null: none) taken out. Each level stays in its own slot: one left empty before a
+        /// kept level is an empty slot here, which the run fills by its number, and only what follows the last kept
+        /// level is dropped. <paramref name="cull"/>: the last height left, where the model is culled; with generated
+        /// levels gone from the end, the last kept one takes theirs.
         /// </summary>
         internal static List<LOD> LodsBeforeGeneration(LOD[] lods, IEnumerable<GameObject> generated, out float cull)
         {
@@ -951,29 +978,53 @@ namespace SashaRX.UnityMeshLab
             if (generated != null)
                 foreach (var go in generated)
                     if (go != null) generatedSet.Add(go);
-            var heights = new float[lods.Length];
-            var kept = new bool[lods.Length];
-            var remaining = new List<Renderer>[lods.Length];
+            var result = new List<LOD>();
+            int kept = 0;
             for (int i = 0; i < lods.Length; i++)
             {
-                heights[i] = lods[i].screenRelativeTransitionHeight;
-                remaining[i] = new List<Renderer>();
+                var remaining = new List<Renderer>();
                 if (lods[i].renderers != null)
                     foreach (var renderer in lods[i].renderers)
-                        if (renderer != null && !generatedSet.Contains(renderer.gameObject)) remaining[i].Add(renderer);
-                kept[i] = remaining[i].Count > 0;
+                        if (renderer != null && !generatedSet.Contains(renderer.gameObject)) remaining.Add(renderer);
+                result.Add(WithHeight(lods[i], lods[i].screenRelativeTransitionHeight, remaining.ToArray()));
+                if (remaining.Count > 0) kept = i + 1;
             }
-            // Clearing changes the heights only when it had something to take out.
-            var keptHeights = generatedSet.Count > 0 ? LodGroupUtility.TransitionsAfterRemoval(heights, kept) : null;
-            var result = new List<LOD>();
-            for (int i = 0; i < lods.Length; i++)
+            result.RemoveRange(kept, result.Count - kept);
+            // Taking levels out changes the heights only when there was something to take out.
+            if (generatedSet.Count > 0 && kept > 0 && kept < lods.Length)
             {
-                if (!kept[i]) continue;
-                float height = keptHeights != null ? keptHeights[result.Count] : heights[i];
-                result.Add(new LOD(height, remaining[i].ToArray()));
+                var last = result[kept - 1];
+                result[kept - 1] = WithHeight(last, Mathf.Min(last.screenRelativeTransitionHeight, lods[lods.Length - 1].screenRelativeTransitionHeight), last.renderers);
             }
-            cull = result.Count > 0 ? result[result.Count - 1].screenRelativeTransitionHeight : 0;
+            cull = kept > 0 ? result[kept - 1].screenRelativeTransitionHeight : 0;
             return result;
+        }
+
+        static LOD WithHeight(LOD lod, float height, Renderer[] renderers)
+            => new LOD(height, renderers) { fadeTransitionWidth = lod.fadeTransitionWidth };
+
+        /// <summary>
+        /// <paramref name="lods"/> without the slots that show nothing: the model would vanish at their sizes. The level
+        /// before such a slot shows on to its height, so the one after it still takes over where it did.
+        /// <paramref name="slotNow"/>: where each of the group's first <paramref name="slots"/> slots went, -1 for one dropped.
+        /// </summary>
+        internal static List<LOD> WithoutEmptyLevels(List<LOD> lods, int slots, out int[] slotNow)
+        {
+            var filled = new List<LOD>();
+            slotNow = new int[slots];
+            for (int i = 0; i < slots; i++) slotNow[i] = -1;
+            for (int i = 0; i < lods.Count; i++)
+            {
+                if (lods[i].renderers == null || lods[i].renderers.Length == 0)
+                {
+                    int before = filled.Count - 1;
+                    if (before >= 0) filled[before] = WithHeight(filled[before], lods[i].screenRelativeTransitionHeight, filled[before].renderers);
+                    continue;
+                }
+                if (i < slots) slotNow[i] = filled.Count;
+                filled.Add(lods[i]);
+            }
+            return filled;
         }
 
         /// <summary>
@@ -1036,32 +1087,67 @@ namespace SashaRX.UnityMeshLab
         /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
         /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
         /// free to the tab; destroying it would lose what the tab cannot generate again. The same for an object
-        /// with something else below it in the Hierarchy: the LODGroup itself, or a part of a level that stays.
+        /// with something else on it or below it in the Hierarchy: the LODGroup itself, a part of a level that stays,
+        /// a collider, a light. <paramref name="remade"/>: the generated objects of an earlier run that go too.
         /// </summary>
-        static void RefuseUnsafeReplacement(LODGroup group, List<LOD> lods, int startLod, int count)
+        static void RefuseUnsafeReplacement(LODGroup group, List<LOD> lods, int startLod, int count, IReadOnlyCollection<GameObject> remade)
         {
+            var staying = RenderersOutside(lods, startLod, count);
             var going = new HashSet<Renderer>();
             for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
                 if (lods[level].renderers != null) going.UnionWith(lods[level].renderers);
-            for (int level = startLod; level < startLod + count && level < lods.Count; level++)
+            going.ExceptWith(staying);
+            foreach (var go in remade)
+                if (go.TryGetComponent<Renderer>(out var made)) going.Add(made);
+            for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
             {
-                if (level < 0 || lods[level].renderers == null) continue;
+                if (lods[level].renderers == null) continue;
                 foreach (var renderer in lods[level].renderers)
                     if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
                         throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
                             "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
                 foreach (var renderer in lods[level].renderers)
                 {
-                    if (renderer == null) continue;
-                    string below = group.transform.IsChildOf(renderer.transform) ? "the LODGroup" : null;
-                    if (below == null)
-                        foreach (var other in renderer.GetComponentsInChildren<Renderer>(true))
-                            if (!going.Contains(other)) { below = $"'{other.name}'"; break; }
-                    if (below != null)
-                        throw new System.InvalidOperationException($"LOD{level}'s object '{renderer.name}' cannot be replaced: {below} stands on it or below it " +
-                            "in the Hierarchy and would go with it. Move it out first, or start at a later level.");
+                    if (renderer == null || !going.Contains(renderer)) continue;
+                    string held = WouldGoWith(group, renderer, going);
+                    if (held != null) throw new System.InvalidOperationException($"LOD{level}'s object '{renderer.name}' cannot be replaced: {held}");
                 }
             }
+            foreach (var go in remade)
+            {
+                string held = go.TryGetComponent<Renderer>(out var made) ? WouldGoWith(group, made, going) : null;
+                if (held != null) throw new System.InvalidOperationException($"'{go.name}', made here before, cannot be replaced: {held}");
+            }
+        }
+
+        // What goes with a level's object when a run replaces it, in the words of the refusal; null when nothing does.
+        static string WouldGoWith(LODGroup group, Renderer renderer, HashSet<Renderer> going)
+        {
+            const string Below = " stands on it or below it in the Hierarchy and would go with it. Move it out first, or start at a later level.";
+            if (group.transform.IsChildOf(renderer.transform)) return "the LODGroup" + Below;
+            foreach (var other in renderer.GetComponentsInChildren<Renderer>(true))
+                if (!going.Contains(other)) return $"'{other.name}'" + Below;
+            // An object of a prefab is only switched off in its instance, with all it holds: the save switches it on again.
+            if (LodGroupUtility.OwnedByPrefab(renderer.gameObject)) return null;
+            foreach (var component in renderer.GetComponents<Component>())
+                if (!(component is Transform || component is MeshFilter || component is MeshRenderer))
+                    return $"its {(component == null ? "missing script" : component.GetType().Name)} would go with it. Remove it first, or start at a later level.";
+            foreach (var below in renderer.GetComponentsInChildren<Transform>(true))
+            {
+                // The object of another replaced renderer is looked at in its own turn, a node that only holds such objects is nothing itself.
+                if (below == renderer.transform || below.TryGetComponent<Renderer>(out _)) continue;
+                if (below.childCount == 0 || below.GetComponents<Component>().Length > 1) return $"'{below.name}'" + Below;
+            }
+            return null;
+        }
+
+        // The renderers shown at a level the run does not write.
+        static HashSet<Renderer> RenderersOutside(List<LOD> lods, int startLod, int count)
+        {
+            var renderers = new HashSet<Renderer>();
+            for (int level = 0; level < lods.Count; level++)
+                if ((level < startLod || level >= startLod + count) && lods[level].renderers != null) renderers.UnionWith(lods[level].renderers);
+            return renderers;
         }
 
         /// <summary>
@@ -1088,14 +1174,21 @@ namespace SashaRX.UnityMeshLab
             throw new System.OperationCanceledException(CancellationMessage);
         }
 
-        // A level of the model the run made again: its entries stand for objects no longer in the group, and with them
-        // in the list the new level's would not be added.
-        static void DropReplacedEntries(UvToolContext ctx, int startLod, int count)
+        /// <summary>
+        /// After a run the context's entries follow their levels to the slots they stand in now (<paramref name="slotNow"/>,
+        /// by the slot before). Those of a level made again go: they stand for objects no longer in the group, and with
+        /// them in the list the new level's would not be added.
+        /// </summary>
+        static void MoveEntries(UvToolContext ctx, int[] slotNow, int startLod, int count)
         {
-            var shown = new HashSet<Renderer>();
-            foreach (var lod in ctx.LodGroup.GetLODs())
-                if (lod.renderers != null) shown.UnionWith(lod.renderers);
-            ctx.MeshEntries.RemoveAll(e => e.lodIndex >= startLod && e.lodIndex < startLod + count && (e.renderer == null || !shown.Contains(e.renderer)));
+            int Now(int slot) => slot < 0 || slot >= slotNow.Length ? slot : slotNow[slot];
+            var lods = ctx.LodGroup.GetLODs();
+            bool Shown(Renderer renderer, int slot) =>
+                slot >= 0 && slot < lods.Length && lods[slot].renderers != null && System.Array.IndexOf(lods[slot].renderers, renderer) >= 0;
+            ctx.MeshEntries.RemoveAll(entry => entry.renderer == null || Now(entry.lodIndex) < 0 ||
+                entry.lodIndex >= startLod && entry.lodIndex < startLod + count && !Shown(entry.renderer, Now(entry.lodIndex)));
+            foreach (var entry in ctx.MeshEntries) entry.lodIndex = Now(entry.lodIndex);
+            ctx.SourceLodIndex = System.Math.Max(0, Now(ctx.SourceLodIndex));
         }
 
         static void RegisterNewLodEntries(UvToolContext ctx)

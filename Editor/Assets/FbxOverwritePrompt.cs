@@ -90,7 +90,9 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 int several = rows.Count(r => r.SeveralInstances);
-                string files = rows.Count == 1 ? "1 FBX file" : rows.Count + " FBX files";
+                // A colour variant may have only its prefab there.
+                string kind = rows.All(r => SidecarStore.IsFbxPath(r.path)) ? " FBX file" : " file";
+                string files = rows.Count + kind + (rows.Count == 1 ? "" : "s");
                 string text = $"This save replaces {files} on disk.";
                 if (several == 1) text += " One of them is placed several times in the open scenes: every placement changes.";
                 else if (several > 1) text += $" {several} of them are placed several times in the open scenes: every placement changes.";

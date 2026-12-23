@@ -1,13 +1,15 @@
 // VisibilitySceneChanges.cs — whether an edit in the open scenes can change what a visibility run found, and in which words
 // to say so. A run reads the shown renderers with their meshes and materials, the terrains and where the player walks; an
 // edit of anything else (a light, a script's field, a probe group, a renamed object, an empty one, the order in the
-// Hierarchy, a material's colour) leaves its result as good as it was. With the renderers and materials the run read
-// (VisibilityScene.readRenderers, readMaterials) an object whose name alone changed is told from one turned off; without
-// them (a result kept from an earlier session) every edit of an object with geometry counts. What was deleted cannot be
-// asked what it was: it counts, unless it was made since and held nothing. Reads Unity objects: main thread.
+// Hierarchy, a material's colour) leaves its result as good as it was. With what the run read (VisibilityScene.readRenderers,
+// readMaterials, readObjects) an object whose name alone changed is told from one turned off, moved to another layer or
+// named as a door, and a deleted one that held something from one that did not; without it (a result kept from an earlier
+// session) every edit that may be such a change counts: a result wrongly taken as current turns off what the player sees.
+// Reads Unity objects: main thread.
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
@@ -26,6 +28,16 @@ namespace SashaRX.UnityMeshLab
             // The renderers the tab turned on or off since, with what else of them bears on the view (ViewSignature): no
             // change of theirs that leaves it alone counts.
             public Dictionary<int, string> toggled;
+            // The objects as the run found them (VisibilityScene.readObjects); null: not known.
+            public VisibilityReadObjects objects;
+            // The scenes changed since the run, and the user took its result all the same: what stood under an object then may
+            // stand under another now.
+            public bool changedSince;
+
+            internal bool Known => renderers != null && objects != null && settings != null;
+
+            // Whether the object of the id may have held something a run reads, on it or under it.
+            internal bool MayHaveHeld(int id) => !Known || changedSince || objects.Held(id);
         }
 
         // Objects made since that held no geometry: their deletion changes nothing. Kept small.
@@ -33,6 +45,12 @@ namespace SashaRX.UnityMeshLab
         const int MostCreated = 4096;
         // An object with more renderers under it than this is not looked through: its edit counts.
         const int MostRenderers = 4096;
+
+        /// <summary>
+        /// A run starts, or a result is taken as it stands: an object made empty before it may hold a level's walls by then,
+        /// and its deletion is judged by what it was then.
+        /// </summary>
+        internal static void ForgetMade() => CreatedEmpty.Clear();
 
         /// <summary>
         /// The first of a batch of changes that a run's result does not survive, in words that go on after "since the
@@ -68,26 +86,22 @@ namespace SashaRX.UnityMeshLab
                 }
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                    return CreatedEmpty.Contains(destroyed.instanceId) ? null : "an object was deleted";
+                    return Deleted(destroyed.instanceId, read);
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    return Of(parent.instanceId, "was put under another object");
+                    return Of(parent.instanceId, "was put under another object", read, mayLose: false);
                 case ObjectChangeKind.ChangeGameObjectStructure:
-                {
-                    // A component added or removed; what was removed cannot be asked, what is left can.
-                    stream.GetChangeGameObjectStructureEvent(i, out var e);
-                    var go = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
-                    return go != null && HoldsGeometry(go) ? "a component of " + Named(go) + " was added or removed" : null;
-                }
+                    stream.GetChangeGameObjectStructureEvent(i, out var structure);
+                    return StructureChanged(structure.instanceId, read);
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    return Of(hierarchy.instanceId, "changed with what is under it");
+                    return Of(hierarchy.instanceId, "changed with what is under it", read, mayLose: true);
                 case ObjectChangeKind.UpdatePrefabInstances:
                 {
                     stream.GetUpdatePrefabInstancesEvent(i, out var e);
                     for (int n = 0; n < e.instanceIds.Length; n++)
                     {
-                        string what = Of(e.instanceIds[n], "was updated from its prefab");
+                        string what = Of(e.instanceIds[n], "was updated from its prefab", read, mayLose: true);
                         if (what != null) return what;
                     }
                     return null;
@@ -104,12 +118,37 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // An object by its id, when it holds geometry on it or under it; one that is gone counts.
-        static string Of(int id, string words)
+        /// <summary>An object gone with all under it: it counts unless it is known to have held nothing a run reads.</summary>
+        internal static string Deleted(int id, in Read read) =>
+            CreatedEmpty.Contains(id) || !read.MayHaveHeld(id) ? null : "an object was deleted";
+
+        // An object by its id, when it holds geometry on it or under it, or (mayLose: the change takes objects away) may have
+        // held some that is gone now.
+        static string Of(int id, string words, in Read read, bool mayLose)
         {
             var go = EditorUtility.InstanceIDToObject(id) as GameObject;
-            if (go == null) return "an object was deleted";
-            return HasGeometry(go, true) ? Named(go) + " " + words : null;
+            if (go == null) return Deleted(id, read);
+            bool counts = HasGeometry(go, true) || mayLose && !CreatedEmpty.Contains(id) && read.MayHaveHeld(id);
+            return counts ? Named(go) + " " + words : null;
+        }
+
+        /// <summary>
+        /// A component added to the object or removed from it. What was removed cannot be asked: with what the run read it is
+        /// found missing (the collider of an invisible wall leaves a bare object behind), without it every such edit counts,
+        /// but on an object made since that holds nothing.
+        /// </summary>
+        internal static string StructureChanged(int id, in Read read)
+        {
+            var go = EditorUtility.InstanceIDToObject(id) as GameObject;
+            if (go == null) return Deleted(id, read);
+            string words = "a component of " + Named(go) + " was added or removed";
+            if (!read.Known) return HasGeometry(go, true) || !CreatedEmpty.Contains(id) ? words : null;
+            // Off then and now: no part of the run.
+            if (!go.activeInHierarchy && !read.objects.WasOn(go)) return null;
+            if (!read.objects.SameParts(go)) return words;
+            // A component that marks a door (ProbeSceneRules.centreComponents) opens what is under it.
+            string door = read.objects.Door(go);
+            return door == null ? null : Named(go) + " " + door;
         }
 
         /// <summary>One object whose properties changed: a game object (its name, layer, activity) or a component of one.</summary>
@@ -119,7 +158,7 @@ namespace SashaRX.UnityMeshLab
             var go = component != null ? component.gameObject : changed as GameObject;
             if (go == null) return changed == null ? "an object was deleted" : null;
             if (component is Transform) return HasGeometry(go, false) ? Named(go) + " moved" : null;
-            if (component == null) return HasGeometry(go, true) && !SameShown(go, read) ? Named(go) + " was turned on or off, or changed its layer" : null;
+            if (component == null) return OwnChanged(go, read);
             if (component is Renderer renderer) return SameView(renderer, read) ? null : Named(go) + " looks different";
             if (component is MeshFilter) return HasGeometry(go, false) ? Named(go) + " has another mesh" : null;
             if (component is LODGroup) return "the LOD Group of " + Named(go) + " changed";
@@ -142,22 +181,41 @@ namespace SashaRX.UnityMeshLab
         static bool Shown(Renderer renderer, VisibilitySettings settings) =>
             VisibilityScene.Renderable(renderer) && VisibilityScene.Wanted(renderer.gameObject, settings);
 
-        // Whether the renderers on the object and under it are shown where the run read them, and only there: its activity and
-        // layer are what they were, and its name alone changed. An object with colliders and no renderer cannot tell.
-        static bool SameShown(GameObject go, in Read read)
+        // A game object's own properties, one event for them all: its name, layer, tag, static flags and activity. Which of
+        // them changed is told by what the run found.
+        static string OwnChanged(GameObject go, in Read read)
         {
-            // Static only judges by the object's static flags, which change by the same event as its name.
-            if (read.renderers == null || read.settings == null || read.settings.staticOnly) return false;
+            if (!read.Known) return HasGeometry(go, true) ? Named(go) + " was renamed, turned on or off, or put on another layer" : null;
+            bool on = go.activeInHierarchy;
+            if (on != read.objects.WasOn(go)) return Switched(go, on, read) ? Named(go) + (on ? " was added or turned on" : " was turned off") : null;
+            // Off then and now, whatever it is called.
+            if (!on) return null;
+            string what = read.objects.Door(go) ?? read.objects.Own(go);
+            return what == null ? null : Named(go) + " " + what;
+        }
+
+        // Whether turning the object on or off showed or hid a renderer other than the run read it, or put in or took away
+        // something the player walks on or against: an invisible wall has a collider and nothing to show.
+        static bool Switched(GameObject go, bool on, in Read read)
+        {
             var renderers = go.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0 || renderers.Length > MostRenderers) return false;
+            if (renderers.Length > MostRenderers) return true;
             foreach (var renderer in renderers)
             {
                 int id = renderer.GetInstanceID();
                 if (read.toggled != null && read.toggled.ContainsKey(id)) continue;
-                if (read.renderers.ContainsKey(id) != Shown(renderer, read.settings)) return false;
+                if (read.renderers.ContainsKey(id) != Shown(renderer, read.settings)) return true;
             }
-            return true;
+            foreach (var collider in go.GetComponentsInChildren<Collider>(true))
+                if (InPlay(collider, on, read)) return true;
+            foreach (var behaviour in go.GetComponentsInChildren<Behaviour>(true))
+                if (behaviour != null && VisibilityWalkingChanges.Walked(behaviour) && InPlay(behaviour, on, read)) return true;
+            return false;
         }
+
+        // A component of an object turned off counts when its object was on, of one turned on when it is on now.
+        static bool InPlay(Component component, bool on, in Read read) =>
+            on ? component.gameObject.activeInHierarchy : read.objects.WasOn(component.gameObject);
 
         /// <summary>An asset edited in memory: a mesh, a terrain's data, a material the run read that blocks otherwise now.</summary>
         internal static string AssetChanged(Object asset, in Read read)
@@ -173,22 +231,40 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // The files a level's meshes and objects come from. Unity tells of an import as of no change in the scenes that use it.
+        static readonly HashSet<string> GeometryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".fbx", ".obj", ".blend", ".dae", ".3ds", ".max", ".ma", ".mb", ".prefab", ".mesh",
+        };
+
+        /// <summary>
+        /// The first of the assets imported or deleted that may be part of what a run read, in the same words; null: none is.
+        /// A model, a prefab, a mesh, a terrain's data, a NavMesh; whether the open scenes use it is not known, so it counts.
+        /// <paramref name="typeOf"/>: the main type of an .asset, which may be anything.
+        /// </summary>
+        internal static string Imported(IEnumerable<string> imported, IEnumerable<string> deleted, Func<string, Type> typeOf)
+        {
+            foreach (string path in imported)
+                if (IsGeometryFile(path) || IsAsset(path) && IsGeometryType(typeOf(path))) return "'" + Path.GetFileName(path) + "' was imported";
+            foreach (string path in deleted)
+                // What a deleted .asset held cannot be asked; the light bake's own file held no geometry.
+                if (IsGeometryFile(path) || IsAsset(path) && Path.GetFileName(path) != "LightingData.asset") return "'" + Path.GetFileName(path) + "' was deleted";
+            return null;
+        }
+
+        static bool IsGeometryFile(string path) => !string.IsNullOrEmpty(path) && GeometryFiles.Contains(Path.GetExtension(path));
+
+        static bool IsAsset(string path) => !string.IsNullOrEmpty(path) && path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase);
+
+        static bool IsGeometryType(Type type) => type != null && (type == typeof(Mesh) || type == typeof(TerrainData) || type.Name == "NavMeshData");
+
         // Something seen or walked on or against, on the object or under it.
-        static bool HasGeometry(GameObject go, bool inactive)
+        internal static bool HasGeometry(GameObject go, bool inactive)
         {
             if (go.GetComponentInChildren<Renderer>(inactive) != null || go.GetComponentInChildren<Collider>(inactive) != null
                 || go.GetComponentInChildren<Terrain>(inactive) != null) return true;
             foreach (var behaviour in go.GetComponentsInChildren<Behaviour>(inactive))
                 if (behaviour != null && VisibilityWalkingChanges.Walked(behaviour)) return true;
-            return false;
-        }
-
-        // The same on the object itself.
-        static bool HoldsGeometry(GameObject go)
-        {
-            foreach (var component in go.GetComponents<Component>())
-                if (component != null && (component is Renderer || component is MeshFilter || component is LODGroup || VisibilityWalkingChanges.Walked(component)))
-                    return true;
             return false;
         }
 

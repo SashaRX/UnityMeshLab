@@ -250,9 +250,7 @@ namespace SashaRX.UnityMeshLab
         {
             string why = HolderOf(plan.model, instance, out holder);
             if (why != null) return why;
-            var data = SidecarStore.Load(plan.modelPath);
-            if (data != null && (data.entries.Count > 0 || data.collisionEntries.Count > 0))
-                return "UV2 or collision made in Mesh Lab for the model's meshes is not in the FBX yet: press Overwrite FBX below first";
+            if (SidecarStore.KeptFor(SidecarStore.Load(plan.modelPath)) is string kept) return kept;
             timings.Lap("the holder and the sidecar");
             SaveAssets();
             timings.Lap("saving the assets");

@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab
                 + "or tick Generate Lightmap UVs in the model's import settings."),
             [ModelRequirements.LightmapUvCheck] = new PrepareHint(
                 "In the lightmap the texels past the edge belong to another object, so light bleeds across. "
-                + "The Fix step moves a small overshoot onto the edge; a larger one needs a new layout: Repack in UV2 Transfer, or a fix in the 3D program."),
+                + "The Fix step moves a small overshoot onto the edge; a larger one needs a new layout: Make Lightmap UVs in UV2 Transfer, or a fix in the 3D program."),
             [ModelRequirements.DegenerateFacesCheck] = new PrepareHint(
                 "A face without area has no normal and no UV area: it breaks lightmap UVs, tangents and collision. "
                 + "The Fix step removes it from a collision mesh, in the FBX; on a render mesh remove it in Cleanup or in the 3D program."),
@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
                 "Parts are paired into LODs by name: a part whose name differs between LODs (a typo, a stray prefix) reads as two parts, each missing a LOD. "
                 + "Rename the objects alike, or make the missing LOD."),
             [ModelRequirements.LodTrianglesCheck] = new PrepareHint(
+                "A LOD with as many triangles as the one before it saves nothing: usually the wrong mesh under its name. Reduce it, or drop it."),
+            [ModelRequirements.LodRatioCheck] = new PrepareHint(
                 "A LOD that keeps most of its triangles costs a switch for nothing. Reduce it further, or drop it."),
             [ModelRequirements.NamesCheck] = new PrepareHint("Mesh Lab pairs objects by name; give each object under one parent its own."),
             [ModelRequirements.ImportScaleCheck] = new PrepareHint(

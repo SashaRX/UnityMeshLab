@@ -229,13 +229,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The part of the baked texture that found no original behind it, 0..1.</summary>
-        internal double MissedShare
+        internal double MissedShare => ShareOf(maps => maps.misses);
+
+        /// <summary>The part of a box's or a hull's texture with nothing of the original behind it, filled from beside it, 0..1.</summary>
+        internal double EmptyShare => ShareOf(maps => maps.empty);
+
+        double ShareOf(Func<RemeshBaker.Maps, long> count)
         {
-            get {
-                long misses = 0, covered = 0;
-                foreach (var n in nodes) if (n.maps != null) { misses += n.maps.misses; covered += n.maps.covered; }
-                return covered > 0 ? misses / (double)covered : 0;
-            }
+            long found = 0, covered = 0;
+            foreach (var n in nodes) if (n.maps != null) { found += count(n.maps); covered += n.maps.covered; }
+            return covered > 0 ? found / (double)covered : 0;
         }
 
         /// <summary>A small share in words: "0.4%", never "0%" for something that is there.</summary>
@@ -1027,11 +1030,17 @@ namespace SashaRX.UnityMeshLab
             token.ThrowIfCancellationRequested();
             baseColorPreview = BaseColorOf(Primary);
             Status = $"Bake: {PartWords()}{sourceTriangles:N0} → {targetTriangles:N0} triangles in {clock.Elapsed.TotalSeconds:F1} s. " +
-                (misses == 0 ? "The whole texture found its original." :
-                    $"{Percent(MissedShare)} of the texture found no original (magenta: {misses:N0} of {covered:N0} texels).") +
-                (partialMisses > 0 ? $" {partialMisses:N0} texels at edges found it in part." : "") +
-                (empty > 0 ? $" {empty:N0} texels look at nothing and are filled from their neighbours." : "") + NoteWords();
+                FoundWords(covered, misses, partialMisses, empty) + NoteWords();
             UvtLog.Info(LogPrefix + Status + (Primary.maps.gpu ? " Rays on the GPU." : " Rays on the CPU."));
+        }
+
+        /// <summary>How much of the texture found the original, in the words of the status line; what to change stands in the tab.</summary>
+        internal static string FoundWords(long covered, long misses, long partialMisses, long empty)
+        {
+            string words = misses > 0 ? $"{Percent(misses / (double)Math.Max(1, covered))} of the texture found no original (magenta)." :
+                empty > 0 ? $"{Percent(empty / (double)Math.Max(1, covered))} of the texture has nothing of the original behind it and takes the colour beside it." :
+                "The whole texture found its original.";
+            return partialMisses > 0 ? words + $" {partialMisses:N0} pixels at edges found it in part." : words;
         }
 
         // Bake health (RemeshDiag log category): BakeHealth judges the counters the bake

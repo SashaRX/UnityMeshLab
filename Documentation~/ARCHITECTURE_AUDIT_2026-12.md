@@ -172,7 +172,7 @@ not depend on hashes, so results stay bit for bit.
   latter would serve both (bit keys tell −0 from +0, so the switch needs that noted).
 - The known slow paths are already measured and tracked elsewhere: FBX saves on the
   main thread (`FbxSavePhases`, the tab-saves job PR), the reverse transfer's native
-  placement and envelope audits (`TRANSFER_PERFORMANCE.md`).
+  placement and envelope audits (`Dev/Transfer/PERFORMANCE.md`).
 
 ## Plan
 

@@ -523,10 +523,14 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
-    // Tells the walking cache of every import (no importer is changed: this is the all-assets callback, not a model's).
+    // Tells the walking cache and the results of every import (no importer is changed: this is the all-assets callback, not
+    // a model's).
     internal sealed class VisibilityWalkingAssetWatch : AssetPostprocessor
     {
-        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) =>
+        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
             VisibilityWalkingCache.CountAssetChanges(importedAssets.Concat(deletedAssets).Concat(movedAssets).Concat(movedFromAssetPaths));
+            VisibilityKeptResult.AssetsChanged(importedAssets, deletedAssets);
+        }
     }
 }

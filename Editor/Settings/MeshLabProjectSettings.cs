@@ -21,6 +21,8 @@ namespace SashaRX.UnityMeshLab
         public bool repackPerMesh;
 
         // ── Output ──
+        // Set nowhere and read by no tab: it only travels with the pipeline's settings into a model's sidecar. Kept so
+        // that files saved with it read as they are.
         public string savePath = "Assets/UnityMeshLab/Output";
         public MeshLabFbxFormat fbxFormat = MeshLabFbxFormat.Binary;
 
@@ -109,7 +111,7 @@ namespace SashaRX.UnityMeshLab
         /// Brings recipes saved in an older format up to date, once: each recipe from before
         /// Validate has it on with the default requirements (fields its file lacked, which load
         /// unset), each from before Fix has it on with the default clamp limit, and each from before
-        /// the scene cleanup takes all of it. A missing lightmap UV is held to the level the recipe gave
+        /// the scene cleanup takes what a new recipe does. A missing lightmap UV is held to the level the recipe gave
         /// a missing channel, which it was one of; a recipe that named neither a name nor a folder, and so
         /// took every model, names '*'. Whether anything changed; a recipe's later choice is kept.
         /// </summary>
@@ -129,7 +131,8 @@ namespace SashaRX.UnityMeshLab
                     recipe.fixLightmapClamp = FixStep.DefaultMaxClamp;
                 }
                 if (recipesVersion < 3) recipe.prefabStatic = true;
-                if (recipesVersion < 5) recipe.fixScene = FbxSceneFaults.All;
+                // As a new recipe has it: nobody asked an old one to take hidden objects and animation out of the FBX.
+                if (recipesVersion < 5) recipe.fixScene = PrepareRecipe.DefaultCleanup;
                 if (recipesVersion < 4) recipe.prefabLodComponents = true;
                 if (recipesVersion < 6)
                 {
@@ -189,11 +192,22 @@ namespace SashaRX.UnityMeshLab
         {
             var recipe = new PrepareRecipe
             {
-                name = System.IO.Path.GetFileName((folder ?? "").TrimEnd('/')),
+                name = PrepareRecipes.FolderName(folder),
                 namePattern = "",
                 folderPattern = folder ?? "",
             };
             (Instance.recipes ??= new List<PrepareRecipe>()).Add(recipe);
+            SaveAndTell();
+            return recipe;
+        }
+
+        /// <summary>
+        /// A recipe for the models of <paramref name="folder"/> and under it that <paramref name="general"/> takes now: a copy
+        /// of it, before it in the list and saved. The models are the new one's from then on; the general one is unchanged.
+        /// </summary>
+        internal static PrepareRecipe AddRecipeFor(string folder, PrepareRecipe general)
+        {
+            var recipe = PrepareRecipes.AddOwn(Instance.recipes ??= new List<PrepareRecipe>(), folder, general);
             SaveAndTell();
             return recipe;
         }

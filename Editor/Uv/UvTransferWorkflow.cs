@@ -199,8 +199,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Why an action that changes the model or writes its UV2 is off: the pipeline runs, or any other job does (a
         /// sweep of the Diagnostics tab runs a pipeline of its own on the same meshes, also behind this tab).
+        /// The tab's own run first: it shows its own progress, which would be named as other work.
         /// </summary>
-        string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
+        string Busy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
@@ -263,6 +264,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            NoteHeldBeforeRun();
             // The operation awaits native packs on worker threads and holds meshes it has not
             // handed over yet. A script reload in the middle unloads the domain under them: the
             // copies and the native atlas are orphaned and nothing after the await ever runs.
@@ -279,6 +281,7 @@ namespace SashaRX.UnityMeshLab
                 task.ContinueWith(t =>
                 {
                     EndPipelineOperation();
+                    NoteLostInRun();
                     if (t.IsFaulted)
                     {
                         var ex = t.Exception?.GetBaseException();
@@ -291,6 +294,8 @@ namespace SashaRX.UnityMeshLab
                         if (UvProgress.IsActive) UvProgress.Fail(ex?.Message ?? "error");
                     }
                     else if (t.IsCanceled && runProblem == null) fullPipelineCancelled = true;
+                    // The run may have turned import settings off, or come to nothing after it did.
+                    ReadTurnedOff();
                     importChangesRead = false;
                     RequestRepaint?.Invoke();
                 }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -299,6 +304,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Synchronous throw before the Task even starts.
                 EndPipelineOperation();
+                NoteLostInRun();
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 RunStopped(ex);
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
@@ -346,7 +352,6 @@ namespace SashaRX.UnityMeshLab
         // Three mutually-exclusive preview modes. Only one should be active at a time.
         // lightmapBackups stores original renderer materials for restoration when
         // lightmap preview is active.
-        bool checkerEnabled, shellColorPreviewEnabled;
         Material lightmapPreviewMat;
         bool lightmapPreviewActive;
         readonly Dictionary<Renderer, Material[]> lightmapBackups = new Dictionary<Renderer, Material[]>();
@@ -382,10 +387,8 @@ namespace SashaRX.UnityMeshLab
             this.canvas = canvas;
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
             importChangesRead = false;
-            ReadOwnSettings();
             UpdateSelectedSidecar();
-            TryLoadSettingsFromSidecar();
-            wasAway = false;
+            ReadSettings();
             // What another tab did with the result meanwhile, a save or a drop, is not told apart here.
             heldWhenDrawn = false;
             ReadUv2Place();
@@ -2609,18 +2612,14 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         void RestoreAllPreviews()
         {
-            // Restore checker (may be activated from tool or from UvToolHub)
-            if (checkerEnabled || canvas.CheckerEnabled || CheckerTexturePreview.IsActive)
+            // On the scene's objects, whichever window put them there: a workflow with a canvas of its own (a benchmark
+            // behind the tabs) leaves the window's.
+            if (canvas.CheckerEnabled || canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker)
             {
                 CheckerTexturePreview.Restore();
-                checkerEnabled = false;
                 canvas.CheckerEnabled = false;
             }
-            if (shellColorPreviewEnabled || ShellColorModelPreview.IsActive)
-            {
-                ShellColorModelPreview.Restore();
-                shellColorPreviewEnabled = false;
-            }
+            if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D) ShellColorModelPreview.Restore();
             if (lightmapPreviewActive) RestoreLightmapPreview();
             canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
         }

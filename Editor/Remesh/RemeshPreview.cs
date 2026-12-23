@@ -128,6 +128,9 @@ namespace SashaRX.UnityMeshLab
         string resultShaderWarning;
         Mesh cageOuter, cageInner; int cageMeshId; string cageKey;
         bool cageReady;
+        // The search distance is being prepared, as this column laid itself out: the canvas asks for it at its repaint,
+        // between this column's layout and its repaint.
+        bool cagePending;
         RemeshNative.Geometry cageGeometryRef;
         readonly PreviewWork<CageData> cageWork = new PreviewWork<CageData>("[Remesh] Cage preview");
         RemeshSource cageSourceRef; TriangleBvh cageSourceBvh;
@@ -202,7 +205,7 @@ namespace SashaRX.UnityMeshLab
             if (data.canvasShowsUv)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Line(UiState.NotRun, "The canvas shows the UVs, not the model of the stage.", "The switch UV | 3D stands over the canvas; Tab over the canvas turns it too.");
+                    UiStatus.Line(UiState.NotRun, "The canvas shows the UVs, not the model of the stage.", "The switch UV | 3D stands at the bottom of the canvas; Tab over the canvas turns it too.");
                     if (UiActions.Row("Show 3D", "Turns the canvas to the 3D view, as its switch UV | 3D does.", UiTheme.RowButtonWidth)) data.showIn3D?.Invoke();
                 }
             if (stage != Stage.Source && stage != Stage.Closure) DrawPart(data);
@@ -215,9 +218,13 @@ namespace SashaRX.UnityMeshLab
                 trimMaskView = UiFields.Check("Show trimmed faces", "Paints what Trim to original did with each face of the remesh: green stays; red is the back of an open sheet and orange its rim, both removed.", trimMaskView);
             if (stage == Stage.Simplified && data.syntheticMask)
                 syntheticMaskView = UiFields.Check("Show lids", "Paints the faces that close a hole: purple is a lid, orange is part lid and part original surface, yellow is picked. Lids nobody sees, such as the bottom of a house, can be removed here.", syntheticMaskView);
-            if (result && data.geometry != null)
+            // A box and a hull are baked straight in, by their search depth: they have no such distance to draw.
+            bool cage = result && data.geometry != null && data.cageDistance > 0;
+            if (cage)
                 cageView = UiFields.Check("Show search distance", "Draws how far the bake looks for the original from each point: orange is where it starts, blue where it stops. The original has to lie between the two; what lies outside is missed.", cageView);
-            if (cageView && result && cageWork.IsPending) UiStatus.Note("Preparing the search distance…");
+            if (Event.current.type == EventType.Layout) cagePending = cageWork.IsPending;
+            else if (cagePending != cageWork.IsPending) RequestRepaint?.Invoke();
+            if (cageView && cage && cagePending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];
             string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices, {Triangles(mesh):N0} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : "Not made yet.";
             if (stage == Stage.Source && data.sourceVertices > 0)
@@ -242,7 +249,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawClosure(Data data)
         {
-            closureSurface = (ClosureSurface)UiFields.Popup("Show", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
+            closureSurface = (ClosureSurface)UiFields.Popup("Faces shown", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
                 (int)closureSurface, ClosureSurfaceNames);
             if (closureSelectionMesh != data.meshes[(int)Stage.Closure]) { closureSelectionMesh = data.meshes[(int)Stage.Closure]; closureContour = 0; }
             DrawClosureSearch(data);
@@ -276,7 +283,9 @@ namespace SashaRX.UnityMeshLab
             var area = GUILayoutUtility.GetRect(0, buttonHeight * 3 + gap * 2, GUILayout.ExpandWidth(true));
             var running = PreviewStage(data.runningStage);
             var stages = new[] { Stage.Source, Stage.Closure, Stage.Remesh, Stage.Simplified, Stage.Result };
-            var labels = new[] { "Source", "Holes", "Remesh", "Simplify", "Result" };
+            // The model as it is at the stage, never the stage's own name: the guide tells a control by its words, and a
+            // stage and its button in the left column are called Remesh and Simplify.
+            var labels = new[] { "Source", "Holes", "Remeshed", "Simplified", "Result" };
             var ready = new[] { data.sourceVertices > 0 || data.meshes[0], data.closureReady, data.remeshReady, data.simplifyReady, data.unwrapReady };
             var stale = new[] { false, data.closureStale, data.remeshStale, data.simplifyStale, data.unwrapStale || data.bakeStale };
             var tips = new[] {
@@ -317,9 +326,12 @@ namespace SashaRX.UnityMeshLab
                 stateStyle.normal.textColor = new Color(.8f, .8f, .8f);
                 GUI.Label(new Rect(r.x + 4, r.y + 5, Mathf.Max(0, r.width - 8), 17), labels[i], titleStyle);
                 GUI.Label(new Rect(r.x + 4, r.y + 23, Mathf.Max(0, r.width - 8), 15), state, stateStyle);
+                string tip = tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown.";
+                UiLandmarks.Mark(labels[i], tip, r);
                 using (new EditorGUI.DisabledScope(!ready[i]))
-                    if (GUI.Button(r, new GUIContent("", tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown."), GUIStyle.none)) {
+                    if (GUI.Button(r, new GUIContent("", tip), GUIStyle.none)) {
                         stage = value; RequestRepaint?.Invoke();
+                        UiLandmarks.Pressed(labels[i]);
                     }
             }
         }

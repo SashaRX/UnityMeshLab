@@ -1,6 +1,6 @@
 // TestSuiteAsset.cs — ScriptableObject registry of benchmark test cases for the
 // UV2 lightmap transfer pipeline. Used to drive repeatable manual runs across
-// a fixed set of LODGroups + expected metric ranges. See TRANSFER_BENCHMARK.md.
+// a fixed set of LODGroups + expected metric ranges. See Documentation~/Dev/Transfer/BENCHMARK.md.
 
 using System.Collections.Generic;
 using System.IO;
@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
             public string lodGroupPath = "";
 
             [Tooltip("Go/Stop metric expectations for this case. Informational — used in " +
-                     "TRANSFER_BENCHMARK.md reviews, not enforced automatically.")]
+                     "Documentation~/Dev/Transfer/BENCHMARK.md reviews, not enforced automatically.")]
             public List<ExpectedRange> expectations = new List<ExpectedRange>();
 
             [TextArea(2, 6)]

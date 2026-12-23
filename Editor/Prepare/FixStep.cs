@@ -259,7 +259,7 @@ namespace SashaRX.UnityMeshLab
             if (overshoot > maxClamp)
             {
                 report.Add(PrepareLevel.Unchanged, $"'{mesh.name}'", Check,
-                    $"{count} up to {F(overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; make the layout again with Repack in UV2 Transfer");
+                    $"{count} up to {F(overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; make the layout again with Make Lightmap UVs in UV2 Transfer");
                 return;
             }
             var clamped = uv.ToArray();

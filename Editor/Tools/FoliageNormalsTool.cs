@@ -13,7 +13,7 @@ using UnityEngine;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    internal sealed partial class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod, IUvToolSave, IUvToolUnsaved
+    internal sealed partial class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod, IUvToolSave, IUvToolUnsaved, IUvToolWorkRoot
     {
         internal enum Preview
         {
@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab
         FoliageNormalTransfer.Diagnostics keptResult;
         // What the last Apply or save did, until the next run.
         string outcome;
+        internal string Outcome => outcome;
         UiState outcomeState;
         bool outcomeCarried;
 
@@ -196,7 +197,7 @@ namespace SashaRX.UnityMeshLab
                 AssemblyReloadEvents.beforeAssemblyReload += Clear;
                 reloadHooked = true;
             }
-            FollowSelection();
+            FollowWaitingSelection();
             // The result was kept while the tab was away; a plant changed in the scene meanwhile drops it.
             ResultChanged();
             if (!pipeline.IsRunning)
@@ -284,7 +285,7 @@ namespace SashaRX.UnityMeshLab
             {
                 heldBack = false;
                 lastSelection = null;
-                FollowSelection();
+                FollowWaitingSelection();
             }
             if (pipeline.IsRunning)
             {
@@ -304,6 +305,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (assetWriteInProgress) return;
             ResultChanged();
+            RefreshFilters();
             DropChangedPlant();
             ReadSaveProblem();
             // The model's preview is not built again for a tab that was left.
@@ -406,6 +408,16 @@ namespace SashaRX.UnityMeshLab
             SetRoot(next);
         }
 
+        // The plant selected during a run, or while the tab was away, takes the tab: why the run of the last plant failed
+        // goes with that plant, so it is said beside the new one, by the old one's name.
+        void FollowWaitingSelection()
+        {
+            var last = root;
+            string failure = pipeline.Failure;
+            FollowSelection();
+            if (failure != null && last && root != last) Tell(UiState.Error, $"'{last.name}': {FoliageNormalsWords.Failure(failure)}");
+        }
+
         // ── What is only in memory (the window keeps the model meanwhile) ──
 
         public string Unsaved
@@ -421,6 +433,14 @@ namespace SashaRX.UnityMeshLab
                 return shape ? "the shape for the leaf normals" : null;
             }
         }
+
+        /// <summary>
+        /// The plant the unsaved work is on. The window may show a part of it, or nothing where the plant is a parent
+        /// with no LODGroup and no mesh of its own.
+        /// </summary>
+        public GameObject WorkRoot => pipeline.CapturedRoot ? pipeline.CapturedRoot : root;
+
+        public bool OutlivesRoot => false;
 
         // In a new FBX, or on the scene object where no FBX can take it.
         bool ResultKept => ReferenceEquals(keptResult, pipeline.TransferDiagnostics) ||
@@ -500,6 +520,8 @@ namespace SashaRX.UnityMeshLab
             }
             availableMaterials = materials.ToArray();
             likelyLeaves = FoliageLeafMaterials.Guess(availableMaterials);
+            // A ticked material deleted since is no leaf any more, nor any choice the user can see.
+            if (settings.materials.Any(material => !material)) settings.materials = settings.materials.Where(material => material).ToArray();
             submeshNames = submeshes.Select((names, i) => names.Count == 0 ? $"Submesh {i}" : $"Submesh {i}: {Listed(names)}").ToArray();
         }
 
@@ -528,7 +550,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (pipeline.Has(FoliageNormalsPipeline.Stage.Capture) && StaleStage != FoliageNormalsPipeline.Stage.Capture)
                 return pipeline.Targets.Select(t => t.source);
-            return availableRenderers.Where(HasLeaves).Select(FoliageLodSelection.SharedMesh);
+            return availableRenderers.Where(HasLeaves).Select(FoliageLodSelection.ModelMesh);
         }
 
         bool HasLeaves(MeshRenderer renderer)
