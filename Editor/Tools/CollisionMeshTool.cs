@@ -508,6 +508,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (mode == CollisionMode.Parts) DrawPreviewLine();
             DrawReplaced();
+            if (sourceWithNoFile != null)
+                UiStatus.Line(UiState.Warning, $"'{sourceWithNoFile}' comes from no FBX file: its collision can be made and looked at here, but not saved.",
+                    "Collision is saved into the model's own FBX. To keep it, put the mesh into an FBX file first and use the model from that file.");
             if (resultChanged != null) UiStatus.Line(UiState.Stale, "Changed since Generate. Press Generate to keep this version for the save.");
             if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy)) Later(StartGenerate);
         }
@@ -1210,9 +1213,13 @@ namespace SashaRX.UnityMeshLab
 
         // A generation that made no mesh is saved too where it leaves something to take away: every part None. One that
         // is no longer what the settings and the model make is not saved: what is on screen is something else.
-        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && resultChanged == null
+        public bool CanExportFbx => ResultStands && NoFileWords == null;
+
+        /// <summary>Whether there is a result to save as the settings and the model stand, whatever file its meshes are of.</summary>
+        internal bool ResultStands => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && resultChanged == null
             && (generatedMeshes.Count > 0 ? lastResults.Count > 0 : HasRemovals) && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
+
         public void ExportFbx(bool overwriteSource)
         {
             LookAtResult();
@@ -1355,10 +1362,8 @@ namespace SashaRX.UnityMeshLab
             int offset = 0;
             foreach (var result in lastResults)
             {
-                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
-                    (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
-                string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-                if (!SidecarStore.IsFbxPath(path))
+                string path = FileOf(result);
+                if (path == null)
                 {
                     Refuse($"the mesh '{result.meshName}' comes from no FBX file", "[Collision] Cannot identify source FBX for " + result.meshName + "; sidecars were not changed.");
                     return false;
@@ -1370,6 +1375,20 @@ namespace SashaRX.UnityMeshLab
                 offset += result.hullCount;
             }
             return true;
+        }
+
+        // The FBX the source mesh of a result is in, or null.
+        string FileOf(GeneratedCollisionInfo result)
+        {
+            var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
+                (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
+            return FileOf(entry);
+        }
+
+        static string FileOf(MeshEntry entry)
+        {
+            string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+            return SidecarStore.IsFbxPath(path) ? path : null;
         }
 
         sealed class PreparedCollisionSidecar

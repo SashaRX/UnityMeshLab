@@ -195,13 +195,41 @@ namespace SashaRX.UnityMeshLab
 
         string IUvToolSave.SaveNote => "Writes the collision meshes into the model's FBX as _COL objects. The rest of the file stays as it is. They become colliders in the next step, Make Colliders.";
 
-        string IUvToolSave.SaveBlockedBy
+        string IUvToolSave.SaveBlockedBy => ResultBlockedBy ?? NoFileWords;
+
+        /// <summary>Why the result is not one to save, whatever file its meshes are of; null when it is.</summary>
+        internal string ResultBlockedBy
         {
             get
             {
                 if (ctx?.LodGroup == null) return "Select a model with a LODGroup first";
                 if (!HasResult) return "Nothing to save yet: press Generate";
-                return resultChanged ?? (generatedMeshes.Count == 0 && !HasRemovals ? "Nothing to save: the result has no collider" : null);
+                return resultChanged ?? (generatedMeshes.Count == 0 && !HasRemovals ? "Nothing to save: the result has no collision mesh" : null);
+            }
+        }
+
+        (int version, int results, int level, int read) noFileOf = (-1, 0, 0, 0);
+        string noFileWords;
+
+        // Why the result has no file to go into, or null. Asked while drawing, so looked up once for a result and a read of
+        // the model: which file a mesh is in is asked of Unity.
+        string NoFileWords
+        {
+            get
+            {
+                if (ctx?.MeshEntries == null) return null;
+                var now = (resultVersion, lastResults.Count, ctx.SourceLodIndex, refreshCount);
+                if (now == noFileOf) return noFileWords;
+                noFileOf = now;
+                noFileWords = null;
+                foreach (var result in lastResults)
+                    if (FileOf(result) == null)
+                    {
+                        noFileWords = $"The mesh '{result.meshName}' comes from no FBX file, and collision is saved into the model's FBX";
+                        break;
+                    }
+                if (lastResults.Count == 0 && HasRemovals && !RemovalFiles().Any()) noFileWords = "The model comes from no FBX file, and collision is saved into the model's FBX";
+                return noFileWords;
             }
         }
 

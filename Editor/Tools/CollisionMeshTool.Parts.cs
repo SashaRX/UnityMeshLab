@@ -176,6 +176,9 @@ namespace SashaRX.UnityMeshLab
             if (partRowsStale || rowsLevel != ctx.SourceLodIndex) ReadPartRows();
         }
 
+        // The first of the meshes the collision is made from that is in no FBX, or null: what is made of it has no file to go into.
+        string sourceWithNoFile;
+
         // Read once after the model or its hierarchy changed (an event), not on every repaint.
         void ReadPartRows()
         {
@@ -183,9 +186,12 @@ namespace SashaRX.UnityMeshLab
             rowsLevel = ctx != null ? ctx.SourceLodIndex : -1;
             partRows.Clear();
             inTheModel.Clear();
+            sourceWithNoFile = null;
             var root = ctx?.LodGroup != null ? ctx.LodGroup.transform : null;
             if (root == null) return;
             var sources = SourceMeshes();
+            foreach (var source in sources)
+                if (sourceWithNoFile == null && FileOf(source.entry) == null) sourceWithNoFile = source.meshName;
             LoadPlan(sources);
             var facts = ReadFacts(root, sources);
             ReadInTheModel(root, sources);
@@ -2348,8 +2354,7 @@ namespace SashaRX.UnityMeshLab
         string FbxOf(Transform node)
         {
             var entry = node != null ? ctx.MeshEntries.FirstOrDefault(e => e.include && e.renderer != null && e.renderer.transform == node) : null;
-            string fbx = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-            return SidecarStore.IsFbxPath(fbx) ? fbx : null;
+            return FileOf(entry);
         }
 
         // The files the last generation only takes something out of.

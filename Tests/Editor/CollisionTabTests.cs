@@ -92,7 +92,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
         List<Mesh> Generated => (List<Mesh>)typeof(CollisionMeshTool).GetField("generatedMeshes", Private).GetValue(tool);
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);
-        string Blocked => ((IUvToolSave)tool).SaveBlockedBy;
+        // These meshes are in memory, in no file: what the tests look at is the result, not the file it would go into.
+        string Blocked => tool.ResultBlockedBy;
         string Unsaved => ((IUvToolUnsaved)tool).Unsaved;
 
         void Generate() => CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
@@ -164,22 +165,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Unsaved);
             Generate();
             Assert.IsNull(Blocked);
-            Assert.IsTrue(tool.CanExportFbx);
+            Assert.IsTrue(tool.ResultStands);
             Assert.AreEqual("the colliders made", Unsaved);
 
             Undo.IncrementCurrentGroup();
             tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Proxy);
             StringAssert.Contains("settings changed", Blocked);
-            Assert.IsFalse(tool.CanExportFbx, "the screen shows another collision than the one made");
+            Assert.IsFalse(tool.ResultStands, "the screen shows another collision than the one made");
             Assert.AreEqual(2, Generated.Count, "it stays all the same: an Undo brings it back");
             Undo.PerformUndo();
             Assert.IsNull(Blocked);
-            Assert.IsTrue(tool.CanExportFbx);
+            Assert.IsTrue(tool.ResultStands);
 
             tool.ApplyKind("Surface");
             StringAssert.Contains("settings changed", Blocked);
             Generate();
             Assert.IsNull(Blocked);
+        }
+
+        [Test]
+        public void AMeshInNoFbxFile_IsSaidBeforeTheSaveButtonsAreOn()
+        {
+            Model(1);
+            StringAssert.Contains("press Generate", ((IUvToolSave)tool).SaveBlockedBy, "nothing is made yet: that comes first");
+            Generate();
+            Assert.IsNull(Blocked, "the result itself is one to save");
+            Assert.IsFalse(tool.CanExportFbx);
+            StringAssert.Contains("comes from no FBX file", ((IUvToolSave)tool).SaveBlockedBy);
         }
 
         [Test]
