@@ -404,14 +404,15 @@ namespace SashaRX.UnityMeshLab
 
         void DrawTurnedOffRow(TurnedOffRow row)
         {
-            using (UiList.Row(row == turnedOffRowPicked, rowFocused))
+            bool onBand = row == turnedOffRowPicked;
+            using (UiList.Row(onBand, rowFocused))
             {
                 var status = row.Status;
                 switch (status)
                 {
-                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "What this tab turned off of it is off, all or some."); break;
-                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "All of it is on again. It leaves this list when the scene is saved so; Forget takes it out now."); break;
-                    default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "It is no longer in the scene."); break;
+                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "What this tab turned off of it is off, all or some.", onBand); break;
+                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "All of it is on again. It leaves this list when the scene is saved so; Forget takes it out now.", onBand); break;
+                    default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "It is no longer in the scene.", onBand); break;
                 }
                 var go = row.gameObject;
                 var content = new GUIContent(row.entry.name ?? "(unnamed)", row.entry.path);
