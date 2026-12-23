@@ -405,7 +405,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void Settings_GiveARecipeFromBeforeSceneCleanupAllOfItAndKeepItsOtherChoices()
+        public void Settings_GiveARecipeFromBeforeSceneCleanupWhatANewOneTakesOut_AndKeepItsOtherChoices()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
             owned.Add(settings);
@@ -416,9 +416,23 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsTrue(settings.MigrateRecipes());
 
-            Assert.AreEqual(FbxSceneFaults.All, recipe.fixScene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, recipe.fixScene);
+            Assert.AreEqual(FbxSceneFaults.None, recipe.fixScene & (FbxSceneFaults.HiddenObjects | FbxSceneFaults.Animation), "nobody asked for these to be taken out");
             Assert.IsFalse(recipe.prefabLodComponents, "a later choice is kept");
-            Assert.AreEqual(FbxSceneFaults.All, ((FixStep)recipe.Steps()[1]).Scene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, ((FixStep)recipe.Steps()[1]).Scene);
+        }
+
+        [Test]
+        public void SettingsFromBeforeRecipes_StartWithTheRecipeANewProjectHas()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"atlasResolution\":512}", settings);
+
+            settings.MigrateRecipes();
+
+            Assert.AreEqual(1, settings.recipes.Count);
+            Assert.AreEqual(JsonUtility.ToJson(PrepareRecipe.StaticMeshes()), JsonUtility.ToJson(settings.recipes[0]));
         }
 
         [Test]
