@@ -710,7 +710,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 volumeRefusal = null;
-                SetStatus(result != null && ReferenceEquals(result, resultLineOf) ? resultLine : "", false);
+                SetStatus(resultLine, false);
             }
         }
 
@@ -1225,7 +1225,7 @@ namespace SashaRX.UnityMeshLab
                 string found = foundNow <= 0 ? ""
                     : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
                     : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
-                (resultLine, resultLineOf) = ($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {UiNumber.Of(seconds, "0.0")} s.{found}{cut}", result);
+                resultLine = $"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {UiNumber.Of(seconds, "0.0")} s.{found}{cut}";
                 SetStatus(resultLine, false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
@@ -1238,9 +1238,8 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The header's line of a result (SetRunOutcome), and the result it is of.
-        string resultLine;
-        ProbeRunResult resultLineOf;
+        // The header's line of the result on screen, as its run said it (SetRunOutcome); empty with another result or none.
+        string resultLine = "";
 
         internal void SetStatus(string text, bool error)
         {
@@ -1251,6 +1250,7 @@ namespace SashaRX.UnityMeshLab
         void SetResult(ProbeRunResult value)
         {
             result = value;
+            resultLine = "";
             markedRooms.Clear();
             selected = -1;
             cursor.Clear();
