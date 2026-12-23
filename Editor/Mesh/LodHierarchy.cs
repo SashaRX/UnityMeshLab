@@ -634,7 +634,8 @@ namespace SashaRX.UnityMeshLab
         static string FreeLod0Name(Transform root)
         {
             string baseName = BaseName(CleanupScene.WithoutCopyNumber(root.name)), part = baseName;
-            for (int n = 2; HasLod0Child(root, part); n++) part = baseName + "_" + n;
+            int number = 1;
+            while (HasLod0Child(root, part)) part = baseName + "_" + ++number;
             return MeshNaming.LodName(part, 0);
         }
 
