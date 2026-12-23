@@ -1919,40 +1919,13 @@ namespace SashaRX.UnityMeshLab
                 if (off <= 1e-15) break;
                 for (int p = 0; p < 2; p++)
                     for (int q = p + 1; q < 3; q++)
-                        JacobiRotate(a, v, p, q);
+                        SymmetricEigen3.Rotate(a, v, p, q);
             }
             values = new[] { a[0, 0], a[1, 1], a[2, 2] };
             var axes = new Vector3[3];
             for (int k = 0; k < 3; k++)
                 axes[k] = new Vector3((float)v[0, k], (float)v[1, k], (float)v[2, k]);
             return axes;
-        }
-
-        /// <summary>One Jacobi rotation zeroing a[p,q], accumulated into the eigenvector columns of v.</summary>
-        static void JacobiRotate(double[,] a, double[,] v, int p, int q)
-        {
-            if (a[p, q] == 0) return;
-            double theta = (a[q, q] - a[p, p]) / (2 * a[p, q]);
-            double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
-            double c = 1 / Math.Sqrt(t * t + 1), sn = t * c;
-            for (int k = 0; k < 3; k++)
-            {
-                double akp = a[k, p], akq = a[k, q];
-                a[k, p] = c * akp - sn * akq;
-                a[k, q] = sn * akp + c * akq;
-            }
-            for (int k = 0; k < 3; k++)
-            {
-                double apk = a[p, k], aqk = a[q, k];
-                a[p, k] = c * apk - sn * aqk;
-                a[q, k] = sn * apk + c * aqk;
-            }
-            for (int k = 0; k < 3; k++)
-            {
-                double vkp = v[k, p], vkq = v[k, q];
-                v[k, p] = c * vkp - sn * vkq;
-                v[k, q] = sn * vkp + c * vkq;
-            }
         }
 
         /// <summary>Publishes a complete bevel candidate only after chart metric/contact checks and the final cancellation check.</summary>

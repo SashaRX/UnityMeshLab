@@ -306,50 +306,23 @@ namespace SashaRX.UnityMeshLab
         // Jacobi rotations; eigenvalues descending, eigenvectors as the columns of vectors.
         static void SymmetricEigen(double[] matrix, out double[] values, out double[] vectors)
         {
-            var a = (double[])matrix.Clone();
-            var v = new double[] { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+            var a = new double[3, 3] { { matrix[0], matrix[1], matrix[2] }, { matrix[3], matrix[4], matrix[5] }, { matrix[6], matrix[7], matrix[8] } };
+            var v = new double[3, 3] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
             for (int sweep = 0; sweep < 64; sweep++)
             {
-                double off = a[1] * a[1] + a[2] * a[2] + a[5] * a[5];
-                double diag = a[0] * a[0] + a[4] * a[4] + a[8] * a[8];
+                double off = a[0, 1] * a[0, 1] + a[0, 2] * a[0, 2] + a[1, 2] * a[1, 2];
+                double diag = a[0, 0] * a[0, 0] + a[1, 1] * a[1, 1] + a[2, 2] * a[2, 2];
                 if (off <= 1e-30 * diag || off == 0) break;
-                Rotate(a, v, 0, 1); Rotate(a, v, 0, 2); Rotate(a, v, 1, 2);
+                SymmetricEigen3.Rotate(a, v, 0, 1); SymmetricEigen3.Rotate(a, v, 0, 2); SymmetricEigen3.Rotate(a, v, 1, 2);
             }
             var order = new[] { 0, 1, 2 };
-            Array.Sort(order, (i, j) => a[j * 4].CompareTo(a[i * 4]));
+            Array.Sort(order, (i, j) => a[j, j].CompareTo(a[i, i]));
             values = new double[3];
             vectors = new double[9];
             for (int k = 0; k < 3; k++)
             {
-                values[k] = a[order[k] * 4];
-                for (int r = 0; r < 3; r++) vectors[r * 3 + k] = v[r * 3 + order[k]];
-            }
-        }
-
-        static void Rotate(double[] a, double[] v, int p, int q)
-        {
-            double apq = a[p * 3 + q];
-            if (apq == 0) return;
-            double theta = (a[q * 3 + q] - a[p * 3 + p]) / (2 * apq);
-            double t = Math.Sign(theta == 0 ? 1 : theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
-            double c = 1 / Math.Sqrt(t * t + 1), s = t * c;
-            for (int k = 0; k < 3; k++)
-            {
-                double akp = a[k * 3 + p], akq = a[k * 3 + q];
-                a[k * 3 + p] = c * akp - s * akq;
-                a[k * 3 + q] = s * akp + c * akq;
-            }
-            for (int k = 0; k < 3; k++)
-            {
-                double apk = a[p * 3 + k], aqk = a[q * 3 + k];
-                a[p * 3 + k] = c * apk - s * aqk;
-                a[q * 3 + k] = s * apk + c * aqk;
-            }
-            for (int k = 0; k < 3; k++)
-            {
-                double vkp = v[k * 3 + p], vkq = v[k * 3 + q];
-                v[k * 3 + p] = c * vkp - s * vkq;
-                v[k * 3 + q] = s * vkp + c * vkq;
+                values[k] = a[order[k], order[k]];
+                for (int r = 0; r < 3; r++) vectors[r * 3 + k] = v[r, order[k]];
             }
         }
     }
