@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // What Show does to the levels shown (TurnPreviewsTo), said on its buttons: the Scene view stays held after it.
-        const string HeldNote = " and the Scene view is held on it until you press Auto above the preview.";
+        const string HeldNote = " and the Scene view is held on it until you press Auto above the canvas.";
         const string RowShowNote = " When the previews show a level without these problems, they turn to the first that has them" + HeldNote;
 
         void DrawMoreMeshes(MeshCheck check, int count)

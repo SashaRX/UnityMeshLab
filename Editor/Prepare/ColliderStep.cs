@@ -114,7 +114,7 @@ namespace SashaRX.UnityMeshLab
         void Run(PrepareContext context, PrepareReport report, bool apply)
         {
             var root = context.Root.transform;
-            if (HasMainCollider(root))
+            if (Collides(root))
             {
                 KeepRootCollider(context, report, apply);
                 return;
@@ -129,8 +129,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A MeshCollider with a mesh, or a primitive that stops things (a trigger is no collider of the model's).
-        static bool HasMainCollider(Transform root)
-            => root.GetComponents<MeshCollider>().Any(c => c.sharedMesh != null) || Primitive(root) != null;
+        static bool Collides(Transform node)
+            => node.GetComponents<MeshCollider>().Any(c => c.sharedMesh != null) || Primitive(node) != null;
 
         // The root's MeshColliders whose mesh is gone. Last, when the root has its new collider: a component that needs one there keeps it.
         static void RemoveEmpty(PrepareContext context, PrepareReport report, bool apply, Transform root)
@@ -172,9 +172,15 @@ namespace SashaRX.UnityMeshLab
             }
             // By the name alone only near the root: deep in a model another part can have the same.
             var near = MeshHygieneUtility.FindCollisionObjects(root);
-            var others = CollisionSources(root.gameObject)
-                .Where(s => !owned.Any(m => m == s.mesh || near.Contains(s.node.gameObject) && (m.name == s.mesh?.name || m.name == s.node.name))).ToList();
-            foreach (var source in others) Prepare(context, report, apply, source, false);
+            foreach (var source in CollisionSources(root.gameObject))
+            {
+                if (owned.Contains(source.mesh)) continue;
+                var named = near.Contains(source.node.gameObject) ? owned.Find(m => m.name == source.mesh?.name || m.name == source.node.name) : null;
+                if (named == null) Prepare(context, report, apply, source, false);
+                else if (!Collides(source.node))
+                    report.Add(PrepareLevel.Warning, Subject(root, source.node), Check, $"no collider made: the root's MeshCollider has another mesh of the same name ('{named.name}') "
+                        + "and is taken as this one's. To collide with this mesh, remove that MeshCollider and make the colliders again");
+            }
             RemoveEmpty(context, report, apply, root);
         }
 

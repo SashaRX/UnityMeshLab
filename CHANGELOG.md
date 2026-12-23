@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: the Result box names an object that was renamed to _LOD0, and the Levels box what became of the parts when a LODGroup was made.
 - LOD Setup: a model without a LODGroup gets **Add LODGroup to 'X'**; an empty selection, a file of the project and an object without meshes each say what to do next.
 - LOD Setup: typed names stay with their object while another one is looked at; a line counts the names not applied yet, and **Discard Names** puts the real ones back.
+- Cleanup: **Check Model**, the first button of the tab, runs every check at once, opens the folds with something found and says in one line what the model came to.
 - Cleanup: every line under Scene, Colliders and Material slots says what Fix does about it and has a tick to leave it out.
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
@@ -82,6 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
 
 ### Changed
+- The Target line over a tab gives the names alone, so that the file at its end is not cut; the overrides are counted in its fold.
 - The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
 - Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
 - The question before FBX files are overwritten: with one file there is nothing to tick, only Cancel and Save All.
@@ -219,6 +221,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
 - Overwrite FBX: the question says that levels are replaced when the file already has them, not that they are added.
 - Overwrite FBX keeps the importer's remap of a material named Lit or No Name while the model shows its material.
+- The window: a click on a character that has only meshes with bones and no LODGroup takes it as the model, so a tab that does not work on it says so. The old model stayed without a word.
 - A tab that is not shown because another tab has its id is named in the Console.
 - Overwrite FBX writes the lightmap UV that Mesh Lab keeps beside a model into its file also when the model is imported with Read/Write off. It said there was nothing to save, and Remove Saved UV2 then deleted the only copy.
 - A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not. Where several objects show one mesh of the FBX, the UV2 made last for it is saved, whichever of them is ticked, and LOD Setup's check before a save looks at the same meshes the save writes.
@@ -233,12 +236,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: another Try UV2 on the Model keeps the UV2 tried before on the model's other meshes.
 - UV2 Transfer: Make Lightmap UVs and the other buttons are off while a save or another job runs, so a run can no longer take the meshes a save is reading.
 - UV2 Transfer: a cancelled or failed run says when it took an unsaved UV2 made before with it.
+- UV2 Transfer: a stage that failed is no longer named after Reverse UV or Transfer to LODs made the UVs, and a failed run says when the new UV2 made before it is still there and can be saved.
+- UV2 Transfer: a run refused for the reimport it needs says on a model of one mesh to tick its LODs, not meshes it does not have.
 - UV2 Transfer: Reverse UV and Separate Mirrored Halves no longer show the numbers of a result that was discarded or of another model.
 - LOD Gen: the empty state no longer sends the user to UV2 Transfer to select a model.
 - LOD Gen: replacing a level is refused when its object carries a collider, a light, a script or other objects that would be lost with it.
 - LOD Setup: removing a level puts its objects into the level before it (LOD0's into the next). They stayed in no level and were drawn at every distance.
 - LOD Setup: Remove keeps the size below which the model is hidden; removing the last level made the model vanish earlier. + Add LOD Level makes room for the new level, which could show only between two sizes hardly apart, and never hides the model sooner.
 - LOD Gen: with the parent of the LOD objects selected it no longer speaks of objects beside it.
+- LOD Gen and UV2 Transfer: Create LODGroup from objects named _LOD{N} takes the ones that are switched off with their meshes and switches them on. Their levels were empty.
 - LOD Setup: Normalize keeps the LOD distances while the number of levels stays, reads meshes with Read/Write off, changes nothing when a step fails, and is off with the reason when it would move or resize an object.
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
@@ -255,6 +261,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: rows no longer say OK about a character. They say that nothing was read, since only meshes without bones are checked here, and name Validate Models; Cleanup and LOD Setup say so too where they said that a character has no meshes.
 - Cleanup, Fix Scene: LOD0 is no longer emptied when it is the root's own mesh or an object without _LOD0 in its name; what a level shows without a number stays there. A model laid out so is no finding any more.
 - Cleanup, Fix Scene: a new LOD of a part, in no level yet, is put into its level and switched on. Its line said that Fix deletes it, and Fix did so before it filled the levels; deleting it now waits for a tick.
+- Cleanup: the line of a LOD that starts without its tick says that Fix puts it into its level and deletes it only with a tick. It said that Fix deletes it.
 - Cleanup, Fix Colliders: a collision object is deleted as a copy only when it has the same shape in the same place; before, two objects sharing one mesh at two places, or two hulls of nearly the same size, lost one. Each place gets its own collider, and a `_COL_Hull{N}` a convex one.
 - Cleanup, Material slots: only the ticked pair of slots is joined and never empty ones. On an FBX's mesh the line has no fix, since Overwrite FBX refused the whole file after it.
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
@@ -264,6 +271,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Rename and Create Empty open the tree and scroll to the row, so the name can be typed also with the box Model closed or the row out of view. Apply Names & Hierarchy takes a name still being typed.
 - reStruct: moving the model's pivot also names the closed scenes that add an object, a collider or a LODGroup to the model inside another prefab, and says when closed scenes are not looked for because the project does not save them as text.
 - reStruct: Undo Edit still takes back the edits of a tree after another model was shown or the scripts were recompiled.
+- reStruct: on a model of more than 20,000 nodes Undo Edit says that no steps are kept after another model was shown. It said that the edits were too far back.
 - reStruct: deleting a new empty node together with nodes of the model says what leaves the FBX and what only went back up.
 - Collision: collision that Mesh Lab saved itself is no longer taken for one made by hand in a project without sidecars, so Auto makes it again.
 - Collision: an older result can no longer be saved after a setting or the model changed; the save buttons say why they are off.
@@ -274,6 +282,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Remove from FBX… also drops collision that is kept only beside the FBX, when the FBX has none. The button was off then, while reStruct sent the user to it.
 - Collision: Remove from FBX no longer reports a failure when the collision was taken out but an import setting could not be set; Prepare's Collision step no longer reports such a file as not written.
 - Collision: a collision mesh made by hand whose parts have the method None is said to leave the FBX with nothing in its place, instead of being replaced.
+- Collision: when Mesh Lab's library is missing or of another version, the tab says to update the package and restart Unity, in every way of making the collision. It showed the system's own error.
+- Collision: Make Colliders, and Prepare's step Colliders, name in the Console a collision mesh that gets no collider because the root's Mesh Collider has another mesh of the same name. The tab said that the Console says why, and it did not.
+- Collision: the line about a mesh that is not named as collision asks for the name of its object. Renaming only the mesh in the 3D program changed nothing.
 - Prepare: Apply no longer rewrites the FBX when Validate has an error that no step can cure; an Apply that stops later says what was changed and what was not.
 - Prepare: a preview or a refused Apply no longer reads as if the changes had been made.
 - Prepare: a model without a recipe is no longer reported as applied.
@@ -305,6 +316,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Texture Packer: after Cancel the tab no longer says that a changed file was read again, and an image that was not read says how to read it.
 - Foliage Normals: selecting another object no longer drops a result that is not saved or cancels a run; the window offers the choice.
 - Foliage Normals: a run or a save that fails says why in the tab, by the names of its fields, not only in the Console.
+- Foliage Normals: a save that stopped after a file was imported says that the result was dropped and has to be made again before the next save.
 - Foliage Normals: after Apply to Scene the leaves can be chosen anew and saved into the FBX, and a new run reads the model's own normals.
 - Foliage Normals: the reason a run failed is shown also when another plant was selected meanwhile, and a material deleted from the project no longer breaks the sidebar.
 - Foliage Normals: a finished stage says what it made and warns when leaves are too far from the shape.

@@ -97,13 +97,24 @@ namespace SashaRX.UnityMeshLab
 
             float error = Mathf.Max(0, budget - repair.pieces.moved);
             var output = new uint[regions.indices.Length];
-            int code = MeshoptNative.meshoptSimplifyConstrained(
-                PositionBytes(regions.positions), (uint)regions.positions.Length, 12,
-                Array.ConvertAll(regions.indices, i => (uint)i), (uint)regions.indices.Length,
-                null, 0, null, 0,
-                regions.locks, (uint)regions.locks.Length,
-                TargetRatio(settings, regions.indices.Length / 3), error, MeshoptNative.SimplifyErrorAbsolute,
-                output, out uint outCount, out float outError);
+            int code;
+            uint outCount;
+            float outError;
+            try
+            {
+                code = MeshoptNative.meshoptSimplifyConstrained(
+                    PositionBytes(regions.positions), (uint)regions.positions.Length, 12,
+                    Array.ConvertAll(regions.indices, i => (uint)i), (uint)regions.indices.Length,
+                    null, 0, null, 0,
+                    regions.locks, (uint)regions.locks.Length,
+                    TargetRatio(settings, regions.indices.Length / 3), error, MeshoptNative.SimplifyErrorAbsolute,
+                    output, out outCount, out outError);
+            }
+            // Thrown, not a result: a caller that gets a failed one goes on with the mesh as it was.
+            catch (Exception e) when (CollisionMeshBuilder.IsNativeLoadFailure(e))
+            {
+                throw new InvalidOperationException(NativeLibraryWords.Missing, e);
+            }
             if (code != 0) { result.error = $"meshoptimizer refused the mesh (code {code})"; return result; }
             Compact(welded, regions.weldedOf, output, (int)outCount, out var positionsOut, out var indicesOut);
             // meshoptimizer fans a flat area from whatever vertices it kept: rebuild those areas.
