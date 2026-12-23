@@ -868,7 +868,8 @@ namespace SashaRX.UnityMeshLab
             if (Context?.LodGroup == null) return;
             lastGenerationError = null;
             var job = JobFromPreview() ?? GenerateJob(baselineStartLod);
-            if (job != null) Run(job);
+            // Refused (the message says why): a lesson that waits for the levels does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
             Repaint();
         }
 
