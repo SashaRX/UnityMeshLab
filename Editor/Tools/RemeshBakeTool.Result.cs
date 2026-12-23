@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
 
         // The last save: its error, or the prefab it wrote. A new run forgets both.
         string saveError, saveNote, savedPrefab, savedAs;
+        // The last save wrote over the original's FBX: what was saved holds none of its rotation and scale.
+        bool replacedOriginal;
         // Where the save will write, found once per result: it asks the AssetDatabase.
         string saveFolder;
         bool saveFolderKnown;
@@ -24,7 +26,7 @@ namespace SashaRX.UnityMeshLab
         void ForgetSave()
         {
             saveError = saveNote = savedPrefab = savedAs = saveFolder = null;
-            saveFolderKnown = false;
+            saveFolderKnown = replacedOriginal = false;
             placed = null;
         }
 
@@ -174,11 +176,21 @@ namespace SashaRX.UnityMeshLab
             // An original taken from the Project window stands in no scene.
             if (original && !original.scene.IsValid()) original = null;
             placed = original ? (GameObject)PrefabUtility.InstantiatePrefab(prefab, original.scene) : (GameObject)PrefabUtility.InstantiatePrefab(prefab);
-            // Only the place: the saved root holds the rotation and scale it needs, or none after Normalize transform.
-            if (original) placed.transform.position = original.transform.position;
+            if (original) PlaceAsOriginal(placed.transform, original.transform, replacedOriginal);
             Undo.RegisterCreatedObjectUndo(placed, "Place Remeshed Model");
             SelectToLook(placed);
             return placed;
+        }
+
+        // A model saved as a new one holds the original's rotation and scale on its root, or none after Normalize
+        // transform: it needs the place only. One written over the original's FBX holds neither, since the objects that
+        // use the file have them: it takes them from the original.
+        internal static void PlaceAsOriginal(Transform model, Transform original, bool replacedFbx)
+        {
+            model.position = original.position;
+            if (!replacedFbx) return;
+            model.rotation = original.rotation * model.localRotation;
+            model.localScale = Vector3.Scale(original.lossyScale, model.localScale);
         }
 
         void OpenOnSaved(string tab)
@@ -218,17 +230,19 @@ namespace SashaRX.UnityMeshLab
         void Save(string outputFbxPath, Action then = null)
         {
             saveError = saveNote = savedPrefab = savedAs = null;
+            replacedOriginal = false;
             string parent = (pipeline.CapturedFbxPath != null ? RemeshExporter.ResolveDefaultFolder(pipeline.CapturedFbxPath)
                 : RemeshExporter.ResolveDefaultFolder(pipeline.CapturedSource)) ?? RemeshExporter.PickFolder(out saveError);
             Repaint();
             if (parent == null) return;
             // The save as a job: the maps encoded on a worker, every file written and imported in a step of its own,
             // the editor drawing meanwhile. The stages wait for it (UvProgress is busy), so the nodes stand still.
-            string said = null, prefab = null;
+            string said = null, prefab = null, replaced = null;
             var save = new UiJob("Save Remesh result").InSlices("Saving the result",
-                () => RemeshExporter.ExportSteps(pipeline, settings, parent, outputFbxPath, fbxModel: true, words => said = words, sliced: true, path => prefab = path));
+                () => RemeshExporter.ExportSteps(pipeline, settings, parent, outputFbxPath, fbxModel: true, words => said = words, sliced: true, path => prefab = path,
+                    sourceReplaced: () => replaced = outputFbxPath));
             save.Then((outcome, error) => {
-                if (error != null) saveError = "Not saved: " + error.Message;
+                if (error != null || said == null && replaced != null) saveError = SaveErrorWords(replaced, error?.Message ?? "it was cancelled.");
                 else if (said == null) saveNote = "The save was cancelled: nothing is written.";
                 else Saved(prefab, outputFbxPath, said, then);
                 Repaint();
@@ -237,9 +251,15 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
+        /// <summary>What a failed save says: also that the original's FBX, <paramref name="replacedFbx"/>, is the new model by then (null when it is not).</summary>
+        internal static string SaveErrorWords(string replacedFbx, string message) => replacedFbx == null ? "Not saved: " + message :
+            $"{Path.GetFileName(replacedFbx)} is replaced by the new model already, but the save did not finish: {message} " +
+            $"The new model is still here: {SaveLabel} writes all of it into a folder of its own.";
+
         void Saved(string prefab, string replacedFbx, string words, Action then)
         {
             pipeline.MarkSaved();
+            replacedOriginal = replacedFbx != null;
             savedPrefab = prefab;
             savedAs = replacedFbx != null ? $"Replaced {Path.GetFileName(replacedFbx)}. {words}" : words;
             // A second save would get a number: its folder is asked for again.

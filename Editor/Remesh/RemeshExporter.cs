@@ -63,13 +63,16 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The folder a save of this result goes to, for the tab to say before it: nothing is created, and a number is
-        /// added when the folder is taken by then. Null when the source is only in the scene, so the save asks for a folder.
+        /// The folder a save of this result goes to, for the tab to say before it: nothing is created. With the number the
+        /// save gives it where a folder of the name is there already (<see cref="ExportSteps"/> asks the same way). Null
+        /// when the source is only in the scene, so the save asks for a folder.
         /// </summary>
         internal static string FolderToBe(string fbxPath, GameObject source, string resultName)
         {
             string dir = FolderBeside(fbxPath ?? AssetPathOf(source));
-            return dir == null ? null : dir + "/remesh/" + SafeName(resultName, "Remesh") + "_Remesh";
+            if (dir == null) return null;
+            string path = dir + "/remesh/" + SafeName(resultName, "Remesh") + "_Remesh";
+            return AssetDatabase.IsValidFolder(path) ? AssetDatabase.GenerateUniqueAssetPath(path) : path;
         }
 
         /// <summary>Folder picker restricted to Assets; null with a reason when declined or invalid.</summary>
@@ -109,16 +112,18 @@ namespace SashaRX.UnityMeshLab
         /// the FBX through <see cref="MeshAssetOperations.WriteModelResultSteps"/> (or the meshes), the prefab and the
         /// save, each a step. <paramref name="done"/> takes the status line. A failure throws after the folder is rolled
         /// back; a job cancelled before the FBX write rolls it back too, and from the write on Cancel waits for the end.
-        /// <paramref name="saved"/> takes the path of the prefab.
+        /// <paramref name="saved"/> takes the path of the prefab, <paramref name="sourceReplaced"/> is told as soon as
+        /// the original's FBX is the new model: what fails after that does not bring the original back.
         /// The pipeline's nodes must stand still until the steps end.
         /// </summary>
         internal static IEnumerator<float> ExportSteps(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
-            string outputFbxPath, bool fbxModel, Action<string> done, bool sliced, Action<string> saved = null)
+            string outputFbxPath, bool fbxModel, Action<string> done, bool sliced, Action<string> saved = null, Action sourceReplaced = null)
         {
             if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("There is no result to save: press Run All Stages first.");
             var run = new ExportRun {
                 clean = SafeName(pipeline.ResultName, "Remesh"),
                 sourceOverwrite = !string.IsNullOrEmpty(outputFbxPath) && System.IO.File.Exists(outputFbxPath),
+                sourceReplaced = sourceReplaced,
             };
             run.folder = AssetDatabase.GenerateUniqueAssetPath(parentFolder + "/" + run.clean + "_Remesh");
             bool ended = false, failed = false;
@@ -141,8 +146,8 @@ namespace SashaRX.UnityMeshLab
                 done?.Invoke(run.status);
             }
             finally {
-                // Left before the end without a failure: the job was cancelled; the steps hold Cancel from the FBX
-                // write on, so nothing of the source was replaced yet.
+                // Left before the end without a failure: the job was cancelled. The steps hold Cancel from the FBX write
+                // on; a job let go after it all the same leaves the source replaced, and RollBack keeps what it needs.
                 if (!ended && !failed) RollBack(run);
                 DestroyTemporary(run.temporary);
                 if (run.model != null && run.model.scene.IsValid())
@@ -154,8 +159,17 @@ namespace SashaRX.UnityMeshLab
         {
             public string clean, folder, status;
             public bool sourceOverwrite, createdFolder, sourceCommitted;
+            public Action sourceReplaced;
             public readonly List<Object> temporary = new List<Object>();
             public SavedModel model;
+
+            // The FBX is written and in place; only over the original's own is there anything to tell.
+            public void Committed()
+            {
+                if (!sourceOverwrite) return;
+                sourceCommitted = true;
+                sourceReplaced?.Invoke();
+            }
         }
 
         static IEnumerator<float> ExportBody(ExportRun run, RemeshPipeline pipeline, RemeshSettings settings, string parentFolder,
@@ -190,7 +204,7 @@ namespace SashaRX.UnityMeshLab
 
             Object ping = null;
             using (var result = WriteResultModelSteps(model, run.folder, run.clean, names, outputFbxPath, fbxModel,
-                       () => run.sourceCommitted = run.sourceOverwrite, written => ping = written, sliced))
+                       run.Committed, written => ping = written, sliced))
                 while (result.MoveNext()) yield return .45f + .5f * result.Current;
             AssetDatabase.SaveAssets();
             EditorGUIUtility.PingObject(ping);
@@ -201,7 +215,12 @@ namespace SashaRX.UnityMeshLab
 
         static void RollBack(ExportRun run)
         {
-            if (run.createdFolder && !run.sourceCommitted && AssetDatabase.IsValidFolder(run.folder)) AssetDatabase.DeleteAsset(run.folder);
+            if (run.sourceCommitted)
+            {
+                UvtLog.Warn("[Remesh export] Cancelled after the source FBX was replaced; its maps and materials stay at " + run.folder + ".");
+                return;
+            }
+            if (run.createdFolder && AssetDatabase.IsValidFolder(run.folder)) AssetDatabase.DeleteAsset(run.folder);
             UvtLog.Info("[Remesh export] Cancelled: nothing saved.");
         }
 

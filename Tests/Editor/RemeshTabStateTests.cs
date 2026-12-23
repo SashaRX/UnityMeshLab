@@ -190,6 +190,62 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             Assert.AreEqual("12% of the texture has nothing of the original behind it and takes the colour beside it.", RemeshPipeline.FoundWords(1000, 0, 0, 120));
         }
 
+        [Test]
+        public void ASaveThatFailedAfterTheOriginalWasReplacedSaysSo()
+        {
+            Assert.AreEqual("Not saved: no room.", RemeshBakeTool.SaveErrorWords(null, "no room."));
+            string replaced = RemeshBakeTool.SaveErrorWords("Assets/Models/House.fbx", "Prefab save failed.");
+            StringAssert.StartsWith("House.fbx is replaced by the new model already", replaced);
+            StringAssert.Contains("Prefab save failed.", replaced);
+            StringAssert.DoesNotContain("Not saved", replaced);
+        }
+
+        [Test]
+        public void AModelWrittenOverItsOriginalIsPlacedAsTheOriginalStands()
+        {
+            var street = new GameObject("Street"); var original = new GameObject("House"); var saved = new GameObject("Saved");
+            try
+            {
+                street.transform.localScale = Vector3.one * 2;
+                original.transform.SetParent(street.transform);
+                original.transform.localPosition = new Vector3(1, 2, 3);
+                original.transform.localRotation = Quaternion.Euler(-90, 30, 0);
+                original.transform.localScale = new Vector3(1, 3, .5f);
+                RemeshBakeTool.PlaceAsOriginal(saved.transform, original.transform, replacedFbx: true);
+                var corner = new Vector3(.3f, -.7f, 1.1f);
+                Assert.Less(Vector3.Distance(original.transform.TransformPoint(corner), saved.transform.TransformPoint(corner)), 1e-4f);
+
+                // A model of its own holds the rotation and scale it needs.
+                saved.transform.localRotation = Quaternion.Euler(0, 45, 0); saved.transform.localScale = Vector3.one * 5; saved.transform.position = Vector3.zero;
+                RemeshBakeTool.PlaceAsOriginal(saved.transform, original.transform, replacedFbx: false);
+                Assert.AreEqual(original.transform.position, saved.transform.position);
+                Assert.Less(Quaternion.Angle(Quaternion.Euler(0, 45, 0), saved.transform.rotation), .01f);
+                Assert.AreEqual(Vector3.one * 5, saved.transform.localScale);
+            }
+            finally { Object.DestroyImmediate(street); Object.DestroyImmediate(saved); }
+        }
+
+        [Test]
+        public void TheFolderSaidBeforeASaveIsTheOneTheSaveMakes()
+        {
+            string name = "MeshLabRemeshFolder-" + System.Guid.NewGuid().ToString("N"), folder = "Assets/" + name;
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", name);
+                string first = RemeshExporter.FolderToBe(folder + "/House.fbx", null, "House");
+                Assert.AreEqual(folder + "/remesh/House_Remesh", first);
+                Assert.IsFalse(AssetDatabase.IsValidFolder(folder + "/remesh"), "saying it makes nothing");
+
+                AssetDatabase.CreateFolder(folder, "remesh");
+                AssetDatabase.CreateFolder(folder + "/remesh", "House_Remesh");
+                string second = RemeshExporter.FolderToBe(folder + "/House.fbx", null, "House");
+                Assert.AreNotEqual(first, second);
+                Assert.AreEqual(second, AssetDatabase.GenerateUniqueAssetPath(first), "the number the save asks for");
+                Assert.IsFalse(AssetDatabase.IsValidFolder(second));
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
+        }
+
         [TestCase(12.34f, "12.3 m")] [TestCase(1.25f, "1.25 m")] [TestCase(.078f, "7.8 cm")] [TestCase(.003f, "3 mm")]
         public void ALengthIsSaidInTheUnitItIsReadIn(float metres, string words) => Assert.AreEqual(words, RemeshBakeTool.Length(metres));
 

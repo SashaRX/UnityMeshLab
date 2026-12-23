@@ -455,10 +455,13 @@ own, or the temporary ones of the remesh.
    inside it contains the model, material, prefab and
    BaseColor/Normal/MetallicSmoothness/Occlusion PNGs plus a linear
    floating-point Emission EXR. After it the tab offers to show the prefab, to place it
-   in the scene and to open LOD Gen, UV2 Transfer or Collision on it.
+   where the original stands in the scene (a replaced source's result takes the
+   original's rotation and scale, which its FBX does not hold) and to open LOD Gen, UV2 Transfer or Collision on it.
    **Replace Source FBX…** (**Overwrite FBX** under the column) writes the result over the
    source's own file instead: its LODs, collision meshes, other objects, animations and
    saved UV2 are gone from it, and the question before it counts them. There is no Undo.
+   A failure after the file was replaced (its import, the prefab) says that it is
+   replaced; the result stays in the tab and can still be saved as a new model.
    *Normalize transform* (default on) bakes the source root's
    world scale into the saved geometry — real size, identity transform — with
    normals and tangents taking the inverse scale and the winding flipping on a
