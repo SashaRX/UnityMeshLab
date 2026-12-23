@@ -403,7 +403,7 @@ namespace SashaRX.UnityMeshLab
             {
                 bool over = preview.budget != null && preview.budget.Over;
                 UiStatus.Line(preview.failed > 0 || over ? UiState.Warning : UiState.Ok,
-                    PreviewWords(preview) + (ResultCurrent ? ", as Generate made them." : ". Press Generate to keep them."), tooltip);
+                    PreviewWords(preview) + (ResultCurrent ? ", as Generate made it." : ". Press Generate to keep it."), tooltip);
                 if (CollisionReport.Says(preview.budget)) UiStatus.Note(CollisionReport.Line(preview.budget));
             }
             else UiStatus.Line(UiState.NotRun, "No preview yet", tooltip);
