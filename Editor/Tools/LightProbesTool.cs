@@ -681,6 +681,8 @@ namespace SashaRX.UnityMeshLab
         // has it, for what the tab says of it. Read once a frame on Layout; null: nothing stands in the way. No button is off with
         // it: a start reads the areas itself, so a Volume put right in a way this read missed is never held against the user.
         string volumeProblem;
+        // The read of the areas the words are of: put together once a read, not once a frame.
+        ProbeAreaScope volumeProblemOf;
         // The words a start was refused with, and what the header said before them (the line of a result still on screen): it says
         // that again once the Volume is right.
         string volumeRefusal, refusedOver;
@@ -689,13 +691,13 @@ namespace SashaRX.UnityMeshLab
         internal void ReadVolumeProblem()
         {
             if (!Areas().areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Volume))
-                volumeProblem = null;
+                (volumeProblem, volumeProblemOf) = (null, null);
             else
             {
                 var scope = AreaScope();
                 // While a new read is under way the last answer stands: the words do not blink with each edit.
-                if (AreaScopeReady)
-                    volumeProblem = scope.VolumeProblem;
+                if (AreaScopeReady && !ReferenceEquals(scope, volumeProblemOf))
+                    (volumeProblem, volumeProblemOf) = (scope.VolumeProblem, scope);
             }
             if (volumeRefusal == null || volumeRefusal == volumeProblem)
                 return;

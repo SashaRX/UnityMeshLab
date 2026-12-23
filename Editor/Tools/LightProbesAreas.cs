@@ -76,7 +76,7 @@ namespace SashaRX.UnityMeshLab
                 chosenArea = 0;
                 areaRows = null;
                 missingObjects = null;
-                volumeProblem = null;
+                (volumeProblem, volumeProblemOf) = (null, null);
             }
             // Made before any edit: the first step undoes to the areas as they are now.
             if (areasUndo == null && IsActive)
