@@ -583,7 +583,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The user's own choice of a channel stays, whatever image comes next.
+        // The user's own choice: it stays for this image, and R, G or B for the next ones too.
         private static void ReadChannel(Slot slot, int channel)
         {
             slot.channel = channel;

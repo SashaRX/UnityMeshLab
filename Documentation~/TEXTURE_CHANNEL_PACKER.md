@@ -29,7 +29,7 @@ constant (255 initially). With whole RGB, an empty alpha slot uses the RGB alpha
 when enabled (the slot then offers no value), otherwise the alpha constant. Files without
 alpha are opaque, so an image without an alpha (or with one that is white all over) put into
 an A slot is read by its R instead, and the slot says so; the next image with an alpha is read
-by it again. A channel chosen by hand, and the channels kept from the last session, stay as
+by it again. R, G or B chosen by hand, and the channels kept from the last session, stay as
 they are. MRCA channel meaning is determined by your shader; no channel is
 inverted. **Holds** in each mask channel is a note for you, such as "Metallic": it is
 kept with the tab's settings and changes no texture.
