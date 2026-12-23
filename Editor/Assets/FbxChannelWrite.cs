@@ -73,6 +73,8 @@ namespace SashaRX.UnityMeshLab
 
         static IDisposable HoldTempFolder()
         {
+            // With no save at work, what stands in the folder was left by an editor that ended during one: nobody comes back for it.
+            if (tempFolderHolds == 0 && AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.DeleteAsset(TempFolder);
             tempFolderHolds++;
             return new TempFolderHold();
         }

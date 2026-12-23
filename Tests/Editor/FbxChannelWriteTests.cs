@@ -1719,6 +1719,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Uv2AssetPostprocessor.fbxOverwritePaths.Contains(asset.Path));
         }
 
+        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them.
+        [Test]
+        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder()
+        {
+            const string leftFolder = "Assets/__MeshLabTemp";
+            string left = leftFolder + "/corner_tags_left.mat";
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.VertexColors, null, null));
+
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
+        }
+
         [Test]
         public void ChannelWrite_UnchangedAuthoredUv1SeparatesCoincidentFaces()
         {
