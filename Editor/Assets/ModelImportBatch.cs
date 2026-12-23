@@ -53,6 +53,11 @@ namespace SashaRX.UnityMeshLab
             /// run before the file and its .meta go back, so an import that the put-back runs reads them as they were.
             /// </summary>
             internal Action undo;
+            /// <summary>
+            /// What the file's save made beside the file (the maps it took out of it): removed once the file is back as it was.
+            /// A file that could not be put back uses it still.
+            /// </summary>
+            internal Action putBack;
 
             internal Ticket(string path, Action<string, ImportAssetOptions> import, Kept kept, bool overwriteMark)
             {
@@ -182,16 +187,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (ticket == null || ticket.Over || ticket.RolledBack) return;
             ticket.RolledBack = true;
-            if (ticket.undo != null)
-            {
-                try { ticket.undo(); }
-                catch (Exception error)
-                {
-                    UvtLog.Error($"[FBX Export] '{ticket.path}': taking back what its save changed beside the file failed: {error.Message}");
-                }
-            }
+            Run(ticket, ticket.undo, "taking back what its save changed beside the file failed");
             if (ticket.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(ticket.path);
-            PutBack(ticket.kept);
+            if (PutBack(ticket.kept)) Run(ticket, ticket.putBack, "removing what its save made beside the file failed");
+        }
+
+        // The file goes back whatever happens to what stands beside it.
+        static void Run(Ticket ticket, Action step, string failed)
+        {
+            try { step?.Invoke(); }
+            catch (Exception error) { UvtLog.Error($"[FBX Export] '{ticket.path}': {failed}: {error.Message}"); }
         }
 
         /// <summary>

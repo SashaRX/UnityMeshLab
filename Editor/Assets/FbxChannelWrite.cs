@@ -568,7 +568,9 @@ namespace SashaRX.UnityMeshLab
                 FbxSavePhases.Written();
             }
             FbxSavePhases.Mark("edit");
-            using (var save = document.SaveAtomicSteps(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership, sliced))
+            // The maps the save takes out of the file: they go with it when it is put back.
+            var media = kept != null ? new FbxSourceDocument.MediaOwnership() : shadingSelection?.mediaOwnership;
+            using (var save = document.SaveAtomicSteps(Path.GetFullPath(targetFbxPath), media, sliced))
             {
                 bool saving = true;
                 while (saving)
@@ -655,6 +657,11 @@ namespace SashaRX.UnityMeshLab
                 // The sidecar's renames go back with the file, before it (its put-back may import it), however the
                 // batch stops: a cancel disposing these steps here, or the batch putting back every waiting file.
                 if (nodeRenames != null) ticket.undo = nodeRenames.RollBack;
+                ticket.putBack = () =>
+                {
+                    foreach (var error in media.Rollback())
+                        UvtLog.Warn($"[FBX Export] A map that the stopped save had taken out of '{targetFbxPath}' could not be removed: {error.Message}");
+                };
                 var parked = FbxSavePhases.Park();
                 try
                 {

@@ -1878,6 +1878,71 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Uv2AssetPostprocessor.fbxOverwritePaths.Contains(asset.Path));
         }
 
+        // A batch stopped before its import puts the file back with its maps inside, so those the save took out go. One an
+        // earlier save took out is not this save's.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ChannelWrite_ABatchStoppedBeforeItsImportRemovesTheMapsItTookOut(bool mapWasThere)
+        {
+            string assetFolder = "Assets/MeshLabBatchMaps_" + Guid.NewGuid().ToString("N");
+            string path = assetFolder + "/source.fbx", maps = assetFolder + "/source.fbm";
+            string[] Maps() => Directory.Exists(maps) ? Directory.GetFiles(maps, "*.png", SearchOption.AllDirectories) : Array.Empty<string>();
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh working = null;
+            try
+            {
+                WriteWithMapInside(WriteSource(true), path);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true;
+                importer.SaveAndReimport();
+                byte[] original = File.ReadAllBytes(path), settings = File.ReadAllBytes(path + ".meta");
+                if (mapWasThere)
+                {
+                    using (var document = FbxSourceDocument.Load(path)) document.SaveAtomic(Path.GetFullPath(path));
+                    File.WriteAllBytes(path, original);
+                }
+                string[] before = Maps();
+                Assert.AreEqual(mapWasThere ? 1 : 0, before.Length);
+                var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single();
+                working = UnityEngine.Object.Instantiate(imported);
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+
+                using (var batch = new ModelImportBatch())
+                using (var write = FbxChannelWrite.WriteSteps(path, new[] { entry }, FbxExportIntent.VertexColors, path, null,
+                    null, null, false, null, new FbxChannelWrite.WriteRun(), sliced: true, batch))
+                {
+                    while (batch.Waiting == 0) Assert.IsTrue(write.MoveNext(), "The file waits for the batch's import.");
+                    Assert.AreEqual(1, Maps().Length);
+                    CollectionAssert.AreNotEqual(original, File.ReadAllBytes(path));
+                }
+
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(settings, File.ReadAllBytes(path + ".meta"));
+                CollectionAssert.AreEqual(before, Maps());
+                Assert.AreEqual(mapWasThere, Directory.Exists(maps));
+            }
+            finally
+            {
+                if (working) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        void WriteWithMapInside(string source, string target)
+        {
+            string map = Path.Combine(folder, "map.png");
+            var texture = new Texture2D(2, 2);
+            try { File.WriteAllBytes(map, texture.EncodeToPNG()); }
+            finally { UnityEngine.Object.DestroyImmediate(texture); }
+            using var document = FbxSourceDocument.Load(source);
+            document.Scene.GetRootNode().GetChild(0).AddMaterial(FbxStructureEdit.NewMaterial(document.Scene, "M_Map", 1, 1, 1, "T_Map", map, "map.png", null));
+            var io = document.Manager.GetIOSettings();
+            io.SetBoolProp(Globals.EXP_FBX_EMBEDDED, true);
+            document.ExportScene(document.Scene, Path.GetFullPath(target), new FbxWriteSettings(true, true).WriterFormat(document.Manager), io);
+        }
+
         // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them.
         [Test]
         public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder()

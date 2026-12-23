@@ -233,8 +233,9 @@ Read this before changing any code that writes an FBX.
 14. Geometry goes back to the file's space through the map fitted to the import (`FbxSpaceFit`), never through assumed
     units and axes.
 15. Embedded media are extracted to `<file>.fbm`, in folders named by their content, and imported before the FBX is
-    replaced. An existing map is never overwritten, only image and video files are extracted, and what a failed write
-    created is removed again. A path of another platform keeps its spelling.
+    replaced. An existing map is never overwritten, only image and video files are extracted, and what a write that
+    failed, or was stopped or put back before its import, created is removed again. A path of another platform keeps its
+    spelling.
 
 **The import.**
 
