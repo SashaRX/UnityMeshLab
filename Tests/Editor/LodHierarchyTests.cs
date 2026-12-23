@@ -1,5 +1,6 @@
 // LodHierarchyTests.cs — a LODGroup read from and written to a scratch hierarchy.
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -75,6 +76,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AModelWithNewLevelsIsHiddenOnlyWhenItIsTiny()
+        {
+            for (int count = 1; count <= MeshHygieneUtility.MaxLodLevels; count++)
+            {
+                Assert.LessOrEqual(LodHierarchy.Transition(count - 1, count), .01f, $"the last of {count} levels hides the model");
+                for (int i = 1; i < count; i++)
+                    Assert.Less(LodHierarchy.Transition(i, count), LodHierarchy.Transition(i - 1, count), $"level {i} of {count}");
+            }
+            Assert.AreEqual(.125f, LodHierarchy.Transition(2, 4), 1e-6f, "the switches between levels are each half of the one before");
+            Assert.AreEqual(.01f, LodHierarchy.Transition(3, 4), 1e-6f);
+        }
+
+        [Test]
         public void LodsFromNamesCloseGapsAndHalveTheDistances()
         {
             var root = Node("Chair", null);
@@ -86,7 +100,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, lods.Length, "no empty level for the missing LOD1: the model would not be drawn in it");
             Assert.AreSame(a, lods[0].renderers[0]);
             Assert.AreSame(c, lods[1].renderers[0]);
-            Assert.AreEqual(new[] { .5f, .25f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
+            Assert.AreEqual(new[] { .5f, .01f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
             Assert.AreEqual(.01f, LodHierarchy.Transition(0, 1), 1e-6f, "a single level is hidden only when it is tiny");
             Assert.AreEqual(0, LodHierarchy.LodsFromNames(new SortedDictionary<int, List<Renderer>>()).Length);
         }
@@ -135,8 +149,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Node("Shelf_LOD2", root.transform, Tris(1));
             LodHierarchy.RebuildFromNames(lg, true, keepDistances: true);
-            Assert.AreEqual(new[] { .5f, .25f, .125f }, System.Array.ConvertAll(lg.GetLODs(), lod => lod.screenRelativeTransitionHeight),
-                "Another count: laid out anew, each half of the one before");
+            Assert.AreEqual(new[] { .5f, .25f, .01f }, System.Array.ConvertAll(lg.GetLODs(), lod => lod.screenRelativeTransitionHeight),
+                "Another count: laid out anew, each half of the one before and the last where the model is tiny");
         }
 
         [Test]
@@ -448,7 +462,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { body1, door1, shelf1, drawerFar }, lods[1].renderers);
             foreach (var lod in lods) CollectionAssert.DoesNotContain(lod.renderers, handle, "a mesh without LODs stays out");
             CollectionAssert.DoesNotContain(lods[0].renderers, collision);
-            Assert.AreEqual(new[] { .5f, .25f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
+            Assert.AreEqual(new[] { .5f, .01f }, new[] { lods[0].screenRelativeTransitionHeight, lods[1].screenRelativeTransitionHeight });
             Assert.IsTrue(door1.enabled && door1Node.activeSelf, "a renderer that goes in is drawn");
             Assert.AreEqual(LODFadeMode.CrossFade, lg.fadeMode);
 
@@ -809,7 +823,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var fromSiblings = LodHierarchy.CreateFromSiblings(new List<(GameObject, int)> { (s0, 0), (s2, 2) });
             Assert.AreSame(parent, fromSiblings.gameObject);
             Assert.AreEqual(2, fromSiblings.GetLODs().Length, "gaps close up");
-            Assert.AreEqual(.25f, fromSiblings.GetLODs()[1].screenRelativeTransitionHeight);
+            Assert.AreEqual(.01f, fromSiblings.GetLODs()[1].screenRelativeTransitionHeight, "the last level ends where the model is tiny");
         }
 
         [Test]
@@ -829,7 +843,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void MoveRootMeshToChildSortsTheChildrenByPolycount()
+        public void MoveRootMeshToChildMovesTheRootsMeshAlone()
         {
             var root = Node("Chair.01", null, Tris(5));
             root.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -839,16 +853,83 @@ namespace SashaRX.UnityMeshLab.Tests
             Node("Chair_COL", root.transform, Tris(1));
             Assert.IsFalse(LodHierarchy.RootRendererIsLod0(root, lg.GetLODs()));
 
-            Assert.AreEqual(3, LodHierarchy.MoveRootMeshToChild(root));
+            var lod0 = LodHierarchy.MoveRootMeshToChild(root);
 
             Assert.IsNull(root.GetComponent<MeshFilter>(), "the root is a pivot now");
-            var lod0 = root.transform.Find("Chair_01_LOD0");
-            Assert.IsNotNull(lod0, "the root mesh (5 triangles) is LOD0 under the sanitized base name");
+            Assert.AreEqual("Chair_01_LOD0", lod0.name, "LOD0 under the sanitized base name");
+            Assert.AreSame(root.transform, lod0.transform.parent);
             Assert.AreEqual(5 * 3, lod0.GetComponent<MeshFilter>().sharedMesh.triangles.Length);
             Assert.AreEqual(UnityEngine.Rendering.ShadowCastingMode.Off, lod0.GetComponent<MeshRenderer>().shadowCastingMode);
-            Assert.AreEqual("Chair_01_LOD1", root.transform.GetChild(1).name);
-            Assert.AreEqual("Chair_01_LOD2", root.transform.GetChild(0).name);
-            Assert.IsNotNull(root.transform.Find("Chair_COL"), "collision children keep their name");
+            CollectionAssert.AreEqual(new[] { "Low", "Mid", "Chair_COL", "Chair_01_LOD0" }, root.transform.Cast<Transform>().Select(t => t.name),
+                "a part must not become a level for its triangle count");
+            Assert.IsNull(LodHierarchy.MoveRootMeshToChild(root), "nothing left to move");
+        }
+
+        [Test]
+        public void PartsOfOneLevelStayPartsWhenTheRootsMeshMoves()
+        {
+            var root = Node("Bench", null, Tris(6));
+            var frame0 = Node("Frame_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var slat0 = Node("Slat_LOD0", root.transform, Tris(3)).GetComponent<Renderer>();
+            var frame1 = Node("Frame_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var slat1 = Node("Slat_LOD1", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { frame0, slat0 }), new LOD(.1f, new[] { frame1, slat1 }) });
+
+            var moved = LodHierarchy.MoveRootMeshToChild(root).GetComponent<Renderer>();
+            LodHierarchy.RebuildFromNames(lg, recursive: false, keepDistances: true);
+
+            Assert.AreEqual("Slat_LOD0", slat0.name);
+            Assert.AreEqual(2, lg.lodCount);
+            CollectionAssert.AreEquivalent(new[] { frame0, slat0, moved }, lg.GetLODs()[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { frame1, slat1 }, lg.GetLODs()[1].renderers);
+        }
+
+        [Test]
+        public void TheRootsMeshIsTheLod0ThatOtherNamesLack()
+        {
+            var root = Node("Chair (1)", null, Tris(5));
+            var mesh1 = Node("ChairMesh_LOD1", root.transform, Tris(3)).GetComponent<Renderer>();
+            var mesh2 = Node("ChairMesh_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { mesh1 }), new LOD(.1f, new[] { mesh2 }) });
+
+            var moved = LodHierarchy.MoveRootMeshToChild(root);
+            LodHierarchy.RebuildFromNames(lg, recursive: false, keepDistances: true);
+
+            Assert.AreEqual("Chair_LOD0", moved.name, "without the number Unity gives a copy");
+            Assert.AreEqual(3, lg.lodCount);
+            CollectionAssert.AreEqual(new[] { moved.GetComponent<Renderer>() }, lg.GetLODs()[0].renderers);
+            CollectionAssert.AreEqual(new[] { mesh1 }, lg.GetLODs()[1].renderers);
+            CollectionAssert.AreEqual(new[] { mesh2 }, lg.GetLODs()[2].renderers);
+        }
+
+        [Test]
+        public void APartWithoutANumberIsShownAtTheLod0MadeForTheRootsMesh()
+        {
+            var root = Node("Chair", null, Tris(5));
+            var mesh1 = Node("ChairMesh_LOD1", root.transform, Tris(3)).GetComponent<Renderer>();
+            var mesh2 = Node("ChairMesh_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var handle = Node("Handle", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { mesh1, handle }), new LOD(.1f, new[] { mesh2, handle }) });
+
+            var moved = LodHierarchy.MoveRootMeshToChild(root).GetComponent<Renderer>();
+            LodHierarchy.RebuildFromNames(lg, recursive: false, keepDistances: true);
+
+            Assert.AreEqual(3, lg.lodCount);
+            CollectionAssert.AreEquivalent(new[] { moved, handle }, lg.GetLODs()[0].renderers, "gone near by, it would be missing where it was seen before");
+            CollectionAssert.AreEquivalent(new[] { mesh1, handle }, lg.GetLODs()[1].renderers, "the root's mesh is shown at LOD0 alone");
+            CollectionAssert.AreEquivalent(new[] { mesh2, handle }, lg.GetLODs()[2].renderers);
+        }
+
+        [Test]
+        public void TheRootsMeshTakesNoNameAnotherLod0Has()
+        {
+            var root = Node("Chair", null, Tris(5));
+            Node("Chair_LOD0", root.transform, Tris(4));
+            Node("chair_2", root.transform, Tris(4));
+            Assert.AreEqual("Chair_3_LOD0", LodHierarchy.MoveRootMeshToChild(root).name);
         }
 
         [Test]

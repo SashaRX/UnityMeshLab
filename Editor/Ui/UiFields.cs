@@ -49,11 +49,12 @@ namespace SashaRX.UnityMeshLab
 
         internal static void EndColumn(float outer) => column = outer;
 
-        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth)
+        /// <param name="landmark">The name the guide knows the setting by where its label is put together from parts; null for the label.</param>
+        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth, string landmark = null)
         {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
             // The guide points at the setting with its field, not at the words alone.
-            UiLandmarks.MarkLast(label, tooltip, FieldWidth);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth);
         }
 
         internal static float Float(string label, string tooltip, float value)
@@ -253,11 +254,12 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
-        internal static int Popup(string label, string tooltip, int index, string[] options)
+        /// <param name="landmark">As in <see cref="Label"/>.</param>
+        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
+                Label(label, tooltip, landmark: landmark);
                 index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }

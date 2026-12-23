@@ -104,7 +104,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. The model is hidden only below 1 % of the screen, whatever the number of levels; it was gone below half of the screen with one level and below a quarter with two.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
 - 3D view: a click on a pivot point or a piece in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
@@ -119,12 +119,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: settings in plain words: Lighter per level sets all limits at once, triangle limit is the one word for the ratio, If still too heavy chooses between giving up and keeping seams, rare settings stand in Fine-tuning.
 - LOD Gen: moving a level's slider shows that level in the 3D view, and a stopped preview has a Make Again button.
 - LOD Gen: Create LODGroup is the one name of the button; the switch for parts with fewer LODs is Repeat the last LOD of parts that have fewer (also in UV2 Transfer).
+- LOD Gen, LOD Setup, Cleanup: Create LODGroup and Add LODGroup say what becomes of LODGroups further down: the first replaces them, the second leaves them as they are.
 - LOD Setup: a level's slider is **Switches below (%)**, in percent as Unity's LODGroup shows it; **Remake…** opens its Pixel error setting before anything changes, and **Remove** has its name in place of an X.
 - LOD Setup: Build Pipeline is **Check before Saving**, one Check All over four checks that say what stops a save; what Cleanup repairs has an **Open Cleanup** button.
 - LOD Setup, Check All runs in the background with progress and Cancel; a save no longer reads every mesh for faults first.
 - LOD Setup: Scene Preview is Show on Model, Remake LOD1 is Remake This Level. Cleanup: Normals, Tangents and Bounds are Recalculate Normals, Recalculate Tangents and Recalculate Bounds.
 - Prefab Builder is called **LOD Setup**: it arranges a model's LOD levels and never made a prefab. Its settings and folds are kept.
-- Cleanup: FBX geometry's fix is **Fix in FBX…** and asks which files to write first; the import settings' fix is **Fix and Reimport**.
+- Cleanup: FBX geometry's fix is **Fix in FBX…** and asks which files to write first; the import settings' fix is **Fix and Reimport…** and asks before it turns the settings off, naming the files: there is no Undo.
 - Cleanup: import settings carry their Inspector names and are an error only on a model with lightmap UVs made by Mesh Lab; on a fresh import Unity's defaults are an observation.
 - Cleanup, LOD Setup: a change that would be saved into a prefab says so under the choice of target and in the button's tooltip: every copy changes and there is no Undo.
 - Cleanup: a sound model reads OK. What Split and Merge may take, and Unity's default import settings on a model without lightmap UVs, are no longer counted as observations.
@@ -232,6 +233,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: the empty state no longer sends the user to UV2 Transfer to select a model.
 - LOD Gen: replacing a level is refused when its object carries a collider, a light, a script or other objects that would be lost with it.
 - LOD Setup: removing a level puts its objects into the level before it (LOD0's into the next). They stayed in no level and were drawn at every distance.
+- LOD Setup: Remove keeps the size below which the model is hidden; removing the last level made the model vanish earlier. + Add LOD Level makes room for the new level, which could show only between two sizes hardly apart, and never hides the model sooner.
+- LOD Gen: with the parent of the LOD objects selected it no longer speaks of objects beside it.
 - LOD Setup: Normalize keeps the LOD distances while the number of levels stays, reads meshes with Read/Write off, changes nothing when a step fails, and is off with the reason when it would move or resize an object.
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
@@ -244,6 +247,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: the import settings found on one model are cleared when another is selected.
 - Cleanup: no longer reports what no fix could keep: Unity's " (1)" after a copy's name, normals on the collision meshes of a model file, a collision mesh the root's collider already uses.
 - Cleanup: Fix Scene keeps the LOD distances when the number of levels stays.
+- Cleanup, Fix Scene: a mesh the LODGroup's own object draws moves to a new child with _LOD0 in its name, and the other children keep their names. They were all renamed to levels by their number of triangles, so that the parts of one level became levels of their own.
+- Cleanup: rows no longer say OK about a character. They say that nothing was read, since only meshes without bones are checked here, and name Validate Models; Cleanup and LOD Setup say so too where they said that a character has no meshes.
 - Cleanup, Fix Scene: LOD0 is no longer emptied when it is the root's own mesh or an object without _LOD0 in its name; what a level shows without a number stays there. A model laid out so is no finding any more.
 - Cleanup, Fix Scene: a new LOD of a part, in no level yet, is put into its level and switched on. Its line said that Fix deletes it, and Fix did so before it filled the levels; deleting it now waits for a tick.
 - Cleanup, Fix Colliders: a collision object is deleted as a copy only when it has the same shape in the same place; before, two objects sharing one mesh at two places, or two hulls of nearly the same size, lost one. Each place gets its own collider, and a `_COL_Hull{N}` a convex one.

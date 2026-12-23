@@ -144,11 +144,16 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(level, $"{lod}{EntryName(entry)}: {found}", RowTooltip(check));
                 bool draws = Draws(check);
                 if (UiActions.Row(draws ? "Show" : "Ping",
-                        draws ? $"Highlight this mesh's problems in the 3D and UV previews of this window{(lod == "" ? "" : ", turned to " + lod.TrimEnd())}, and its object in the Hierarchy."
+                        draws ? "Highlight this mesh's problems in the 3D and UV previews of this window, and its object in the Hierarchy." +
+                                (lod == "" ? "" : " When the previews show another level, they turn to " + lod.TrimEnd() + HeldNote)
                             : "Highlight the object in the Hierarchy.", UiTheme.RowButtonWidth))
                     Later(() => ShowMesh(check, entry));
             }
         }
+
+        // What Show does to the levels shown (TurnPreviewsTo), said on its buttons: the Scene view stays held after it.
+        const string HeldNote = " and the Scene view is held on it until you press Auto above the preview.";
+        const string RowShowNote = " When the previews show a level without these problems, they turn to the first that has them" + HeldNote;
 
         void DrawMoreMeshes(MeshCheck check, int count)
         {

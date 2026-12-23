@@ -44,6 +44,13 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Running, $"Counting the meshes under '{selected.name}'…");
                 return;
             }
+            if (meshes == 0 && StandaloneRendererCount.SkinnedOf(selected) > 0)
+            {
+                UiEmptyState.Draw($"'{selected.name}' has only skinned meshes",
+                    "They move with bones: Add LODGroup in this tab takes meshes without bones. Create LODGroup in LOD Gen takes skinned ones too. " +
+                    "Collision meshes and the meshes of a LODGroup below it do not count here.");
+                return;
+            }
             if (meshes == 0)
             {
                 UiEmptyState.Draw($"No meshes under '{selected.name}'",
