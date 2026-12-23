@@ -29,6 +29,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -118,6 +120,8 @@ namespace SashaRX.UnityMeshLab
             public bool[] shadingSubmeshes, selectedCorners;
             public int[] cornerSubmeshes;
             public HashSet<int>[] submeshVertices;
+            /// <summary>The corner match the seam splits were found by, for the write to take; null when it has to be made again.</summary>
+            public FbxCornerMatch.Result match;
             public bool HasValues => colors != null || normals != null || tangents != null || uvs.Any(uv => uv != null);
             public Color32[] colors32;
             public Color[] colors;
@@ -2336,23 +2340,32 @@ namespace SashaRX.UnityMeshLab
 
         static int PrepareSeamSplits(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged)
         {
-            var plans = new Dictionary<int, FbxPolygonSplit>();
-            var expanded = new List<(Tagged tag, FbxPolygonSplit plan, int cornerCount)>();
+            // The document is read one mesh after another, as the FBX SDK needs; a match is arrays alone, so they are made side by side.
+            var matched = new List<(Donor donor, Tagged tag, FbxLayerChannels.Topology topology)>();
             foreach (var donor in donors)
             {
                 if (!donor.HasValues || !tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) continue;
-                var mesh = document.Meshes[tag.ordinal];
-                var topology = new FbxLayerChannels.Topology(mesh);
-                var match = MatchCorners(donor, tag, topology);
+                matched.Add((donor, tag, new FbxLayerChannels.Topology(document.Meshes[tag.ordinal])));
+            }
+            var matches = MatchCorners(matched);
+            var plans = new Dictionary<int, FbxPolygonSplit>();
+            var expanded = new List<(Tagged tag, FbxPolygonSplit plan, int cornerCount)>();
+            for (int i = 0; i < matches.Length; i++)
+            {
+                var (_, tag, topology) = matched[i];
                 // A conflict is split whatever else the mesh has: an unresolved corner is refused
                 // later on its own, with its own reason.
-                if (match.conflicts == 0) continue;
-                var plan = FbxPolygonSplit.Plan(topology.polygonSizes, match.conflictingCorners, tag.TriangleCorners());
+                if (matches[i].conflicts == 0) continue;
+                var plan = FbxPolygonSplit.Plan(topology.polygonSizes, matches[i].conflictingCorners, tag.TriangleCorners());
                 if (plan.splitCount == 0) continue;
                 if (!plans.TryAdd(tag.ordinal, plan))
-                    throw new InvalidOperationException($"FBX mesh '{mesh.GetName()}' has several conflicting donors.");
+                    throw new InvalidOperationException($"FBX mesh '{document.Meshes[tag.ordinal].GetName()}' has several conflicting donors.");
                 expanded.Add((tag, plan, topology.CornerCount));
             }
+            // The write takes the same match, but for a mesh whose corners the split numbers anew, and for a foliage
+            // selection, which the write tells apart by its submeshes too.
+            for (int i = 0; i < matches.Length; i++)
+                if (matched[i].donor.shadingSubmeshes == null && !plans.ContainsKey(matched[i].tag.ordinal)) matched[i].donor.match = matches[i];
             if (plans.Count == 0) return 0;
             var names = document.Meshes.Select(m => m.GetName()).ToArray();
             document.SplitPolygons(plans);
@@ -2419,6 +2432,18 @@ namespace SashaRX.UnityMeshLab
                 else for (int k = 0; k < 3; ++k) mapped[t+k] = old[k] < 0 ? old[k] : first[old[k]];
             }
             return mapped;
+        }
+
+        static FbxCornerMatch.Result[] MatchCorners(List<(Donor donor, Tagged tag, FbxLayerChannels.Topology topology)> meshes)
+        {
+            var matches = new FbxCornerMatch.Result[meshes.Count];
+            try { Parallel.For(0, matches.Length, i => matches[i] = MatchCorners(meshes[i].donor, meshes[i].tag, meshes[i].topology)); }
+            catch (AggregateException failed)
+            {
+                // A refusal goes on as itself, with its own words.
+                ExceptionDispatchInfo.Capture(failed.InnerExceptions[0]).Throw();
+            }
+            return matches;
         }
 
         /// <summary>Pairs donor vertices with FBX corners using preserved attributes and the source import's winding.</summary>
@@ -2489,7 +2514,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Returns working-mesh vertices for FBX corners, refusing conflicts or unmatched faces and retaining missing degenerate corners as -1.</summary>
         static int[] PairCorners(Donor donor, Tagged tag, in FbxLayerChannels.Topology topology)
         {
-            var match = MatchCorners(donor, tag, topology);
+            var match = donor.match ?? MatchCorners(donor, tag, topology);
             if (match.conflicts > 0)
                 throw new CornerPairingException($"{match.conflicts} corner(s) get different values from different faces",
                     $"'{donor.name}': {match.conflicts} FBX corner(s) get different values from different triangles of the same polygon " +
