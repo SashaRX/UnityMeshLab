@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "input_npz": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\learned-seams\\prepared-bust-variants-reviewed\\capture-0000.npz",
+  "input_npz": "_results~/learned-seams/prepared-bust-variants-reviewed/capture-0000.npz",
   "input_sha256": "7a748b68b077972961b7524fd73dff5c07d830782094c047d3d8baf844dd25c8",
   "helper_source_sha256": "cf8d996bacbc22f5f8aaf22de097566611f936b9f59b4cc62a966caee1e638f8",
   "torch_version": "2.5.1+cu118",

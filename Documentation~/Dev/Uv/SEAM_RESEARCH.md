@@ -1,12 +1,489 @@
-# Обучаемые швы: проверка нового направления
+# UV seam research: where the cuts should go
+
+Status: open. The geometric phase was closed on 2026-10-04: no method tried puts the seams where the hand-made layouts have them. The next
+step, learning the seams from hand-made layouts, has a trainer that runs on synthetic fixtures and no model trained on real ones.
+The text below is in Russian; the conclusions come first, the experiments behind them after.
+
+## Завершение геометрического UV-эксперимента
+
+2026-10-04. Закрыта геометрическая фаза chart-merge Experiment #1 / PR #214.
+Результат — проверенные baseline и контроль параметризации для следующего этапа
+обучения. Подходящего автоматического решения на пользовательском эталоне не
+получено; дальнейший перебор merge/relax/числа шелов в этой фазе прекращён.
+
+### Выводы
+
+1. **Расположение швов — отдельная задача.** На одинаковой ручной геометрии
+   merge уменьшает количество charts с 76 до 22, но снижает recall нужных
+   швов V1 с 50.12% до 30.17%. Zero overlaps и низкий stretch не подтверждают
+   художественное качество разрезов.
+2. **PartUV и OptCuts действительно запускались.** Полный PartUV с ABF при
+   thresholds 1.1/1.25/1.5 даёт seam F1 0.189/0.188/0.145. Его PAMO GPU default
+   на GTX 980 Ti не прошёл и не считается успешным тестом. Свободный OptCuts
+   даёт F1 0.004; ограничения на части улучшают результат, но не восстанавливают
+   авторские границы. Это результат одного бюста, не рейтинг методов вообще.
+3. **Relax полезен после выбора разрезов.** Area-bounded piecewise OptCuts
+   ограничивает слишком крупные charts и уменьшает дополнительное вытягивание
+   UV-треугольников, но F1 остаётся около 0.36. Сам relax не перенесёт шов на
+   другой путь по сетке.
+4. **Внутренние overlaps требуют полного скана треугольников.** AutoUV cone
+   35/50/65 имеет 51/59/42 positive-area пары внутри шеллов при согласованном
+   winding. Поэтому проверка ориентации и пересечений разных шеллов недостаточна.
+5. **Даже точные cuts не воспроизводят весь ручной результат.** Авторские cuts
+   с заново вычисленными SLIM UV дают zero overlaps, но fill 50.45% против
+   69.14% у V1. Нужно отдельно исследовать параметризацию, ориентацию, плотность
+   и упаковку; ручные UV-координаты не выдавались за предсказание сети.
+6. **Source-сигналы нельзя превращать в универсальные веса без проверки.**
+   Предыдущий curvature/cavity/AO анализ помог распознавать hard boundaries,
+   но не показал преимущества для остальных UV-разрезов. В обучении сравним
+   geometry-only и geometry+source на одних независимых splits.
+
+| Контроль на 1856-face геометрии | Seam F1 V1 | Overlap pairs | Triangle fill |
+|---|---:|---:|---:|
+| Ручной V1 | 1.000 | 0 | 69.14% |
+| xatlas | 0.329 | 0 | 55.84% |
+| merge | 0.276 | 0 | 54.63% |
+| PartUV ABF 1.25 | 0.188 | 0 | 59.47% |
+| Piecewise OptCuts cap 20%, Ed 4.15 | 0.361 | 0 | 51.13% |
+| AutoUV cone 50 | 0.172 | 59 | 53.42%* |
+| Авторские cuts → SLIM → square packing | 1.000** | 0 | 50.45% |
+
+\* Сумма triangle areas повторно считает перекрытую площадь.
+
+\** Швы заданы эталоном: это контроль solver, не автоматический результат.
+
+### Финальная проверка
+
+[CLOSURE_VALIDATION.json](LearnedSeamResearch/CLOSURE_VALIDATION.json) фиксирует
+проверку 22 опубликованных quality rows: 19 различных captures, все исходные
+SHA256, точные positions/connectivity и oriented face correspondence совпали.
+Для 18 captures заново выполнен полный intersection scan, включая соседние
+треугольники одного chart; quality metrics совпали с опубликованными CSV.
+Заново проверены 26 length-weighted seam V1 rows и наличие отдельных UV PNG;
+в JSON сохранены SHA256 опубликованных изображений.
+
+Повторный Python-прогон до добавления trainer: SeamPlacementBenchmark —
+18 passed; LearnedSeamBenchmark — 21 passed / 1 skipped. Пропущен symlink
+fixture из-за Windows WinError 1314; реальная junction-проверка прошла.
+Полная старая галерея 221 layout, сами сторонние solvers и Unity EditMode tests
+заново не запускались. Production Editor/Native~/Plugins/defaults не менялись
+в этой завершающей проверке. Исправлено только описание stretch в старом
+отчёте: это отношение сингулярных значений, не их квадратов; числа прежние.
+
+### Переход к обучению
+
+Добавлены `train.py` и 8 contract tests. Итоговый LearnedSeamBenchmark:
+29 passed / 1 Windows symlink fixture skipped. На GTX 980 Ti выполнены два
+synthetic CUDA runs полной width-64 / 4-block модели: 4 эпохи непрерывно и
+2 эпохи + resume до 4. Model, optimizer и итоговые metrics совпали точно;
+partial run не оценивал test. Проверено восстановление финального JSON без
+повторного test и отказ одному unassigned бюсту до создания run directory.
+[Численные доказательства и SHA финальной версии](LearnedSeamResearch/TRAINER_VALIDATION.json).
+Это переход к исполнимому обучению, а не подтверждение качества на реальных UV.
+
+Первый baseline предсказывает вероятность UV-шва на геометрическом графе.
+Сглаживание, изменение topology и decoder валидных цепочек/дисковых patches
+будут проверяться отдельно. Классификация рёбер сама по себе ещё не unwrap.
+Начальный исполнимый trainer оценивает два geometry features; это контроль
+для последующего расширения признаков и сравнения с предобученным энкодером.
+
+Два текущих UV-варианта бюста имеют одинаковую геометрию и входные features,
+но разные labels на 88 рёбрах из 2784. Это один независимый asset, а не два
+обучающих объекта. Без условного задания стиля нельзя требовать, чтобы одна
+детерминированная сеть точно восстановила оба варианта. Бюст сохраняется как
+ручной контроль; quality training требует независимых train/val/test families.
+V1 проходит overlap scan; у V2 известны 16 positive-area overlap pairs внутри
+двух charts. Его seam labels можно анализировать как другой вариант cuts,
+но весь V2 atlas нельзя считать сертифицированным эталоном без исправления.
+
+В первом цикле фиксируются split и hashes, normalization только по train,
+выбор best checkpoint только по val и отдельный test после окончания обучения.
+Проверка checkpoint/resume на синтетических fixtures подтверждает работу
+trainer, но не качество швов на пользовательских моделях. RTX 3070 Ti находится
+на другом ноутбуке: его время обучения и VRAM этим экспериментом не измерены.
+
+Правила сбора исходных high→handmade low, сохранения UV/SG/текстур и предотвращения
+утечек: [Learned seams](#learned-seams).
+
+### Материалы и воспроизведение
+
+- [AutoUV / merge / контроль с авторскими cuts](LearnedSeamResearch/index.html)
+- [Полные PartUV/OptCuts метрики и методика](#where-the-seams-fall-partuv-optcuts-and-geometric-methods)
+- [Source-сигналы и ограничения их переноса](#curvature-cavity-and-ao-of-the-source)
+- [Команды геометрического benchmark](../../../Tools~/SeamPlacementBenchmark/README.md)
+- [Подготовка и первый цикл обучения](../../../Tools~/LearnedSeamBenchmark/README.md)
+
+## Where the seams fall: PartUV, OptCuts and geometric methods
+
+Status: finished comparison of 2026-10-04 on one bust. None of these methods is in the package.
+
+2026-10-04, продолжение chart-merge Experiment #1. Основная цель — швы на
+нужных границах формы. Число островов, fill и отсутствие overlaps проверяются
+отдельно и не заменяют эту цель. Новые методы пока исследовательские: в Unity
+Unwrap/defaults они не включены.
+
+### Сравнение на одинаковой поверхности
+
+Оба `uvbest.fbx` содержат одинаковые 930 welded positions / 1856 triangles /
+2784 manifold edges. В сравнениях сохраняется эта геометрия; чужой 5125-face
+simplify capture сюда не подмешивается. Проверяются точные позиции и каноническое
+соответствие всех граней. UV/нормали авторских эталонов не передаются автоматическим
+методам; smoothing groups используются только для оценки результата.
+
+Шов — разрыв UV между концами одного и того же 3D-ребра. Дублирование вершины
+ради normals/tangents само по себе швом не считается. Precision измеряет долю
+длины полученных швов, совпавшей с эталоном; recall — долю длины эталонных швов,
+которая восстановлена. F1 объединяет их. Вес — длина ребра, а не число рёбер.
+Дополнительно измерена приблизительная coverage в пределах 0.25% / 1% bbox
+diagonal: 9 точек на ребро, точное расстояние до сегментов, вес по длине.
+
+| Готовые UV на этой поверхности | Charts | Precision V1 | Recall V1 | F1 V1 | F1 V2 | Mean / worst stretch | Fill | Overlap pairs |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Текущий xatlas | 76 | 24.50% | 50.12% | 0.329 | 0.392 | 1.033 / 12.887 | 55.84% | 0 |
+| Текущий merge | 22 | 25.39% | 30.17% | 0.276 | 0.302 | 1.042 / 2.058 | 54.63% | 0 |
+| PartUV / ABF, threshold 1.1 | 64 | 13.80% | 29.79% | 0.189 | 0.233 | 1.070 / 2.393 | 55.95% | 0 |
+| PartUV / ABF, threshold 1.25 | 24 | 16.06% | 22.63% | 0.188 | 0.195 | 1.086 / 3.347 | 59.47% | 0 |
+| PartUV / ABF, threshold 1.5 | 5 | 18.16% | 12.00% | 0.145 | 0.140 | 1.241 / 8.466 | 45.33% | 0 |
+| OptCuts, свободные швы | 1 | 1.32% | 0.25% | 0.004 | 0.009 | 1.436 / 10.241 | 59.94% | 0 |
+| Геометрические части → отдельные OptCuts → packing | 12 | 34.97% | 36.37% | 0.357 | 0.321 | 1.260 / 7.401 | 60.68% | 0 |
+| Крупные planar regions → xatlas cost 4 / iterations 4 | 93 | 27.09% | 77.11% | 0.401 | — | 1.028 / 3.089 | 49.77% | 0 |
+| Crease ≥ 60° (raw proposal) | — | 46.65% | 48.38% | 0.475 | 0.494 | — | — | — |
+
+The last row cuts every edge of 60° and more and is no finished unwrap: 291 edges in 66 pieces. It still scores higher than every
+finished unwrap here, against either hand-made layout, so it is the score to beat (no V2 score of the planar regions was kept).
+
+У V1/V2 взаимный F1 0.850: допустимые ручные варианты тоже различаются. Это
+проверка сходства с двумя конкретными художественными решениями на одном asset,
+а не универсальная оценка качества UV.
+
+**Merge действительно ухудшает нужные границы на этом примере.** Recall V1
+падает 50.12% → 30.17%, V2 — 52.45% → 29.80%. Доля сохранённой длины hard
+boundaries падает 52.55% → 33.71%; пропущены 88 из 163 рёбер. Relax уменьшает
+distortion внутри chart, но не восстанавливает другой путь шва.
+
+### Что именно запущено
+
+**[PartUV](https://github.com/EricWang12/PartUV)**: официальный Linux wheel 0.1.2
+cp312, native core SHA256
+`41a3feacb3a14d758c20df98c300cee25dfc75471decb1425ccc1cd1dcd641aa`.
+PartField features получены на Windows / GTX 980 Ti из официального Objaverse
+checkpoint, strict state loading, seed 42, 10 face samples, batch 256. Checkpoint
+SHA256 `463efc8a3afd3913142aa025e0125c00f16ef452b8de6a132ebe32bbe7877ee4`.
+Авторский hierarchy builder из commit
+`46bad07092a9396f00d7e04ea90369ded7de3d18` строит дерево на всех 1856 faces.
+Далее настоящий native `pipeline_numpy` выполняет recursive part selection,
+ABF с 5 итерациями и собственные split/merge решения. Это полный unwrap pipeline,
+не ранний PartField + наш фиксированный Ward clustering.
+
+Для WSL PAMO выключен штатным `unwrap.pamo: false`: исходный default-run
+выдавал CUDA 801/invalid argument. Его результаты не считаются успешным GPU
+benchmark. Три CPU-варианта завершились без этих ошибок. Упаковка отдельно
+через vendored xatlas, 512 / padding 3 / bilinear / rotation; это не платный
+UVPackMaster из авторских part-based packing примеров. Все source faces сохранены.
+API возвращает один combined component, но фактических UV charts внутри него
+64/24/5; счётчик components нельзя использовать как счётчик шелов.
+
+**[OptCuts](https://github.com/liminchen/OptCuts)** commit
+`cd2302671af7954f263b0ea93d8419aa943d54be`.
+Собран MSVC 19.44 / CMake, только platform/build adaptations, без изменения
+оптимизационной энергии. Headless method 0, weight 0.999, symmetric Dirichlet
+bound 4.5, bijectivity on, farther two-point initialization. Это минимум длины
+шва при ограничении distortion, а не модель художественного выбора границ.
+127 iterations; финальная поверхность сопоставлена по каждому ordered corner.
+На другом запуске обязательные 12 planar regions решаются по отдельности;
+несвязные incident fans на границах разделены без движения source corners.
+
+Порог OptCuts 4.5 и пороги PartUV не равны нашему `mean/worstStretch`:
+в таблице stretch = отношение singular values, усреднение по
+3D-площади. У свободного OptCuts оно 1.436 / 10.241; у piecewise — 1.260 / 7.401.
+Отсутствие overlaps не означает приемлемого distortion или правильных швов.
+
+### Piecewise OptCuts: устранение слишком крупного шела
+
+В первом piecewise результате один chart занимал 63.54% 3D-площади поверхности.
+В нём объединялись различные кривые области; средний symmetric Dirichlet bound
+не ограничивал локальное растяжение. Введён новый автоматический вариант:
+авторское semantic hierarchy PartUV делится по 3D-площади, пересекается с
+обязательными planar boundaries, затем каждый connected patch решается OptCuts.
+Distortion bound снижен с 4.5 до 4.15. 3D positions/triangulation сохранены.
+
+| Вариант | Charts | Крупнейший chart, 3D-площадь | Mean / worst stretch | V1 recall / F1 | F1 V2 | Overlaps |
+|---|---:|---:|---:|---:|---:|---:|
+| Первый piecewise | 12 | 63.54% | 1.260 / 7.401 | 36.37% / 0.357 | 0.321 | 0 |
+| Area cap 15%, Ed 4.15 | 28 | 12.45% | 1.084 / 3.764 | 49.74% / 0.347 | 0.330 | 0 |
+| Area cap 20%, Ed 4.15 | 25 | 16.55% | 1.076 / 3.716 | 49.74% / 0.361 | 0.342 | 0 |
+| Area cap 30%, Ed 4.15 | 17 | 24.09% | 1.099 / 3.674 | 38.60% / 0.321 | 0.296 | 0 |
+| Area cap 20%, Ed 4.05 | 25 | 16.55% | 1.158 / 3.416 | 51.93% / 0.367 | 0.352 | 0 |
+
+Это совместное изменение partitioning и distortion bound; таблица не выделяет
+их независимый причинный вклад. Структурные швы не удаляются ради cap. Если
+одна исходная грань превышает лимит, это явный leaf exception; на этой сетке
+исключений нет.
+
+Triangle aspect определяется как `sqrt(3)*longestSide²/(4*area)` (equilateral = 1).
+На этой исходной сетке 37 faces уже имеют aspect >10. Дополнительное UV-вытягивание
+выделяется, когда UV aspect >10 и >1.5× собственного 3D aspect: первый piecewise
+даёт 20 таких faces, cap 20% — 5, ручной V1 — тоже 5. Их доля 3D-площади
+0.187% → 0.072% (ручной V1 0.035%). Худший UV aspect остаётся около 52, потому
+что такие треугольники есть в самой сетке. Это diagnostic threshold, не критерий
+художественного качества всех швов.
+Сходство швов остаётся неполным; вариант исследовательский и пока не Unity default.
+
+Дополнительный прогон с теми же partitions cap 20%, но Ed 4.05, уменьшил
+UV-induced slivers до 2 (0.014% 3D-площади) и улучшил worst stretch 3.716 → 3.416.
+Однако mean stretch ухудшился 1.076 → 1.158, fill снизился 51.13% → 49.05%.
+Seam F1 повысился лишь 0.361 → 0.367. Это не безусловно лучший preset:
+ограничение энергии OptCuts не является ограничением нашей отдельной stretch
+метрики. UV relax сам по себе
+не изменит художественно неверный путь шва. Следующее улучшение должно выбирать
+разрезы по структурным границам и локальному distortion, а не одной площади шела.
+
+### Другие проверки и вывод для следующего изменения
+
+Отдельно реализованы geometry-only normal-proxy graph cuts, shape-thickness
+segmentation (25 inward rays), planar patches и crease thresholds/components.
+Они не используют авторские labels или source classifier, обученный на этом же
+asset. Это собственные исследовательские методы, не запуск CGAL VSA/SDF.
+Границы каждого region proposal проверены в настоящем xatlas с обязательным
+`faceMaterialData`; xatlas может добавлять внутренние разрезы. Контроль без
+regions воспроизводит текущий baseline точно по UV-метрикам.
+
+216 таких unwrap runs включают 24 ранних normal-proxy варианта без spatial suffix;
+они сохранены для просмотра и не служат выбором нового алгоритма. Актуальный
+`relocate.py` генерирует имена с `spatial0/25/100`. Локальная полная галерея
+содержит 221 исходный render плюс отдельный обзор полноценных PartUV/OptCuts.
+Raw proposal F1 не смешивается с F1 окончательных UV.
+
+В исследовательском xatlas cost 2 / iterations 4 улучшил fill 55.84% → 59.57%
+и worst 12.89 → 2.24, но ухудшил seam F1 0.329 → 0.289. Cost 4 / iterations 4 /
+roundness 0.01 повысил F1, однако создал 3 intra-chart overlaps. Поэтому новый
+набор defaults не принят только по fill или chart count.
+
+Следующая архитектура должна сначала планировать и защищать структурные границы,
+затем выбирать дополнительные разрезы и параметризовать каждый patch. Для
+PartUV требуется оценивать реальное расположение semantic boundaries; для
+OptCuts — задавать обязательные/предпочтительные cut constraints, иначе его
+целевая функция удаляет нужные художественные разрезы. Пока ни один испытанный
+вариант не воспроизвёл пользовательский эталон достаточно хорошо для замены
+Unity Unwrap по умолчанию.
+
+Полный PartUV включает компоненты NVIDIA с non-commercial research/education
+use limitation в [LICENSE](https://github.com/EricWang12/PartUV/blob/main/LICENSE).
+Локальный исследовательский запуск не означает возможность включить весь этот
+pipeline в распространяемый commercial Unity package. Чужой код/weights/DLL
+в PR не добавлены.
+
+### Проверка и рендеры
+
+Финальный повтор 2026-10-04: 18 Python checks passed. Проверяются geometry correspondence, UV continuity при duplicate normals,
+truncated captures, closed manifold gate, length weighting, near-segment distance,
+graph-cut exhaustive oracle/energy decrease, adjacent intra-chart folds и boundary
+fan splitting, surface-area hierarchy bound и scale-invariant triangle aspect.
+Standalone C++ probe собран успешно. Для каждого полного UV
+проверены positive-area triangle intersections, mixed winding, zero area и bounds.
+Это не новый Unity Editor test run: production Editor/Native~/Plugins не менялись.
+
+Tools: [SeamPlacementBenchmark](../../../Tools~/SeamPlacementBenchmark/README.md).
+Локально `_results~/seam-placement/preferred-renders/index.html` показывает
+PartUV/OptCuts и оба эталона, а `renders/index.html` — все геометрические прогоны.
+Каждый PNG содержит параметры, реальные UV, validation и SHA256 capture;
+обзорные листы и `quality.csv` лежат рядом. Приватные meshes/captures остаются локально.
+
+## Curvature, cavity and AO of the source
+
+Status: finished experiment of 2026-10-04 on one asset. The source's signals help to find hard edges and add nothing for the UV seams off them; no weight was changed.
+
+2026-10-04, продолжение chart-merge Experiment #1. Проверка на source
+`Meshy_AI_Distinguished_Bust_0925154648_texture`, двух сохранённых версиях
+`uvbest.fbx` и actual simplify input из предыдущих прогонов.
+
+**В текущем Unwrap/merge source curvature, cavity и AO не корректируют веса.**
+Source AO используется в bake. xatlas получает позиции/индексы simplify,
+усреднённые normals этой сетки и общие chart weights; переданные в IndexedMesh
+normals не передаются через нынешний native unwrap ABI. Поэтому геометрические
+normal-deviation costs косвенно учитывают форму simplify, но high-poly source
+не даёт им дополнительных деталей. Merge работает с UV-швом, stretch,
+overlap и packing. Смена production/default weights в этом исследовании не введена.
+
+Измерения показывают дополнительную информацию для smoothing boundaries.
+После удаления hard edges преимущество для оставшихся UV-швов исчезает.
+Это не доказательство, что source бесполезен для UV; это отсутствие подтверждения
+достаточного правила выбора авторских разрезов на этом asset.
+
+### Что сопоставлено
+
+- High-poly: 30288 triangles, 16847 indexed vertices / 15146 position-welded vertices.
+- Ручной target: общая исправленная геометрия 1856 triangles / 2784 manifold edges.
+  V1: 204 UV seam edges, V2: 270; обе версии имеют 163 hard smoothing edges.
+  Общие UV seam edges: 193, union 281, Jaccard 0.687. Source и геометрия одинаковы,
+  поэтому различие швов не может объясняться только изменением source-сигналов.
+- Actual simplify: 1997 triangles / 1001 vertices / 2990 manifold edges; current
+  merged layout имеет 472 UV seam edges на них. Non-manifold edges не являются
+  двусторонними edge samples в этом сравнении.
+
+Source захвачен через production `RemeshSource.Capture(... geometryOnly:true)`.
+Его позиции нормализованы по bounds diagonal. Ориентация source/reference совпала:
+перестановка XYZ и знаки +++; ICP/deformation registration не применялись.
+Для reference используется его нормализация по bounds; actual simplify
+использует точно сохранённый source root frame. Медиана ближайшей source vertex
+для reference — 0.195% diagonal; это только alignment check, не ошибка проекции
+на треугольную поверхность. Сглаживание извлечено из raw FBX masks, сопоставление
+triangle centroids после axis conversion: max residual 2.52e-8 normalized units.
+
+На каждой стороне каждого edge использованы t=0.2/0.5/0.8 и небольшой сдвиг
+5% к face centroid. Результат — 16704 samples reference и 17940 samples simplify.
+Проекция использует production fitted cage: distance 0.02 diagonal,
+smoothing 2, fitted reach; facing-filtered ray из наружной cage через target,
+затем production bounded nearest fallback. Source winding probe = +1.
+Source features интерполируются barycentric на найденной source face.
+
+Проверены:
+
+- Signed cotangent mean-curvature estimate и его absolute value на welded source.
+- Signed area-weighted normal height (cavity/convexity proxy) и local normal
+  variation на радиусах 1%, 3%, 7% source diagonal.
+- Геометрический AO на source через actual `SourceAoBaker` на радиусах 1%, 5%,
+  20%. 128 sphere directions (приблизительно половина в выбранной hemisphere),
+  cosine weighting, linear distance falloff, bias 0.0001, intensity 1, ground off.
+  В таблицах AO-сигнал — occlusion=`1-visibility`.
+- Расстояние projection hit и расхождение source normal с simplify face normal.
+
+Текстурные curvature/cavity/AO и source normal map в этом сравнении не участвуют.
+Это геометрические source-сигналы с импортированными vertex normals. Значения
+сняты в нескольких samples, а не по полной поверхности каждого triangle.
+
+### Projection confidence
+
+| Измерение | Reference | Actual simplify |
+|---|---:|---:|
+| Samples | 16704 | 17940 |
+| Bounded nearest fallback | 33 | 37 |
+| Misses | 0 | 0 |
+| Median hit distance / source diagonal | 0.0729% | 0.0565% |
+| P95 distance | 0.2625% | 0.3142% |
+| Max distance | 1.978% | 10.606% |
+| Median dot(source normal, target face normal) | 0.976 | 0.975 |
+| P05 normal dot | 0.585 | 0.531 |
+| Samples с distance >2% | 0 | 10 |
+| Samples с source/target normal dot <0 | 121 | 123 |
+
+Нулевой miss не гарантирует правильную correspondence. Фitted cage может принять
+далёкий hit; normal mismatch может означать потерю формы при simplify, ошибочную
+correspondence или проблемную shading normal. На simplify 132 samples (0.74%)
+имеют distance>2% или normal dot<0. Перед изменением production weights нужен
+confidence/fallback; эти флаги — диагностика, не уже внедрённый reject threshold.
+
+### Связь с ручными границами
+
+Для каждого edge агрегированы mean, max absolute value, std и difference двух
+сторон каждого source field, плюс projection distance/normal disagreement.
+Контроль: dihedral angle и edge length исправленного ручного low-poly target.
+Классификация границ выполняется на общей геометрии двух эталонов; actual simplify
+проверен отдельно по качеству проекции и source-сигналам, без переноса ручных edge
+labels на его другую топологию. Пять GroupKFold folds над
+5×5×5 spatial cells, в данных 88 непустых blocks. Соседи внутри block всегда
+в одной fold. На границах blocks spatial exclusion buffer не вводился.
+Зависимые features, включая AO больших радиусов, могут пересекать blocks.
+
+Все feature families используют одну заранее фиксированную конфигурацию Random
+Forest: 180 trees, max depth 6, min leaf 12, max features 0.7, balanced class
+weights, seed 73. Это исследовательский классификатор, не production seam planner.
+ROC AUC измеряет ранжирование positive/negative edges, **не процент правильных
+границ**. Average precision учитывает редкость положительных labels.
+
+| Target | Low angle + length | + source AO | + source curvature/cavity | + source и projection |
+|---|---:|---:|---:|---:|
+| Hard smoothing boundaries | 0.844 | 0.880 | 0.898 | **0.903** |
+| Все UV-швы V1 | 0.808 | 0.816 | 0.825 | **0.827** |
+| Все UV-швы V2 | 0.801 | 0.805 | **0.832** | 0.830 |
+
+Average precision для low → all source: hard 0.279→0.424, UV V1
+0.285→0.390, UV V2 0.327→0.485. AO увеличивает precision некоторых верхних
+кандидатов, но общий AUC для UV меняет мало; на V2 добавление AO/projection
+к curvature family не улучшает AUC. Source fields не заменяют low geometry:
+source/projection family без dihedral/length даёт 0.890 / 0.803 / 0.815.
+
+500 paired spatial-block bootstrap resamples для изменения AUC low → all source:
+
+| Target | Δ AUC | 2.5–97.5 percentiles | Δ average precision | 2.5–97.5 percentiles |
+|---|---:|---:|---:|---:|
+| Hard boundaries | +0.059 | +0.032 … +0.088 | +0.145 | +0.051 … +0.226 |
+| UV V1 | +0.020 | −0.013 … +0.048 | +0.105 | +0.024 … +0.160 |
+| UV V2 | +0.029 | +0.006 … +0.051 | +0.157 | +0.099 … +0.205 |
+
+Это интервалы при resampling blocks **этого asset** с уже полученными OOF scores,
+не доказательство переносимости на другие модели и не повторное обучение во
+всех bootstrap samples. Для V1 диапазон AUC включает отсутствие преимущества.
+Среди отдельных source признаков заметны normal variation на радиусе 1%,
+source/target normal disagreement и cavity/convexity magnitude на радиусе 3%.
+Необработанная curvature на одном vertex не стала достаточным правилом шва.
+
+Alone, for hard edges (AUC): the edge angle 0.847, source / target normal mismatch 0.805, cavity at a radius of 3% 0.766, normal variation at 1%
+0.761. The UV seams of both layouts rank them much the same, normal variation ahead of cavity. The gain in average precision stays above zero for
+all three targets, the gain in AUC does not for V1.
+
+### Критический контроль: UV-швы на smooth edges
+
+V1: 161 из 204 UV-швов уже совпадают с hard edges; V2: 155 из 270.
+Поэтому общий UV score частично вознаграждает предсказание сглаживания.
+Все 163 hard edges удалены; осталось 2621 edges и 43/115 UV-швов:
+
+| Target на smooth edges | Low | + AO | + curvature/cavity | + all source |
+|---|---:|---:|---:|---:|
+| UV V1 | 0.530 | 0.567 | 0.522 | 0.505 |
+| UV V2 | 0.703 | 0.694 | 0.694 | 0.690 |
+
+Для V1 дополнительно остаётся очень мало positive examples. Для V2 average
+precision вырастает 0.118→0.174, но AUC не улучшается. Сигналы помогают
+выделить часть кандидатов; они не восстановили авторские мягкие разрезы.
+Число совпавших hard edges в top-163 OOF candidates выросло 54→74, UV V1
+в top-204 — 76→83, UV V2 в top-270 — 117→137. Даже top-K не даёт готовой
+структуры islands. Эти classifier checks не проверяют disk topology, длину
+необходимых cuts, overlap-free parameterization или final atlas packing.
+
+### Следствие для алгоритма
+
+Измерения поддерживают мягкий source prior для smoothing boundaries на этом asset.
+Source-aware оценка потери формы/normal variation при simplify с projection confidence
+остаётся перспективным направлением, но её влияние на конечную сетку не проверено.
+Curvature/cavity можно проверять как вес сохранения деталей и stretch penalty,
+AO — как дополнительный visibility prior при выборе между допустимыми cuts.
+Это кандидаты для следующего controlled experiment, а не уже доказанные defaults.
+
+Выбор UV-разрезов требует отдельно учитывать связность, допустимую topology chart,
+структуру протяжённых cuts и параметризацию. Высокая curvature/AO не означает
+обязательный UV-шов; низкая curvature не разрешает merge, который закрывает
+необходимый cut и создаёт непараметризуемый или пересекающийся chart. Порог для
+повторения artist layout не выбран. Подгонка весов по двум версиям одного бюста
+пока не оправдывает включение новых production/default weights.
+
+### Проверка и файлы
+
+Unity 6000.2.6f2: все projection/AO arrays reference и actual simplify повторены
+бит-в-бит с фиксированными samples/seed. Portable helper scripts повторили
+alignment, labels, projection и исходные CV scores. Runtime Editor/Native/Plugins
+не менялись. Гарантии валидности прежнего merge не заменены классификатором.
+
+- [Протокол и переносимый harness](../../../Tools~/SourceSignalsBenchmark/README.md).
+
+Все сырые source/reference meshes, per-edge feature tables, query и projection
+buffers остались локально в scratch-проекте. Оба ручных FBX — версии одной модели, не независимый
+train/test набор. Второй reference сохраняет известные 16 intra-chart overlaps;
+labels отражают его швы, а не сертификат идеальности. Изменение source materials,
+AO radius, sample count, feature estimators или target registration требует
+отдельной повторной проверки.
+
+## Learned seams
+
+Status: open. No model has been trained on real layouts; the rules for collecting them are below.
 
 2026-10-04, продолжение chart-merge Experiment #1 / PR #214.
 
-Геометрическая фаза завершена. [Итог, финальные проверки и переход к обучению](UV_GEOMETRY_EXPERIMENT_FINAL.md).
+Геометрическая фаза завершена. [Итог, финальные проверки и переход к обучению](#завершение-геометрического-uv-эксперимента).
 
 Добавлен первый исполнимый `train.py`: независимые train/val/test, проверка
 hashes/geometry, train-only normalization, val-only checkpoint/threshold и
-сохранение/resume состояния. [Команды для ноутбука](../Tools~/LearnedSeamBenchmark/README.md#first-local-training-cycle).
+сохранение/resume состояния. [Команды для ноутбука](../../../Tools~/LearnedSeamBenchmark/README.md#first-local-training-cycle).
 Проверка на synthetic fixtures подтверждает механику trainer; художественная
 UV-сеть на пользовательском наборе ещё не обучалась, FBX/SG ingestion остаётся
 следующим этапом. [CUDA-проверка](LearnedSeamResearch/TRAINER_VALIDATION.json).
@@ -18,7 +495,7 @@ UV-сеть на пользовательском наборе ещё не об�
 видеокарте, **без обучения**. Production Unwrap и его defaults этим исследованием
 не изменены.
 
-## Что проверено на бюсте
+### Что проверено на бюсте
 
 Все новые UV-прогоны используют одну поверхность: 930 геометрических вершин,
 1856 треугольников, 2784 рёбер. Авторские UV не передаются автоматическому AutoUV.
@@ -60,7 +537,7 @@ overlap area > max(1e-16, min(triangle areas) × 1e-8); zero-area |cross| ≤ 1e
 
 ![Точные швы на графе; прозрачная модель показывает также обратную сторону](LearnedSeamResearch/SEAM_PLACEMENT.png)
 
-### Контроль параметризации и упаковки
+#### Контроль параметризации и упаковки
 
 AutoUV — отдельный исполняемый геометрический baseline, исходники автора
 `f0e0ff8963210b35e362a15eaf56d88d07fdd778`. Проверены max_cone_deg 35/50/65,
@@ -94,7 +571,7 @@ Raster padding 3 соответствует примерно 3.325 px в кон�
 Ручной V1 также имеет chart density CV 11.78% против 0.53% у нового контроля:
 авторское распределение масштаба островов — ещё одна отдельная степень свободы.
 
-## Какие обучаемые методы можно использовать
+### Какие обучаемые методы можно использовать
 
 Доступность проверена 2026-10-04; сведения ниже могут измениться после релиза.
 Числа из статей не считаются нашими результатами на бюсте.
@@ -129,7 +606,7 @@ inference с весами для нашего запуска пока нет:
 [SeamGPT project](https://victorcheung12.github.io/seamgpt/),
 [SeamCrafter repo](https://github.com/chenyg59/SeamCrafter).
 
-## Маленький локальный baseline
+### Маленький локальный baseline
 
 Добавлен `Tools~/LearnedSeamBenchmark/model_probe.py`: 4 residual message blocks,
 width 64, masked mean/max соседних рёбер; binary-logit head получает также global
@@ -149,13 +626,13 @@ baseline, а не достаточность архитектуры и не па
 более богатые признаки: положение/нормали в нормализованном object frame,
 контекст нескольких масштабов, curvature/thickness; source AO/cavity добавлять
 отдельной ablation с confidence проекции. Предыдущий
-[source-signal эксперимент](UV_SOURCE_SIGNALS.md) не показал улучшения общих
+[source-signal эксперимент](#curvature-cavity-and-ao-of-the-source) не показал улучшения общих
 UV-разрезов после исключения hard edges, поэтому source weights не принимаются
 вслепую. Smoothing groups и UV seams — отдельные targets.
 
-## Данные и следующий проверяемый этап
+### Данные и следующий проверяемый этап
 
-### Требования к сбору: UV, сглаживание и топология
+#### Требования к сбору: UV, сглаживание и топология
 
 Основной набор — существующие пары **high-poly → авторский low-poly**, даже если
 low-poly построен с нуля. История `simplify_before → artist_corrected` не
@@ -223,11 +700,11 @@ geometry; поэтому их отсутствие не мешает geometry-on
 нужно проверить при сборе зависимостей в исходном DCC; неизвестные и отсутствующие
 зависимости отмечаем явно, а не считаем комплект полным.
 
-[`archive.py`](../Tools~/LearnedSeamBenchmark/archive.py) копирует явно указанные
+[`archive.py`](../../../Tools~/LearnedSeamBenchmark/archive.py) копирует явно указанные
 файлы/папки в новый архив и фиксирует roles, исходные пути и SHA256 каждого файла.
 Это сохранение оригиналов, не FBX/Max importer и не извлечение всех полей сцены;
 dependency discovery и completeness verification остаются false.
-[`README`](../Tools~/LearnedSeamBenchmark/README.md) описывает отдельный archival
+[`README`](../../../Tools~/LearnedSeamBenchmark/README.md) описывает отдельный archival
 manifest. Приватные модели остаются вне Git. Поиск по всему диску не запускается.
 
 Не нужно вручную запекать curvature/AO, собирать NPZ или рендерить картинки.
@@ -265,7 +742,7 @@ UDIM cases сохраняем и помечаем отдельно, иначе Q
 нужно хранить отдельно; source-aware hole QA и topology ingestion ещё предстоит
 реализовать. Задача QA — сохранить метки дефектов, а не стереть причину.
 
-### Комплексные данные и разделение задач обучения
+#### Комплексные данные и разделение задач обучения
 
 План расширения dataset включает geometry graph, vertex/edge/face normals,
 площади/длины/углы/aspect, connected components, boundaries, manifold/Euler
@@ -316,7 +793,7 @@ vertex moves. При изменении connectivity MSE по одноимённ
 poly budget и выбранного авторского упрощения. Одного уменьшения source distance
 недостаточно для оценки художественного качества topology.
 
-### Реальные плохие входы и искусственная порча
+#### Реальные плохие входы и искусственная порча
 
 **Основной поток:** запускаем сохранённый high-poly через реальный voxel/remesh/
 simplify с несколькими настройками и бюджетами. Это даёт реальные ошибки нашего
@@ -376,7 +853,7 @@ defect metadata и source-aware hole проверка нужны отдельн�
 позднее сравниваем conditional/несколько кандидатов. Объединение всех seam masks
 через OR создаёт новое, не утверждённое автором решение и не является target.
 
-### Время: измеренная скорость и оценка разработки
+#### Время: измеренная скорость и оценка разработки
 
 Дополнительный локальный microbenchmark использует реальный граф/UV labels,
 временную случайную модель 79169 parameters и AdamW: 10 warmup + 50 measured
@@ -450,11 +927,11 @@ scan, distortion и actual triangle fill. Число shells остаётся в�
 merge. Результаты на вручную исправленной сетке не доказывают качество на raw
 voxel/simplify.
 
-## Воспроизведение и проверки
+### Воспроизведение и проверки
 
 Команды и optional dependencies:
-[SeamPlacementBenchmark](../Tools~/SeamPlacementBenchmark/README.md),
-[LearnedSeamBenchmark](../Tools~/LearnedSeamBenchmark/README.md).
+[SeamPlacementBenchmark](../../../Tools~/SeamPlacementBenchmark/README.md),
+[LearnedSeamBenchmark](../../../Tools~/LearnedSeamBenchmark/README.md).
 Standalone probe собран из текущих Tools~ + vendored xatlas, без установки DLL.
 Ранее 18 seam/control tests прошли без skips, рендеры визуально проверены.
 Текущий LearnedSeamBenchmark: 22 checks запущены, 21 passed, 1 skipped — Windows

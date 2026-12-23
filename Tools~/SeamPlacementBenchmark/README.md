@@ -3,7 +3,7 @@
 These tools measure actual UV cuts on **identical closed manifold geometry**.
 They do not change Unity's production unwrap, settings, native plugins or assets.
 Private mesh captures/checkpoints/third-party checkouts must remain in ignored
-scratch directories. Do not commit them. See `Documentation~/UV_SEAM_PLACEMENT.md`
+scratch directories. Do not commit them. See `Documentation~/Dev/Uv/SEAM_RESEARCH.md`
 for the measured results and limitations.
 
 Python: NumPy, SciPy, scikit-learn, Matplotlib. Tests:
@@ -136,7 +136,7 @@ used in some author examples. Render and score `PartUV.bin` like any other captu
 
 ## AutoUV and fixed-cut SLIM control
 
-See `Documentation~/UV_LEARNED_SEAMS.md` for actual results. Separately acquire
+See `Documentation~/Dev/Uv/SEAM_RESEARCH.md` for actual results. Separately acquire
 [AutoUV](https://github.com/visualbruno/AutoUV), tested commit
 `f0e0ff8963210b35e362a15eaf56d88d07fdd778`; do not vendor its checkout/captures.
 `autouv_probe.py` tests cone 35/50/65 with remaining author settings and weld=False.

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "input_npz": "D:\\sourceProject\\repos\\UnityMeshLab\\_results~\\learned-seams\\prepared-bust-variants-reviewed\\capture-0000.npz",
+  "input_npz": "_results~/learned-seams/prepared-bust-variants-reviewed/capture-0000.npz",
   "input_sha256": "7a748b68b077972961b7524fd73dff5c07d830782094c047d3d8baf844dd25c8",
   "probe_source_sha256": "3ea649c903ea6eec78263bae5e8b632c484ae48692bb74f46b9a3df64981be96",
   "random_state_sha256": "59bcfdebda4ed0dbd3814b4bd32759036657880846c5bf8464aa1b6b61c74568",

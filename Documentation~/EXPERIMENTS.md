@@ -4306,7 +4306,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Текущий один бюст отклонён до output creation. LearnedSeamBenchmark:
   29 passed / 1 Windows symlink fixture skipped; SeamPlacementBenchmark: 18 passed.
   Это проверка trainer, не обученное художественное UV-решение. Пользовательский
-  набор и RTX 3070 Ti ещё не участвовали в quality run. [Проверка](LearnedSeamResearch/TRAINER_VALIDATION.json),
+  набор и RTX 3070 Ti ещё не участвовали в quality run. [Проверка](Dev/Uv/LearnedSeamResearch/TRAINER_VALIDATION.json),
   [запуск на ноутбуке](../Tools~/LearnedSeamBenchmark/README.md#first-local-training-cycle).
 
 - **Геометрическая фаза завершена 2026-10-04 (продолжение Exp #1):**
@@ -4316,7 +4316,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   SeamPlacementBenchmark: 18 passed; LearnedSeamBenchmark до trainer:
   21 passed / 1 Windows symlink fixture skipped. Чужие solvers и Unity tests
   заново не запускались. Следующий этап — обучаемые швы с независимыми families;
-  два текущих UV-варианта бюста остаются одним asset. [Итог и рендеры](UV_GEOMETRY_EXPERIMENT_FINAL.md).
+  два текущих UV-варианта бюста остаются одним asset. [Итог](Dev/Uv/SEAM_RESEARCH.md).
 
 - **Протокол набора 2026-10-04 (продолжение Exp #1):** основа — существующие
   high-poly → построенные с нуля авторские low-poly, история ручных исправлений
@@ -4330,7 +4330,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   принимает manifold open meshes и сам не распознаёт случайные дырки.
   Текущий LearnedSeamBenchmark: 21 passed / 1 symlink fixture skipped;
   реальная Windows junction-проверка прошла, пользовательские модели не копировались.
-  [Полный протокол и ограничения](UV_LEARNED_SEAMS.md).
+  [Полный протокол и ограничения](Dev/Uv/SEAM_RESEARCH.md#learned-seams).
 
 - **Обучаемые швы 2026-10-04 (продолжение Exp #1):** новый AutoUV baseline
   при cone 35/50/65 сохраняет геометрию, но даёт 51/59/42 intra-chart overlap
@@ -4343,7 +4343,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   FP32 forward/backward на GTX 980 Ti, peak PyTorch allocated 53.7 MiB;
   обучение/качество модели не проверены, набор пользователю ещё нужно собрать.
   18 seam/control + 10 prepare/graph checks passed, все UV renders сохранены.
-  [Методы, доступность релизов, фактические замеры и ограничения](UV_LEARNED_SEAMS.md).
+  [Методы, доступность релизов, фактические замеры и ограничения](Dev/Uv/SEAM_RESEARCH.md#learned-seams).
 
 - **Лог из E project 2026-10-04 (продолжение Exp #1):** native source fitting
   и area cleanup воспроизводят одиночное отверстие на том же участке бюста;
@@ -4374,7 +4374,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   zero overlaps. Сетка/грани не изменены; 37 intrinsically elongated faces
   остаются. Более строгий Ed 4.05 при тех же partitions даёт 2 UV-induced faces,
   но ухудшает mean stretch до 1.158 и fill до 49.05% (Ed 4.15: 51.13%).
-  Сохранены рендеры cap 15/20/30%, Ed 4.05 и сравнение с первым piecewise;
+  Числа cap 15/20/30%, Ed 4.05 и первого piecewise — [в таблице](Dev/Uv/SEAM_RESEARCH.md#where-the-seams-fall-partuv-optcuts-and-geometric-methods);
   seam parity всё ещё неполная, в Unity defaults метод не включён.
 
 - **Расположение швов 2026-10-04 (продолжение Exp #1):** сравнение по длине
@@ -4385,7 +4385,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Для каждого полного unwrap сохранён PNG и positive-area overlap scan;
   11 новых Python checks проходят, standalone xatlas probe собран. Новые Unity
   defaults не приняты: лучшие по числу charts варианты не восстанавливают
-  пользовательские границы. [Методика, рендеры и числа](UV_SEAM_PLACEMENT.md).
+  пользовательские границы. [Методика и числа](Dev/Uv/SEAM_RESEARCH.md#where-the-seams-fall-partuv-optcuts-and-geometric-methods).
 
 - **Свежий 5125-face input 2026-10-04 (продолжение Exp #1):** точный capture
   воспроизводит 147 baseline charts → 44 full merge → packing rejection → 96
@@ -4398,7 +4398,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   input: ~13.8 s вместо ~5.9 s; дорогое brute-force / >512 px packing сохраняет
   прежний halving / first-success путь. Relax during growth, compactness, rotations и
   explicit-density packing проверены отдельно; не приняты как defaults.
-  [Причина, сравнение layouts, отвергнутые варианты и replay](UV_MERGE_SEARCH.md).
+  [Причина, отвергнутые варианты и replay](Dev/Uv/CHART_MERGE.md#the-search-for-the-merge-budget).
 
 - **Входная topology 2026-10-04 (продолжение Exp #1):** на бюсте source/raw
   voxel замкнуты; Trim удалял 4 faces и создавал 12 открытых edges, Simplify
@@ -4419,7 +4419,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   V1 0.530→0.505, V2 0.703→0.690. Blind source-driven default weights
   не вводились; нужны отдельно confidence и chart topology/cut planning.
   Метод, AO/curvature radii, контроль leakage и sampling limits:
-  [отчёт](UV_SOURCE_SIGNALS.md), переносимый harness в `Tools~/SourceSignalsBenchmark/`.
+  [отчёт](Dev/Uv/SEAM_RESEARCH.md#curvature-cavity-and-ao-of-the-source), переносимый harness в `Tools~/SourceSignalsBenchmark/`.
 
 - **Сравнение с двумя ручными эталонами 2026-10-04 (продолжение Exp #1):**
   `uvbest.fbx` содержит исправленную сетку: 1856 triangles, без duplicate faces и
@@ -4434,7 +4434,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   zero overlaps. На старом 1997-face входе потеря fill 64.6% → 58.6% отвергается.
   Отмена на любом этапе сохраняет исходный объект. Во втором ручном эталоне
   обнаружено 16 positive-area intra-chart overlaps в двух charts; первый чистый.
-  Числа, layouts, smoothing groups и ограничения: [отчёт](UVBEST_REFERENCE_ANALYSIS.md).
+  Числа, smoothing groups и ограничения: [отчёт](Dev/Uv/CHART_MERGE.md#against-two-hand-made-layouts).
 
 - **Packing gate 2026-10-04 после плохих пользовательских скриншотов (продолжение Exp #1):**
   zero overlap / низкий conformal stretch не гарантируют плотный атлас или равную
@@ -4447,7 +4447,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   на 1997 faces: 47.2% → 64.6%, 56 charts. Это не точный 1883-face snapshot скриншота:
   UV-only captures не содержат исходной геометрии. Теперь Info/RemeshDiag сохраняет
   полный input + настройки в `unwrap_*.bin`, последние пять файлов.
-  Пределы, сравнение baseline, ограничения и реальные layouts: [отчёт](UV_PACKING_QUALITY.md).
+  Пределы, сравнение baseline и ограничения: [отчёт](Dev/Uv/CHART_MERGE.md#packing-quality-gates).
 
 - **Distortion relax 2026-10-04 (продолжение Exp #1):** после успешного merge
   все итоговые charts проходят guarded conformal relax перед repack.
@@ -4468,7 +4468,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   диагностический лог `[UV] merge-relax` отделяет этот этап от финального pack gate.
   165/165 связанных Unity EditMode tests проходят (DirectX, без skips);
   compile-check проходит в обеих FBX define-конфигурациях.
-  Метод, alternatives, corpus CSV и UV heatmap: [отчёт](UV_MERGE_RELAX_BENCHMARK.md).
+  Метод и alternatives: [отчёт](Dev/Uv/CHART_MERGE.md#relax-after-the-merge).
 - **Подбор xatlas defaults 2026-10-04 (продолжение Exp #1):** на фиксированном
   bust (1997 faces) и четырёх геометрических fixtures сравнены chart weights,
   iterations и packing: 810 phase/case/profile измерений, 1568 вызовов.
@@ -4484,7 +4484,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   и остаётся opt-in. Сохранённые настройки не мигрируют автоматически;
   кнопка **Recommended xatlas settings** применяет только chart/packing preset.
   154/154 связанных Unity-теста проходят. Полный корпус, ограничения,
-  sample counts и воспроизводимый harness: [отчёт](XATLAS_DEFAULTS_BENCHMARK.md).
+  sample counts и воспроизводимый harness: [отчёт](Dev/Uv/XATLAS_DEFAULTS.md).
 - **Изменение алгоритма 2026-10-04 после реальных логов:** baseline пользователя
   уже содержал 26 внутри-chart overlap-пар на 1883 faces / 80 charts; rollback
   возвращал их без изменений. Кандидат 54 charts содержал 33 пары и 6 charts

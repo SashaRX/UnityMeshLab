@@ -289,7 +289,7 @@ standalone controls and measured seam-quality tradeoffs. For furniture, mandator
 cuts and source/target chart correspondence would need explicit preservation.
 No new OptCuts corpus result is claimed here.
 [Official implementation](https://github.com/liminchen/OptCuts),
-[existing repository study](../../UV_SEAM_PLACEMENT.md).
+[existing repository study](../Uv/SEAM_RESEARCH.md#where-the-seams-fall-partuv-optcuts-and-geometric-methods).
 
 **xatlas pack-only** remains separable from chart generation through AddUvMesh and
 PackCharts. This permits evaluating improved charts before replacing the packer.

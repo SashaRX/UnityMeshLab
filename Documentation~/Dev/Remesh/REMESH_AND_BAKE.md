@@ -246,7 +246,7 @@ Before the UV stage the canvas shows the selected model as usual.
    values stay intact. **Recommended xatlas settings** explicitly applies these
    chart/packing defaults while preserving texture size/padding, optimizer
    toggles, mesh, shading and bake settings. See the
-   [settings comparison](../../XATLAS_DEFAULTS_BENCHMARK.md) for the corpus and tradeoffs.
+   [settings comparison](../Uv/XATLAS_DEFAULTS.md) for the corpus and tradeoffs.
    **Reduce UV fragmentation** is enabled by default, including restored settings.
    It compares the requested unwrap with up to two chart-growth alternatives
    (max cost 5, normal deviation 2, roundness 0.01, normal seam 4, one iteration,
@@ -279,7 +279,7 @@ Before the UV stage the canvas shows the selected model as usual.
    with a complete zero-overlap scan. Existing cuts and unsupported topology are
    skipped. It runs only after an accepted merge; the xatlas charting settings
    and unmerged unwrap stay as configured. The
-   [relax comparison](../../UV_MERGE_RELAX_BENCHMARK.md) includes UV distortion heatmaps.
+   [relax comparison](../Uv/CHART_MERGE.md#relax-after-the-merge) measures what it gains.
    Tangent frames are rebuilt
    from the final atlas layout — covering the fit rotation, the seam snap's
    per-vertex displacement and the packer's per-axis stretch alike — and any

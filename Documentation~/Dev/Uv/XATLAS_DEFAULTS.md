@@ -1,12 +1,12 @@
 # xatlas defaults comparison — 2026-10-04
 
 These measurements precede the subsequent
-[merge distortion relax](UV_MERGE_RELAX_BENCHMARK.md); its report gives the latest
+[merge distortion relax](CHART_MERGE.md#relax-after-the-merge); its report gives the latest
 merged stretch results with the same selected xatlas defaults.
 
 The measured balanced default changes **roundness from 0.01 to 0.5**. Other
 chart weights, iteration count and packing defaults stay unchanged. This is a
-continuation of the [chart-merge experiment](EXPERIMENTS.md), using its repaired
+continuation of the [chart-merge experiment](../../EXPERIMENTS.md), using its repaired
 UV pipeline. It is a corpus-based choice, not a universal optimum for every mesh.
 
 ## Recommended settings
@@ -106,8 +106,6 @@ with the user's saved settings, merged mean stretch improves, but worst stretch
 increases from 3.194 to 3.759; it remains within the existing limit of 4. These
 tradeoffs are intentional and visible rather than hidden by shell count.
 
-![Bust settings comparison](XATLAS_DEFAULTS_BENCHMARK.png)
-
 At the unchanged default texture size, 2048/padding 8:
 
 | Settings | Merge | Charts | Small | Mean | Worst | Filled area | Unwrap ms | n |
@@ -166,10 +164,10 @@ the current native operation. Remove it before another run.
 The analysis script expects the five phase CSV filenames listed in its source:
 
 ```text
-python Tools~/analyze_xatlas_benchmark.py <results-directory> Documentation~
+python Tools~/analyze_xatlas_benchmark.py <results-directory> <output-directory>
 ```
 
-It produces the [complete comparison CSV](XATLAS_DEFAULTS_BENCHMARK.csv) and PNG.
+It produces the comparison CSV, kept here [as measured](XATLAS_DEFAULTS_BENCHMARK.csv), and a bar chart.
 All final production profiles in this run have complete scans, valid geometry,
 zero overlaps and no reported errors. **154/154 related Unity EditMode tests**
 pass on DirectX, including the preset's saved-settings/stage-key regression test;
