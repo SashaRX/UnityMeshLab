@@ -45,6 +45,8 @@ namespace SashaRX.UnityMeshLab
         internal bool Partial = true;
         /// <summary>The save writes each file anew (a rebuild): its structure, names and placements may change, not only what is named.</summary>
         internal bool Rewrites;
+        /// <summary>What of the files' content is gone after the save, in a sentence or two; null when nothing is.</summary>
+        internal string Loses;
 
         internal FbxOverwriteChoice(IEnumerable<FbxOverwriteRow> rows)
             => this.rows = (rows ?? Enumerable.Empty<FbxOverwriteRow>()).Where(r => r != null && !string.IsNullOrEmpty(r.path))
@@ -110,16 +112,16 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="changes"/> of its file. The files picked, empty when the user cancelled.
         /// </summary>
         internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes)> files, bool partial = true,
-            bool rewrites = false, string changes = null)
-            => Ask(title, what, (files ?? Enumerable.Empty<(string, int)>()).Select(f => (f.path, f.meshes, changes)), partial, rewrites);
+            bool rewrites = false, string changes = null, string loses = null)
+            => Ask(title, what, (files ?? Enumerable.Empty<(string, int)>()).Select(f => (f.path, f.meshes, changes)), partial, rewrites, loses);
 
         /// <summary>
         /// Asks once which of <paramref name="files"/> (path, meshes the save changes, what it changes there in a few words)
         /// to overwrite. The files picked, empty when the user cancelled. <paramref name="what"/> names what the save writes
-        /// ("UV2 and vertex colours").
+        /// ("UV2 and vertex colours"), <paramref name="loses"/> what of the files is gone after it: a warning over the list.
         /// </summary>
         internal static HashSet<string> Ask(string title, string what, IEnumerable<(string path, int meshes, string changes)> files,
-            bool partial = true, bool rewrites = false)
+            bool partial = true, bool rewrites = false, string loses = null)
         {
             var listed = (files ?? Enumerable.Empty<(string, int, string)>()).Where(f => !string.IsNullOrEmpty(f.path)).ToList();
             var placed = InstancesInOpenScenes(listed.Select(f => f.path));
@@ -129,7 +131,7 @@ namespace SashaRX.UnityMeshLab
                 meshes = f.meshes,
                 changes = f.changes,
                 instances = placed.TryGetValue(f.path, out var names) ? names : new List<string>(),
-            })) { Partial = partial, Rewrites = rewrites };
+            })) { Partial = partial, Rewrites = rewrites, Loses = loses };
             var empty = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (choice.rows.Count == 0) return empty;
             HashSet<string> answer;
@@ -216,7 +218,9 @@ namespace SashaRX.UnityMeshLab
             window.choice = choice;
             window.what = what;
             float listHeight = Mathf.Clamp(choice.rows.Count, 3, 12) * UiTheme.RowHeight;
-            window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth, listHeight + UiTheme.StackedListHeight * .5f);
+            // A warning over the list takes about two lines of the window, not of the list.
+            float warning = string.IsNullOrEmpty(choice.Loses) ? 0f : UiTheme.ActionHeight * 2f;
+            window.minSize = new Vector2(UiTheme.ResultMinWidth + UiTheme.SettingsWidth, listHeight + warning + UiTheme.StackedListHeight * .5f);
             // The list hears the keys while the window is up (it takes every key: nothing else of the editor does meanwhile).
             UiKeys.Claim(ListKeys);
             try { UiDialogs.ShowModal(window); }
@@ -242,6 +246,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note("Written: " + what + (choice.Rewrites
                     ? ". Each file is written anew: its nodes, names and placements can change; a file is replaced whole or not at all."
                     : ". The rest of each file stays as it is; a file is replaced whole or not at all."));
+            UiStatus.Message(UiState.Warning, choice.Loses);
             EditorGUILayout.Space(UiTheme.RowGap);
 
             if (choice.Partial) DrawPickAll();

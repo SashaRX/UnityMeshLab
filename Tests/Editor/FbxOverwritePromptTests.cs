@@ -120,6 +120,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WhatASaveTakesOutOfTheFileReachesTheQuestion()
+        {
+            FbxOverwriteChoice offered = null;
+            FbxOverwritePrompt.Answer = choice => { offered = choice; return null; };
+            FbxOverwritePrompt.Ask("Overwrite FBX", "one mesh", new[] { ("Assets/A.fbx", -1) }, loses: "Removed from the file: 2 LOD levels.");
+            Assert.AreEqual("Removed from the file: 2 LOD levels.", offered.Loses);
+            FbxOverwritePrompt.Ask("Overwrite FBX", "UV2", new[] { ("Assets/A.fbx", 1) });
+            Assert.IsNull(offered.Loses, "A save that takes nothing out says nothing");
+        }
+
+        [Test]
         public void AModelNotPlacedInTheOpenScenesHasNoInstances()
         {
             var found = FbxOverwritePrompt.InstancesInOpenScenes(new[] { "Assets/__NoSuchModel__.fbx" });
