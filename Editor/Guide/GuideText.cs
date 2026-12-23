@@ -215,29 +215,29 @@ namespace SashaRX.UnityMeshLab
                 blocks.Add(open);
                 open = null;
             }
-        }
 
-        static List<string> Cells(string row)
-        {
-            var cells = new List<string>();
-            foreach (string cell in row.Trim('|').Split('|')) cells.Add(cell.Trim());
-            return cells;
-        }
-
-        // Words with their marks as Unity's rich text; the links also go to the block's list.
-        static string Inline(string words, GuideBlock block)
-        {
-            words = Link.Replace(words, link =>
+            static List<string> Cells(string row)
             {
-                block.Links ??= new List<GuideLink>();
-                block.Links.Add(new GuideLink(Plain(link.Groups[1].Value), link.Groups[2].Value));
-                return LinkOpen + link.Groups[1].Value + LinkClose;
-            });
-            // What stands in code is kept from the other marks: its stars and underscores are the user's to type.
-            words = Code.Replace(words, code => "<b>" + code.Groups[1].Value.Replace("*", Star) + "</b>");
-            words = Bold.Replace(words, "<b>$1</b>");
-            words = Italic.Replace(words, "<i>$1</i>");
-            return words.Replace(Star, "*");
+                var cells = new List<string>();
+                foreach (string cell in row.Trim('|').Split('|')) cells.Add(cell.Trim());
+                return cells;
+            }
+
+            // Words with their marks as Unity's rich text; the links also go to the block's list.
+            static string Inline(string words, GuideBlock block)
+            {
+                words = Link.Replace(words, link =>
+                {
+                    block.Links ??= new List<GuideLink>();
+                    block.Links.Add(new GuideLink(Plain(link.Groups[1].Value), link.Groups[2].Value));
+                    return LinkOpen + link.Groups[1].Value + LinkClose;
+                });
+                // What stands in code is kept from the other marks: its stars and underscores are the user's to type.
+                words = Code.Replace(words, code => "<b>" + code.Groups[1].Value.Replace("*", Star) + "</b>");
+                words = Bold.Replace(words, "<b>$1</b>");
+                words = Italic.Replace(words, "<i>$1</i>");
+                return words.Replace(Star, "*");
+            }
         }
 
         const string Star = "\u0001";

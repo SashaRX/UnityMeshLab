@@ -287,9 +287,10 @@ namespace SashaRX.UnityMeshLab
             string spot = canvas.HoverHitValid
                 ? $" · UV {canvas.UvSpot.x:F3}, {canvas.UvSpot.y:F3} · island {canvas.HoveredShellId}"
                 : string.Empty;
+            string meshes = entries.Count == 1 ? "1 mesh" : entries.Count + " meshes";
             string what = toolOwnsUvContent
                 ? (ActiveTool?.ToolName ?? "Mesh") + " result"
-                : $"LOD{ctx.PreviewLod} · {entries.Count} {(entries.Count == 1 ? "mesh" : "meshes")}";
+                : $"LOD{ctx.PreviewLod} · {meshes}";
             EditorGUILayout.LabelField(new GUIContent($"{what} · {vertices:N0} vertices · {triangles:N0} triangles · UV{ctx.PreviewUvChannel}{spot}",
                 "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."), EditorStyles.miniLabel);
         }

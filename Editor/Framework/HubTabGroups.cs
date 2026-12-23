@@ -139,21 +139,29 @@ namespace SashaRX.UnityMeshLab
             var tabs = new List<int>();
             foreach (var group in All)
             {
-                tabs.Clear();
-                foreach (var tab in group.Tabs)
-                    for (int i = 0; i < toolIds.Count; i++)
-                        if (!placed[i] && toolIds[i] == tab.ToolId)
-                        {
-                            placed[i] = true;
-                            if (!hidden(i)) tabs.Add(i);
-                        }
-                if (tabs.Count > 0) shown.Add(new Shown(group, tabs.ToArray()));
+                foreach (var tab in group.Tabs) Take(tab.ToolId);
+                Close(group);
             }
-            tabs.Clear();
-            for (int i = 0; i < toolIds.Count; i++)
-                if (!placed[i] && !hidden(i)) tabs.Add(i);
-            if (tabs.Count > 0) shown.Add(new Shown(Other, tabs.ToArray()));
+            Take(null);
+            Close(Other);
             return shown;
+
+            // The tools of this id not placed yet (null: every one left).
+            void Take(string toolId)
+            {
+                for (int i = 0; i < toolIds.Count; i++)
+                {
+                    if (placed[i] || toolId != null && toolIds[i] != toolId) continue;
+                    placed[i] = true;
+                    if (!hidden(i)) tabs.Add(i);
+                }
+            }
+
+            void Close(HubTabGroup group)
+            {
+                if (tabs.Count > 0) shown.Add(new Shown(group, tabs.ToArray()));
+                tabs.Clear();
+            }
         }
 
         /// <summary>
