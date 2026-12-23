@@ -52,8 +52,9 @@ namespace SashaRX.UnityMeshLab
         /// point, every triangle is a polygon, normals / UVs / colours are per corner.
         /// <paramref name="reverseWinding"/> undoes the reversal the import applies to a
         /// mirrored mesh (<see cref="FbxSpaceFit.WindingRelation"/> = -1), so a reimport gives
-        /// the triangles back as they are. Faces without area (corners on fewer distinct
-        /// control points than they have, or on one line) are left out.
+        /// the triangles back as they are. Faces without area (corners on fewer than three
+        /// distinct points, or on one line) are left out. A quad with two neighbouring corners at
+        /// one place shows a triangle and stays a quad, the second of them on a point of its own.
         /// </summary>
         internal static FbxMeshData FromTriangles(Source source, FbxSpaceFit fit, bool reverseWinding, int[] submeshMaterials)
         {
@@ -113,6 +114,12 @@ namespace SashaRX.UnityMeshLab
             bool hasMaterials = submeshMaterials != null && submeshMaterials.Length > 0;
             var materials = hasMaterials ? new List<int>() : null;
             var controlPointOf = new Dictionary<int, int>(); // weld point → control point, in first use
+            int AddPoint(int v)
+            {
+                fit.ToFbx(source.positions[v * 3], source.positions[v * 3 + 1], source.positions[v * 3 + 2], out double x, out double y, out double z);
+                points.Add(x); points.Add(y); points.Add(z);
+                return points.Count / 3 - 1;
+            }
             for (int s = 0; s < source.submeshTriangles.Length; s++)
             {
                 var indices = source.submeshTriangles[s] ?? Array.Empty<int>();
@@ -123,14 +130,12 @@ namespace SashaRX.UnityMeshLab
                     // Reversed: the first corner stays, the rest run backwards.
                     for (int k = 0; k < size; k++) face[k] = indices[f + (reverseWinding && k > 0 ? size - k : k)];
                     if (Degenerate(face, pointOfVertex, source.positions)) continue;
-                    foreach (int v in face)
+                    for (int k = 0; k < size; k++)
                     {
-                        if (!controlPointOf.TryGetValue(pointOfVertex[v], out int cp))
-                        {
-                            controlPointOf[pointOfVertex[v]] = cp = points.Count / 3;
-                            fit.ToFbx(source.positions[v * 3], source.positions[v * 3 + 1], source.positions[v * 3 + 2], out double x, out double y, out double z);
-                            points.Add(x); points.Add(y); points.Add(z);
-                        }
+                        int v = face[k], cp;
+                        // No polygon holds a control point twice.
+                        if (HeldBefore(face, k, pointOfVertex)) cp = AddPoint(v);
+                        else if (!controlPointOf.TryGetValue(pointOfVertex[v], out cp)) controlPointOf[pointOfVertex[v]] = cp = AddPoint(v);
                         corners.Add(cp);
                         cornerVertex.Add(v);
                     }
@@ -145,13 +150,27 @@ namespace SashaRX.UnityMeshLab
             return cornerVertex;
         }
 
+        // Whether an earlier corner of the face stands at the place of corner k.
+        static bool HeldBefore(int[] face, int k, int[] pointOfVertex)
+        {
+            for (int i = 0; i < k; i++)
+                if (pointOfVertex[face[i]] == pointOfVertex[face[k]]) return true;
+            return false;
+        }
+
         // A face whose corners do not land on as many distinct points, or that spans no area
         // (collinear corners): a polygon without a normal (checklist: no degenerate polygons).
+        // Not a quad with two neighbouring corners at one place: Unity shows the triangle it is, and
+        // left out it is a hole. It is no triangle for the file either: with Keep Quads the import
+        // puts the triangles of a material into a submesh apart from its quads.
         static bool Degenerate(int[] face, int[] pointOfVertex, float[] positions)
         {
             for (int i = 0; i < face.Length; i++)
                 for (int j = i + 1; j < face.Length; j++)
-                    if (pointOfVertex[face[i]] == pointOfVertex[face[j]]) return true;
+                {
+                    bool neighbours = j == i + 1 || j == i + face.Length - 1;
+                    if (pointOfVertex[face[i]] == pointOfVertex[face[j]] && !(face.Length == 4 && neighbours)) return true;
+                }
             // Remove only zero-area faces. Thin authored faces must survive a UV
             // save. Rebase Newell's sum to the first point to avoid cancellation.
             int origin = face[0] * 3;

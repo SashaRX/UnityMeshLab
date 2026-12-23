@@ -343,6 +343,46 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 3 }, data.polygonSizes, "three distinct points on one line make no polygon");
         }
 
+        // A quad Unity shows as one triangle, two of its corners at one place, beside a whole quad: it stays, whichever
+        // corner is doubled, on a point of its own there, and the file keeps quads alone.
+        [TestCase(new[] { 0, 1, 2, 2 }, false)]
+        [TestCase(new[] { 0, 1, 1, 2 }, true)]
+        [TestCase(new[] { 0, 0, 1, 2 }, false)]
+        [TestCase(new[] { 0, 1, 2, 0 }, true)]
+        public void MeshData_KeepsAQuadWithADoubledCorner(int[] doubled, bool reverse)
+        {
+            var a = Import(0, 0, 0); var b = Import(100, 0, 0); var c = Import(100, 100, 0); var d = Import(0, 100, 0);
+            var source = new FbxMeshData.Source
+            {
+                positions = new[] { a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z },
+                submeshTriangles = new[] { new[] { 0, 1, 2, 3 }.Concat(doubled).ToArray() },
+                submeshFaceSizes = new[] { 4 },
+            };
+            var data = FbxMeshData.FromTriangles(source, CubeFit(), reverse, new[] { 0 });
+            CollectionAssert.AreEqual(new[] { 4, 4 }, data.polygonSizes);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, data.polygonMaterials);
+            Assert.AreEqual(5 * 3, data.controlPoints.Length, "the whole quad's points, and the doubled corner's own");
+            var corners = data.polygonVertices.Skip(4).ToArray();
+            CollectionAssert.AllItemsAreUnique(corners, "a polygon holds a point once");
+            string At(int point) => string.Join(" ", data.controlPoints.Skip(point * 3).Take(3).Select(v => Math.Round(v, 3)));
+            Assert.AreEqual(3, corners.Select(At).Distinct().Count(), "the triangle's three places");
+        }
+
+        [TestCase(new[] { 0, 1, 0, 2 })]
+        [TestCase(new[] { 0, 0, 1, 1 })]
+        [TestCase(new[] { 0, 1, 1, 1 })]
+        public void MeshData_LeavesOutAQuadThatShowsNothing(int[] face)
+        {
+            var a = Import(0, 0, 0); var b = Import(100, 0, 0); var c = Import(100, 100, 0);
+            var source = new FbxMeshData.Source
+            {
+                positions = new[] { a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z },
+                submeshTriangles = new[] { face },
+                submeshFaceSizes = new[] { 4 },
+            };
+            Assert.IsEmpty(FbxMeshData.FromTriangles(source, CubeFit(), false, null).polygonSizes);
+        }
+
         [Test]
         public void Fit_KnowsAFlatMeshsPlaneAndWhetherItMapsWithoutStretch()
         {

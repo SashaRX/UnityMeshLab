@@ -225,7 +225,9 @@ Read this before changing any code that writes an FBX.
    welding and compression off, and a tight lightmap seam is gone.
 10. Quads and n-gons stay, except one that a new seam or a hard edge crosses: it is cut along the triangles Unity's
     import cut it into, never along a guessed diagonal. A mesh written whole keeps the polygons Unity still shows as the
-    file has them. N-gons always come into Unity as triangles.
+    file has them. N-gons always come into Unity as triangles. A quad of a Keep Quads import with two neighbouring
+    corners at one place shows a triangle and is written as a quad, on four points: a triangle in its place would be a
+    submesh of its own on the next import.
 11. The exporter gets quads only from a mesh imported with Keep Quads, so a rebuild turns it on and leaves it on.
 12. Colours are read and written on layer 0 only. Normals and tangents are written only where the importer reads them
     from the file: under Calculate, Unity would overwrite them.
