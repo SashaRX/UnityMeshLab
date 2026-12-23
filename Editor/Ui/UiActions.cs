@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Chip(ref bool on, string label, string tooltip, UiState? state = null, float width = 0f)
         {
             var previous = GUI.contentColor;
-            if (state.HasValue) GUI.contentColor = UiTheme.StateColor(state.Value);
+            if (state.HasValue) GUI.contentColor = on ? UiTheme.StateColorOnPicked(state.Value) : UiTheme.StateColor(state.Value);
             bool now = GUILayout.Toggle(on, UiContent.Temp(label, tooltip), EditorStyles.miniButton,
                 GUILayout.Height(UiTheme.RowButtonHeight), width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(false));
             GUI.contentColor = previous;

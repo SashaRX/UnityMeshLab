@@ -142,7 +142,8 @@ namespace SashaRX.UnityMeshLab
 
         void DrawTableRow(PrepareSummary.Row row)
         {
-            using (var scope = UiList.Row(row == pickedRow, EditorWindow.focusedWindow is UvToolHub))
+            bool picked = row == pickedRow;
+            using (var scope = UiList.Row(picked, EditorWindow.focusedWindow is UvToolHub))
             {
                 if (UiList.Pressed(TableKeys, scope.rect)) Pick(row);
                 if (GUILayout.Button(new GUIContent(row.Name, row.result.Target.Display), EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
@@ -150,8 +151,8 @@ namespace SashaRX.UnityMeshLab
                     UiKeys.Claim(TableKeys);
                     Pick(row);
                 }
-                DrawCell(row.overall, row.Word, row.result.State());
-                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], PrepareSummary.WordOf(row.cells[c]), row.words[c]);
+                DrawCell(row.overall, row.Word, row.result.State(), picked);
+                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], PrepareSummary.WordOf(row.cells[c]), row.words[c], picked);
             }
         }
 
@@ -172,11 +173,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A cell in its word, or as its icon (the word first in the tooltip) where the column is narrower than a word.
-        void DrawCell(PrepareSummary.Cell cell, string word, string words)
+        void DrawCell(PrepareSummary.Cell cell, string word, string words, bool picked)
         {
             var state = CellState(cell);
-            if (cellWidth >= wordWidth) UiStatus.Text(state, word, cellWidth, words);
-            else UiStatus.Text(state, UiTheme.Glyph(state), cellWidth, word + "\n" + words);
+            if (cellWidth >= wordWidth) UiStatus.Text(state, word, cellWidth, words, picked);
+            else UiStatus.Text(state, UiTheme.Glyph(state), cellWidth, word + "\n" + words, picked);
         }
 
         // The picked row's block: its steps, their lines and hints, as a run over one target shows it.

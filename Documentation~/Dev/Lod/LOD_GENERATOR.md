@@ -52,7 +52,8 @@ the kinds that hold the level together, and the count without them.
 time, in the order of what it costs: small parts (before LOD2 they stay otherwise), vertex colour seams, UV2 seams, UV0
 seams, then hard edges where they may go. What a try let go stays let go for the next one, since two kinds may hold only
 where they meet. The level takes the last try that made it at least 5% lighter within its allowance, and the report lists
-what went. Borders between materials always stay: past one, a triangle would take another material's place. **Keep All
+what went. Seams that a try let go and that came back are not named as what holds the level: without them it was no lighter
+within its error, so the surface holds it, and a larger pixel error is what helps. Borders between materials always stay: past one, a triangle would take another material's place. **Keep All
 Seams** tries none of this: the level stays as heavy as its seams make it. A level that let its lightmap seams go carries a
 warning: its lightmap UVs are made again with UV2 Transfer before a bake.
 

@@ -38,7 +38,11 @@ In the right column click the tile **Source**, then **Result**. The canvas in th
 
 If you see a flat map and no model, press **Show 3D** under the tiles.
 
-Under the tiles stand the numbers of the one you are looking at: how many triangles it has. Look at the edges and the small details. This is what you check before you save.
+Do lines and coloured patches cover the model? Turn off **Wire**, **Borders** and the round button beside **Islands** in the bar under the canvas.
+
+Under the tiles stand the numbers of the one you are looking at: how many triangles it has. Look at the edges and the small details. This is what you check before you save. A small prop can come out with more triangles than it had: the tab is meant for heavy models. For fewer, raise **Maximum error** in the stage **2 Simplify**.
+
+The mark **UV quality** over the canvas rates the UVs as a layout for baked light. These are made for the textures: judge the result by how it looks, not by this mark.
 
 ## Look at the textures
 <!-- step tab=remesh_bake target="Textures" done=press stay=yes -->

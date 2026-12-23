@@ -508,7 +508,40 @@ That is all.
             var marks = new[] { At("Width", new Rect(5, 290, 330, 20), column), At("Square", new Rect(5, 312, 330, 20), column), At("Save Included", new Rect(5, 340, 360, 30), column),
                 At("Suffix", new Rect(385, 290, 500, 20), pane) };
             Assert.GreaterOrEqual(WordsBeside(marks, 0, default).xMin, column.xMax, "One control across the window is covered before a neighbour is");
-            Assert.IsEmpty(UvToolHub.RoomsFor(marks[3].Rect, pane, Body, default), "A control of the result pane has the sides of its own");
+            var room = UvToolHub.RoomsFor(marks[3].Rect, pane, Body, default).Single();
+            Assert.AreEqual(pane.xMin, room.xMax, .001f, "A control at the left edge of the result pane has the settings column beside it");
+            Assert.IsEmpty(UvToolHub.RoomsFor(new Rect(868, 64, 92, 18), pane, Body, default), "One far into the pane has the sides of its own");
+        }
+
+        [Test]
+        public void TheWordsKeepOffWhatTheStepAsksToRead()
+        {
+            var pane = new Rect(376, 46, 638, 780);
+            var texts = new[] { new UiTextPlace(new Rect(385, 248, 300, 18), pane), new UiTextPlace(new Rect(385, 318, 400, 32), pane), new UiTextPlace(new Rect(385, 352, 300, 16), pane) };
+            var marks = new[] { At("Show", new Rect(385, 290, 90, 24), pane), At("Fix", new Rect(800, 290, 90, 24), pane) };
+            // A title over the button and two findings close under it: level with the button's own edge there is room.
+            Rect box = GuidePointer.Beside(marks[0].Rect, Words, Window, null, marks, 0, texts);
+            CoversNothing(box, marks);
+            foreach (var text in texts) Assert.IsFalse(box.Overlaps(text.Rect), $"{box} over the words at {text.Rect}");
+
+            // Without the title: over the button, not on the finding under it nor on the button beside it.
+            marks[1] = At("Fix", new Rect(481, 290, 90, 24), pane);
+            box = GuidePointer.Beside(marks[0].Rect, Words, Window, null, marks, 0, new[] { texts[1] });
+            CoversNothing(box, marks);
+            Assert.IsFalse(box.Overlaps(texts[1].Rect), $"{box} over the words at {texts[1].Rect}");
+        }
+
+        [Test]
+        public void TheWordsOfASettingStandUnderTheBoxThatSaysThereIsNoResult()
+        {
+            var column = new Rect(0, 46, 370, 780);
+            var pane = new Rect(376, 46, 638, 780);
+            var none = new UiTextPlace(new Rect(385, 48, 600, 54), pane);
+            var marks = new[] { At("Width", new Rect(5, 60, 330, 20), column), At("Square", new Rect(5, 82, 330, 20), column) };
+            Rect box = GuidePointer.Beside(marks[0].Rect, Words, Window, UvToolHub.RoomsFor(marks[0].Rect, column, Body, default), marks, 0, new[] { none });
+            CoversNothing(box, marks);
+            Assert.GreaterOrEqual(box.xMin, column.xMax);
+            Assert.GreaterOrEqual(box.yMin, none.Rect.yMax, "Under the box, which is read");
         }
 
         [Test]
@@ -550,6 +583,22 @@ That is all.
             Assert.AreEqual(UiTheme.GuideWidth, UvToolHub.GuideWidthFor(UiTheme.GuideWidth, 2000));
             Assert.AreEqual(UiTheme.GuideMinWidth, UvToolHub.GuideWidthFor(UiTheme.GuideMaxWidth, 500));
             Assert.AreEqual(UiTheme.GuideMaxWidth, UvToolHub.GuideWidthFor(5000, 6000));
+            Assert.AreEqual(800f, UvToolHub.LeastWidth(false, true), "without the guide as it always was");
+        }
+
+        // The window at its narrowest with the guide open: the settings at their own width, a canvas that can be read, and the
+        // right column of a tab that has one.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TheNarrowestWindowWithTheGuideHasRoomForTheTab(bool rightColumn)
+        {
+            float window = UvToolHub.LeastWidth(true, rightColumn);
+            float guide = UvToolHub.GuideWidthFor(UiTheme.GuideWidth, window, rightColumn);
+            Assert.AreEqual(UiTheme.GuideMinWidth, guide, .001f);
+            var widths = UvToolHub.ResolveColumnWidths(window - guide - UiTheme.SplitWidth, UiTheme.SidebarWidth, 360f, rightColumn);
+            Assert.AreEqual(UiTheme.SidebarWidth, widths.x, .001f);
+            Assert.GreaterOrEqual(widths.y, 200f - .001f);
+            Assert.AreEqual(rightColumn ? UiTheme.RightColumnMinWidth : 0f, widths.z, .001f);
         }
 
         [Test]

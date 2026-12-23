@@ -37,12 +37,14 @@ namespace SashaRX.UnityMeshLab
             if (canvasRows.End()) Repaint();
         }
 
-        // The LOD row shared by the UV and 3D canvas toolbars.
+        // The LOD row shared by the UV and 3D canvas toolbars. A narrow canvas has no room for all of it: each button may
+        // begin a further row, so that none of them is cut.
         void DrawLodButtons()
         {
             if (ctx.LodCount <= 0) return;
             for (int i = 0; i < ctx.LodCount; i++)
             {
+                if (i > 0) canvasRows.Next();
                 bool source = i == ctx.SourceLodIndex;
                 using (Chosen(ctx.PreviewLod == i))
                     if (UiToolbar.Button(source ? "LOD" + i + "(S)" : "LOD" + i, source
@@ -51,11 +53,15 @@ namespace SashaRX.UnityMeshLab
                         SetPreviewLod(i);
             }
             if (ctx.LodGroup != null && ctx.LodCount > 1)
+            {
+                canvasRows.Next();
                 using (Chosen(!ctx.SceneLodHeld))
                     if (UiToolbar.Button("Auto", "Let the Scene view switch the levels by distance again, as the game does. A press on a level holds it there. "
                             + "The canvas goes on showing the level chosen.", 40f))
                         ctx.HoldSceneLod(-1);
+            }
 
+            canvasRows.Next();
             GUILayout.Space(8);
             Rect line = GUILayoutUtility.GetRect(1, 18, GUILayout.Width(1));
             EditorGUI.DrawRect(line, UiTheme.StateColor(UiState.NotRun));
@@ -85,6 +91,7 @@ namespace SashaRX.UnityMeshLab
                         EditorStyles.toolbarPopup, GUILayout.Width(60));
                     UiLandmarks.MarkLast("Up axis", "Which axis of the model points up in the 3D view.");
                 }
+                canvasRows.Next();
                 if (UiToolbar.Button("Frame", "Bring the whole model into view (F over the canvas).", 44f)) viewport.FrameContent();
             }
             else {
@@ -142,9 +149,12 @@ namespace SashaRX.UnityMeshLab
 
         void DrawUvChannelToggle()
         {
+            bool first = true;
             for (int channel = 0; channel < 8; channel++)
             {
                 if (!canvas.HasPreviewChannel(ctx, channel)) continue;
+                if (!first) canvasRows.Next();
+                first = false;
                 bool active = ctx.PreviewUvChannel == channel;
                 using (Chosen(active))
                     if (UiToolbar.Button(UvChannelLabel(channel), UvChannelTooltip(channel), channel == 1 ? LightmapChannelWidth : 34f) && !active)
@@ -210,29 +220,38 @@ namespace SashaRX.UnityMeshLab
 
         static readonly string[] PreviewModeLabels = { "No UV preview", "Checker", "UV islands", "Lightmap" };
 
-        void DrawStatusBar()
+        readonly UiToolbarRows statusRows = new UiToolbarRows();
+
+        // The bar stands in an area of its own under the canvas: how tall it is has to be known before it is drawn.
+        float StatusBarHeight(float width) =>
+            statusRows.RowsIn(width) * Mathf.Max(EditorStyles.toolbar.fixedHeight, EditorGUIUtility.singleLineHeight);
+
+        void DrawStatusBar(float width)
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            statusRows.Begin(width);
             DrawFillControls();
             GUILayout.Space(2);
+            statusRows.Next();
             canvas.ShowWireframe = UiToolbar.Toggle(canvas.ShowWireframe, "Wire", "Draw the edges of the triangles.", 36f);
             canvas.ShowBorder = UiToolbar.Toggle(canvas.ShowBorder, "Borders", "Outline the UV islands and mark the seams. Turn Wire off to see only these.", 52f);
             GUILayout.Space(4);
+            statusRows.Next();
             if (!canvas.FillHidden && UiToolbar.Bar(ref canvas.FillAlpha, .05f, .6f, "Fill " + Percent(canvas.FillAlpha), "Fill strength",
                     "How strongly the fill covers what is under it. Drag.", 80f, UiTheme.ToolbarBarFill))
                 Repaint();
             GUILayout.Space(4);
+            statusRows.Next();
             DrawPreviewModeControls();
             GUILayout.Space(6);
             DrawStatusWords();
             GUILayout.FlexibleSpace();
 
-            // ── Tool status ──
+            // ── Tool status ── (in the words' part: its width changes while a tab works, and the rows are not to jump by it)
             UiLandmarks.DrawnByWindow(false);
             ActiveTool?.OnDrawStatusBar();
             UiLandmarks.DrawnByWindow(true);
 
-            EditorGUILayout.EndHorizontal();
+            if (statusRows.End()) Repaint();
         }
 
         // "25%": a share as the window writes it, on every computer alike.
@@ -267,6 +286,7 @@ namespace SashaRX.UnityMeshLab
             if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker) DrawCheckerControls();
             if (canvas.CurrentPreviewMode != UvCanvasView.PreviewMode.Lightmap) return;
             GUILayout.Space(2);
+            statusRows.Next();
             if (UiToolbar.Bar(ref canvas.LmExposure, 0f, 2f, "Exposure " + UiNumber.Of(canvas.LmExposure, "F2"), "Exposure",
                     "Brightness of the lightmap in the preview. Drag.", 90f, UiTheme.ToolbarExposureFill))
                 Repaint();
@@ -275,6 +295,7 @@ namespace SashaRX.UnityMeshLab
         void DrawCheckerControls()
         {
             GUILayout.Space(2);
+            statusRows.Next();
             using (Chosen(_checkerColorMode))
                 if (UiToolbar.Button(_checkerColorMode ? "Color" : "Squares", "The checker as squares, or the UV position itself as a colour: U in red, V in green.", 54f))
                 {
@@ -306,7 +327,11 @@ namespace SashaRX.UnityMeshLab
         void DrawStatusWords()
         {
             // No model is no level with nought meshes: the canvas over the bar says so in words.
-            if (UvCanvasView.NoModel(ctx) && !toolOwnsUvContent) return;
+            if (UvCanvasView.NoModel(ctx) && !toolOwnsUvContent)
+            {
+                statusRows.Next(1f);
+                return;
+            }
             var entries = canvas.Entries(ctx);
             long vertices = 0, triangles = 0;
             foreach (var entry in entries)
@@ -323,7 +348,13 @@ namespace SashaRX.UnityMeshLab
             string what = toolOwnsUvContent
                 ? (ActiveTool?.ToolName ?? "Mesh") + " result"
                 : $"LOD{ctx.PreviewLod} · {meshes}";
-            string words = $"{what} · {UiNumber.Count(vertices)} vertices · {UiNumber.Count(triangles)} triangles · UV{ctx.PreviewUvChannel}{spot}";
+            // An earlier tab's channel stays chosen on a mesh that has none: the bar names only one that is shown.
+            string channel = canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ? $" · UV{ctx.PreviewUvChannel}" : string.Empty;
+            string counts = $"{what} · {UiNumber.Count(vertices)} vertices · {UiNumber.Count(triangles)} triangles{channel}";
+            string words = counts + spot;
+            // A row of their own where the buttons leave no room for them; the place under the pointer is not counted, or the
+            // rows would jump as it moves.
+            statusRows.Next(EditorStyles.miniLabel.CalcSize(UiContent.Temp(counts, null)).x + StatusWordsGap);
             // As wide as its words, and cut only where the canvas has no room for them: never under the level and its meshes,
             // which a tab's own words beside them would push out of the bar.
             float least = EditorStyles.miniLabel.CalcSize(UiContent.Temp(what, null)).x;
@@ -331,5 +362,8 @@ namespace SashaRX.UnityMeshLab
                 + "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."),
                 EditorStyles.miniLabel, GUILayout.MinWidth(least));
         }
+
+        // The label's own margins beside its words.
+        const float StatusWordsGap = 8f;
     }
 }

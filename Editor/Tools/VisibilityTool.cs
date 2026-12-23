@@ -1187,7 +1187,7 @@ namespace SashaRX.UnityMeshLab
             using (UiList.Row(r == rowPicked, rowFocused))
             {
                 UiStatus.Text(VisibilityPalette.Ui(r), StateWords(r), StateColumn, r.state == VisibilityState.Hidden && r.tooFar
-                    ? "Further than Max view distance from every place: whether the player sees it was not tried." : null);
+                    ? "Further than Max view distance from every place: whether the player sees it was not tried." : null, r == rowPicked);
                 bool off = !AnyRendererOn(r.target);
                 bool moves = MayMove(r);
                 string name = go == null ? "(deleted)" : (off ? "(off) " : "") + r.target.name + (moves ? " (moves?)" : "");

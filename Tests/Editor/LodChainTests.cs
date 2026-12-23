@@ -271,6 +271,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LodChain.Run(surface, settings)[1].triangles, Is.LessThan(held.triangles), "a larger pixel error lets it go lighter, as the tab says");
         }
 
+        // The barrel's far level at two pixels: a try let its texture seams go for the ceiling and came out no lighter within the
+        // error, so to name those seams would send the user to the texture islands. A larger pixel error is what helps.
+        [Test]
+        public void SeamsALevelWasTriedWithoutInVainAreNotWhatHoldsIt()
+        {
+            var surface = LodTestShapes.HoopedBarrel();
+            foreach (float pixels in new[] { 1f, 2f })
+            {
+                var settings = LodChainSettings.Default(4);
+                for (int i = 0; i < settings.ratios.Length; i++) settings.ratios[i] = Mathf.Pow(.3f, i + 1);
+                settings.pixelError = pixels;
+                foreach (var level in LodChain.Run(surface, settings))
+                {
+                    if (level.trianglesWithoutHold == 0) continue;
+                    var named = Hold(level.limit);
+                    foreach (var other in level.alsoHeldBy ?? new LodLimit[0]) named |= Hold(other);
+                    Assert.That(named & ~level.refused, Is.Not.EqualTo(LodFeatures.Holds.None), $"LOD{level.lod} at {pixels} px names {named}, let go in vain");
+                }
+            }
+        }
+
+        static LodFeatures.Holds Hold(LodLimit limit) => limit switch
+        {
+            LodLimit.ShapeEdge => LodFeatures.Holds.ShapeEdge,
+            LodLimit.Uv0Seam => LodFeatures.Holds.Uv0Seam,
+            LodLimit.Uv2Seam => LodFeatures.Holds.Uv2Seam,
+            LodLimit.ColorSeam => LodFeatures.Holds.ColorSeam,
+            LodLimit.MaterialBorder => LodFeatures.Holds.MaterialBorder,
+            _ => LodFeatures.Holds.None,
+        };
+
         [Test]
         public void ALevelThatStandsInSaysOnlyWhatHeldTheTry()
         {

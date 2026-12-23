@@ -2,9 +2,9 @@
 // the step is about, a few words beside it, and for a moment a shade over the rest of the
 // window, so the eye finds the place.
 //
-// The words keep off the other controls, which the step may name as well: they stand in
-// what is free of the window (the canvas beside a sidebar), else at the side of the control
-// where they cover the fewest.
+// The words keep off the other controls, which the step may name as well, and off the words
+// it may ask to read: they stand in what is free of the window (the canvas beside a
+// sidebar), else at the side of the control where they cover the fewest.
 //
 // It takes no input: the control under the frame is pressed as always, and the words go
 // away while the pointer is over them.
@@ -31,20 +31,22 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Where a box of this size stands beside a target, always inside <paramref name="bounds"/>: the first place that
-        /// covers no other control of <paramref name="marks"/>, else the one that covers the fewest. The
-        /// <paramref name="rooms"/> free for it are tried first, then under the target, over it, at its right and at its left.
+        /// covers no other control of <paramref name="marks"/> and none of the <paramref name="texts"/>, else the one that
+        /// covers the fewest. The <paramref name="rooms"/> free for it are tried first, then under the target, over it, at its
+        /// right and at its left.
         /// </summary>
         /// <param name="self">The target's place in the marks.</param>
         internal static Rect Beside(Rect target, Vector2 size, Rect bounds, IReadOnlyList<Rect> rooms = null,
-            IReadOnlyList<UiLandmark> marks = null, int self = -1)
+            IReadOnlyList<UiLandmark> marks = null, int self = -1, IReadOnlyList<UiTextPlace> texts = null)
         {
+            var drawn = new Drawn(marks, self, texts);
             // With no place clear of the target at all: at the window's edge under it.
             Rect best = Inside(new Rect(target.xMin, target.yMax + Gap, size.x, size.y), bounds);
             int least = int.MaxValue;
             void Try(Rect box)
             {
                 if (least == 0 || !Holds(bounds, box) || box.Overlaps(target)) return;
-                int covered = Covered(box, marks, self);
+                int covered = drawn.Covered(box, out _, out _);
                 if (covered >= least) return;
                 least = covered;
                 best = box;
@@ -58,40 +60,73 @@ namespace SashaRX.UnityMeshLab
                 bool beside = target.center.x < room.xMin || target.center.x > room.xMax;
                 Rect box = Inside(new Rect(target.xMin, beside ? middle : target.center.y < room.yMin ? free.yMin : free.yMax, size.x, size.y), free);
                 Try(box);
-                // Over what stands at the room's foot (the switch UV | 3D), where that is all it would cover.
-                float top = TopOfCovered(box, marks, self);
+                // Over what stands at the room's foot (the switch UV | 3D) or under what stands at its head (the box that says
+                // there is no result yet), where that is all it would cover.
+                drawn.Covered(box, out float top, out float foot);
                 if (top - Gap - size.y >= free.yMin) Try(new Rect(box.x, top - Gap - size.y, size.x, size.y));
+                if (foot + Gap + size.y <= free.yMax) Try(new Rect(box.x, foot + Gap, size.x, size.y));
             }
             float left = Mathf.Clamp(target.xMin, bounds.xMin, Mathf.Max(bounds.xMin, bounds.xMax - size.x));
-            float level = Mathf.Clamp(middle, bounds.yMin, Mathf.Max(bounds.yMin, bounds.yMax - size.y));
             Try(new Rect(left, target.yMax + Gap, size.x, size.y));
             Try(new Rect(left, target.yMin - Gap - size.y, size.x, size.y));
-            Try(new Rect(target.xMax + Gap, level, size.x, size.y));
-            Try(new Rect(target.xMin - Gap - size.x, level, size.x, size.y));
+            // At its middle, else level with its lower or its upper edge: the words are taller than a button, and reach into the
+            // line under it or over it.
+            var levels = new[] { middle, target.yMax - FrameRoom - size.y, target.yMin + FrameRoom };
+            foreach (float x in new[] { target.xMax + Gap, target.xMin - Gap - size.x })
+                foreach (float at in levels)
+                    Try(new Rect(x, Mathf.Clamp(at, bounds.yMin, Mathf.Max(bounds.yMin, bounds.yMax - size.y)), size.x, size.y));
             return best;
         }
 
-        // A neighbour in the target's own column is more likely to be named by the step than a control across the window.
-        const int NeighbourWeighs = 3;
+        // The frame stands this far out of the control.
+        const float FrameRoom = UiTheme.GuideFrame + 1f;
 
-        static int Covered(Rect box, IReadOnlyList<UiLandmark> marks, int self)
+        /// <summary>What stands in the window beside the target: the other controls and the words to read.</summary>
+        readonly struct Drawn
         {
-            int covered = 0;
-            for (int i = 0; i < (marks?.Count ?? 0); i++)
-                if (Covers(box, marks, i, self)) covered += self >= 0 && marks[i].Column == marks[self].Column ? NeighbourWeighs : 1;
-            return covered;
-        }
+            // A neighbour in the target's own column is more likely to be named by the step than a control across the window;
+            // so are the words there, two lines of which weigh more than one control.
+            const int NeighbourWeighs = 3, NearTextWeighs = 2;
 
-        static float TopOfCovered(Rect box, IReadOnlyList<UiLandmark> marks, int self)
-        {
-            float top = box.yMin;
-            for (int i = 0; i < (marks?.Count ?? 0); i++)
-                if (Covers(box, marks, i, self)) top = Mathf.Min(top, marks[i].Rect.yMin);
-            return top;
-        }
+            readonly IReadOnlyList<UiLandmark> marks;
+            readonly IReadOnlyList<UiTextPlace> texts;
+            readonly int self;
 
-        static bool Covers(Rect box, IReadOnlyList<UiLandmark> marks, int at, int self) =>
-            at != self && marks[at].OnScreen && marks[at].Rect.Overlaps(box);
+            internal Drawn(IReadOnlyList<UiLandmark> marks, int self, IReadOnlyList<UiTextPlace> texts)
+            {
+                this.marks = marks ?? Array.Empty<UiLandmark>();
+                this.self = self;
+                this.texts = texts ?? Array.Empty<UiTextPlace>();
+            }
+
+            /// <summary>
+            /// How much a box covers, 0 for nothing. <paramref name="top"/> and <paramref name="foot"/> are the edges of what
+            /// it covers and of itself, the outermost.
+            /// </summary>
+            internal int Covered(Rect box, out float top, out float foot)
+            {
+                int covered = 0;
+                top = box.yMin;
+                foot = box.yMax;
+                for (int i = 0; i < marks.Count; i++)
+                    if (i != self && marks[i].OnScreen && marks[i].Rect.Overlaps(box))
+                    {
+                        covered += OwnColumn(marks[i].Column) ? NeighbourWeighs : 1;
+                        top = Mathf.Min(top, marks[i].Rect.yMin);
+                        foot = Mathf.Max(foot, marks[i].Rect.yMax);
+                    }
+                foreach (var text in texts)
+                    if (text.Rect.Overlaps(box))
+                    {
+                        covered += OwnColumn(text.Column) ? NearTextWeighs : 1;
+                        top = Mathf.Min(top, text.Rect.yMin);
+                        foot = Mathf.Max(foot, text.Rect.yMax);
+                    }
+                return covered;
+            }
+
+            bool OwnColumn(Rect column) => self >= 0 && column == marks[self].Column;
+        }
 
         // Half a pixel past the edge is the sum's rounding, not a box cut off.
         static bool Holds(Rect outer, Rect box) => box.xMin >= outer.xMin - .5f && box.yMin >= outer.yMin - .5f
@@ -126,8 +161,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current.type != EventType.Repaint) return;
             Rect target = marks[self].Rect;
-            const float room = UiTheme.GuideFrame + 1f;
-            var frame = new Rect(target.x - room, target.y - room, target.width + 2f * room, target.height + 2f * room);
+            var frame = new Rect(target.x - FrameRoom, target.y - FrameRoom, target.width + 2f * FrameRoom, target.height + 2f * FrameRoom);
             float shade = Shade(since);
             if (shade > 0f)
                 foreach (Rect whole in shaded)
@@ -140,7 +174,7 @@ namespace SashaRX.UnityMeshLab
             var text = new GUIContent("<b>" + title + "</b>\n" + words);
             float wide = UiTheme.GuideCalloutWidth - 2f * Padding;
             float tall = GuidePageView.Body.CalcHeight(text, wide);
-            Rect box = Beside(frame, new Vector2(UiTheme.GuideCalloutWidth, tall + 2f * Padding), bounds, rooms, marks, self);
+            Rect box = Beside(frame, new Vector2(UiTheme.GuideCalloutWidth, tall + 2f * Padding), bounds, rooms, marks, self, UiLandmarks.Texts);
             // What it stands over is the user's to use: it gives way to the pointer.
             if (box.Contains(pointer)) return;
             EditorGUI.DrawRect(box, UiTheme.GuideCallout);

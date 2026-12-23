@@ -840,6 +840,7 @@ namespace SashaRX.UnityMeshLab
         void DrawResult() => UiSection.Draw("Result", () =>
         {
             foreach (var r in lastResults) DrawCoreResult(r);
+            DrawHeavyLevels();
             if (lastRenamed != null)
                 UiStatus.Line(UiState.NotRun, lastRenamed, "The levels of one model share a name and end in _LOD{N}. What looks the object up by its old name no longer finds it.");
             if (inPrefab)
@@ -850,6 +851,19 @@ namespace SashaRX.UnityMeshLab
                     "The levels that belong to the model stay. Undo brings the deleted ones back.", UiRole.Danger, JobBlockedBy))
                 Later(ClearGeneratedLods);
         });
+
+        // The levels made that save nothing over the level of the model before them, by the whole level: a mesh of it may be lighter.
+        void DrawHeavyLevels()
+        {
+            int first = levelRows.FindIndex(row => row.made);
+            if (first < 0) return;
+            var before = LevelBefore(levelRows[first].lod);
+            for (int i = first; i < levelRows.Count; i++)
+            {
+                string heavy = levelRows[i].made ? NotLighter(levelRows[i].triangles, before.lod, before.triangles) : null;
+                if (heavy != null) UiStatus.Line(UiState.Warning, $"LOD{levelRows[i].lod} is {heavy}.");
+            }
+        }
 
         /// <summary>
         /// A core level's account: its state, its triangles, and the note that

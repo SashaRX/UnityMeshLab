@@ -39,7 +39,7 @@ Turn to Unity's Scene view. Each small ball is a probe, a point in the air that 
 
 - Click a ball: beside it you read why it stands there.
 - Is there a list **Places to look at** under the result? Its places are the small orange and red squares: there the light will be wrong. (The orange balls are corner probes, nothing is wrong with them.) One where the player never gets does no harm.
-- A line with the sign **!** counts such places for the whole set. A few outside the probes are fine: go on.
+- A line with the sign **!** counts such places for the whole set. A few outside the probes are fine: go on. If it names a room, the player has nowhere to stand in it: fine for a closed-off space, else its floor needs a collider.
 
 No balls at all? Check **Show in Scene** at the top of the tab and the Gizmos button of the Scene view.
 

@@ -71,6 +71,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(UiTheme.StateColor(UiState.Ok), UiTheme.StateColor(UiState.Warning));
             Assert.AreNotEqual(UiTheme.StateColor(UiState.Warning), UiTheme.StateColor(UiState.Error));
             Assert.AreEqual(UiTheme.StateColor(UiState.NotRun), UiTheme.StateColor(UiState.Stale), "What is not a verdict stays grey");
+            foreach (var state in new[] { UiState.Ok, UiState.Warning, UiState.Error, UiState.NotRun })
+                Assert.Greater(UiTheme.StateColorOnPicked(state).grayscale, .75f, state + " is read on the blue of a picked row");
+            Assert.AreNotEqual(UiTheme.StateColorOnPicked(UiState.Warning), UiTheme.StateColorOnPicked(UiState.Error), "and is still told from another");
         }
 
         [Test]

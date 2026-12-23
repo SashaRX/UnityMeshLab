@@ -349,6 +349,9 @@ namespace SashaRX.UnityMeshLab
         //  Main Draw
         // ════════════════════════════════════════════════════════════
 
+        static readonly Color CanvasGround = new Color(.08f, .08f, .08f);
+        GUIStyle emptyStyle;
+
         public void OnGUI(UvToolContext ctx, Action<UvCanvasView, float, float, float> toolOverlay)
         {
             SyncSnapshotVersion(ctx);
@@ -359,7 +362,15 @@ namespace SashaRX.UnityMeshLab
             LastCanvasRect = canvasRect;
 
             var ee = Entries(ctx);
-            if (ee.Count == 0) { EditorGUI.HelpBox(canvasRect, EmptyWords(ctx), MessageType.Info); HoveredShellDebug = null; return; }
+            if (ee.Count == 0)
+            {
+                // As the 3D view says it: on the canvas's own ground, not as a message.
+                EditorGUI.DrawRect(canvasRect, CanvasGround);
+                emptyStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
+                GUI.Label(canvasRect, EmptyWords(ctx), emptyStyle);
+                HoveredShellDebug = null;
+                return;
+            }
 
             List<string> canvasGroupKeys = null;
             if (EntriesOverride == null && ctx.IsolatedMeshGroup >= 0)
@@ -387,7 +398,7 @@ namespace SashaRX.UnityMeshLab
 
             if (Event.current.type == EventType.Repaint && GlMat != null)
             {
-                EditorGUI.DrawRect(canvasRect, new Color(.08f,.08f,.08f));
+                EditorGUI.DrawRect(canvasRect, CanvasGround);
 
                 int rtW = Mathf.Max(1, (int)canvasRect.width);
                 int rtH = Mathf.Max(1, (int)canvasRect.height);
@@ -1285,8 +1296,8 @@ namespace SashaRX.UnityMeshLab
             if ((flags & TransferValidator.TriIssue.Overlap) != 0) return 3;
             if ((flags & TransferValidator.TriIssue.OutOfBounds) != 0) return 4;
             if ((flags & TransferValidator.TriIssue.TexelDensity) != 0) return 5;
-            if ((flags & TransferValidator.TriIssue.Inverted) != 0) return 6;
-            return 0;
+            // A mirrored face does no harm to the bake: it is painted only where the user ticked it.
+            return (flags & mask & TransferValidator.TriIssue.Inverted) != 0 ? 6 : 0;
         }
 
         // ════════════════════════════════════════════════════════════

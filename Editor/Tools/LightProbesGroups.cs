@@ -438,7 +438,7 @@ namespace SashaRX.UnityMeshLab
                         GUILayout.MinWidth(UiTheme.FieldWidth), GUILayout.ExpandWidth(true));
                 GUILayout.Label(UiNumber.Count(info.Count), GUILayout.Width(GroupCountColumn));
                 var (grade, words, why) = GroupState(info);
-                UiStatus.Text(grade, words, GroupStateColumn, why);
+                UiStatus.Text(grade, words, GroupStateColumn, why, focused);
                 DrawGroupButtons(info, running);
             }
         }

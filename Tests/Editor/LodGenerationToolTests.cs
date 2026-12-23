@@ -126,6 +126,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALevelThatIsNotLighterThanTheOneBeforeItSaysSo()
+        {
+            Assert.IsNull(LodGenerationTool.NotLighter(400, 0, 1000));
+            Assert.AreEqual("not lighter than LOD1 (1,000 tris)", LodGenerationTool.NotLighter(1000, 1, 1000));
+            Assert.AreEqual("not lighter than LOD0 (900 tris)", LodGenerationTool.NotLighter(1000, 0, 900));
+            Assert.IsNull(LodGenerationTool.NotLighter(1000, 0, 0), "a level before it that is not made yet says nothing");
+        }
+
+        [Test]
         public void NormalizeSingleLodTransitionForGeneration_ExistingTransition_PreservesValue()
         {
             var lods = new List<LOD> { new LOD(0.25f, new Renderer[0]) };

@@ -275,11 +275,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <param name="landmark">As in <see cref="Label"/>.</param>
-        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null)
+        /// <param name="labelWidth">Less than a setting's own where a narrow column holds no field beside that.</param>
+        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null, float labelWidth = UiTheme.LabelWidth)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip, landmark: landmark);
+                Label(label, tooltip, labelWidth, landmark);
                 index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
@@ -287,11 +288,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>A text applied on Enter or when the field loses focus, so typing does not start work per key.</summary>
-        internal static string Text(string label, string tooltip, string value)
+        /// <param name="labelWidth">As in <see cref="Popup"/>.</param>
+        internal static string Text(string label, string tooltip, string value, float labelWidth = UiTheme.LabelWidth)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
+                Label(label, tooltip, labelWidth);
                 value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }

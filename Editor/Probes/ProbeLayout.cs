@@ -136,6 +136,15 @@ namespace SashaRX.UnityMeshLab
             return joined;
         }
 
+        // The counts of the places again, of points measured elsewhere (the whole set's measure).
+        internal void CountPoints(float leakThreshold)
+        {
+            Outside = Points.Count(point => !point.inside);
+            Leaking = Points.Count(point => point.inside && point.leak > leakThreshold);
+            MaxLeak = Points.Count > 0 ? Points.Max(point => point.leak) : 0f;
+            MeanLeak = Points.Count > 0 ? Points.Average(point => point.leak) : 0f;
+        }
+
         internal const string OpenSpaceNote = "Open space: ";
     }
 

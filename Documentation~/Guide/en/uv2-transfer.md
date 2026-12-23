@@ -75,7 +75,7 @@ What the tab shows depends on what you selected:
 
 The canvas shows the lightmap UVs. **Fill** under it chooses the colours:
 
-- Islands: a colour for each island. It is the same colour on every LOD. Problems that were found are drawn on top.
+- Islands: a colour for each island. It is the same colour on every LOD. Problems that were found are drawn on top, but not mirrored faces, which do no harm.
 - Status: each island by how many of its faces are faulty. Small faults means up to 30 % of them, Bad means more. No place means that the island fitted nowhere and has no lightmap UVs.
 - Island Match: one colour stands for one island of LOD0, so you see what each island of LOD1 was matched with.
 - Validation: a colour for each kind of problem.

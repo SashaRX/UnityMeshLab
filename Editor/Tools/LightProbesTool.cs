@@ -270,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             public bool sceneChanged;
         }
         List<ProbeRoomProblems> problems;
-        List<(string room, string note)> roomNotes;
+        List<(string room, string note, Vector3? at)> roomNotes;
         int[] classCounts;
         string status = "";
         bool statusIsError;
