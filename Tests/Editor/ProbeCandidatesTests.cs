@@ -607,6 +607,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2.76f, whole[0].top, 1e-4f);
             Assert.AreEqual(-.04f, whole[0].center.x, 1e-4f);
             Assert.IsTrue(whole[0].window);
+            // In any order, and with the frame read once more as a whole round them.
+            var lights = new[] { Light(-.04f, 2.28f, 1.36f, .48f), Light(-.04f, 1.84f, 1.44f, 1.92f - .08f), Light(.36f, 1f, .56f, 1.12f), Light(-.4f, 1f, .64f, 1.12f) };
+            lights[1].bottom = .96f;
+            lights[1].top = 2.88f;
+            Assert.AreEqual(1, ProbeCandidateGenerator.WholeOpenings(lights).Count, "The transom light first, the frame as a whole among them");
+            Assert.AreEqual(1, ProbeCandidateGenerator.WholeOpenings(new[] { Light(-.7f, 1f, .6f, 1.2f), Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f) }).Count, "Three sashes in a row");
         }
 
         [Test]
@@ -615,6 +621,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(1.2f, 1f, .6f, 1.2f) }).Count, "A pier between two windows");
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(0f, 3.6f, .6f, 1.2f) }).Count, "The window of the storey above");
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, room: 1) }).Count, "Another room's window");
+            // A row of basement windows of different sizes, a narrow pier between each two: no rectangle together.
+            Assert.AreEqual(4, ProbeCandidateGenerator.WholeOpenings(new[]
+            {
+                Light(0f, 1f, 1.2f, .4f), Light(1.5f, .5f, 1.52f, 1.52f), Light(3f, 1f, 1.12f, .72f), Light(4.25f, 1f, 1.12f, .72f + .4f),
+            }).Count, "Windows of different heights in a row");
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, depth: 1f) }).Count, "A window in another wall");
         }
 
