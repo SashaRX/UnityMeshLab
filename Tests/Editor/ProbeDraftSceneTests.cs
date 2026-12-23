@@ -1942,6 +1942,65 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(loaded); }
         }
 
+        // The scene is saved with no tab holding the draft, or closed while a write from before its save is under way: the file
+        // names the group by its ID all the same, and the scene opened again has it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ANewGroupIsNamedByItsIdWhateverTheDraftIsAtThen(bool beingWritten)
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out _);
+            tool.DraftChanged();
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            if (!beingWritten)
+            {
+                tool.OnDeactivate();
+                active = false;
+                tool.OnWindowClosing();
+                Assert.IsTrue(draft == null);
+            }
+            Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+            Assert.IsTrue(EditorSceneManager.CloseScene(a, true));
+            a = EditorSceneManager.OpenScene(PathA, OpenSceneMode.Additive);
+            var loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                Assert.IsTrue(loaded.writeTarget != null, File.ReadAllText(ProbeDraft.PathFor(ProbeDraft.Folder, PathA)));
+                Assert.AreEqual("New group", loaded.writeTarget.name);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // The write of the ID the file refuses is still to be made: the older file does not pass for the draft.
+        [UnityTest]
+        public IEnumerator AnIdTheFileRefusedIsWrittenByTheNextSave()
+        {
+            string file = ProbeDraft.PathFor(ProbeDraft.Folder, PathA);
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            draft.Write("New group", out var made);
+            draft.Save();
+            string older = File.ReadAllText(file);
+            // A directory in the file's place makes the swap fail on every OS.
+            File.Delete(file);
+            Directory.CreateDirectory(file);
+            try
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(a, PathA));
+                Assert.IsTrue(draft.BeingWritten);
+                double deadline = EditorApplication.timeSinceStartup + 10;
+                while (draft.BeingWritten && EditorApplication.timeSinceStartup < deadline)
+                    yield return null;
+                Assert.IsFalse(draft.BeingWritten);
+            }
+            finally { Directory.Delete(file); }
+            File.WriteAllText(file, older);
+            draft.Save();
+            StringAssert.Contains(GlobalObjectId.GetGlobalObjectIdSlow(made).ToString(), File.ReadAllText(file));
+        }
+
         // A prefab's group has its ID through the instance: named by it once the scene is saved.
         [Test]
         public void AGroupOfAPrefabIsNamedByItsId()

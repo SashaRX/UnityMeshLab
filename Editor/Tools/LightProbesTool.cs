@@ -1770,16 +1770,32 @@ namespace SashaRX.UnityMeshLab
             return source;
         }
 
-        static void OnSceneSaved(Scene scene)
+        // On load, not with the tab: a group made and its scene saved later with the window closed, or after a script reload that
+        // came back on another tab, is named all the same.
+        [InitializeOnLoadMethod]
+        static void NameNewGroups() => EditorSceneManager.sceneSaved += NameNewGroup;
+
+        // A group made since the last save of its scene has its ID from this one on, and the draft's file names it by that.
+        static void NameNewGroup(Scene scene)
         {
-            FollowScenePath(scene);
-            // A group made since the last save of the scene has its ID now: the draft's file names it by that.
-            var held = Viewing(scene).FirstOrDefault()?.draft;
-            if (held != null && held.NamesTargetAnew)
-                SaveInBackground(held);
+            string path = scene.path;
+            if (!ProbeDraft.FileNamesNewTarget(path))
+                return;
+            var held = Viewing(scene).FirstOrDefault()?.draft ?? WaitingAt(path);
+            if (held != null)
+            {
+                // Taken now, also with a write under way: the scene may close before the next one.
+                if (held.TakeTargetId())
+                    SaveInBackground(held);
+                return;
+            }
+            // Nothing holds this draft past here to take a write's end: written at once, within the scene's own save.
+            var read = ProbeDraft.Load(path);
+            read.TakeTargetId();
+            SaveAndReleaseIfHidden(read);
         }
 
-        static void FollowScenePath(Scene scene)
+        static void OnSceneSaved(Scene scene)
         {
             string path = scene.path;
             if (string.IsNullOrEmpty(path) || !scenePaths.TryGetValue(scene, out var previous) || path == previous)
@@ -1869,7 +1885,7 @@ namespace SashaRX.UnityMeshLab
             // The rooms read for another scene go with the read.
             if (spaceRead != null && spaceReadScene != scene)
                 ForgetSpaceRead();
-            FollowScenePath(scene); // A draw can also observe a changed path before the save callback.
+            OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
             // What the checks of the baked probes found is of the scene that was open. The same scene again, as on a return

@@ -79,6 +79,7 @@ namespace SashaRX.UnityMeshLab
         // The write target as the file names it (NameTarget).
         [NonSerialized] private LightProbeGroup namedTarget;
         [NonSerialized] private string targetId = "", targetPath = "";
+        [NonSerialized] private string savedTargetId = "";
         // The write of this draft under way on a worker (BeginSave), null while none is.
         [NonSerialized] private ProbeDraftWrite writing;
 
@@ -679,9 +680,21 @@ namespace SashaRX.UnityMeshLab
         // The group a draft's file names without an ID, in this editor session.
         private static string NewTargetKey(string scenePath) => "SashaRX.UnityMeshLab.ProbeDraft.NewTarget:" + scenePath;
 
-        // The write target was named before its scene was saved with it, and can be named by its ID now.
-        private bool TargetGotItsId => targetId.Length == 0 && targetPath.Length > 0 && ReferenceEquals(namedTarget, writeTarget)
-            && SavesTarget && HasIdInScene(writeTarget);
+        /// <summary>Whether the draft's file at this scene path names a group the scene was not saved with then.</summary>
+        internal static bool FileNamesNewTarget(string scenePath) =>
+            !string.IsNullOrEmpty(scenePath) && SessionState.GetInt(NewTargetKey(scenePath), 0) != 0;
+
+        /// <summary>
+        /// Names the write target by its ID when it was named without one and its scene was saved with it since: the file is to be
+        /// written once more then. False when there is nothing to name anew.
+        /// </summary>
+        public bool TakeTargetId()
+        {
+            if (targetId.Length > 0 || targetPath.Length == 0 || !ReferenceEquals(namedTarget, writeTarget) || !SavesTarget || !HasIdInScene(writeTarget))
+                return false;
+            NameTarget();
+            return true;
+        }
 
         /// <summary>Whether the object's ID in its scene's file is given: from the first save of the scene with it. Quick, and gives none.</summary>
         internal static bool HasIdInScene(Component component)
@@ -749,14 +762,15 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = PathFor(folder, scenePath);
+            TakeTargetId();
+            // A worker is writing the draft as it is now: its write is the one asked for, unless the file refuses it.
+            if (writing != null && writing.Holds(path, version, writeTarget, takenResultId, targetId))
+            {
+                writing.Make();
+                EndSave(writing);
+            }
             if (IsHeldByFile(path))
                 return;
-            // A worker is writing the draft as it is now: its write is the one asked for.
-            if (writing != null && writing.Holds(path, version, writeTarget, takenResultId))
-            {
-                Finish(writing);
-                return;
-            }
             if (_keepOldFile)
             {
                 ProbeJsonFile.KeepAside(path);
@@ -769,7 +783,7 @@ namespace SashaRX.UnityMeshLab
         // Nothing changed since this draft wrote or read its file: the file holds it already (leaving the tab saved
         // ~8,000 probes again, ~85 ms). With a write under way it is not known yet what the file holds.
         private bool IsHeldByFile(string path) => writing == null && !_keepOldFile && savedFile == path && savedVersion == version
-            && savedTarget == writeTarget && savedResultId == takenResultId && !TargetGotItsId && File.Exists(path);
+            && savedTarget == writeTarget && savedTargetId == targetId && savedResultId == takenResultId && File.Exists(path);
 
         // This draft was written to path: a read of the file before the write is not taken, whatever its time and length.
         private void Written(string path)
@@ -779,23 +793,23 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The file at path holds this draft as it is now.
-        private void MarkSaved(string path) => MarkSaved(path, version, writeTarget, takenResultId);
+        private void MarkSaved(string path) => MarkSaved(path, version, writeTarget, takenResultId, targetId);
 
-        private void MarkSaved(string path, int asVersion, LightProbeGroup target, string resultId)
+        private void MarkSaved(string path, int asVersion, LightProbeGroup target, string resultId, string asTargetId)
         {
             savedFile = path;
             savedVersion = asVersion;
             savedTarget = target;
             savedResultId = resultId;
+            savedTargetId = asTargetId;
+            if (target == null || asTargetId.Length > 0)
+                SessionState.EraseInt(NewTargetKey(scenePath));
         }
 
         // ── The file written on a worker while the draft stays on screen. The JSON of thousands of probes and a file another
         // program holds for a moment (WholeFile tries again for over a second) held the editor after every edit. Only the copy
         // of the draft is made on the main thread. Save, asked where the draft is about to go, answers for a write still under
         // way: it takes the end of one that holds the draft as it is now, and stands over one the draft was edited since. ──
-
-        /// <summary>The file names the write target without its ID, and the scene was saved with it since: to be written once more.</summary>
-        public bool NamesTargetAnew => TargetGotItsId;
 
         /// <summary>Whether a write of this draft is under way on a worker: the file does not hold its last edits yet.</summary>
         public bool BeingWritten => writing != null;
@@ -812,13 +826,14 @@ namespace SashaRX.UnityMeshLab
             if (writing != null || _keepOldFile || string.IsNullOrEmpty(scenePath))
                 return null;
             string path = PathFor(folder, scenePath);
+            TakeTargetId();
             if (IsHeldByFile(path))
                 return null;
             var saved = ToSaved();
             // The worker's own: the user goes on editing these.
             saved.probes = probes.ConvertAll(probe => probe.Copy());
             saved.deleted = new List<Vector3>(deleted);
-            writing = new ProbeDraftWrite(path, version, writeTarget, takenResultId);
+            writing = new ProbeDraftWrite(path, version, writeTarget, takenResultId, targetId);
             writing.Start(saved);
             return writing;
         }
@@ -833,17 +848,8 @@ namespace SashaRX.UnityMeshLab
                 return false;
             writing = null;
             if (write.Error == null)
-                MarkSaved(write.Path, write.Version, write.Target, write.ResultId);
+                MarkSaved(write.Path, write.Version, write.Target, write.ResultId, write.TargetId);
             return true;
-        }
-
-        // Waits for a write under way, made here when its worker has not begun it, and takes its end as a write of its own.
-        private void Finish(ProbeDraftWrite write)
-        {
-            write.Make();
-            EndSave(write);
-            if (write.Error != null)
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(write.Error).Throw();
         }
 
         // The file written before this returns, after a write of it a worker has begun; one not begun yet is not made.
@@ -1064,8 +1070,8 @@ namespace SashaRX.UnityMeshLab
             return found != null && found.gameObject.scene.path == scenePath ? found : null;
         }
 
-        // The group a file names without an ID: the object itself, in the editor session that made it. The scene saved, the tab
-        // writes the ID (NamesTargetAnew); gone with a scene closed unsaved, it is no other group of its name.
+        // The group a file names without an ID: the object itself, in the editor session that made it. The scene saved, the file
+        // is written with the ID (TakeTargetId); gone with a scene closed unsaved, it is no other group of its name.
         private static LightProbeGroup NewTarget(string scenePath)
         {
             var made = EditorUtility.InstanceIDToObject(SessionState.GetInt(NewTargetKey(scenePath), 0)) as LightProbeGroup;
@@ -1151,18 +1157,20 @@ namespace SashaRX.UnityMeshLab
         public int Version { get; }
         public LightProbeGroup Target { get; }
         public string ResultId { get; }
+        public string TargetId { get; }
 
-        public ProbeDraftWrite(string path, int version, LightProbeGroup target, string resultId)
+        public ProbeDraftWrite(string path, int version, LightProbeGroup target, string resultId, string targetId)
         {
             Path = path;
             Version = version;
             Target = target;
             ResultId = resultId;
+            TargetId = targetId;
         }
 
         /// <summary>Whether this writes a draft that stands at these: nothing of it changed since it was copied.</summary>
-        public bool Holds(string path, int version, LightProbeGroup target, string resultId) =>
-            Path == path && Version == version && Target == target && ResultId == resultId;
+        public bool Holds(string path, int version, LightProbeGroup target, string resultId, string targetId) =>
+            Path == path && Version == version && Target == target && ResultId == resultId && TargetId == targetId;
 
         public bool Ended => _ended;
 
