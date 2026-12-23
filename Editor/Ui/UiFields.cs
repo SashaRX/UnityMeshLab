@@ -49,8 +49,12 @@ namespace SashaRX.UnityMeshLab
 
         internal static void EndColumn(float outer) => column = outer;
 
-        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
+        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth)
+        {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
+            // The guide points at the setting with its field, not at the words alone.
+            UiLandmarks.MarkLast(label, tooltip, FieldWidth);
+        }
 
         internal static float Float(string label, string tooltip, float value)
         {
@@ -109,10 +113,23 @@ namespace SashaRX.UnityMeshLab
                 float text = GUI.skin.label.CalcSize(content).x;
                 float width = CheckLabelWidthIn(column, text);
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
+                UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }
             return value;
+        }
+
+        /// <summary>
+        /// A box to tick with its name to the right of it, <paramref name="width"/> px in all: for a row that is something
+        /// to leave in or out (a step of a run) with words of its own after the name, where <see cref="Check"/> is a setting.
+        /// </summary>
+        internal static bool Tick(string label, string tooltip, bool value, float width)
+        {
+            bool now = EditorGUILayout.ToggleLeft(UiContent.Temp(label, tooltip), value, GUILayout.Width(width));
+            UiLandmarks.MarkLast(label, tooltip);
+            if (now != value) UiLandmarks.Pressed(label);
+            return now;
         }
 
         /// <summary>
@@ -267,9 +284,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
-        internal static string Search(string text) =>
-            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
+        internal static string Search(string text, string tooltip = "Shows only the rows whose name holds these words. Empty: all of them.")
+        {
+            text = EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
                 GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
+            UiLandmarks.MarkLast("Search", tooltip);
+            return text;
+        }
 
         internal static int Layers(string label, string tooltip, int mask)
         {

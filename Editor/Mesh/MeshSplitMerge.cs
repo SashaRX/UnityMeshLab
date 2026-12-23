@@ -7,7 +7,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>
     /// Split-by-material and merge-same-material over a LODGroup's renderers: the one
-    /// implementation behind the Cleanup and Prefab Builder tabs (each used to carry its
+    /// implementation behind the Cleanup and LOD Setup tabs (each used to carry its
     /// own, and they had drifted — one dropped tangents, colours and UV2 on merge, the
     /// other lost static flags on split). Scan finds the candidates; the two operations
     /// take the candidates the user kept, do the geometry with every vertex attribute
@@ -728,7 +728,7 @@ namespace SashaRX.UnityMeshLab
 
         // A checker or shell-colour preview swaps the renderers' materials; read the
         // real ones, and never let a preview material survive on a new child.
-        // Every preview off (Checker, Shell Color, Prefab Builder, each hub's Lightmap): the slots
+        // Every preview off (Checker, Shell Color, LOD Setup, each hub's Lightmap): the slots
         // show the renderers' own materials before they are read or changed.
         internal static void RestorePreviews() => PreviewSafetyGuard.RestoreAll();
     }

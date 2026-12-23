@@ -1,0 +1,120 @@
+// UvTransferTriedImports.cs — which models show a UV2 that no file holds: put on them for one import ("Try UV2 on the
+// Model"), gone with the next import of the file, whoever makes it. Kept as long as the import itself, through a script
+// reload and a restart of the editor, in the project's user settings: never in a file others get. What was put on each is
+// kept as long, under Library/: another try of the model imports its file anew, and puts these on again beside the new ones.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class UvTransferTriedImports : AssetPostprocessor
+    {
+        const string Key = "MeshLab.TriedUv2";
+        // The imports of a try itself.
+        static bool trying;
+        // The models' GUIDs: a file moved in the project is not imported again.
+        static HashSet<string> tried;
+
+        static HashSet<string> Tried => tried ??= new HashSet<string>(
+            (EditorUserSettings.GetConfigValue(Key) ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+
+        /// <summary>The model file at <paramref name="path"/> shows a UV2 tried on it, saved nowhere.</summary>
+        internal static bool Holds(string path) => Tried.Count > 0 && !string.IsNullOrEmpty(path) && Tried.Contains(AssetDatabase.AssetPathToGUID(path));
+
+        /// <summary>Runs <paramref name="put"/>, the import that puts the UV2 on the models at <paramref name="paths"/>.</summary>
+        internal static void Try(IEnumerable<string> paths, Action put)
+        {
+            foreach (string path in paths)
+            {
+                string guid = AssetDatabase.AssetPathToGUID(path);
+                // Not on the model before: whatever a file under Library says of it is of a try long over.
+                if (Tried.Add(guid)) DeleteEntries(guid);
+            }
+            Keep();
+            trying = true;
+            try { put(); }
+            finally { trying = false; }
+        }
+
+        internal static void Forget(IEnumerable<string> paths)
+        {
+            // Asked after every import of the project: most have no model tried.
+            if (Tried.Count == 0) return;
+            bool changed = false;
+            foreach (string path in paths)
+            {
+                string guid = AssetDatabase.AssetPathToGUID(path);
+                if (!Tried.Remove(guid)) continue;
+                DeleteEntries(guid);
+                changed = true;
+            }
+            if (changed) Keep();
+        }
+
+        // ── What was tried ──
+
+        [Serializable]
+        sealed class Stored
+        {
+            public List<MeshUv2Entry> entries;
+        }
+
+        static string FileOf(string guid) =>
+            Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? ".", "Library", "MeshLab", "TriedUv2", guid + ".json");
+
+        /// <summary>Notes the UV2 the try in flight puts on the model at <paramref name="path"/>, mesh by mesh; nothing outside a try.</summary>
+        internal static void KeepEntries(string path, List<MeshUv2Entry> entries)
+        {
+            if (!trying || !Holds(path)) return;
+            string file = FileOf(AssetDatabase.AssetPathToGUID(path));
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                WholeFile.WriteAllText(file, JsonUtility.ToJson(new Stored { entries = entries }));
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"[Try UV2] What is tried on '{path}' could not be noted: {error.Message}. Another try takes the UV2 off the meshes it does not make anew.");
+            }
+        }
+
+        /// <summary>The UV2 the model at <paramref name="path"/> shows from a try, mesh by mesh; empty when it shows none.</summary>
+        internal static List<MeshUv2Entry> Entries(string path)
+        {
+            if (!Holds(path)) return new List<MeshUv2Entry>();
+            string file = FileOf(AssetDatabase.AssetPathToGUID(path));
+            try
+            {
+                var stored = File.Exists(file) ? JsonUtility.FromJson<Stored>(File.ReadAllText(file)) : null;
+                var entries = stored?.entries ?? new List<MeshUv2Entry>();
+                entries.RemoveAll(entry => entry == null || string.IsNullOrEmpty(entry.meshName));
+                return entries;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException)
+            {
+                UvtLog.Warn($"[Try UV2] What was tried on '{path}' could not be read: {error.Message}");
+                return new List<MeshUv2Entry>();
+            }
+        }
+
+        static void DeleteEntries(string guid)
+        {
+            string file = FileOf(guid);
+            try { if (File.Exists(file)) File.Delete(file); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Verbose($"[Try UV2] '{file}' could not be removed: {error.Message}");
+            }
+        }
+
+        static void Keep() => EditorUserSettings.SetConfigValue(Key, string.Join("|", Tried));
+
+        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
+            if (!trying) Forget(importedAssets);
+        }
+    }
+}

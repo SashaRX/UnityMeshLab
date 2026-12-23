@@ -1,7 +1,7 @@
 // SurfaceBinding.cs — gives a collider the surface it is made of, so a game can tell what a
 // hit struck (wood, concrete, metal…). The package knows no game type: ISurfaceBinding is the
 // extension point, and ComponentSurfaceBinding the implementation by type names from Project
-// Settings ▸ Mesh Lab ▸ Prepare — a component put on each collider's object, an object field
+// Settings ▸ Mesh Lab ▸ Prepare: Collider Surfaces — a component put on each collider's object, an object field
 // on it, and the type of asset that field takes, found by name in the project and picked by
 // the surface's name.
 //
@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         {
             component = null; data = null; field = settings?.field?.Trim();
             if (settings == null || string.IsNullOrWhiteSpace(settings.componentType))
-                return "no surface component is set (Project Settings ▸ Mesh Lab ▸ Prepare)";
+                return "no surface component is set (Project Settings ▸ Mesh Lab ▸ Prepare: Collider Surfaces)";
             component = FindType(settings.componentType, typeof(Component));
             if (component == null) return $"there is no component type '{settings.componentType}' in this project";
             data = FindType(settings.dataType, typeof(Object));

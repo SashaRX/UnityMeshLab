@@ -3,7 +3,7 @@
 // from renderers, detected siblings or every renderer by its name, the compaction of
 // a LOD array, a root mesh moved into a LOD0 child with the children sorted by
 // polycount, and the root MeshCollider fed from a collision child. The Cleanup,
-// Prefab Builder and LOD Generation tabs and the tool context each carried their
+// LOD Setup and LOD Generation tabs and the tool context each carried their
 // own; this is the one implementation.
 // LodGroupUtility stays the component-level half (recreate, apply, transitions).
 using System;
@@ -17,15 +17,6 @@ namespace SashaRX.UnityMeshLab
     internal static class LodHierarchy
     {
         const string CreateByNameUndo = "Create LODGroup by name";
-
-        /// <summary>How the transition heights of a rebuilt LOD array are laid out.</summary>
-        internal enum Transitions
-        {
-            /// <summary>0.5, 0.25, 0.125 … (the Cleanup tab and detected-sibling groups).</summary>
-            Halving,
-            /// <summary>1.0 down to 0.01 in equal steps; 0.01 for a single level (the Prefab Builder).</summary>
-            Linear,
-        }
 
         // ── reading the hierarchy ──
 
@@ -57,56 +48,103 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The LOD array for a name map: one slot per index from 0 to the highest found
-        /// (gaps as empty slots) with <paramref name="keepEmptySlots"/>, else one slot per
-        /// index present; transitions per <paramref name="scheme"/>. Empty for an empty map.
+        /// The LOD array for a name map: one slot per index present, gaps closed up (in an empty level the model
+        /// would not be drawn at all); the distances of <see cref="Transition"/>. Empty for an empty map.
         /// </summary>
-        internal static LOD[] LodsFromNames(SortedDictionary<int, List<Renderer>> byIndex, bool keepEmptySlots, Transitions scheme)
+        internal static LOD[] LodsFromNames(SortedDictionary<int, List<Renderer>> byIndex)
         {
             if (byIndex == null || byIndex.Count == 0) return Array.Empty<LOD>();
-            var slots = new List<Renderer[]>();
-            if (keepEmptySlots)
-            {
-                int max = byIndex.Keys.Max();
-                for (int i = 0; i <= max; i++)
-                    slots.Add(byIndex.TryGetValue(i, out var list) ? list.ToArray() : Array.Empty<Renderer>());
-            }
-            else
-            {
-                foreach (var kvp in byIndex) slots.Add(kvp.Value.ToArray());
-            }
-
-            var lods = new LOD[slots.Count];
-            for (int i = 0; i < lods.Length; i++)
-                lods[i] = new LOD(Transition(scheme, i, lods.Length), slots[i]);
-            return lods;
+            return byIndex.Values.Select((renderers, i) => new LOD(Transition(i, byIndex.Count), renderers.ToArray())).ToArray();
         }
 
-        /// <summary>The transition height of slot <paramref name="index"/> of <paramref name="count"/> under a scheme.</summary>
-        internal static float Transition(Transitions scheme, int index, int count)
+        /// <summary>
+        /// The transition height of slot <paramref name="index"/> of <paramref name="count"/> new ones, the one rule for a
+        /// LODGroup that is made or gets another number of levels: each half of the one before (0.5, 0.25, 0.125 …), and a
+        /// single level at 0.01, since half the screen would cull a model that has nothing else to show.
+        /// </summary>
+        internal static float Transition(int index, int count) => count <= 1 ? 0.01f : Mathf.Pow(0.5f, index + 1);
+
+        /// <summary>
+        /// The levels of <paramref name="lodGroup"/> as the names below it give them (<see cref="CollectByName"/>), and with them
+        /// every renderer the group shows that the names give no level: the root's own mesh, a LOD0 without its suffix, a mesh
+        /// deeper down. Such a renderer keeps the level it is in, and so does the last LOD of a part shown at the levels the part
+        /// has no LOD for. By the names alone those levels would lose what they show. Empty when nothing is named.
+        /// </summary>
+        internal static SortedDictionary<int, List<Renderer>> LevelsByName(LODGroup lodGroup, bool recursive)
         {
-            switch (scheme)
+            if (lodGroup == null) return new SortedDictionary<int, List<Renderer>>();
+            var byIndex = CollectByName(lodGroup.transform, recursive);
+            if (byIndex.Count == 0) return byIndex;
+            var own = new Dictionary<Renderer, int>();
+            var chains = new Dictionary<string, SortedSet<int>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in byIndex)
+                foreach (var r in kv.Value)
+                {
+                    own[r] = kv.Key;
+                    string key = MeshNaming.GroupKey(r.gameObject.name) ?? "";
+                    if (!chains.TryGetValue(key, out var chain)) chains[key] = chain = new SortedSet<int>();
+                    chain.Add(kv.Key);
+                }
+
+            var lods = lodGroup.GetLODs();
+            var numbers = SlotNumbers(lods, own);
+            for (int i = 0; i < lods.Length; i++)
+                foreach (var r in lods[i].renderers ?? Array.Empty<Renderer>())
+                {
+                    if (r == null) continue;
+                    int level = numbers[i];
+                    // Named for a level: elsewhere only as the last LOD its part has, carried on to the levels after it.
+                    if (own.TryGetValue(r, out int named)
+                        && (level <= named || chains[MeshNaming.GroupKey(r.gameObject.name) ?? ""].Any(n => n > named && n <= level))) continue;
+                    if (!byIndex.TryGetValue(level, out var at) || !at.Contains(r)) Add(byIndex, level, r);
+                }
+            return byIndex;
+        }
+
+        // The number each slot of a group has by the names of what it shows: a group made with the gaps closed up holds
+        // LOD2 in its second slot, and a mesh without a number beside it belongs to LOD2 as well. The slot's own place when
+        // the names say nothing or contradict the order.
+        static int[] SlotNumbers(LOD[] lods, Dictionary<Renderer, int> own)
+        {
+            var plain = Enumerable.Range(0, lods.Length).ToArray();
+            var numbers = new int[lods.Length];
+            int last = -1;
+            for (int i = 0; i < lods.Length; i++)
             {
-                case Transitions.Linear:
-                    return count <= 1 ? 0.01f : 1f - ((float)index / (count - 1)) * 0.99f; // 1.0 → 0.01
-                default:
-                    return Mathf.Pow(0.5f, index + 1);
+                var named = (lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != null && own.ContainsKey(r)).ToList();
+                // Two LODs of one part in a slot: the group is not what its names say, so they do not number it.
+                if (named.GroupBy(r => MeshNaming.GroupKey(r.gameObject.name) ?? "", StringComparer.OrdinalIgnoreCase)
+                    .Any(part => part.Select(r => own[r]).Distinct().Count() > 1)) return plain;
+                numbers[i] = named.Count > 0 ? named.Max(r => own[r]) : Mathf.Max(i, last + 1);
+                if (numbers[i] <= last || numbers[i] >= MeshHygieneUtility.MaxLodLevels) return plain;
+                last = numbers[i];
             }
+            return numbers;
         }
 
         // ── writing the group ──
 
         /// <summary>
-        /// Rebuilds <paramref name="lodGroup"/>'s LOD array from the names under its root
-        /// (see <see cref="CollectByName"/> and <see cref="LodsFromNames"/>), with Undo and
-        /// recalculated bounds. Returns the number of LOD levels set; 0 when no LOD-named
-        /// renderer was found and the group was left alone.
+        /// Rebuilds <paramref name="lodGroup"/>'s LOD array from the names under its root, what it shows
+        /// without a number in its name kept (see <see cref="LevelsByName"/> and <see cref="LodsFromNames"/>),
+        /// with Undo and recalculated bounds. A group that already has as many levels keeps their distances with
+        /// <paramref name="keepDistances"/>: they are the user's, and only a new count needs new ones
+        /// (<see cref="Transition"/>). Returns the number of LOD levels set; 0 when no LOD-named renderer
+        /// was found and the group was left alone.
         /// </summary>
-        internal static int RebuildFromNames(LODGroup lodGroup, bool recursive, bool keepEmptySlots, Transitions scheme, string undoLabel = "Rebuild LODGroup")
+        internal static int RebuildFromNames(LODGroup lodGroup, bool recursive, string undoLabel = "Rebuild LODGroup",
+            bool keepDistances = false)
         {
             if (lodGroup == null) return 0;
-            var lods = LodsFromNames(CollectByName(lodGroup.transform, recursive), keepEmptySlots, scheme);
+            var lods = LodsFromNames(LevelsByName(lodGroup, recursive));
             if (lods.Length == 0) return 0;
+            var before = keepDistances ? lodGroup.GetLODs() : Array.Empty<LOD>();
+            if (before.Length == lods.Length)
+                for (int i = 0; i < lods.Length; i++)
+                {
+                    lods[i].screenRelativeTransitionHeight = before[i].screenRelativeTransitionHeight;
+                    lods[i].fadeTransitionWidth = before[i].fadeTransitionWidth;
+                }
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
@@ -150,7 +188,7 @@ namespace SashaRX.UnityMeshLab
         /// its first level drawn at every distance and its other levels turned off
         /// (<paramref name="withoutLods"/> counts the meshes without LODs). With one level
         /// everything goes in that level, whatever its index. One slot per index found (gaps
-        /// close up) with halving transitions; a single level gets 0.01 so it never culls.
+        /// close up) at the distances of <see cref="Transition"/>: a single level never culls.
         /// LODGroups further down are removed, one on the root is reused, and the renderers
         /// that go in are enabled with their objects activated. One Undo step. Null, and
         /// nothing changed, when there is no renderer.
@@ -176,7 +214,32 @@ namespace SashaRX.UnityMeshLab
             var renderers = new List<Renderer>();
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                 if (!colSet.Contains(r.gameObject) && !MeshNaming.IsCollision(r.gameObject.name)) renderers.Add(r);
+            return Gather(root, renderers, true, noLodsInEveryLevel, out levels, out removedGroups, out withoutLods, out shortChains,
+                out chainsLeftOut, out turnedOff);
+        }
 
+        /// <summary>
+        /// As <see cref="CreateByName(GameObject, bool, out int, out int, out int)"/>, of <paramref name="take"/> alone: the
+        /// LODGroups further down stay, with whatever they show, and nothing else under <paramref name="root"/> is touched.
+        /// For a tab that has told the user which meshes the group will hold.
+        /// </summary>
+        internal static LODGroup CreateByName(GameObject root, IEnumerable<Renderer> take, bool noLodsInEveryLevel, out int levels,
+            out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff)
+        {
+            levels = withoutLods = shortChains = chainsLeftOut = turnedOff = 0;
+            if (root == null || take == null) return null;
+            // A renderer another group switches is never in two: the later one would win over it.
+            var shown = new HashSet<Renderer>(root.GetComponentsInChildren<LODGroup>(true).Where(group => group.gameObject != root)
+                .SelectMany(group => group.GetLODs()).SelectMany(lod => lod.renderers ?? Array.Empty<Renderer>()));
+            var renderers = take.Where(r => r != null && !shown.Contains(r)).ToList();
+            return Gather(root, renderers, false, noLodsInEveryLevel, out levels, out _, out withoutLods, out shortChains,
+                out chainsLeftOut, out turnedOff);
+        }
+
+        static LODGroup Gather(GameObject root, List<Renderer> renderers, bool replaceNested, bool noLodsInEveryLevel, out int levels,
+            out int removedGroups, out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff)
+        {
+            levels = removedGroups = 0;
             var chains = ChainsOf(root, renderers, out var noLods);
             var plan = LodChainLevels.Fill(chains, noLods, noLodsInEveryLevel);
             var byIndex = plan.levels;
@@ -188,16 +251,16 @@ namespace SashaRX.UnityMeshLab
 
             int undoGroup = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(CreateByNameUndo);
-            foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
-                if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
+            if (replaceNested)
+                foreach (var nested in root.GetComponentsInChildren<LODGroup>(true))
+                    if (nested.gameObject != root) { Undo.DestroyObjectImmediate(nested); removedGroups++; }
             foreach (var list in byIndex.Values)
                 foreach (var r in list) Show(r, root.transform);
             // A short chain left out is drawn as its first level alone, at every distance, never twice.
             foreach (var r in plan.leftOut) Show(r, root.transform);
             foreach (var r in plan.turnedOff) Hide(r);
 
-            var lods = LodsFromNames(byIndex, keepEmptySlots: false, Transitions.Halving);
-            if (lods.Length == 1) lods[0].screenRelativeTransitionHeight = 0.01f;
+            var lods = LodsFromNames(byIndex);
             var lodGroup = GroupOn(root);
             lodGroup.fadeMode = LODFadeMode.CrossFade;
             lodGroup.animateCrossFading = false;
@@ -355,8 +418,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Adds a LODGroup to the parent of detected LOD siblings (<c>Foo_LOD0</c>,
-        /// <c>Foo_LOD2</c> …), one slot per sibling in list order (gaps close up), halving
-        /// transitions, each sibling's renderers in its slot.
+        /// <c>Foo_LOD2</c> …), one slot per sibling in list order (gaps close up), the
+        /// distances of <see cref="Transition"/>, each sibling's renderers in its slot.
         /// </summary>
         internal static LODGroup CreateFromSiblings(List<(GameObject go, int lodIndex)> siblings)
         {
@@ -365,7 +428,7 @@ namespace SashaRX.UnityMeshLab
             var lodGroup = GroupOn(lodRoot);
             var lods = new LOD[siblings.Count];
             for (int i = 0; i < siblings.Count; i++)
-                lods[i] = new LOD(Transition(Transitions.Halving, i, siblings.Count), siblings[i].go.GetComponentsInChildren<Renderer>());
+                lods[i] = new LOD(Transition(i, siblings.Count), siblings[i].go.GetComponentsInChildren<Renderer>());
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
             return lodGroup;
@@ -632,7 +695,8 @@ namespace SashaRX.UnityMeshLab
         /// The root's MeshCollider (added when missing, recorded when present) set to
         /// <paramref name="mesh"/>. With the node the mesh comes from, refused (null, with a
         /// warning) when that node sits off the root's placement: on the root the mesh would
-        /// land elsewhere.
+        /// land elsewhere. A hull's mesh (<c>_COL_Hull{N}</c>) makes the collider convex, as it
+        /// does on its own node.
         /// </summary>
         internal static MeshCollider AssignCollider(GameObject root, Mesh mesh, Transform from = null)
         {
@@ -655,6 +719,7 @@ namespace SashaRX.UnityMeshLab
                 Undo.RecordObject(mc, "Assign Collision Mesh");
             }
             mc.sharedMesh = mesh;
+            if (from != null && MeshNaming.ParseTags(from.name).Hull >= 0) mc.convex = true;
             return mc;
         }
     }

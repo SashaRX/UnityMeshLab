@@ -164,6 +164,40 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(second.Id, draft.takenResultId);
         }
 
+        // A calculation started over a result not taken yet and then cancelled, or that gave nothing, leaves that result.
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void ACalculationThatGivesNothingLeavesTheResultFromBefore(bool cancelled, bool failed)
+        {
+            Select(b);
+            var first = Calculation(Vector3.zero, Vector3.right);
+            tool.SetRunOutcome(b, first, 1, false, null);
+            CheckWarning(true);
+
+            CallTool("PutResultAside", b, null);
+            Assert.IsNull(ReadToolField<ProbeRunResult>("result"), "the run's own result takes its place");
+            tool.SetRunOutcome(b, cancelled ? Calculation(Vector3.up) : null, 1, cancelled, failed ? "No ground" : null);
+
+            Assert.AreSame(first, ReadToolField<ProbeRunResult>("result"));
+            StringAssert.Contains("from before stands", tool.StatusText);
+            if (failed) StringAssert.Contains("No ground", tool.StatusText);
+            else CheckWarning(true);
+            Assert.IsNull(ReadToolField<object>("before"));
+        }
+
+        [Test]
+        public void ANewResultTakesThePlaceOfTheOneFromBefore()
+        {
+            Select(b);
+            tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
+            CallTool("PutResultAside", b, null);
+            var second = Calculation(Vector3.up);
+            tool.SetRunOutcome(b, second, 1, false, null);
+            Assert.AreSame(second, ReadToolField<ProbeRunResult>("result"));
+            Assert.IsNull(ReadToolField<object>("before"));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void GroupReplacementAndUndoRestoreTheRightWarning(bool fromFinding)
@@ -403,7 +437,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
             Assert.AreEqual(measurement.id, draft.predictionId);
             StringAssert.Contains("1 dark probe moved toward the light", (string)refined.GetValue(tool));
-            StringAssert.Contains("1 redundant probe taken out", (string)refined.GetValue(tool));
+            StringAssert.Contains("1 unneeded probe taken out", (string)refined.GetValue(tool));
 
             refine.Invoke(tool, null);
             job = UiJob.Current;
@@ -559,6 +593,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(tool.HasBakedFindings);
         }
 
+        // Refined, a draft without the baked probes would take the missing ones alone; written to the baked group it would put
+        // those few in place of the whole of it.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADraftWithoutTheBakedProbesIsNotRefined(bool empty)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            draft.probes.Clear();
+            if (!empty)
+                for (int i = 0; i < 3; i++)
+                    draft.Add(new Vector3(40f + 2f * i, 1f, 0f), "Another group's room");
+            tool.DraftChanged();
+            string unchanged = EditorJsonUtility.ToJson(draft);
+
+            CallTool("RefineFromBake");
+
+            Assert.IsNull(UiJob.Current, "no job is started");
+            StringAssert.StartsWith(empty ? "The draft is empty" : "The draft is not the group that was baked", ReadToolField<string>("bakedError"));
+            Assert.AreEqual(unchanged, EditorJsonUtility.ToJson(draft));
+        }
+
+        // The draft is put away with the tab: a refinement still planned by then changes nothing, and says so on the return.
+        [Test]
+        public void LeavingTheTabWhileTheDraftIsRefinedIsSaid()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out _);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            tool.OnDeactivate();
+            CollisionGenerateJobTests.Pump(job);
+            StringAssert.Contains("nothing was changed", ReadToolField<string>("bakedError"));
+            Assert.IsNull(ReadToolField<string>("refined"));
+
+            tool.OnActivate(null, null);
+            Select(b);
+            StringAssert.Contains("nothing was changed", ReadToolField<string>("bakedError"));
+        }
+
         [TestCase(-1)]
         [TestCase(0)]
         [TestCase(1)]
@@ -581,7 +656,7 @@ namespace SashaRX.UnityMeshLab.Tests
             bool edited = false;
             if (editStage >= 0)
             {
-                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity's tetrahedra";
+                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity joins the probes";
                 InsertBeforePhase(job, phase, () =>
                 {
                     edited = true;
@@ -592,7 +667,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionGenerateJobTests.Pump(job);
             Assert.AreEqual(editStage >= 0, edited);
             Assert.AreEqual(edited ? 5 : 4, draft.probes.Count, "four probes after refinement, then the user's addition when requested");
-            StringAssert.Contains("1 redundant probe taken out", ReadToolField<string>("refined"));
+            StringAssert.Contains("1 unneeded probe taken out", ReadToolField<string>("refined"));
             var before = ReadToolField<ProbeQualityReport>("refinedBefore");
             var after = ReadToolField<ProbeQualityReport>("refinedAfter");
             if (edited)
@@ -969,7 +1044,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Undo.PerformRedo();
             CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), group.probePositions);
             CallTool("ReadNext");
-            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "Redo remains conservative too");
+            Assert.AreEqual(LightProbesNext.Kind.Bake, ReadToolField<LightProbesNext.Kind>("next"), "Redo wrote it again: the group holds the draft");
         }
 
         ProbeBakedPrediction.Measurement PrepareNextRefinement(out ProbeDraft draft)

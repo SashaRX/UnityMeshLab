@@ -151,9 +151,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 SetOutcome(workflow, n, "Success");
                 NoteSettings(workflow, n);
             }
+            var reverse = typeof(UvTransferWorkflow).GetField("reverseSummary", Private);
+            reverse.SetValue(workflow, "1 atlas");
+            var separated = (System.Collections.Generic.HashSet<int>)typeof(UvTransferWorkflow).GetField("lastSymmetrySplitLods", Private).GetValue(workflow);
+            separated.Add(0);
             typeof(UvTransferWorkflow).GetMethod("ForgetStageOutcomes", Private).Invoke(workflow, null);
             for (int n = 1; n <= 5; n++)
                 Assert.AreEqual(UiState.NotRun, Stage(workflow, n).State, "stage " + n);
+            Assert.IsNull(reverse.GetValue(workflow), "the Reverse UV fold says nothing of a result that is gone");
+            Assert.IsEmpty(separated);
         }
 
         [Test]

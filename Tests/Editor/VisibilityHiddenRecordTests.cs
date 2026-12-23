@@ -4,6 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -98,6 +99,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Never seen", a.state);
             Assert.IsNotNull(loaded.entries.Single(e => e.id == "B").renderers);
             Assert.AreEqual(0, VisibilityHiddenRecord.Load(folder, "Assets/Levels/Level_B.unity").entries.Count, "Each scene has its own record.");
+        }
+
+        [Test]
+        public void ARendererLeftOnForItsShadowIsRememberedWithTheModeItHad()
+        {
+            var entry = Entry("A", "r1", "r2");
+            entry.shadows.Add(new VisibilityHiddenRecord.KeptShadow { renderer = "r1", former = (int)ShadowCastingMode.TwoSided });
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            record.Add(entry);
+            record.Add(Entry("A", "r3"));
+            record.Save(folder);
+
+            var loaded = VisibilityHiddenRecord.Load(folder, Scene);
+            var a = loaded.entries.Single();
+            Assert.AreEqual(ShadowCastingMode.TwoSided, a.Former("r1"));
+            Assert.AreEqual(ShadowCastingMode.ShadowsOnly, a.Former("r2"), "Turned off whole: there is no former mode to give back.");
+            loaded.RemoveRenderers("A", new[] { "r1" });
+            Assert.AreEqual(0, a.shadows.Count);
+        }
+
+        [Test]
+        public void ARecordOfBeforeShadowsWereKeptIsStillRead()
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(VisibilityHiddenRecord.PathFor(folder, Scene), "{\"entries\":[{\"id\":\"A\",\"renderers\":[\"r1\"],\"name\":\"A\",\"path\":\"A\",\"state\":\"Never seen\",\"when\":\"\"}]}");
+            var a = VisibilityHiddenRecord.Load(folder, Scene).entries.Single();
+            Assert.AreEqual(ShadowCastingMode.ShadowsOnly, a.Former("r1"));
         }
 
         [Test]

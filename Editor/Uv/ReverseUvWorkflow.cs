@@ -28,12 +28,12 @@ namespace SashaRX.UnityMeshLab
             var paths = UvTransferInputPreparation.FindPaths(ctx.MeshEntries);
             if (paths.Count == 0) return true;
             return UiDialogs.Ask("Reimport for Reverse UV?",
-                "'Prepare with ordinary Transfer' reads the imported meshes without mesh compression, optimization or importer welding. "
-                + $"Reimported that way first: {NameList(paths.Select(System.IO.Path.GetFileName))}.\n\n"
-                + "The reimport resets the working chain without undo, discarding the weld, symmetry, repack, Transfer and Reverse results of "
+                $"'{PrepareWithTransfer}' is on, so the model is first reimported with Mesh Compression, Optimize Mesh and Weld Vertices off: "
+                + $"{NameList(paths.Select(System.IO.Path.GetFileName))}.\n\n"
+                + "That drops the new lightmap UVs that are not saved, and Undo does not bring them back: "
                 + $"{NameList(discarded.Select(e => e.fbxMesh ? e.fbxMesh.name : e.originalMesh.name))}.\n\n"
-                + "To keep the chain, cancel and turn off 'Prepare with ordinary Transfer' to regroup the existing forward result.",
-                "Reimport and run", CancelButton);
+                + $"To keep them, cancel and turn '{PrepareWithTransfer}' off: Reverse UV then takes the lightmap UVs made last.",
+                "Reimport and Run", CancelButton);
         }
 
         static string NameList(IEnumerable<string> names)
@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
         internal async Task RunReverseTransfer(bool useAsync)
         {
             if(float.IsNaN(reverseReach) || float.IsInfinity(reverseReach) || reverseReach<=0)
-                throw new ArgumentException("Projection reach must be finite and positive.");
+                throw new ArgumentException("Search distance must be a number above 0.");
             // Precision preparation needs the imported asset paths, before the
             // ordinary pipeline receives detached in-memory copies. Its reimport resets
             // the working chain first; record that even when the reimport then fails.
@@ -84,18 +84,18 @@ namespace SashaRX.UnityMeshLab
             using var previewChange = PreservePreviewDuringMeshChange();
             var groups = ctx.MeshEntries.Where(e => e.include && e.originalMesh)
                 .GroupBy(e => e.lodIndex).OrderByDescending(g => g.Key).Select(g => g.ToList()).ToList();
-            if (groups.Count < 2) throw new InvalidOperationException("Reverse UV requires at least two included LODs.");
+            if (groups.Count < 2) throw new InvalidOperationException("Reverse UV needs ticked meshes of at least two LODs.");
             using var cancellation = new CancellationTokenSource();
             void PollCancel() { if (UvProgress.CancelRequested) cancellation.Cancel(); }
             bool ownsProgress = !UvProgress.IsActive;
-            if (ownsProgress) UvProgress.Begin("Reverse UV: coarse → fine", cancelable: true);
+            if (ownsProgress) UvProgress.Begin("Reverse UV: from the last LOD to LOD0", cancelable: true);
             SubscribeReverseCancellation(PollCancel);
             try
             {
-                UvProgress.Report(0, "Clean detached working copies");
+                UvProgress.Report(0, "Cleaning up the copies it works on");
                 using var forward = reverseUseForwardCharts
                     ? await PrepareForwardReverseInputs(reversePrepareSeed, useAsync, cancellation.Token) : null;
-                if (!UvProgress.IsActive) UvProgress.Begin("Reverse UV: regroup prepared islands", cancelable: true);
+                if (!UvProgress.IsActive) UvProgress.Begin("Reverse UV: grouping the islands anew", cancelable: true);
                 var sources = forward?.levels ?? groups.Select((List<MeshEntry> g, int level) => new ReverseUvTransfer.Level {
                     lod = g[0].lodIndex,
                     inputs = g.Select((MeshEntry e) => new ReverseUvTransfer.Input {
@@ -119,7 +119,7 @@ namespace SashaRX.UnityMeshLab
                     frozenShellCascade = forward != null && !reversePreserveOverlap,
                     rebuildSeedWithUnity = false
                 };
-                UvProgress.Report(.15f, "Match whole islands from coarse to fine");
+                UvProgress.Report(.15f, "Matching islands, from the last LOD to LOD0");
                 using var prepared = await ReverseUvJunctionTrial.Build(sources, options, reversePrepareSeed,
                     ctx.RepackResolutionMode == ResolutionMode.AutoFromTexelDensity ? ctx.LightmapDensity : 0,
                     useAsync, cancellation.Token);

@@ -64,7 +64,7 @@ Editor/Assets/FbxNodeRename.cs | fbx-load | 1 | On a worker (EditFile in the Edi
 Editor/Assets/FbxNodeRename.cs | import | 2 | Committing: the model's reimport (Reimport) and one rebound file's import (ImportOne), each a step of its own past the point of no return (HoldCancel).
 Editor/Assets/FbxNodeRename.cs | project-scan | 1 | DEBT (reStruct thread): Uses asks the dependencies of one asset the project read does not answer (a binary file the index cannot, or any outside a staged change), cached per change. Scenes are walked a few ms a step (SceneWalk).
 Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so the rebind's reimport keeps unsaved asset edits; OpenScene to rebind a scene that is not open.
-Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on Import: ModelFileReads.Prefetch), inline only in batch mode; a rebuild's quad count (LargePolygons) runs on a worker in a save job's steps; DEBT: inline in the sync writes.
+Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on First Import: ModelFileReads.Prefetch), inline only in batch mode; a rebuild's quad count (LargePolygons) runs on a worker in a save job's steps; DEBT: inline in the sync writes.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | the deformed-mesh names (DeformedNames), read on a worker by UV2 Transfer and Cleanup (UvTransferWorkflow.ReadDeformersAsync / ReadDeformersSteps) and kept per file version; FileDeforms reads inline only for a caller with no job (a sync transfer, a tool drain).
 Editor/Assets/FileIdRebind.BinaryNames.cs | project-scan | 1 | One binary asset's direct dependencies per call, a step per few files (ReadBinaryNames), once per file version (kept in the reference index in Library/); the asset database has no worker-side query.
 Editor/Assets/FileIdRebind.cs | project-scan | 2 | DEBT (reStruct thread): GetDependencies of every text asset under Assets/ for a rebind outside a staged change; BinaryDependents asks only binary files the index has not read.
@@ -81,7 +81,7 @@ Editor/Diagnostics/VisibilityWalkingBench.cs | project-scan | 1 | Debug UI (benc
 Editor/Diagnostics/VisibilityWalkingBench.cs | save-assets | 1 | Debug UI (bench): opens the scenes it measures.
 Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved once to take an operation's result at the prefab level.
 Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
-Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, behind the Delete All Sidecars confirmation.
+Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, for the count in the question of Delete All Sidecars.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
 Editor/LodPipelineOps.cs | save-assets | 1 | After the generated LOD meshes are written as assets.
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved once each.

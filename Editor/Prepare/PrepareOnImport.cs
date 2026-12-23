@@ -1,5 +1,5 @@
 // PrepareOnImport.cs — prepares a model the first time it is imported, for a recipe with Run on
-// Import on (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes; off in every recipe by default).
+// First Import on (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes; off in every recipe by default).
 // A model is new when Unity imports it without import settings: no .meta yet, as a file just
 // added to the project. The model postprocessor (Uv2AssetPostprocessor) reports each import, so
 // no postprocessor is added to the models' import (a new one would reimport every model of a
@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                UvtLog.Warn($"[{PrepareRunner.Tag}] '{path}' is new, but could not be noted for Run on Import: {error.Message}");
+                UvtLog.Warn($"[{PrepareRunner.Tag}] '{path}' is new, but could not be noted for Run on First Import: {error.Message}");
             }
         }
 
@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         // The run in flight took the notes it found; one imported meanwhile waits for its end.
         static bool running;
 
-        internal const string JobTitle = "Prepare: Run on Import";
+        internal const string JobTitle = "Prepare: Run on First Import";
 
         static void RunPending()
         {
@@ -156,7 +156,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (targets.Count > 0)
-                UvtLog.Info($"[{PrepareRunner.Tag}] imported for the first time, {(targets.Count == 1 ? "its recipe runs" : "their recipes run")} on import: "
+                UvtLog.Info($"[{PrepareRunner.Tag}] new to the project, prepared by {(targets.Count == 1 ? "its recipe" : "their recipes")} on the first import: "
                     + string.Join(", ", targets.Select(t => $"'{t.target.AssetPath}'")));
             return targets;
         }
@@ -177,13 +177,13 @@ namespace SashaRX.UnityMeshLab
         static UiJob Job(List<(PrepareTarget target, PrepareChain chain)> targets, Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over)
             => PrepareJob.Make(JobTitle, targets, true, (outcome, results) =>
             {
-                PrepareRunner.LogRun("Run on Import", targets.Count, outcome, results, false);
+                PrepareRunner.LogRun("Run on First Import", targets.Count, outcome, results, false);
                 if (outcome != UiJobOutcome.Done)
                 {
                     var reached = new HashSet<string>(results.Select(r => r.Target.AssetPath), StringComparer.Ordinal);
                     var left = targets.Select(t => t.target.AssetPath).Where(p => !reached.Contains(p)).ToList();
                     if (left.Count > 0)
-                        UvtLog.Warn($"[{PrepareRunner.Tag}] Run on Import did not reach {string.Join(", ", left.Select(p => $"'{p}'"))}: "
+                        UvtLog.Warn($"[{PrepareRunner.Tag}] Run on First Import did not reach {string.Join(", ", left.Select(p => $"'{p}'"))}: "
                             + "it does not start again by itself; prepare them from the Prepare tab");
                 }
                 over?.Invoke(outcome, results);
@@ -206,7 +206,7 @@ namespace SashaRX.UnityMeshLab
             try { return File.ReadAllText(note); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                UvtLog.Verbose($"[{PrepareRunner.Tag}] a Run on Import note was not read: {error.Message}");
+                UvtLog.Verbose($"[{PrepareRunner.Tag}] a Run on First Import note was not read: {error.Message}");
                 return null;
             }
         }
@@ -216,12 +216,12 @@ namespace SashaRX.UnityMeshLab
             try { File.Delete(note); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
-                UvtLog.Verbose($"[{PrepareRunner.Tag}] a Run on Import note was not removed: {error.Message}");
+                UvtLog.Verbose($"[{PrepareRunner.Tag}] a Run on First Import note was not removed: {error.Message}");
             }
         }
 
         /// <summary>
-        /// The chain Run on Import applies to the model at <paramref name="path"/>, with its
+        /// The chain Run on First Import applies to the model at <paramref name="path"/>, with its
         /// <paramref name="target"/>; null when it is no model (any more), or takes no recipe that runs on import.
         /// </summary>
         internal static PrepareChain Chain(string path, IReadOnlyList<PrepareRecipe> recipes, out PrepareTarget target)
@@ -234,7 +234,7 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
-    /// The main editor's call after each batch of imports, for PrepareOnImport. An all-assets
+    /// The main editor's call after each batch of imports, for PrepareOnImport and PreparedModels. An all-assets
     /// callback only: it adds nothing to any asset's import.
     /// </summary>
     internal sealed class PrepareOnImportWatcher : AssetPostprocessor
@@ -244,6 +244,7 @@ namespace SashaRX.UnityMeshLab
             // A deleted model's note goes when the queue is run: the model is no model any more.
             if (importedAssets.Length + deletedAssets.Length + movedAssets.Length == 0) return;
             PrepareOnImport.AfterImports(movedAssets, movedFromAssetPaths);
+            PreparedModels.AfterImports(importedAssets, deletedAssets, movedAssets, movedFromAssetPaths);
         }
     }
 }

@@ -1,7 +1,7 @@
 // VertexAOOccluders.cs — what occludes a Vertex AO bake beside the meshes baked: where the
 // targets reach for occluders (VertexAOOccluderReach), a renderer's mesh, placement, bounds and
 // anchor, the model's collision meshes by their "_COL" names, a BoxCollider as a box mesh, and
-// the nearest occluders kept within a part's limits. The Vertex Color Baking tab gathers a part's
+// the nearest occluders kept within a part's limits. The Baking tab gathers a part's
 // occluders through these; which renderers its model offers and the sidecar's hulls stay its own.
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>
     /// Where a batch's targets reach for occluders: each target its own bounds and radius (its bounds radius times
-    /// the Occluder Radius, never past the rays' Max Radius, which nothing farther can be hit within).
+    /// Nearby Within, never past Radius, the length of the rays: nothing farther can be hit).
     /// </summary>
     internal sealed class VertexAOOccluderReach
     {
@@ -69,8 +69,8 @@ namespace SashaRX.UnityMeshLab
     internal static class VertexAOOccluders
     {
         /// <summary>
-        /// How far a target with these bounds reaches for occluders: its bounds radius times the Occluder Radius (any
-        /// distance in Self Only, where only the other baked meshes occlude), and never past Max Radius, the rays' length.
+        /// How far a target with these bounds reaches for occluders: its bounds radius times Nearby Within (any
+        /// distance in Self Only, where only the other baked meshes occlude), and never past Radius, the rays' length.
         /// </summary>
         internal static float ReachOf(Bounds targetBounds, VertexAOSettings settings)
         {

@@ -183,12 +183,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Takes <paramref name="id"/> out of the tree: with everything below it, or, with
         /// <paramref name="keepChildren"/>, giving its children to its parent, after its own children (where a move puts them in the file). A node of the
-        /// model leaves the file with Apply; a new empty node is simply gone. The refusal, or null when done.
+        /// model leaves the file with Apply; a new empty node is simply gone, and gives back the nodes of the model put into
+        /// it: a group taken back must not take them out of the file. The refusal, or null when done.
         /// </summary>
         internal string Delete(int id, bool keepChildren)
         {
             if (id <= 0 || id >= items.Count || items[id].parent < 0) return "the model's root stands for the file: it cannot be deleted";
             var item = items[id];
+            if (IsNew(item) && HoldsModelNodes(id)) return Remove(id);
             var parent = items[item.parent];
             if (keepChildren)
             {
@@ -220,6 +222,128 @@ namespace SashaRX.UnityMeshLab
             item.parent = -1;
             item.deleted = item.source >= 0;
             if (item.source < 0) item.name = null;
+        }
+
+        /// <summary>Whether a node of the model stands below <paramref name="id"/>.</summary>
+        internal bool HoldsModelNodes(int id) => Walk(id).Any(w => w.item.id != id && w.item.source >= 0);
+
+        // ── What was deleted, and back again ──
+
+        /// <summary>
+        /// The deleted nodes of the model whose parent in the model is still there, each with how many deleted nodes come
+        /// back with it (<see cref="Restore"/>), itself counted; in the model's order.
+        /// </summary>
+        internal List<(Item item, int count)> Deleted()
+        {
+            var found = new List<(Item, int)>();
+            for (int source = 1; source < original.Count; source++)
+                if (items[source].deleted && !items[original[source].parent].deleted) found.Add((items[source], DeletedWith(source).Count));
+            return found;
+        }
+
+        // The node and the deleted nodes that hung below it in the model, a parent before its children (a source node's id is its source).
+        List<int> DeletedWith(int source)
+        {
+            var with = new List<int> { source };
+            var held = new HashSet<int> { source };
+            for (int below = source + 1; below < original.Count; below++)
+                if (items[below].deleted && held.Contains(original[below].parent) && held.Add(below)) with.Add(below);
+            return with;
+        }
+
+        /// <summary>
+        /// Puts a deleted node of the model back under its parent in the model, with the deleted nodes that hung below it
+        /// there; the names given to them stay. The refusal, or null when done.
+        /// </summary>
+        internal string Restore(int id)
+        {
+            if (id <= 0 || id >= original.Count || !items[id].deleted) return "no such deleted node";
+            if (items[original[id].parent].deleted) return $"'{items[id].name}' stood in '{items[original[id].parent].name}', which is deleted too: restore that one";
+            var with = DeletedWith(id);
+            foreach (int source in with)
+                if (TakenMeanwhile(source))
+                    return $"'{items[original[source].parent].name}' has a child named '{items[source].name}' already: rename it first";
+            foreach (int source in with)
+            {
+                var item = items[source];
+                item.deleted = false;
+                item.parent = original[source].parent;
+                var siblings = items[item.parent].children;
+                // Before the first of its old siblings that came after it, where it stood; last when there is none.
+                int at = siblings.FindIndex(s => s > source && s < original.Count && original[s].parent == item.parent);
+                siblings.Insert(at < 0 ? siblings.Count : at, source);
+            }
+            return null;
+        }
+
+        // Whether a node now stands where the deleted one did under its name. Two children of one name in the model itself
+        // are as the file has them: the one brings the other back beside it.
+        bool TakenMeanwhile(int source)
+        {
+            bool ownName = items[source].name == original[source].name;
+            return items[original[source].parent].children.Any(c => items[c].name == items[source].name
+                && !(ownName && c < original.Count && original[c].parent == original[source].parent && original[c].name == items[c].name));
+        }
+
+        // ── The draft as data: kept over a change of model and a recompile, and one edit back ──
+
+        /// <summary>The draft as plain fields: what <see cref="Load"/> builds it from again over the same model's nodes.</summary>
+        [Serializable]
+        internal sealed class Saved
+        {
+            /// <summary>Per node, by its id: its name (empty for one taken back) and whether it is deleted.</summary>
+            public List<string> names = new List<string>();
+            public List<bool> deleted = new List<bool>();
+            /// <summary>The nodes in the tree, a parent before its children and children in their order: each one's id and its parent's.</summary>
+            public List<int> order = new List<int>();
+            public List<int> parents = new List<int>();
+        }
+
+        internal Saved Save()
+        {
+            var saved = new Saved();
+            foreach (var item in items)
+            {
+                saved.names.Add(item.name ?? "");
+                saved.deleted.Add(item.deleted);
+            }
+            foreach (var (item, _) in Walk())
+            {
+                saved.order.Add(item.id);
+                saved.parents.Add(item.parent);
+            }
+            return saved;
+        }
+
+        /// <summary>
+        /// The draft <paramref name="saved"/> holds, over the nodes it was made for; null when it does not fit them (another
+        /// tree, a damaged record): it is then as if there had been none.
+        /// </summary>
+        internal static PivotHierarchyDraft Load(IReadOnlyList<(string name, int parent, bool hasMesh)> nodes, Saved saved)
+        {
+            if (saved == null || saved.names == null || saved.deleted == null || saved.order == null || saved.parents == null) return null;
+            int count = saved.names.Count;
+            if (count < nodes.Count || saved.deleted.Count != count || saved.order.Count != saved.parents.Count
+                || saved.order.Count == 0 || saved.order[0] != 0) return null;
+            var draft = new PivotHierarchyDraft(nodes);
+            for (int id = nodes.Count; id < count; id++) draft.items.Add(new Item { id = id });
+            foreach (var item in draft.items)
+            {
+                item.children.Clear();
+                item.parent = -1;
+                item.name = saved.names[item.id];
+                item.deleted = saved.deleted[item.id];
+            }
+            var placed = new HashSet<int> { 0 };
+            for (int i = 1; i < saved.order.Count; i++)
+            {
+                int id = saved.order[i], parent = saved.parents[i];
+                if (id <= 0 || id >= count || !placed.Contains(parent) || !placed.Add(id)) return null;
+                draft.items[id].parent = parent;
+                draft.items[parent].children.Add(id);
+            }
+            // Each node of the model is in the tree or deleted, never both or neither.
+            return draft.items.Take(nodes.Count).All(i => placed.Contains(i.id) != i.deleted) ? draft : null;
         }
 
         bool SiblingNamed(int parent, string name, int except) =>

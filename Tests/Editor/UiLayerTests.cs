@@ -100,6 +100,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Places", UiSection.HeaderText("Places", null, false));
             Assert.AreEqual("Fine-tuning", UiSection.TuningText(true));
             Assert.AreEqual("Fine-tuning (changed)", UiSection.TuningText(false));
+            Assert.AreEqual("Player (changed)", UiSection.BoxText("Player", false, false));
+            Assert.AreEqual("Player", UiSection.BoxText("Player", false, true), "Open, Defaults beside the title says it");
+            Assert.AreEqual("Player", UiSection.BoxText("Player", true, false));
         }
 
         [Test]
@@ -122,6 +125,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("2  Simplify: 2,340 tris", UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Ok }));
             Assert.AreEqual("2  Simplify: 2,340 tris" + UiStageRow.StaleWords,
                 UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Stale }));
+            Assert.AreEqual("2  Simplify: 2,340 tris (earlier stage changed)",
+                UiStageRow.HeaderText(new UiStage { Number = 2, Title = "Simplify", Summary = "2,340 tris", State = UiState.Stale, StaleWords = "earlier stage changed" }),
+                "Out of date for a reason other than its own settings");
             Assert.AreEqual("Output", UiStageRow.HeaderText(new UiStage { Title = "Output" }), "No number: a stage outside the count");
         }
 
@@ -130,7 +136,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", null));
             Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", ""));
-            Assert.AreEqual("Tick a room first.", UiActions.Tooltip("Calculates the probes.", "Tick a room first."));
+            Assert.AreEqual("Tick a room first.\n\nCalculates the probes.", UiActions.Tooltip("Calculates the probes.", "Tick a room first."),
+                "Why it is off comes first, what it is for stays");
+            Assert.AreEqual("Tick a room first.", UiActions.Tooltip(null, "Tick a room first."));
         }
 
         [Test]
@@ -555,6 +563,34 @@ namespace SashaRX.UnityMeshLab.Tests
             row.Found = 3;
             row.Status = null;
             Assert.AreEqual("3", UiCheckRow.StatusText(row), "No words: the count");
+        }
+
+        [Test]
+        public void ACheckRowsButtonSaysWhatItsFixDoes()
+        {
+            var row = new UiCheck { Found = 2, Fixable = true, Run = UiCheckRun.NotChecked };
+            Assert.AreEqual("Check", UiCheckRow.ButtonLabel(row), "Nothing found yet: nothing to fix");
+            row.Run = UiCheckRun.Checked;
+            Assert.AreEqual("Fix", UiCheckRow.ButtonLabel(row));
+            row.FixLabel = "Fix in FBX\u2026";
+            Assert.AreEqual("Fix in FBX\u2026", UiCheckRow.ButtonLabel(row), "A fix that writes a file says so on the button");
+            row.Fixable = false;
+            Assert.AreEqual("Check", UiCheckRow.ButtonLabel(row), "No fix exists: the button checks again");
+        }
+
+        [Test]
+        public void AnEditThatSavesAPrefabNeverPromisesUndo()
+        {
+            var instance = new EditTargetLink(EditLevel.Instance, null, null) { PrefabInstance = true };
+            var prefab = new EditTargetLink(EditLevel.Prefab, null, "Assets/Props/Barrier.prefab");
+            var open = new EditTargetLink(EditLevel.Prefab, null, "Assets/Props/Barrier.prefab") { OpenInPrefabMode = true };
+            StringAssert.Contains("Undo", UiEditTarget.UndoWords(instance));
+            StringAssert.Contains("Undo", UiEditTarget.UndoWords(open), "Prefab Mode edits its contents with Undo");
+            StringAssert.Contains("Barrier.prefab", UiEditTarget.UndoWords(prefab));
+            StringAssert.DoesNotContain("Undo", UiEditTarget.UndoWords(prefab));
+            Assert.IsTrue(UiEditTarget.SavesPrefab(prefab));
+            Assert.IsFalse(UiEditTarget.SavesPrefab(open));
+            Assert.IsFalse(UiEditTarget.SavesPrefab(null));
         }
 
         [Test]

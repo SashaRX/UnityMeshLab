@@ -282,7 +282,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var target = PrepareTarget.ForAsset(fbxPath);
             var context = new PrepareContext(target, null, false);
             Assert.IsNull(new PresetStep(preset).SkipReason(context));
-            StringAssert.Contains("sets no importer preset", new PresetStep(null).SkipReason(context));
+            StringAssert.Contains("names no preset", new PresetStep(null).SkipReason(context));
 
             var other = PrepareRecipes.Chain(target, new[] { new PrepareRecipe { namePattern = "SK_*", importerPreset = preset } });
             Assert.IsNull(other.Recipe, "a model the recipe's name does not match");
@@ -340,7 +340,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Apply(PrepareTarget.ForAsset(fbxPath), steps);
 
             Assert.IsFalse(result.Applied, result.ToString());
-            StringAssert.Contains("importer was changed", result.Refused);
+            StringAssert.Contains("the model's import settings were changed, the prefab was not made", result.Refused);
             Assert.AreEqual(3f, ((ModelImporter)AssetImporter.GetAtPath(fbxPath)).globalScale, "the preset's change stays");
             StringAssert.StartsWith("not applied", result.Steps[2].Skipped, "the Colliders step was stopped");
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/Bench.prefab"), "no variant was saved");
@@ -397,7 +397,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var applied = PrepareBatch.Prepare(models, new[] { BenchRecipe() }, apply: true);
             Assert.IsFalse(applied.Failed, PrepareBatch.Report(applied));
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/Bench.prefab"));
-            StringAssert.Contains("1 model prepared, 1 with changes, 0 not applied, 0 matched no recipe", PrepareBatch.Report(applied));
+            StringAssert.Contains("1 model prepared, 1 changed, 0 not applied, 0 matched no recipe", PrepareBatch.Report(applied));
         }
 
         [Test]

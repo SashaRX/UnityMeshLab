@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
             var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
             if (expectedPaths != null && !paths.Entries.Select(e => HierarchyStamp(e.path, e.node.source)).SequenceEqual(expectedPaths))
             {
-                outcome.refusal = "the model's hierarchy changed since it was read; refresh the draft";
+                outcome.refusal = "the model changed since you started. Press Revert and make the edits again";
                 return outcome;
             }
             var originalPaths = paths.Entries.ToDictionary(e => e.node, e => e.path);

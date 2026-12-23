@@ -74,7 +74,7 @@ strip-parameterization.
 | Piece | Location | What it does |
 | --- | --- | --- |
 | `UvtLog.Category` | `Editor/Core/UvtLog.cs` | Per-subsystem log filter. Toggle in *Diagnostics → Log filters* (`DebugUi.LogFilters`). |
-| `BenchmarkRecorder` | `Editor/Bench/BenchmarkRecorder.cs` | Collects per-mesh metrics during `ExecFullPipeline` / `ExecTransferAll`; writes CSV + JSON into `<projectRoot>/BenchmarkReports/` on session end. Only records when *Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI* is on — with the toggle off `NewRun` returns a no-op scope and no report folder is created. |
+| `BenchmarkRecorder` | `Editor/Bench/BenchmarkRecorder.cs` | Collects per-mesh metrics during `ExecFullPipeline` / `ExecTransferAll`; writes CSV + JSON into `<projectRoot>/BenchmarkReports/` on session end. Only records when *Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI* is on — with the toggle off `NewRun` returns a no-op scope and no report folder is created. |
 | `SymmetrySplitShells.LastFallbackCount` / `LastTotalSplitCount` | `Editor/SymmetrySplitShells.cs` | Counters read by the recorder. |
 | `GroupedShellTransfer.LastTopologyIterations` / `LastTopologyFixed` / `LastTopologyCapHit` | `Editor/GroupedShellTransfer.cs` | Counters for the Laplacian topology pass. |
 | `UvCanvasView.ValidationFilterMask` | `Editor/Framework/UvCanvasView.cs` | Restricts the validation fill/overlay to selected `TriIssue` bits. |
@@ -144,7 +144,7 @@ every shell matched and no issue; the model at ×0.01 and at ×100 gives the sam
    - `Per-mesh repack` on/off
    - `SymSplit target LODs (advanced)` on/off
 
-3. **Run the pipeline.** Enable *Project Settings ▸ Mesh Lab ▸ Developer ▸ Show
+3. **Run the pipeline.** Enable *Project Settings ▸ Mesh Lab ▸ Debug ▸ Show
    Debug UI* first — recording is skipped entirely while it is off. Then click
    *Run Full Pipeline*. `BenchmarkRecorder` wraps
    the call, writes `<projectRoot>/BenchmarkReports/run_{stamp}/{ts}_{lodGroup}_FullPipeline_{mode}.{csv,json}`
@@ -194,7 +194,9 @@ sort is free.
 
 For cross-model regression coverage — running the full sweep matrix on
 every case in the suite without manually switching FBXes — use **Run
-Benchmark (N cases)** in the *Diagnostics* tab. `N` is the number of `cases`.
+Benchmark on the Suite's Models (N)** in the *Diagnostics* tab. `N` is the
+number of `cases`. It runs on a context of its own: the model in Mesh Lab and
+what is not saved on it stay.
 
 For each case the runner:
 
@@ -248,9 +250,9 @@ resetBetweenRuns              = true
 Per-cell label encodes every axis so the recovery regex can reconstruct
 CellConfigs from filenames: `sweep_res{R}_pad{S}_bdr{B}_arap{A}_stretch{T}_os{O}_sym{legacy|adaptive}`.
 
-In the *Diagnostics* tab (Show Debug UI on), assign the asset to the **Sweep suite**
-field; the neighbouring **Run Sweep (N)** button iterates the cartesian
-product (N = product of array lengths). Each cell:
+In the *Diagnostics* tab (Show Debug UI on), assign the asset to the **Test suite**
+field (**New Suite** makes one); **Run Sweep on the Model in Mesh Lab (N)** iterates
+the cartesian product (N = product of array lengths). Each cell:
 
 1. Sets `ctx.AtlasResolution` / `ShellPaddingPx` / `BorderPaddingPx`.
 2. Calls `ResetWorkingCopies()` (no sidecar delete, no FBX reimport — just
@@ -268,7 +270,8 @@ product (N = product of array lengths). Each cell:
    indices.
 
 Original atlas/padding values are restored when the sweep finishes or is
-cancelled. A progress bar with **Cancel** is shown during the sweep.
+cancelled. The sweep goes on when the tab is left; its progress and **Cancel** are
+at the bottom of the window.
 
 Concatenate the output for analysis:
 
@@ -282,10 +285,10 @@ Before running a sweep, export the source-FBX characterization so the sweep
 numbers can be interpreted against each model's baseline.
 
 Menus:
-- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Selected Assets)` — select one or more
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Project Selection)` — select one or more
   `.fbx` assets in the Project window, then run. Scans every LODGroup /
   Renderer inside each FBX.
-- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Scene LODGroup)` — select any GameObject
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Hierarchy Selection)` — select any GameObject
   under a LODGroup in the Hierarchy, then run. Scans that LODGroup only.
 
 Output goes to `<projectRoot>/BenchmarkReports/FbxMetrics_{ts}/`:

@@ -13,8 +13,9 @@
 //   • a renderer whose materials changed gets them in its node's slots (an FBX material
 //     named after each Unity material, mapped to it on the importer).
 //
-// A node is removed only when a new one takes its name or a merge took it in; nothing is renamed, moved or
-// normalised (that stays the explicit Prefab Builder action). Unity-space geometry goes
+// A node is removed only when a new one takes its name, a merge took it in or saved collision leaves it no place;
+// a source node is renamed only to its LOD0 name beside new levels, and moved only where the save sets its pivot.
+// Unity-space geometry goes
 // back into control-point space through the map fitted to the source mesh's tagged import
 // (FbxSpaceFit), so it lands exactly where Unity shows it, whatever the import settings.
 // What cannot be placed that way is refused with the reason, and the file is not written.
@@ -42,6 +43,8 @@ namespace SashaRX.UnityMeshLab
             public Mesh mesh;
             /// <summary>The generated renderer's materials where they differ from its source renderer's; null when they do not.</summary>
             public Material[] materials, replaced;
+            /// <summary>The file has a node of this name beside the source: the write takes it out and puts the level in its place.</summary>
+            public bool takesPlace;
         }
 
         /// <summary>A renderer whose materials differ from the ones its mesh's node gives it.</summary>
@@ -286,6 +289,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.lods.Count == 0) return;
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             if (model == null) return;
+            NoteTakenPlaces(plan, model.transform);
             var changes = new List<FbxNodeRename.Change>();
             var planned = new HashSet<Transform>();
             foreach (var lod in plan.lods)
@@ -307,6 +311,22 @@ namespace SashaRX.UnityMeshLab
             if (refusal != null)
                 plan.refusals.Add($"{string.Join(", ", changes.Select(c => $"'{CollisionHierarchyAnalyzer.NodeName(c.path)}'"))} must take the suffix _LOD0 " +
                     $"for the generated levels to group with it, and the rename cannot be made: {refusal}");
+        }
+
+        // Which levels take the place of a node of the file: one of the level's name beside the node of its source, as
+        // Apply looks for it (RemoveNamed). The overwrite question says replaced of these, and added of the others.
+        internal static void NoteTakenPlaces(FbxStructurePlan plan, Transform model)
+        {
+            var bySource = plan.lods.ToLookup(l => l.sourceName, StringComparer.Ordinal);
+            if (bySource.Count == 0) return;
+            var nodes = model.GetComponentsInChildren<Transform>(true).Where(t => t != model).ToList();
+            var names = new HashSet<(Transform parent, string name)>(nodes.Select(t => (t.parent, t.name)));
+            foreach (var node in nodes)
+            {
+                var mesh = node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
+                if (mesh == null) continue;
+                foreach (var lod in bySource[mesh.name]) lod.takesPlace |= names.Contains((node.parent, lod.name));
+            }
         }
 
         // The split node's mesh leaves the file with the save: a part left out of it (not loaded, not
@@ -1156,7 +1176,7 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var handMade in handMadeNodes)
             {
-                log.Add($"'{handMade.GetName()}': removed the collision mesh made by hand; the collision written takes its place");
+                log.Add($"'{handMade.GetName()}': removed the collision mesh made by hand");
                 FbxStructureEdit.RemoveSubtree(handMade);
             }
             // Material edits first: a generated LOD starts with its source node's materials,
@@ -2539,7 +2559,7 @@ namespace SashaRX.UnityMeshLab
                 || !string.Equals(sourceBase, newBase, StringComparison.OrdinalIgnoreCase))
                 throw new FbxStructureRefusalException(
                     $"'{name}' would not be grouped with '{sourceNode}': Unity groups LODs by one base name with _LOD<N> suffixes, " +
-                    "and renaming the source node is the explicit hierarchy normalisation (Prefab Builder)");
+                    "and renaming the source node is the explicit hierarchy normalisation (Normalize in LOD Setup)");
             RequireSiblingRoom(scene, source, preserveHierarchy);
         }
 
@@ -2567,7 +2587,7 @@ namespace SashaRX.UnityMeshLab
             if (!preserveHierarchy && FbxStructureEdit.IsSoleTopNode(scene, source.node))
                 throw new FbxStructureRefusalException(
                     $"'{source.node.GetName()}' is the FBX's only top-level node, which Unity imports as the model root; a node next to it " +
-                    "would change the imported hierarchy (normalise it in Prefab Builder first)");
+                    "would change the imported hierarchy (use Normalize in LOD Setup first)");
         }
 
         /// <summary>

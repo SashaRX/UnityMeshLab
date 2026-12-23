@@ -54,20 +54,47 @@ namespace SashaRX.UnityMeshLab
 
         string FbxFileStatus()
         {
+            string found = meshReport.fbxFindings.Count > 0 ? $"{PlanWords(meshReport.fbxFindings)} in {Meshes(meshReport.fbxFindings.Count)}" : null;
+            string kept = meshReport.fbxKept.Count > 0 ? Meshes(meshReport.fbxKept.Count) + " left as they are" : null;
+            string unread = meshReport.fbxUnread.Count > 0
+                ? (meshReport.fbxUnread.Count == 1 ? "1 file" : $"{meshReport.fbxUnread.Count} files") + " not read in full"
+                : null;
+            return string.Join("; ", new[] { found, kept, unread }.Where(s => s != null));
+        }
+
+        // Without the FBX Exporter package nothing can be written: the row only shows what it found.
+        static bool WritesFbx =>
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            true;
+#else
+            false;
+#endif
+
+        // The files the user agreed to in the question before the fix; null: every file with faults.
+        HashSet<string> filesToFix;
+
+        // The one fix of the table that writes a file at once asks as every save does: which files, and what changes in them.
+        void AskThenFixFbxFiles()
+        {
+            var files = meshReport.fbxFindings.GroupBy(f => f.path).Select(file => (file.Key, file.Count(), PlanWords(file)));
+            var picked = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
+                "the geometry without the faults found: polygons without area, repeated polygons, doubled corners, unused points", files);
+            if (picked.Count == 0) return;
+            filesToFix = picked;
+            StartMeshRow(MeshCheck.FbxFile, true);
+        }
+
+        static string PlanWords(IEnumerable<FbxFileFinding> findings)
+        {
             var total = new FbxCleanupPlan();
-            foreach (var f in meshReport.fbxFindings)
+            foreach (var f in findings)
             {
                 total.doubledCorners += f.plan.doubledCorners;
                 total.flatPolygons += f.plan.flatPolygons;
                 total.repeatedPolygons += f.plan.repeatedPolygons;
                 total.unusedPoints += f.plan.unusedPoints;
             }
-            string found = meshReport.fbxFindings.Count > 0 ? $"{total.Words()} in {Meshes(meshReport.fbxFindings.Count)}" : null;
-            string kept = meshReport.fbxKept.Count > 0 ? Meshes(meshReport.fbxKept.Count) + " left as they are" : null;
-            string unread = meshReport.fbxUnread.Count > 0
-                ? (meshReport.fbxUnread.Count == 1 ? "1 file" : $"{meshReport.fbxUnread.Count} files") + " not read in full"
-                : null;
-            return string.Join("; ", new[] { found, kept, unread }.Where(s => s != null));
+            return total.Words();
         }
 
         // Each file with faults cleaned and imported again; a file that cannot be is left as it is, with the reason.
@@ -76,7 +103,9 @@ namespace SashaRX.UnityMeshLab
         {
             meshReport.fbxFixRefusals.Clear();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            foreach (var file in meshReport.fbxFindings.GroupBy(f => f.path).ToList())
+            var agreed = filesToFix;
+            filesToFix = null;
+            foreach (var file in meshReport.fbxFindings.Where(f => agreed == null || agreed.Contains(f.path)).GroupBy(f => f.path).ToList())
             {
                 var log = new List<string>();
                 FbxGeometryCleanup.Edited edited = null;

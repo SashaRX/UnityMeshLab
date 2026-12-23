@@ -286,6 +286,322 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(baseline.lastRatio, Is.EqualTo((float)authored.triangles.Length / source.triangles.Length));
         }
 
+        [Test]
+        public void LevelsOfTheModelAreMadeAgainWhenTheRunStartsAtThem()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLod1(out var authored);
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(2), "a level the model holds is kept unless asked");
+
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Assert.That(tool.StartLod, Is.EqualTo(1));
+            Generate(tool, tool.StartLod);
+
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(2), "replaced, not added");
+            Assert.That(authored == null, Is.True, "the model's own level went");
+            var made = context.GeneratedLodObjects[0].GetComponent<Renderer>();
+            meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            Assert.That(lods[1].renderers, Is.EqualTo(new[] { made }));
+            var entries = context.ForLod(1);
+            Assert.That(entries, Has.Count.EqualTo(1), "the context lists the new level and not the one it replaced");
+            Assert.That(entries[0].renderer, Is.SameAs(made));
+
+            // A save hands the levels over to the model: the same levels are made again by the next run.
+            context.GeneratedLodObjects.Clear();
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(1));
+            tool.StartAt(2);
+            Assert.That(tool.StartLod, Is.EqualTo(2), "unless the user adds a level");
+        }
+
+        [Test]
+        public void ALevelWithAPartOfAnotherBelowItIsNotReplaced()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (_, context) = CreateToolWithAuthoredLod1(out var authored);
+            var below = CreateChild("Grid_LOD2");
+            below.transform.SetParent(authored.transform);
+            below.AddComponent<MeshFilter>().sharedMesh = CreateGrid();
+            var lods = new List<LOD>(context.LodGroup.GetLODs()) { new LOD(.05f, new Renderer[] { below.AddComponent<MeshRenderer>() }) };
+            context.LodGroup.SetLODs(lods.ToArray());
+            context.Refresh(context.LodGroup);
+            var options = new LodPipelineOps.Options { count = 1, ratios = new[] { .5f }, core = LodPipelineOps.CoreOptions.Default };
+
+            var result = LodPipelineOps.Generate(context, 1, options, replaceGenerated: true);
+
+            Assert.That(result.ok, Is.False);
+            Assert.That(result.error, Does.Contain("Grid_LOD2"));
+            Assert.That(authored != null && below != null, Is.True);
+        }
+
+        [Test]
+        public void ALevelOfTheModelAfterTheNewOnesStaysThroughEveryRun()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            var authored = context.LodGroup.GetLODs()[3].renderers[0];
+            var entry = context.ForLod(3)[0];
+            SetField(tool, "generateLodCount", 2);
+            tool.StartAt(1);
+
+            for (int run = 0; run < 3; run++)
+            {
+                Generate(tool, tool.StartLod);
+                tool.ReadGroup();
+                foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+
+                var lods = context.LodGroup.GetLODs();
+                Assert.That(lods, Has.Length.EqualTo(4), "run " + run);
+                Assert.That(authored != null, Is.True, "the model's own LOD3 is there after run " + run);
+                Assert.That(lods[3].renderers, Is.EqualTo(new[] { authored }));
+                Assert.That(lods[1].renderers[0].name, Is.EqualTo("Grid_LOD1"));
+                Assert.That(lods[2].renderers[0].name, Is.EqualTo("Grid_LOD2"));
+                Assert.That(context.GeneratedLodObjects, Has.Count.EqualTo(2));
+                Assert.That(context.ForLod(3), Is.EqualTo(new[] { entry }), "the context lists it at its level");
+                Assert.That(context.ForLod(1)[0].renderer, Is.SameAs(lods[1].renderers[0]));
+                Assert.That(tool.StartLod, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void FewerLevelsThanBeforeLeaveNoEmptyOneAndTheModelsOwnMovesUp()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            var authored = context.LodGroup.GetLODs()[3].renderers[0];
+            SetField(tool, "generateLodCount", 2);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            float before = context.LodGroup.GetLODs()[2].screenRelativeTransitionHeight;
+
+            SetField(tool, "generateLodCount", 1);
+            Generate(tool, 1);
+            meshes.Add(context.GeneratedLodObjects[0].GetComponent<MeshFilter>().sharedMesh);
+
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(3));
+            Assert.That(lods[2].renderers, Is.EqualTo(new[] { authored }));
+            Assert.That(lods[1].screenRelativeTransitionHeight, Is.EqualTo(before).Within(1e-5f), "it takes over where it did");
+            Assert.That(context.ForLod(2)[0].renderer, Is.SameAs(authored));
+            Assert.That(context.ForLod(3), Is.Empty);
+        }
+
+        [Test]
+        public void ALevelMadeBeforeTheStartStays()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            SetField(tool, "generateLodCount", 2);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            var first = context.GeneratedLodObjects[0];
+
+            SetField(tool, "generateLodCount", 1);
+            SetField(tool, "generateLodRatios", new[] { .9f, .3f, .1f, .05f });
+            tool.ReadGroup();
+            tool.StartAt(2);
+            Generate(tool, 2);
+
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(4));
+            Assert.That(first != null, Is.True);
+            Assert.That(lods[1].renderers[0].gameObject, Is.SameAs(first));
+            Assert.That(context.GeneratedLodObjects, Has.Count.EqualTo(2), "both are in no file yet");
+            Assert.That(context.GeneratedLodObjects, Does.Contain(first));
+            Assert.That(lods[2].renderers[0].gameObject, Is.SameAs(context.GeneratedLodObjects[1]));
+            meshes.Add(context.GeneratedLodObjects[1].GetComponent<MeshFilter>().sharedMesh);
+        }
+
+        [Test]
+        public void AnEmptyLevelBeforeAKeptOneIsFilledAndTheKeptOneStays()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(3);
+            var lods = context.LodGroup.GetLODs();
+            var authored = lods[2].renderers[0];
+            Object.DestroyImmediate(lods[1].renderers[0].gameObject);
+            lods[1].renderers = new Renderer[0];
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            SetField(tool, "generateLodCount", 1);
+            tool.ReadGroup();
+            tool.StartAt(1);
+
+            Generate(tool, 1);
+
+            lods = context.LodGroup.GetLODs();
+            meshes.Add(context.GeneratedLodObjects[0].GetComponent<MeshFilter>().sharedMesh);
+            Assert.That(lods, Has.Length.EqualTo(3));
+            Assert.That(lods[1].renderers[0].gameObject, Is.SameAs(context.GeneratedLodObjects[0]));
+            Assert.That(authored != null, Is.True);
+            Assert.That(lods[2].renderers, Is.EqualTo(new[] { authored }));
+        }
+
+        [Test]
+        public void APartShownAtAStayingLevelTooOnlyLeavesTheReplacedOne()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(2);
+            var lods = context.LodGroup.GetLODs();
+            var source = lods[0].renderers[0];
+            lods[1].renderers = new[] { source, lods[1].renderers[0] };
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            SetField(tool, "generateLodCount", 1);
+
+            Generate(tool, 1);
+
+            meshes.Add(context.GeneratedLodObjects[0].GetComponent<MeshFilter>().sharedMesh);
+            Assert.That(source != null, Is.True, "LOD0's part is not destroyed with LOD1");
+            lods = context.LodGroup.GetLODs();
+            Assert.That(lods[0].renderers, Is.EqualTo(new[] { source }));
+            Assert.That(lods[1].renderers, Is.EqualTo(new[] { context.GeneratedLodObjects[0].GetComponent<Renderer>() }));
+            Assert.That(context.ForLod(1), Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void ALevelHoldingMoreThanItsMeshIsNotReplaced()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (_, context) = CreateToolWithAuthoredLod1(out var authored);
+            var options = new LodPipelineOps.Options { count = 1, ratios = new[] { .5f }, core = LodPipelineOps.CoreOptions.Default };
+            string Refusal() => LodPipelineOps.Generate(context, 1, options, replaceGenerated: true).error;
+
+            var collider = authored.AddComponent<BoxCollider>();
+            Assert.That(Refusal(), Does.Contain("BoxCollider"));
+            Object.DestroyImmediate(collider);
+
+            var lamp = new GameObject("Lamp");
+            lamp.transform.SetParent(authored.transform);
+            Assert.That(Refusal(), Does.Contain("'Lamp'"), "an empty node below it: a socket, a pivot");
+            var light = new GameObject("Bulb").AddComponent<Light>();
+            light.transform.SetParent(lamp.transform);
+            Assert.That(Refusal(), Does.Contain("'Bulb'"));
+            Assert.That(authored != null && lamp != null && light != null, Is.True);
+
+            lamp.transform.SetParent(root.transform);
+            var result = LodPipelineOps.Generate(context, 1, options, replaceGenerated: true);
+            Assert.That(result.ok, Is.True, result.error);
+            Assert.That(authored == null && light != null, Is.True);
+
+            // A level made here holds nothing of the user's either, or the next run refuses in the same words.
+            var made = context.GeneratedLodObjects[0];
+            meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            made.AddComponent<BoxCollider>();
+            Assert.That(Refusal(), Does.Contain("BoxCollider"));
+            Assert.That(made != null, Is.True);
+        }
+
+        [Test]
+        public void ALevelTakenOutBeforeAKeptOneLeavesItsSlot()
+        {
+            var renderers = new Renderer[4];
+            for (int i = 0; i < renderers.Length; i++) renderers[i] = CreateChild("Grid_LOD" + i).AddComponent<MeshRenderer>();
+            var lods = new[]
+            {
+                new LOD(.5f, new[] { renderers[0] }), new LOD(.25f, new[] { renderers[1] }),
+                new LOD(.125f, new[] { renderers[2] }), new LOD(.01f, new[] { renderers[3] })
+            };
+            var made = new[] { renderers[1].gameObject, renderers[2].gameObject };
+
+            Assert.That(LodPipelineOps.MadeAgain(lods, made, 1), Is.EquivalentTo(made));
+            Assert.That(LodPipelineOps.MadeAgain(lods, made, 2), Is.EquivalentTo(new[] { made[1] }), "one before the start stays");
+            Assert.That(LodPipelineOps.MadeAgain(lods, null, 1), Is.Empty);
+
+            var kept = LodPipelineOps.LodsBeforeGeneration(lods, made, out float cull);
+            Assert.That(kept, Has.Count.EqualTo(4));
+            Assert.That(kept[1].renderers, Is.Empty);
+            Assert.That(kept[3].renderers, Is.EqualTo(new[] { renderers[3] }));
+            Assert.That(cull, Is.EqualTo(.01f));
+
+            kept = LodPipelineOps.LodsBeforeGeneration(lods, new[] { renderers[2].gameObject, renderers[3].gameObject }, out cull);
+            Assert.That(kept, Has.Count.EqualTo(2), "nothing is kept after them: no slot stands empty at the end");
+            Assert.That(cull, Is.EqualTo(.01f), "the model is culled where it was");
+
+            kept = LodPipelineOps.WithoutEmptyLevels(new List<LOD> { lods[0], new LOD(.25f, new Renderer[0]), lods[2], lods[3] }, 4, out var slotNow);
+            Assert.That(slotNow, Is.EqualTo(new[] { 0, -1, 1, 2 }));
+            Assert.That(kept, Has.Count.EqualTo(3));
+            Assert.That(kept[0].screenRelativeTransitionHeight, Is.EqualTo(.25f), "the level before shows on to where the next takes over");
+        }
+
+        [Test]
+        public void AStartAfterALightLevelLowersTheLimitsForThatRunOnly()
+        {
+            var ratios = LodGenerationTool.SteppedRatios(1, 3, 4);
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, 1), Is.EqualTo(ratios).Within(1e-6f));
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, .1f), Is.EqualTo(LodGenerationTool.SteppedRatios(.1f, 3, 4)).Within(2e-3f));
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, .1f)[0], Is.EqualTo(.1f / 3).Within(1e-6f));
+            Assert.That(ratios[0], Is.EqualTo(1f / 3).Within(1e-6f), "the limits as set stay");
+            Assert.That(LodGenerationTool.LimitsAfter(new[] { .5f }, 1.4f)[0], Is.EqualTo(.5f), "a kept level heavier than the source lifts no limit");
+
+            // An older store: lowered for the last start, or set by hand.
+            Assert.That(LodGenerationTool.LimitsOfOlderStore(LodGenerationTool.SteppedRatios(.1f, 3, 4), 3, 2), Is.EqualTo(ratios).Within(1e-6f));
+            var byHand = new[] { .4f, .3f, .1f, .05f };
+            Assert.That(LodGenerationTool.LimitsOfOlderStore(byHand, 3, 3), Is.SameAs(byHand));
+        }
+
+        [Test]
+        public void TheWordsOfARunNameItsLevels()
+        {
+            Assert.That(LodGenerationTool.LevelRange(1, 2), Is.EqualTo("LOD1–LOD2"));
+            Assert.That(LodGenerationTool.LevelRange(3, 1), Is.EqualTo("LOD3"));
+            Assert.That(LodGenerationTool.Replaced(new[] { 0, 1, 2, 3 }, 1, 2), Is.EqualTo("LOD1–LOD2"));
+            Assert.That(LodGenerationTool.Replaced(new[] { 0, 1, 3 }, 1, 3), Is.EqualTo("LOD1, LOD3"));
+            Assert.That(LodGenerationTool.Replaced(new[] { 0, 1 }, 2, 2), Is.Null);
+            Assert.That(LodGenerationTool.Staying(new[] { 3 }), Does.StartWith("LOD3 belongs to the model and stays."));
+            Assert.That(LodGenerationTool.Staying(new[] { 1, 2 }), Does.StartWith("LOD1–LOD2 belong to the model and stay."));
+            Assert.That(LodGenerationTool.Staying(new[] { 1, 3 }), Does.StartWith("LOD1, LOD3 belong"));
+            Assert.That(LodGenerationTool.Staying(new int[0]), Is.Null);
+            Assert.That(LodGenerationTool.Renamed(new List<(string, string)> { ("Crate", "Crate_LOD0") }), Is.EqualTo("Renamed: Crate → Crate_LOD0"));
+            Assert.That(LodGenerationTool.Renamed(new List<(string, string)>()), Is.Null);
+        }
+
+        [Test]
+        public void LimitsMovedByHandAreToldFromTheOnesTheSliderSets()
+        {
+            var ratios = LodGenerationTool.SteppedRatios(1, 3, 4);
+            Assert.That(LodGenerationTool.Evenly(ratios, 1, 3, 4), Is.True);
+            ratios[1] = .2f;
+            Assert.That(LodGenerationTool.Evenly(ratios, 1, 3, 4), Is.False);
+            Assert.That(LodGenerationTool.Evenly(ratios, 1, 3, 1), Is.True, "a level that is not made does not count");
+        }
+
+        (LodGenerationTool tool, UvToolContext context) CreateToolWithAuthoredLod1(out GameObject authored)
+        {
+            var (tool, context) = CreateToolWithSource();
+            authored = CreateChild("Grid_LOD1");
+            authored.AddComponent<MeshFilter>().sharedMesh = CreateGrid();
+            context.LodGroup.SetLODs(new[]
+            {
+                new LOD(.5f, new[] { context.MeshEntries[0].renderer }),
+                new LOD(.1f, new Renderer[] { authored.AddComponent<MeshRenderer>() })
+            });
+            context.Refresh(context.LodGroup);
+            return (tool, context);
+        }
+
+        // The model's own levels 0 to count - 1, each a grid under its own name.
+        (LodGenerationTool tool, UvToolContext context) CreateToolWithAuthoredLevels(int count)
+        {
+            var (tool, context) = CreateToolWithSource();
+            var lods = new List<LOD> { new LOD(.5f, new[] { context.MeshEntries[0].renderer }) };
+            for (int lod = 1; lod < count; lod++)
+            {
+                var child = CreateChild("Grid_LOD" + lod);
+                child.AddComponent<MeshFilter>().sharedMesh = CreateGrid();
+                lods.Add(new LOD(.5f / (1 << lod), new Renderer[] { child.AddComponent<MeshRenderer>() }));
+            }
+            context.LodGroup.SetLODs(lods.ToArray());
+            context.Refresh(context.LodGroup);
+            tool.ReadGroup();
+            return (tool, context);
+        }
+
         (LodGenerationTool tool, UvToolContext context) CreateToolWithSource()
         {
             var child = CreateChild("Grid_LOD0");

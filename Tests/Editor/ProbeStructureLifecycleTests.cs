@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void LeavingTheTabDuringTheReadDoesNotConsumeItsDefault()
+        public void LeavingTheTabDuringTheReadCalculatesBehindIt()
         {
             var room = fixture.CreateRoom("Entrance", Vector3.zero);
             fixture.Seen.Add(room.name);
@@ -158,12 +158,62 @@ namespace SashaRX.UnityMeshLab.Tests
             fixture.Tool.OnDeactivate();
             ProbeStructureIntegrationFixture.CompleteRead(read);
 
-            Assert.IsNull(fixture.Running);
-            Assert.IsFalse(fixture.Selected.Contains(room.name));
-            Assert.IsTrue(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending);
+            Assert.IsNotNull(fixture.Running, "The calculation goes on when the tab is left, as every tab's work does.");
+            Assert.IsNull(ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft"), "The draft read for the start is let go again.");
+            ProbeStructureIntegrationFixture.AssertCalculated(fixture.FinishRun(), room.name);
+            CollectionAssert.Contains(fixture.Selected, room.name);
+            Assert.IsFalse(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending);
 
+            var result = fixture.Result;
             fixture.Tool.OnActivate(null, null);
-            ProbeStructureIntegrationFixture.AssertCalculated(fixture.StartAndFinish(), room.name);
+            Assert.AreSame(result, fixture.Result, "The return to the tab shows it.");
+        }
+
+        // The rooms are looked for between two parts of the calculation, as a job. Another tab's job may hold the strip by then:
+        // the calculation waits for its end behind that tab instead of being over with nothing calculated.
+        [UnityTest]
+        public IEnumerator ACalculationLeftBehindWaitsForAnotherTabsJob()
+        {
+            var room = fixture.CreateRoom("Workshop_Behind", Vector3.zero);
+            fixture.SetState("roomsFromGeometry", true);
+            // The setup's own hierarchy changes are delivered before the read begins: a scene edited during it is rejected.
+            yield return null;
+            yield return null;
+            Physics.SyncTransforms();
+            ProbeStructureIntegrationFixture.CompleteRead(fixture.StartRead());
+            Assert.IsNotNull(fixture.Running, "The read of where the player can be is going on.");
+            fixture.Tool.OnDeactivate();
+            var work = (IUvToolOwnWork)fixture.Tool;
+            var blocker = new UiJob("Another tab's work").InSlices("Holding the strip", OneStep);
+            Assert.IsTrue(blocker.Start(pump: false));
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (fixture.Running != null)
+                {
+                    Assert.Less(clock.Elapsed.TotalSeconds, 180, "The read of where the player can be did not end.");
+                    yield return null;
+                }
+                for (int i = 0; i < 5; i++)
+                    yield return null;
+                Assert.IsTrue(work.OwnWorkInFlight, "It waits, and the strip shows that it does: "
+                    + ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+                Assert.IsNull(fixture.Result);
+                Assert.AreSame(blocker, UiJob.Current);
+            }
+            finally
+            {
+                blocker.Cancel();
+                ProbeStructureIntegrationFixture.CompleteRead(blocker);
+            }
+            var waiting = System.Diagnostics.Stopwatch.StartNew();
+            while (fixture.Result == null || work.OwnWorkInFlight || fixture.Tool.Busy)
+            {
+                Assert.Less(waiting.Elapsed.TotalSeconds, 180, "The calculation did not go on after the other job: "
+                    + ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+                yield return null;
+            }
+            ProbeStructureIntegrationFixture.AssertCalculated(fixture.Result, room.name);
         }
 
         [Test]

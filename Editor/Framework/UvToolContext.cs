@@ -61,6 +61,52 @@ namespace SashaRX.UnityMeshLab
 
         internal Transform PreviewRoot => LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null;
 
+        /// <summary>
+        /// Turns the window's canvas to the 3D view, for a tab whose next click is on the model while the UV layout shows.
+        /// Set by the window; null where a context has none (batch, tests).
+        /// </summary>
+        internal Action ShowModelIn3D;
+
+        /// <summary>
+        /// Why the model cannot be read again now, in words for a button that is off: work on it is in flight, or a tab
+        /// holds work that is in no file yet and would go with the meshes. Null while nothing stands in the way. A button
+        /// that changes what the model is made of and then calls <see cref="Refresh"/> (Add LODGroup) takes it as its
+        /// <c>blockedBy</c>.
+        /// </summary>
+        internal string ModelKeptBy => KeepsModel?.Invoke();
+
+        /// <summary>Set by the window, which knows the tabs; null where a context has none (batch, tests).</summary>
+        internal Func<string> KeepsModel;
+
+        /// <summary>
+        /// The Scene view is held on one level of the shown model, whatever the distance (<see cref="HoldSceneLod"/>).
+        /// </summary>
+        internal bool SceneLodHeld { get; private set; }
+
+        /// <summary>Holds the Scene view on a level of the shown model; -1 lets it switch by distance again.</summary>
+        internal void HoldSceneLod(int level)
+        {
+            SceneLodHeld = level >= 0 && LodGroup != null;
+            if (LodGroup != null) LodGroup.ForceLOD(level);
+        }
+
+        /// <summary>
+        /// What the tabs hold of the model that no file has yet, in words ("the new lightmap UVs (UV2 Transfer)"), for a
+        /// question asked before the model is read again or <paramref name="next"/> takes its place: the work of a tab that
+        /// goes on where the model goes is no part of it. Null when nothing would be lost.
+        /// </summary>
+        internal string UnsavedWork(GameObject next = null) => NamesUnsaved?.Invoke(next);
+
+        /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: every tab lets go of its own.</summary>
+        internal void DropUnsavedWork(GameObject next) => DropsUnsaved?.Invoke(next);
+
+        /// <summary>The saved UV2 of FBX files went (<see cref="SavedUv2Removal"/>); true: the model shown is made of them, and was read again.</summary>
+        internal Action<bool> SavedUv2Removed;
+
+        // Set by the window, which knows the tabs; null where a context has none (batch, tests).
+        internal Func<GameObject, string> NamesUnsaved;
+        internal Action<GameObject> DropsUnsaved;
+
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
         public int AtlasResolution;
@@ -138,6 +184,11 @@ namespace SashaRX.UnityMeshLab
         public bool SewCutUvShells;
 
         internal bool CaptureNextTransfer;
+        /// <summary>
+        /// A sweep runs with settings of its own in this context: UV2 Transfer, opened meanwhile, neither loads nor
+        /// keeps settings and takes no change of them until it is over.
+        /// </summary>
+        internal bool SettingsLent;
         internal TransferCaseCapture DiagnosticCapture;
 
         /// <summary>
@@ -221,7 +272,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Target lightmap density in texels per meter. Used only when
         /// <see cref="RepackResolutionMode"/> is <see cref="ResolutionMode.AutoFromTexelDensity"/>.
-        /// Default 10 texels/m matches a typical Unity progressive lightmap baseline.
+        /// Default 10 texels/m (Project Settings > Mesh Lab) matches a typical Unity progressive lightmap baseline.
         /// </summary>
         public float LightmapDensity = 10f;
 
@@ -231,6 +282,7 @@ namespace SashaRX.UnityMeshLab
         {
             var ps = MeshLabProjectSettings.Instance;
             AtlasResolution = ps.atlasResolution;
+            LightmapDensity = ps.StartDensity;
             ShellPaddingPx  = ps.shellPaddingPx;
             BorderPaddingPx = ps.borderPaddingPx;
             RepackPerMesh   = ps.repackPerMesh;
@@ -269,9 +321,9 @@ namespace SashaRX.UnityMeshLab
         public bool PostResetColoring;
 
         // ── Pipeline state ──
-        /// <summary>True after successful UV2 repack of the source LOD. Enables the Transfer tab and affects <see cref="DMesh"/> selection. Reset on Refresh or ResetPipelineState.</summary>
+        /// <summary>True after successful UV2 repack of the source LOD. Lets Transfer to LODs run and affects <see cref="DMesh"/> selection. Reset on Refresh or ResetWorkingCopies.</summary>
         public bool HasRepack;
-        /// <summary>True after successful UV2 transfer to target LODs. Enables the Apply button. Reset on Refresh or ResetPipelineState.</summary>
+        /// <summary>True after successful UV2 transfer to target LODs. There is a new UV2 to save. Reset on Refresh or ResetWorkingCopies.</summary>
         public bool HasTransfer;
 
         /// <summary>

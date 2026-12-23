@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab {
                         ". Update this package to the commit whose Build Native Libraries run finished, then restart Unity.");
                 }
             } catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException) {
-                throw new InvalidOperationException("The foil unwrapper needs the meshlab_foil native plugin. Install the binaries from Build Native Libraries for this commit, then restart Unity, or switch Unwrapper back to xatlas.", e);
+                throw new InvalidOperationException("The foil unwrapper needs the meshlab_foil native plugin. Install the binaries from Build Native Libraries for this commit, then restart Unity, or set 'Unwrap method' to Standard.", e);
             }
         }
 

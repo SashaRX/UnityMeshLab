@@ -1,7 +1,10 @@
 // PrepareSummary.cs — a run over several targets as one table: a row per target, a column per step of the chain, each
-// cell what the step came to for that target (left out, as it was, changed, a warning, an error). The Prepare tab
-// draws it over the picked target's report, and a batch run writes it as a CSV file (PrepareBatch -prepareTable). A
-// step every target left out has no column: the table shows what the run did. Pure data: no Unity object is read.
+// cell what the step came to for that target (left out, nothing to do, would change, changed, a warning, an error). The
+// Prepare tab draws it over the picked target's report, and a batch run writes it as a CSV file (PrepareBatch
+// -prepareTable). A step every target left out has no column: the table shows what the run did.
+//
+// The run in one sentence is Headline: the tab's line over its result, the menu's and Run on First Import's line in the
+// log. What a preview found is told as what would change, never as changed. Pure data: no Unity object is read.
 
 using System;
 using System.Collections.Generic;
@@ -13,7 +16,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class PrepareSummary
     {
         /// <summary>What a step came to for one target, in the order of how much it asks of the user.</summary>
-        internal enum Cell { Skipped, Unchanged, Changed, Warning, Error }
+        internal enum Cell { Skipped, Unchanged, WouldChange, Changed, Warning, Error }
 
         /// <summary>One target of the run.</summary>
         internal sealed class Row
@@ -25,6 +28,18 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The target as a whole: an Error when it was not applied.</summary>
             internal Cell overall;
             internal string Name => result.Target.Name;
+
+            /// <summary>The Result column's word: how the target came out of the run.</summary>
+            internal string Word
+            {
+                get
+                {
+                    if (!result.Reached) return "not reached";
+                    if (result.NoRecipe) return "no recipe";
+                    if (result.Refused == null) return PrepareSummary.Word(overall);
+                    return result.PartlyApplied ? "in part" : "not applied";
+                }
+            }
         }
 
         /// <summary>The step names the run's targets took, in the chain's order; a step every target left out is not one.</summary>
@@ -63,10 +78,11 @@ namespace SashaRX.UnityMeshLab
             for (int c = 0; c < steps.Count; c++)
             {
                 var step = result.Steps.FirstOrDefault(s => s.Step.Name == steps[c]);
-                row.cells[c] = step == null || step.Skipped != null ? Cell.Skipped : Of(step.Report.Level);
+                row.cells[c] = step == null || step.Skipped != null ? Cell.Skipped : Of(step.Report.Level, step.Made);
                 row.words[c] = step == null ? "not reached" : Words(step);
             }
-            row.overall = result.Refused != null ? Cell.Error : Of(result.Level);
+            if (result.Refused != null) row.overall = Cell.Error;
+            else row.overall = result.Reached && !result.NoRecipe ? Of(result.Level, result.ChangesMade) : Cell.Skipped;
             return row;
         }
 
@@ -80,7 +96,7 @@ namespace SashaRX.UnityMeshLab
             if (step.Skipped != null) return text.ToString();
             foreach (var line in step.Report.Lines)
             {
-                text.Append('\n').Append(line.level).Append(": ");
+                text.Append('\n').Append(PrepareReport.Word(line.level, step.Made)).Append(": ");
                 if (!string.IsNullOrEmpty(line.subject)) text.Append(line.subject).Append(": ");
                 text.Append(line.message);
                 if (line.details != null)
@@ -89,11 +105,12 @@ namespace SashaRX.UnityMeshLab
             return text.ToString();
         }
 
-        static Cell Of(PrepareLevel level)
+        /// <summary>A report's level as a cell; <paramref name="made"/>: whether its changes stand.</summary>
+        internal static Cell Of(PrepareLevel level, bool made)
         {
             switch (level)
             {
-                case PrepareLevel.Changed: return Cell.Changed;
+                case PrepareLevel.Changed: return made ? Cell.Changed : Cell.WouldChange;
                 case PrepareLevel.Warning: return Cell.Warning;
                 case PrepareLevel.Error: return Cell.Error;
                 default: return Cell.Unchanged;
@@ -106,15 +123,69 @@ namespace SashaRX.UnityMeshLab
             switch (cell)
             {
                 case Cell.Changed: return "changed";
+                case Cell.WouldChange: return "would change";
                 case Cell.Warning: return "warning";
                 case Cell.Error: return "error";
-                case Cell.Unchanged: return "as it was";
+                case Cell.Unchanged: return "ok";
                 default: return "—";
             }
         }
 
         /// <summary>How many targets came to <paramref name="cell"/> as a whole.</summary>
         internal int Count(Cell cell) => rows.Count(r => r.overall == cell);
+
+        /// <summary>
+        /// The run in a sentence: "Preview: 3 models, 2 would change, 1 would be stopped by errors. Nothing has been changed."
+        /// <paramref name="asked"/>: how many targets it was started over; those it has no result of, or that it was stopped
+        /// before, are counted as not reached. <paramref name="what"/>: "Preview", "Apply", with a time or where it came from.
+        /// </summary>
+        internal static string Headline(string what, int asked, UiJobOutcome outcome, IReadOnlyList<PrepareResult> results, bool preview)
+        {
+            var reached = results.Where(r => r.Reached).ToList();
+            var parts = new List<string>();
+            int left = Math.Max(asked, results.Count) - reached.Count;
+            parts.Add(left == 0 ? Counted(reached.Count, results) : $"{reached.Count} of {Counted(reached.Count + left, results)} done, {left} {(outcome == UiJobOutcome.Done ? "without a result" : "not reached")}");
+            void Say(int count, string words) { if (count > 0) parts.Add($"{count} {words}"); }
+            int stopped = reached.Count(r => r.Refused != null && !r.PartlyApplied);
+            int without = reached.Count(r => r.NoRecipe);
+            if (preview && reached.Count > 0 && reached.All(r => r.OnlyChecks))
+            {
+                Say(reached.Count(r => r.Level == PrepareLevel.Error), "with errors");
+                Say(reached.Count(r => r.Level == PrepareLevel.Warning), "with warnings");
+                Say(reached.Count(r => r.Level < PrepareLevel.Warning), "passed");
+            }
+            else if (preview)
+            {
+                int blocked = reached.Count(r => r.BlocksApply);
+                Say(reached.Count(r => r.Changes && !r.BlocksApply), "would change");
+                Say(blocked, "would be stopped by errors");
+                Say(reached.Count(r => !r.Changes && !r.BlocksApply && !r.NoRecipe), "with nothing to change");
+            }
+            else
+            {
+                Say(reached.Count(r => r.Refused == null && r.ChangesMade), "changed");
+                Say(reached.Count(r => r.PartlyApplied), "changed only in part");
+                Say(stopped, "not applied");
+                Say(reached.Count(r => r.Refused == null && !r.ChangesMade && !r.NoRecipe), "already prepared");
+            }
+            Say(without, "with no recipe");
+            string ended = outcome == UiJobOutcome.Done ? "" : outcome == UiJobOutcome.Cancelled ? ", cancelled" : ", stopped by an error";
+            bool changed = !preview && reached.Any(r => r.ChangesMade);
+            return $"{what}{ended}: {string.Join(", ", parts)}.{(changed ? "" : " Nothing has been changed.")}";
+        }
+
+        // Models where the run was over models alone, else by what they are.
+        static string Counted(int count, IReadOnlyList<PrepareResult> results)
+        {
+            var kinds = results.Select(r => r.Target.Kind).Distinct().ToList();
+            if (kinds.Count != 1) return MeshValidation.Plural(count, "object", "objects");
+            switch (kinds[0])
+            {
+                case PrepareTargetKind.ModelAsset: return MeshValidation.Plural(count, "model", "models");
+                case PrepareTargetKind.PrefabAsset: return MeshValidation.Plural(count, "prefab", "prefabs");
+                default: return MeshValidation.Plural(count, "scene object", "scene objects");
+            }
+        }
 
         /// <summary>
         /// Two rows by a column: <see cref="NameColumn"/>, <see cref="ResultColumn"/>, else a step's cell (more to look at

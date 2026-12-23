@@ -1,18 +1,19 @@
-// FoliageNormalsTool.cs — the Foliage Normals tab, drawn through the shared layer (Editor/Ui).
-// A pipeline of stages (Capture, Scatter, Build Proxy, Smooth, Remesh, Transfer), each a
-// UiStageRow: its state, what it holds, its settings and its action. The pipeline runs as the
-// tab's own work: it goes on behind another tab, progress and Cancel stand in the hub's strip.
+// FoliageNormalsTool.cs — the Foliage Normals tab: the plant it works on, the run, what of the
+// result is current, kept or only in memory, saving, and the 3D view. Its column is
+// FoliageNormalsTool.Sidebar.cs. The pipeline runs as the tab's own work: it goes on behind
+// another tab, progress and Cancel stand in the hub's strip.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("foliage_normals", MeshLabLibraries.Geometry, MeshLabLibraries.Remesh, MeshLabLibraries.VertexChannels, MeshLabLibraries.Assets)]
-    internal sealed class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod
+    internal sealed partial class FoliageNormalsTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod, IUvToolSave, IUvToolUnsaved, IUvToolWorkRoot
     {
         internal enum Preview
         {
@@ -22,14 +23,18 @@ namespace SashaRX.UnityMeshLab
         public override string ToolId => "foliage_normals";
         public override int ToolOrder => 36;
         internal readonly FoliageNormalsPipeline pipeline = new FoliageNormalsPipeline();
-        internal FoliageNormalsSettings settings = new FoliageNormalsSettings { sampleByCount = true, maximumPrimitiveCount = 2000 };
+        internal FoliageNormalsSettings settings = Defaults();
         internal GameObject root;
         internal Preview preview = Preview.SelectionMask;
         internal bool afterNormals = true, showNormalDirections;
         internal bool followSelection = true;
         internal readonly FoliageNormalsPreview sourcePreview = new FoliageNormalsPreview();
-        GameObject lastSelection, pendingRoot;
-        bool hasPendingRoot, pendingHierarchyRefresh;
+        GameObject lastSelection;
+        // Another plant is selected while this one's result is not saved: it is taken once the result is saved or dropped.
+        bool heldBack;
+        // The user let the run in flight go: what it made goes as soon as it stops.
+        bool dropWhenIdle;
+        bool pendingHierarchyRefresh;
         bool previewCaptured;
         GameObject previewCapturedRoot;
         float normalLength = .025f;
@@ -38,25 +43,68 @@ namespace SashaRX.UnityMeshLab
         // The tab was left: its model preview is let go until it is shown again (a run may go on meanwhile).
         bool away;
         internal bool showSamplePoints;
-        public bool CanExportFbx => FoliageFbxExport.Available && CanApplyPreview;
+        public bool CanExportFbx => FoliageFbxExport.Available && saveProblem == null && CanApplyPreview;
         internal bool showProxyEdges = true, showProxySurface = true;
         internal float proxyOpacity = .25f;
-        bool? previewCanApply;
+
+        // What drawing asks of the result, worked out once and again after an event that can change it (ResultChanged):
+        // the first compares the meshes read with the scene's.
+        bool? currentResult, appliedResult, defaultStages;
+        bool staleRead;
+        FoliageNormalsPipeline.Stage? staleStage;
+        void ResultChanged()
+        {
+            currentResult = appliedResult = defaultStages = null;
+            staleRead = false;
+        }
+
+        /// <summary>The first stage made with other settings than those on the screen; null when the result is of these.</summary>
+        internal FoliageNormalsPipeline.Stage? StaleStage
+        {
+            get
+            {
+                if (staleRead) return staleStage;
+                staleStage = pipeline.StaleFrom(settings, root);
+                staleRead = true;
+                return staleStage;
+            }
+        }
+
+        /// <summary>There is a result of these settings and of the plant as it is: it can be applied and saved.</summary>
         internal bool CanApplyPreview
         {
             get
             {
-                if (pipeline.IsRunning || !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer)) return false;
-                if (!previewCanApply.HasValue) previewCanApply = pipeline.CanApply;
-                return previewCanApply.Value;
+                if (pipeline.IsRunning || !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer) || StaleStage != null) return false;
+                currentResult ??= pipeline.CanApply;
+                return currentResult.Value;
             }
         }
+
+        bool Applied => appliedResult ??= pipeline.IsApplied;
+
+        // Why the plant's normals cannot be saved into its FBX, known from the moment it is selected; null when they can.
+        string saveProblem;
+        bool saveProblemTangents;
+        // The leaves the 3D view paints were read for this choice of them.
+        string shownLeaves;
+        // The result a new FBX holds already: nothing is lost with it.
+        FoliageNormalTransfer.Diagnostics keptResult;
+        // What the last Apply or save did, until the next run.
+        string outcome;
+        internal string Outcome => outcome;
+        UiState outcomeState;
+        bool outcomeCarried;
+
         MeshRenderer[] availableRenderers = Array.Empty<MeshRenderer>();
-        Material[] availableMaterials = Array.Empty<Material>();
-        int submeshCount;
+        Material[] availableMaterials = Array.Empty<Material>(), likelyLeaves = Array.Empty<Material>();
+        string[] submeshNames = Array.Empty<string>();
+        bool plantInPrefab;
         const string Prefs = "MeshLab.FoliageNormals.Settings";
         const string Fold = "FoliageNormals.";
         const string RunningBlock = "Foliage Normals is running: wait, or Cancel it in the strip at the bottom.";
+
+        static FoliageNormalsSettings Defaults() => new FoliageNormalsSettings { sampleByCount = true, maximumPrimitiveCount = 2000 };
 
         public FoliageNormalsTool()
         {
@@ -78,8 +126,17 @@ namespace SashaRX.UnityMeshLab
 
         void PipelineChanged()
         {
-            previewCanApply = null;
-            if (!pipeline.IsRunning) cancelling = false;
+            ResultChanged();
+            if (!pipeline.IsRunning)
+            {
+                cancelling = false;
+                if (dropWhenIdle)
+                {
+                    dropWhenIdle = false;
+                    DropResult();
+                    return;
+                }
+            }
             if (IsActive) RefreshHierarchyWhenIdle();
             ValidateComparisonPreview();
             bool captured = pipeline.Has(FoliageNormalsPipeline.Stage.Capture);
@@ -87,6 +144,7 @@ namespace SashaRX.UnityMeshLab
             {
                 previewCaptured = captured;
                 previewCapturedRoot = pipeline.CapturedRoot;
+                ReadSaveProblem();
                 if (IsActive) RefreshSourcePreview();
             }
             if (IsActive) Repaint();
@@ -139,13 +197,14 @@ namespace SashaRX.UnityMeshLab
                 AssemblyReloadEvents.beforeAssemblyReload += Clear;
                 reloadHooked = true;
             }
-            FollowSelection();
-            // The result was kept while the tab was away; what changed in the scene meanwhile drops it.
-            previewCanApply = null;
+            FollowWaitingSelection();
+            // The result was kept while the tab was away; a plant changed in the scene meanwhile drops it.
+            ResultChanged();
             if (!pipeline.IsRunning)
             {
                 RefreshFilters();
-                pipeline.InvalidateChanged(settings, root);
+                DropChangedPlant();
+                ReadSaveProblem();
             }
             RefreshSourcePreview();
             FollowSelectionChanges(FollowSelection, true);
@@ -168,8 +227,7 @@ namespace SashaRX.UnityMeshLab
             UnsubscribeTick(Tick);
             // A selection made while away is followed on return.
             lastSelection = null;
-            hasPendingRoot = false;
-            pendingRoot = null;
+            heldBack = false;
             pendingHierarchyRefresh = false;
             sourcePreview.Dispose();
             EditorPrefs.SetString(Prefs, JsonUtility.ToJson(settings));
@@ -223,12 +281,11 @@ namespace SashaRX.UnityMeshLab
         }
         void Tick()
         {
-            if (hasPendingRoot && !pipeline.IsRunning)
+            if (heldBack && !pipeline.IsRunning && Unsaved == null)
             {
-                var next = pendingRoot;
-                hasPendingRoot = false;
-                pendingRoot = null;
-                SetRoot(next);
+                heldBack = false;
+                lastSelection = null;
+                FollowWaitingSelection();
             }
             if (pipeline.IsRunning)
             {
@@ -237,10 +294,9 @@ namespace SashaRX.UnityMeshLab
         }
         void Clear()
         {
-            previewCanApply = null;
+            ResultChanged();
             pendingHierarchyRefresh = false;
-            hasPendingRoot = false;
-            pendingRoot = null;
+            heldBack = false;
             sourcePreview.Dispose();
             EditorPrefs.SetString(Prefs, JsonUtility.ToJson(settings));
             pipeline.Dispose();
@@ -248,18 +304,17 @@ namespace SashaRX.UnityMeshLab
         public override void OnRefresh()
         {
             if (assetWriteInProgress) return;
-            previewCanApply = null;
-            if (!pipeline.IsRunning)
-            {
-                pipeline.InvalidateChanged(settings, root);
-            }
+            ResultChanged();
+            RefreshFilters();
+            DropChangedPlant();
+            ReadSaveProblem();
             // The model's preview is not built again for a tab that was left.
             if (!away) RefreshSourcePreview();
         }
 
         void HierarchyChanged()
         {
-            previewCanApply = null;
+            ResultChanged();
             pendingHierarchyRefresh = true;
             RefreshHierarchyWhenIdle();
             Repaint();
@@ -270,9 +325,35 @@ namespace SashaRX.UnityMeshLab
             if (!pendingHierarchyRefresh || pipeline.IsRunning || assetWriteInProgress) return;
             pendingHierarchyRefresh = false;
             RefreshFilters();
-            pipeline.InvalidateChanged(settings, root);
+            DropChangedPlant();
+            ReadSaveProblem();
             RefreshSourcePreview();
         }
+
+        // A plant that was edited, moved or given other materials is no longer the one that was read: said, never silent.
+        void DropChangedPlant()
+        {
+            bool made = pipeline.Has(FoliageNormalsPipeline.Stage.Transfer);
+            pipeline.DropChangedSource(root);
+            if (made && !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer))
+                Tell(UiState.Warning, $"The plant changed, so its new normals no longer fit it and were dropped. Press {FoliageNormalsWords.MakeNormals} again.");
+        }
+
+        /// <summary>
+        /// A setting was changed. The result stays, marked as made with other settings (<see cref="StaleStage"/>), and
+        /// cannot be saved until it is made again; setting the value back makes it current again.
+        /// </summary>
+        internal void SettingsChanged()
+        {
+            ResultChanged();
+            pipeline.ForgetOtherBudgetFailure(settings, root);
+            bool otherLeaves = shownLeaves != LeavesKey;
+            if (otherLeaves || saveProblemTangents != settings.recalculateTangents) ReadSaveProblem();
+            if (otherLeaves) RefreshSourcePreview();
+            EditorPrefs.SetString(Prefs, JsonUtility.ToJson(settings));
+        }
+
+        string LeavesKey => FoliageNormalsPipeline.Key(FoliageNormalsPipeline.Stage.Capture, settings, root);
 
         void SourceChannelsChanged(Mesh mesh)
         {
@@ -313,23 +394,83 @@ namespace SashaRX.UnityMeshLab
             var selected = Selection.activeGameObject;
             if (selected == lastSelection) return;
             lastSelection = selected;
-            hasPendingRoot = false;
-            pendingRoot = null;
+            heldBack = false;
             if (!selected || EditorUtility.IsPersistent(selected)) return;
             var next = FoliageLodSelection.SelectionRoot(selected);
             if (!next) return;
             if (next == root) return;
-            if (pipeline.IsRunning)
+            // Selecting is a look at something: it never costs a result. The window says what is held and offers the choice.
+            if (pipeline.IsRunning || Unsaved != null)
             {
-                pendingRoot = next;
-                hasPendingRoot = true;
-                pipeline.Cancel();
+                heldBack = true;
                 return;
             }
             SetRoot(next);
         }
 
-        void RefreshSourcePreview() => sourcePreview.Refresh(root, settings, pipeline);
+        // The plant selected during a run, or while the tab was away, takes the tab: why the run of the last plant failed
+        // goes with that plant, so it is said beside the new one, by the old one's name.
+        void FollowWaitingSelection()
+        {
+            var last = root;
+            string failure = pipeline.Failure;
+            FollowSelection();
+            if (failure != null && last && root != last) Tell(UiState.Error, $"'{last.name}': {FoliageNormalsWords.Failure(failure)}");
+        }
+
+        // ── What is only in memory (the window keeps the model meanwhile) ──
+
+        public string Unsaved
+        {
+            get
+            {
+                if (dropWhenIdle) return null;
+                if (pipeline.IsRunning) return "the leaf normals being made";
+                if (!pipeline.CapturedRoot) return null;
+                if (pipeline.Has(FoliageNormalsPipeline.Stage.Transfer)) return ResultKept ? null : "the new leaf normals";
+                // A shape left by a run that failed or was cancelled is no work of the user's.
+                bool shape = pipeline.Has(FoliageNormalsPipeline.Stage.Envelope) && pipeline.Failure == null && !pipeline.WasCancelled;
+                return shape ? "the shape for the leaf normals" : null;
+            }
+        }
+
+        /// <summary>
+        /// The plant the unsaved work is on. The window may show a part of it, or nothing where the plant is a parent
+        /// with no LODGroup and no mesh of its own.
+        /// </summary>
+        public GameObject WorkRoot => pipeline.CapturedRoot ? pipeline.CapturedRoot : root;
+
+        public bool OutlivesRoot => false;
+
+        // In a new FBX, or on the scene object where no FBX can take it.
+        bool ResultKept => ReferenceEquals(keptResult, pipeline.TransferDiagnostics) ||
+            (saveProblem != null || !FoliageFbxExport.Available) && Applied;
+
+        public void DropUnsaved()
+        {
+            if (!pipeline.IsRunning)
+            {
+                DropResult();
+                return;
+            }
+            dropWhenIdle = true;
+            CancelOwnWork();
+        }
+
+        void DropResult()
+        {
+            outcome = null;
+            pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
+            if (!IsActive) return;
+            lastSelection = null;
+            FollowSelection();
+        }
+
+        void RefreshSourcePreview()
+        {
+            shownLeaves = LeavesKey;
+            sourcePreview.Refresh(root, settings, pipeline);
+        }
 
         internal void SetRoot(GameObject source)
         {
@@ -345,8 +486,13 @@ namespace SashaRX.UnityMeshLab
             settings.filterRenderers = false;
             previewLod = 0;
             preview = Preview.SelectionMask;
+            // What a save said is still said beside the plant that follows it, once: a save lets the selection go on.
+            if (outcomeState != UiState.Ok || outcomeCarried) outcome = null;
+            outcomeCarried = true;
             pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
             RefreshFilters();
+            if (settings.selection == FoliageFaceSelection.SelectedMaterials) settings.materials = (Material[])likelyLeaves.Clone();
+            ReadSaveProblem();
             RefreshSourcePreview();
             Repaint();
         }
@@ -354,471 +500,112 @@ namespace SashaRX.UnityMeshLab
         void RefreshFilters()
         {
             availableRenderers = root ? root.GetComponentsInChildren<MeshRenderer>() : Array.Empty<MeshRenderer>();
+            plantInPrefab = root && PrefabStageUtility.GetPrefabStage(root) != null;
             var materials = new List<Material>();
             var listed = new HashSet<Material>();
-            submeshCount = 0;
+            var submeshes = new List<List<string>>();
             foreach (var r in availableRenderers)
             {
-                foreach (var m in r.sharedMaterials)
+                var slots = r.sharedMaterials;
+                foreach (var m in slots)
                 {
                     if (m && listed.Add(m)) materials.Add(m);
                 }
 
-                var f = r.GetComponent<MeshFilter>();
-                if (f && f.sharedMesh)
-                {
-                    submeshCount = Math.Max(submeshCount, f.sharedMesh.subMeshCount);
-                }
+                var mesh = FoliageLodSelection.SharedMesh(r);
+                if (!mesh) continue;
+                while (submeshes.Count < mesh.subMeshCount) submeshes.Add(new List<string>());
+                for (int i = 0; i < mesh.subMeshCount && i < slots.Length; i++)
+                    if (slots[i] && !submeshes[i].Contains(slots[i].name)) submeshes[i].Add(slots[i].name);
             }
             availableMaterials = materials.ToArray();
+            likelyLeaves = FoliageLeafMaterials.Guess(availableMaterials);
+            // A ticked material deleted since is no leaf any more, nor any choice the user can see.
+            if (settings.materials.Any(material => !material)) settings.materials = settings.materials.Where(material => material).ToArray();
+            submeshNames = submeshes.Select((names, i) => names.Count == 0 ? $"Submesh {i}" : $"Submesh {i}: {Listed(names)}").ToArray();
         }
 
+        // ── Saving ──
 
-        // ── Sidebar: the source, the stages one under another, the output, the preview ──
-
-        bool VoxelSource => settings.normalSource == FoliageNormalSource.VoxelEnvelope;
-
-        static string StageTitle(FoliageNormalsPipeline.Stage stage) => stage switch
+        // The FBX import settings a save needs are looked at when the plant is taken, not after the work is done.
+        void ReadSaveProblem()
         {
-            FoliageNormalsPipeline.Stage.Capture => "Capture",
-            FoliageNormalsPipeline.Stage.Scatter => "Scatter",
-            FoliageNormalsPipeline.Stage.Envelope => "Build Proxy",
-            FoliageNormalsPipeline.Stage.Smooth => "Smooth",
-            FoliageNormalsPipeline.Stage.Remesh => "Remesh Proxy",
-            _ => "Transfer",
-        };
-
-        /// <summary>The stages this source runs: a sphere or a hemisphere needs no scatter, smoothing or remesh.</summary>
-        internal IEnumerable<FoliageNormalsPipeline.Stage> Stages()
-        {
-            yield return FoliageNormalsPipeline.Stage.Capture;
-            if (VoxelSource) yield return FoliageNormalsPipeline.Stage.Scatter;
-            yield return FoliageNormalsPipeline.Stage.Envelope;
-            if (VoxelSource)
+            saveProblemTangents = settings.recalculateTangents;
+            saveProblem = null;
+            if (!root || !FoliageFbxExport.Available) return;
+            var read = new HashSet<string>();
+            foreach (var mesh in LeafMeshes())
             {
-                yield return FoliageNormalsPipeline.Stage.Smooth;
-                yield return FoliageNormalsPipeline.Stage.Remesh;
-            }
-            yield return FoliageNormalsPipeline.Stage.Transfer;
-        }
-
-        /// <summary>A stage as its row shows it: its number among this source's stages, its state and what it holds.</summary>
-        internal UiStage StageRow(FoliageNormalsPipeline.Stage stage, string tooltip)
-        {
-            int number = Stages().TakeWhile(s => s != stage).Count() + 1;
-            var row = new UiStage { Number = number, Title = StageTitle(stage), Tooltip = tooltip };
-            if (pipeline.RunningStage == stage)
-            {
-                row.State = UiState.Running;
-                row.Progress = -1f;
-                return row;
-            }
-            if (stage == FoliageNormalsPipeline.Stage.Envelope && pipeline.EnvelopeBudgetExceeded != null)
-            {
-                row.State = UiState.Error;
-                row.Summary = $"{pipeline.EnvelopeBudgetExceeded.TriangleCount:N0} tris, over the budget";
-                return row;
-            }
-            if (!pipeline.Has(stage))
-            {
-                row.State = UiState.NotRun;
-                return row;
-            }
-            row.State = UiState.Ok;
-            switch (stage)
-            {
-                case FoliageNormalsPipeline.Stage.Capture:
-                    row.Summary = $"{pipeline.Targets.Count:N0} meshes, {pipeline.CaptureSourceCount:N0} proxy sources";
-                    break;
-                case FoliageNormalsPipeline.Stage.Scatter when pipeline.Samples != null:
-                    var s = pipeline.Samples;
-                    row.Summary = $"{s.samples.Length:N0} spheres, islands {s.coveredIslands:N0}/{s.islands:N0}";
-                    if (s.coveredIslands < s.islands) row.State = UiState.Warning;
-                    break;
-                case FoliageNormalsPipeline.Stage.Envelope:
-                    row.Summary = pipeline.Envelope != null ? $"{pipeline.Envelope.TriangleCount:N0} tris, {pipeline.ProxyComponents} parts" : pipeline.NormalSource.ToString();
-                    break;
-                case FoliageNormalsPipeline.Stage.Smooth when pipeline.SmoothDiagnostics != null:
-                    row.Summary = $"volume {pipeline.SmoothDiagnostics.VolumeChange:+0.0%;-0.0%;0%}";
-                    break;
-                case FoliageNormalsPipeline.Stage.Remesh when pipeline.Remeshed != null:
-                    row.Summary = $"{pipeline.Remeshed.TriangleCount:N0} tris";
-                    break;
-                case FoliageNormalsPipeline.Stage.Transfer when pipeline.TransferDiagnostics != null:
-                    var t = pipeline.TransferDiagnostics;
-                    row.Summary = t.misses > 0 ? $"{t.transferred:N0} vertices, {t.misses:N0} missed" : $"{t.transferred:N0} vertices";
-                    if (t.transferred == 0) row.State = UiState.Warning;
-                    break;
-            }
-            return row;
-        }
-
-        public override void OnDrawSidebar()
-        {
-            string busy = pipeline.IsRunning ? RunningBlock : null;
-            using (new EditorGUI.DisabledScope(pipeline.IsRunning))
-            {
-                EditorGUI.BeginChangeCheck();
-                DrawSource();
-                DrawCapture(busy);
-                if (VoxelSource)
-                {
-                    DrawScatter(busy);
-                    DrawEnvelope(busy);
-                    DrawSmooth(busy);
-                    DrawRemesh(busy);
-                }
-                else DrawShape(busy);
-                DrawTransfer(busy);
-                if (EditorGUI.EndChangeCheck())
-                {
-                    pipeline.InvalidateChanged(settings, root);
-                    RefreshSourcePreview();
-                    EditorPrefs.SetString(Prefs, JsonUtility.ToJson(settings));
-                }
-            }
-            DrawOutput(busy);
-            DrawPreviewSettings();
-            DrawDiagnostics();
-        }
-
-        void DrawSource()
-        {
-            UiSection.Draw("Source", () =>
-            {
-                bool follow = UiFields.Check("Follow selection", "Take the foliage root from the object selected in the scene.", followSelection);
-                if (follow != followSelection)
-                {
-                    followSelection = follow;
-                    lastSelection = null;
-                    if (follow) FollowSelection();
-                }
-                var selectedRoot = UiFields.Object("Root", "The foliage object: a LODGroup's root or a single model in the scene.", root);
-                if (selectedRoot != root) SetRoot(selectedRoot);
-                settings.normalSource = UiFields.Choice("Proxy shape",
-                    "Where the new normals come from. Voxel Envelope: a volume wrapped around spheres scattered over the foliage. " +
-                    "Sphere and Hemisphere: one smooth shape, stretched to the fit bounds; no Scatter, Smooth or Remesh.", settings.normalSource);
-                if (!root) UiStatus.Line(UiState.NotRun, "Select a foliage object in the scene.");
-                if (!string.IsNullOrEmpty(sourcePreview.Error)) UiStatus.Message(UiState.Warning, sourcePreview.Error);
-            });
-        }
-
-        void DrawCapture(string busy)
-        {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Capture,
-                "Read the foliage faces of every LOD. Normals go to the selected mesh family in every LOD; selected submesh numbers follow their materials across LODs.");
-            if (!UiStageRow.Header(Fold + "Capture", stage)) return;
-            settings.lod0Only = UiFields.Check("LOD0 proxy source", "Build the proxy from LOD0 only; off: from the lowest LOD there is.", settings.lod0Only);
-            settings.selection = UiFields.Choice("Foliage faces", "Which faces are foliage: they get the new normals and build the proxy.", settings.selection);
-            DrawRendererSelection();
-            DrawFaceSelection();
-            if (UiStageRow.Action("Capture", "Read the foliage faces again, dropping every later stage.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Capture);
-        }
-
-        string NoRoot => root ? null : "Select a foliage object first.";
-
-        void DrawRendererSelection()
-        {
-            bool useFilter = UiFields.Check("Choose renderers", "Take only the renderers ticked below.", settings.filterRenderers);
-            if (useFilter && !settings.filterRenderers)
-            {
-                settings.renderers = (MeshRenderer[])availableRenderers.Clone();
-            }
-
-            settings.filterRenderers = useFilter;
-            if (useFilter)
-            {
-                var selected = new List<MeshRenderer>(settings.renderers);
-                foreach (var r in availableRenderers)
-                {
-                    ToggleList(selected, r, r.name);
-                }
-
-                settings.renderers = selected.ToArray();
-                if (selected.Count == 0) UiStatus.Line(UiState.Warning, "No renderer ticked: tick at least one before Capture.");
-            }
-            else
-            {
-                settings.renderers = Array.Empty<MeshRenderer>();
+                // A copy shown by a preview for a moment is not what a run reads.
+                if (!mesh || (mesh.hideFlags & HideFlags.DontSave) != 0) continue;
+                string path = AssetDatabase.GetAssetPath(mesh);
+                if (!read.Add(path)) continue;
+                saveProblem = FoliageFbxExport.Problem(mesh, settings.recalculateTangents);
+                if (saveProblem != null) return;
             }
         }
 
-        void DrawFaceSelection()
+        // The meshes whose leaves were read, or before a run those the run would read.
+        IEnumerable<Mesh> LeafMeshes()
         {
-            if (settings.selection == FoliageFaceSelection.SelectedMaterials)
-            {
-                var selected = new List<Material>(settings.materials);
-                foreach (var m in availableMaterials)
-                {
-                    ToggleList(selected, m, m.name);
-                }
-
-                settings.materials = selected.ToArray();
-            }
-            if (settings.selection == FoliageFaceSelection.SelectedSubmeshIndices)
-            {
-                var selected = new List<int>(settings.submeshes);
-                for (int i = 0; i < submeshCount; i++)
-                {
-                    ToggleList(selected, i, "Submesh " + i);
-                }
-
-                settings.submeshes = selected.ToArray();
-            }
+            if (pipeline.Has(FoliageNormalsPipeline.Stage.Capture) && StaleStage != FoliageNormalsPipeline.Stage.Capture)
+                return pipeline.Targets.Select(t => t.source);
+            return availableRenderers.Where(HasLeaves).Select(FoliageLodSelection.ModelMesh);
         }
 
-        void DrawScatter(string busy)
+        bool HasLeaves(MeshRenderer renderer)
         {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Scatter, "Scatter spheres over the foliage faces: the volume the proxy wraps.");
-            if (!UiStageRow.Header(Fold + "Scatter", stage)) return;
-            settings.sampleByCount = UiFields.Check("By primitive count", "An exact count of spheres spread by surface area; off: by spacing.", settings.sampleByCount);
-            settings.maximumPrimitiveCount = Mathf.Clamp(UiFields.DelayedInt(settings.sampleByCount ? "Primitive count" : "Maximum primitives",
-                $"Spheres in all, 1 to {FoliageNormalsSettings.HardPrimitiveCap:N0}; with a count the radius follows the density.", settings.maximumPrimitiveCount),
-                1, FoliageNormalsSettings.HardPrimitiveCap);
-            if (!settings.sampleByCount)
-            {
-                settings.relativeSpacing = UiFields.Check("Relative to bounds", "Spacing as a share of the model's diagonal; off: in capture units.", settings.relativeSpacing);
-                settings.sampleSpacing = UiFields.Float(settings.relativeSpacing ? "Spacing / diagonal" : "Spacing", "The distance between spheres.", settings.sampleSpacing);
-                settings.minimumSamplesPerIsland = UiFields.IntSlider("Minimum / island", "Spheres every separate piece of foliage gets at least.", settings.minimumSamplesPerIsland, 1, 100);
-                settings.includeSourceVertices = UiFields.Check("Include vertices", "A sphere on every vertex too.", settings.includeSourceVertices);
-                settings.includeTriangleCentroids = UiFields.Check("Include centroids", "A sphere in every triangle's centre too.", settings.includeTriangleCentroids);
-                settings.dedupSpacingFraction = UiFields.Slider("Dedup / spacing", "Spheres closer than this share of the spacing become one.", settings.dedupSpacingFraction, .001f, 1);
-            }
-            settings.radiusMultiplier = UiFields.Slider("Radius / spacing", "A sphere's radius as a share of the spacing.", settings.radiusMultiplier, .1f, 10);
-            settings.sampleRadiusVariation = UiFields.Slider("Radius variation", "Random radius spread around the base size. Zero keeps uniform spheres; Seed repeats the pattern.", settings.sampleRadiusVariation, 0, .95f);
-            settings.deterministicSeed = UiFields.Int("Seed", "The same seed gives the same spheres.", settings.deterministicSeed);
-            if (UiStageRow.Action("Scatter", "Scatter the spheres, dropping the proxy built from the old ones.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Scatter);
+            if (!renderer || !renderer.enabled || MeshNaming.IsCollision(renderer.name)) return false;
+            if (settings.filterRenderers && Array.IndexOf(settings.renderers, renderer) < 0) return false;
+            return settings.selection != FoliageFaceSelection.SelectedMaterials ||
+                renderer.sharedMaterials.Any(material => Array.IndexOf(settings.materials, material) >= 0);
         }
 
-        void DrawEnvelope(string busy)
-        {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Envelope, "Wrap the spheres in one closed surface through a voxel grid.");
-            if (!UiStageRow.Header(Fold + "Envelope", stage)) return;
-            settings.voxelResolution = UiFields.IntSlider("Voxel resolution", "Voxels along the longest side: finer follows the spheres closer, with more triangles.", settings.voxelResolution, 4, 256);
-            settings.primitiveSubdivision = UiFields.IntSlider("Sphere subdivision", "How round each sphere is when voxelized.", settings.primitiveSubdivision, 0, 1);
-            settings.automaticProxyTriangleBudget = UiFields.Check("Automatic triangle budget",
-                $"The budget fits the proxy, up to {FoliageNormalsSettings.HardProxyTriangleCap:N0} triangles; the voxel resolution is kept.", settings.automaticProxyTriangleBudget);
-            if (!settings.automaticProxyTriangleBudget)
-                settings.maximumProxyTriangles = Mathf.Clamp(UiFields.DelayedInt("Triangle budget", "The most triangles the proxy may have.", settings.maximumProxyTriangles),
-                    4, FoliageNormalsSettings.HardProxyTriangleCap);
-            DrawEnvelopeBudgetRecovery(busy);
-            if (UiStageRow.Action("Build Proxy", "Build the proxy, dropping the later stages.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Envelope);
-        }
+        const string PressAgain = "The plant changed: press " + FoliageNormalsWords.MakeNormals + " again.";
+        const string SettingsMoved = "Settings changed: press " + FoliageNormalsWords.MakeNormals + " first.";
 
-        void DrawEnvelopeBudgetRecovery(string busy)
+        public string SaveNote => "Writes the new normals of the leaves, and their tangents, into the model's FBX, for every scene and prefab that uses it. Apply to Scene is not needed for it.";
+
+        public string SaveBlockedBy
         {
-            var failure = pipeline.EnvelopeBudgetExceeded;
-            if (failure == null) return;
-            if (failure.TriangleCount > FoliageNormalsSettings.HardProxyTriangleCap)
+            get
             {
-                UiStatus.Message(UiState.Error, $"{pipeline.Status} The proxy exceeds the {FoliageNormalsSettings.HardProxyTriangleCap:N0}-triangle hard cap: lower Voxel resolution and build again.");
-                return;
-            }
-            UiStatus.Message(UiState.Error, pipeline.Status);
-            if (UiActions.Button($"Set budget to {failure.TriangleCount:N0} and rebuild", "Raise the budget to what the proxy needs and build it again.",
-                    UiRole.Neutral, busy) && pipeline.IncreaseEnvelopeBudget(settings, root))
-            {
-                GUI.changed = true;
-                _ = Run(FoliageNormalsPipeline.Stage.Envelope);
+                if (pipeline.IsRunning) return RunningBlock;
+                if (!root) return "Select a plant first.";
+                if (saveProblem != null) return saveProblem;
+                if (!pipeline.Has(FoliageNormalsPipeline.Stage.Transfer)) return "No result yet: press " + FoliageNormalsWords.MakeNormals + ".";
+                if (StaleStage != null) return SettingsMoved;
+                return CanApplyPreview ? null : PressAgain;
             }
         }
 
-        void DrawSmooth(string busy)
+        // The button is off for it, and so is a save called from elsewhere.
+        void RequireCurrentSettings()
         {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Smooth, "Smooth the proxy (Taubin) so its normals turn gently.");
-            if (!UiStageRow.Header(Fold + "Smooth", stage)) return;
-            settings.smoothingIterations = UiFields.IntSlider("Iterations", "Smoothing passes; 0 keeps the voxel surface.", settings.smoothingIterations, 0, 100);
-            settings.smoothingStrength = UiFields.Slider("Strength", "How far a pass moves the surface.", settings.smoothingStrength, 0, 1);
-            if (UiSection.Fold(Fold + "Taubin", "Taubin parameters", false))
-            {
-                settings.lambda = UiFields.Float("Lambda (+)", "The shrinking step of a pass.", settings.lambda);
-                settings.mu = UiFields.Float("Mu (−)", "The inflating step that keeps the volume.", settings.mu);
-            }
-            if (UiStageRow.Action("Smooth", "Smooth the proxy again, dropping the later stages.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Smooth);
+            if (StaleStage != null) throw new InvalidOperationException(SettingsMoved);
         }
 
-        void DrawRemesh(string busy)
+        void Tell(UiState state, string words)
         {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Remesh,
-                "Even out the proxy's triangles: split, collapse and flip edges, then relax and project onto the smoothed envelope. Transfer uses this final proxy.");
-            if (!settings.remeshProxy) stage.State = UiState.Skipped;
-            if (!UiStageRow.Header(Fold + "Remesh", stage, ref settings.remeshProxy)) return;
-            settings.remeshEdgeLength = UiFields.Float("Edge length", "The target edge length; 0: the envelope's mean edge length.", settings.remeshEdgeLength);
-            settings.remeshIterations = UiFields.IntSlider("Iterations", "Remesh passes.", settings.remeshIterations, 1, 20);
-            settings.remeshRelaxation = UiFields.Slider("Tangential relaxation", "How far vertices slide along the surface to even out the triangles.", settings.remeshRelaxation, 0, 1);
-            if (UiStageRow.Action("Remesh", "Remesh the proxy again, dropping the transfer.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Remesh);
+            outcomeState = state;
+            outcome = words;
+            outcomeCarried = false;
         }
 
-        void DrawShape(string busy)
+        void TellFailure(Exception e)
         {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Envelope,
-                "One smooth shape with smooth surface normals, read by the same nearest-triangle transfer.");
-            if (!UiStageRow.Header(Fold + "Shape", stage)) return;
-            settings.autoFitProxy = UiFields.Check("Auto fit", "Fit the shape to the meshes the proxy is built from.", settings.autoFitProxy);
-            if (settings.autoFitProxy)
-                settings.proxyFit = UiFields.Choice("Fit to",
-                    "Object Bounding Box: each axis fits the full bounds of the proxy's meshes, excluded submeshes too; other renderers and transfer-only LODs do not enlarge it.",
-                    settings.proxyFit);
-            settings.proxyCenter = UiFields.Vector(settings.autoFitProxy ? "Center offset" : "Center", "In the root's local space.", settings.proxyCenter);
-            if (settings.autoFitProxy)
-                settings.proxyRadiusScale = UiFields.Slider("Size multiplier", "The fitted size times this.", settings.proxyRadiusScale, .01f, 4);
-            else
-                settings.proxyRadius = UiFields.Float("Radius", "In capture units.", settings.proxyRadius);
-            if (settings.normalSource == FoliageNormalSource.Hemisphere)
-                settings.proxyRotation = UiFields.Vector("Rotation",
-                    "In the root's local space. An open hemisphere, no base cap, its axis the root's +Y; auto fit puts its base at the bottom of the fit bounds along that axis.",
-                    settings.proxyRotation);
-            settings.proxySegments = (UiFields.IntSlider("Segments", "Segments around the shape, a multiple of 4.", settings.proxySegments, 16, 128) + 2) / 4 * 4;
-            if (UiStageRow.Action("Build Proxy", "Build the shape, dropping the transfer.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Envelope);
+            UvtLog.Error("[Foliage] " + e.Message);
+            Tell(UiState.Error, FoliageNormalsWords.Failure(e.Message));
         }
 
-        void DrawTransfer(string busy)
-        {
-            var stage = StageRow(FoliageNormalsPipeline.Stage.Transfer, "Give every foliage vertex the normal of the nearest point of the proxy, in every LOD.");
-            if (!UiStageRow.Header(Fold + "Transfer", stage)) return;
-            settings.maxTransferDistance = UiFields.Float("Max distance", "Vertices farther from the proxy keep their normal; 0: chosen from the model.", settings.maxTransferDistance);
-            settings.transferBlend = UiFields.Slider("Blend", "1: the proxy's normal; less: blended with the vertex's own.", settings.transferBlend, 0, 1);
-            settings.alignToOriginalHemisphere = UiFields.Check("Align original hemisphere", "Flip a new normal that points away from the face's own side.", settings.alignToOriginalHemisphere);
-            settings.gpuProjection = UiFields.Check("GPU projection", "Find the nearest proxy points on the GPU.", settings.gpuProjection);
-            settings.recalculateTangents = UiFields.Check("Recalculate tangents", "Tangents from the new normals.", settings.recalculateTangents);
-            settings.relaxTransferredNormals = UiFields.Check("Relax normals",
-                "Smooth directions across connected selected faces after the transfer, in every target LOD. Geometry, excluded faces and missed vertices stay unchanged.",
-                settings.relaxTransferredNormals);
-            if (settings.relaxTransferredNormals)
-            {
-                settings.normalRelaxIterations = UiFields.IntSlider("Relax iterations", "Relaxing passes over the new normals.", settings.normalRelaxIterations, 0, 100);
-                settings.normalRelaxStrength = UiFields.Slider("Relax strength", "How far a pass turns a normal toward its neighbours.", settings.normalRelaxStrength, 0, 1);
-            }
-            if (UiStageRow.Action(settings.relaxTransferredNormals ? "Transfer + relax" : "Transfer",
-                    "Transfer the normals again with the proxy kept.", stage, busy ?? NoRoot))
-                RunFrom(FoliageNormalsPipeline.Stage.Transfer);
-        }
-
-        void DrawOutput(string busy)
-        {
-            UiSection.Gap();
-            if (UiActions.Primary("Build + Transfer", "Run every stage not yet run, through Transfer.", busy ?? NoRoot))
-            {
-                _ = Run(FoliageNormalsPipeline.Stage.Transfer);
-            }
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                string applyBlocked = busy ?? (!CanApplyPreview ? "Build and transfer a current result first."
-                    : pipeline.InPrefabMode ? "Not in Prefab Mode: open the object in a scene to apply the result." : null);
-                if (UiActions.Button("Apply to Scene", "Put the new normals on the scene's meshes, one Undo step.", UiRole.Apply, applyBlocked))
-                    ApplyToScene();
-                if (UiActions.Button("Clear", "Drop every stage's result.", UiRole.Danger, busy))
-                    pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
-            }
-            UiStatus.Note(FoliageFbxExport.Available ? "Save to FBX with the shared footer below."
-                : "Install Unity FBX Exporter (com.unity.formats.fbx) to save a separate FBX.");
-            if (!pipeline.IsRunning) UiStatus.Note(pipeline.Status);
-        }
-
-        static void ToggleList<T>(List<T> list, T value, string label)
-        {
-            bool had = list.Contains(value), use = EditorGUILayout.ToggleLeft(label, had);
-            if (use && !had)
-            {
-                list.Add(value);
-            }
-            else if (!use && had)
-            {
-                list.Remove(value);
-            }
-        }
-
-        void RunFrom(FoliageNormalsPipeline.Stage stage)
-        {
-            pipeline.ClearFrom(stage);
-            _ = Run(stage);
-        }
-
-        void DrawPreviewSettings()
-        {
-            if (!UiSection.Fold(Fold + "Preview", "Preview", true, PreviewName(preview))) return;
-            EditorGUI.BeginChangeCheck();
-            preview = UiFields.Choice("Display",
-                "Selection Mask: green = proxy source, amber = transfer only in other LODs, grey = excluded. Primitive Samples: translucent spheres at the Scatter radius. " +
-                "Proxy And Mesh: the latest proxy, or the Scatter spheres before Build Proxy. Before/After keeps the camera fixed; Side by side shows both.", preview);
-            DrawNormalComparison();
-            DrawLodPreview();
-            using (new EditorGUI.DisabledScope(pipeline.Samples == null))
-                showSamplePoints = UiFields.Check("Sample points", "The points Scatter took, in green.", showSamplePoints);
-            if (UsesScatterPreview) showSphereEdges = UiFields.Check("Sphere edges", "The spheres' wireframe.", showSphereEdges);
-            else showProxyEdges = UiFields.Check("Proxy edges", "The proxy's wireframe.", showProxyEdges);
-            if (CombinedPreview)
-            {
-                showProxySurface = UiFields.Check(UsesScatterPreview ? "Sphere surface" : "Proxy surface", "Its surface, see-through, over the model.", showProxySurface);
-                using (new EditorGUI.DisabledScope(!showProxySurface))
-                    proxyOpacity = UiFields.Slider("Opacity", "How solid that surface is.", proxyOpacity, 0, 1);
-            }
-            if (EditorGUI.EndChangeCheck()) Repaint();
-        }
-
-        static string PreviewName(Preview p) => ObjectNames.NicifyVariableName(p.ToString());
-
-        // The hub's LOD row picks the level shown, as the tab's Preview LOD field does, where the tab has that level.
-        public void OnPreviewLodPicked(int lod)
-        {
-            var levels = sourcePreview.Levels.Length > 0 ? sourcePreview.Levels : pipeline.LodLevels;
-            if (Array.IndexOf(levels, lod) < 0 || previewLod == lod) return;
-            previewLod = lod;
-            Repaint();
-        }
-
-        void DrawLodPreview()
-        {
-            var levels = sourcePreview.Levels.Length > 0 ? sourcePreview.Levels : pipeline.LodLevels;
-            if (levels.Length == 0) return;
-            int index = Math.Max(0, Array.IndexOf(levels, previewLod));
-            previewLod = levels[UiFields.Popup("Preview LOD", $"{pipeline.Targets.Count} meshes in all LODs, {pipeline.CaptureSourceCount} proxy sources.",
-                index, Array.ConvertAll(levels, level => "LOD" + level))];
-        }
-
-        static readonly GUIContent[] Comparison =
-        {
-            new GUIContent("Before", "The model's own normals."),
-            new GUIContent("After", "The transferred normals."),
-            new GUIContent("Side by side", "Before on the left, after on the right."),
-        };
-
-        void DrawNormalComparison()
-        {
-            bool inPlace = preview == Preview.TransferredNormals || preview == Preview.ProxyAndMesh;
-            int current = preview == Preview.BeforeAfter ? 2 : inPlace ? (afterNormals ? 1 : 0) : -1;
-            string noResult = pipeline.Has(FoliageNormalsPipeline.Stage.Transfer) ? null : "Transfer first.";
-            int pressed;
-            // On a row of its own: beside a label the three would not fit the sidebar.
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                pressed = UiActions.SegmentPressed(current, Comparison, new[] { null, noResult, noResult });
-                GUILayout.FlexibleSpace();
-            }
-            if (pressed == 0 || pressed == 1) SetNormalComparison(pressed == 1);
-            else if (pressed == 2) preview = Preview.BeforeAfter;
-            showNormalDirections = UiFields.Check("Normal directions", "Lines along the normals: before in cyan, after in yellow.", showNormalDirections);
-            if (showNormalDirections) normalLength = UiFields.Slider("Line length", "As a share of the model's diagonal.", normalLength, .001f, .1f);
-        }
-
-        internal void SetNormalComparison(bool after)
-        {
-            afterNormals = after;
-            if (preview != Preview.ProxyAndMesh) preview = Preview.TransferredNormals;
-            Repaint();
-        }
+        string ResultLevels => FoliageNormalsWords.Levels(pipeline.LodLevels.Length, pipeline.Targets.Count);
 
         internal async Task Run(FoliageNormalsPipeline.Stage to)
         {
             var runRoot = root;
             cancelling = false;
-            if (await pipeline.Run(runRoot, settings, to) && runRoot == root && !hasPendingRoot)
+            outcome = null;
+            if (await pipeline.Run(runRoot, settings, to) && runRoot == root)
             {
                 switch (to)
                 {
@@ -848,27 +635,35 @@ namespace SashaRX.UnityMeshLab
         }
         internal void ApplyToScene()
         {
-            try { pipeline.Apply(); }
-            catch (Exception e)
+            try
             {
-                previewCanApply = null;
-                UvtLog.Error("[Foliage] " + e.Message);
+                RequireCurrentSettings();
+                pipeline.Apply();
+                outcome = null;
             }
+            catch (Exception e) { TellFailure(e); }
+            ResultChanged();
             Repaint();
         }
         public void ExportFbx(bool overwriteSource)
         {
             if (!overwriteSource) { SaveFbx(); return; }
             assetWriteInProgress = true;
+            string levels = ResultLevels;
             try
             {
+                RequireCurrentSettings();
                 // The foliage result is written and released as a whole: every file or none (no Save Selected).
                 var saved = pipeline.OverwriteFbx(sources => FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
-                    "foliage normals and tangents of the selected submeshes in every captured LOD", sources.Select(path => (path, -1)),
-                    partial: false, changes: FbxSaveChanges.Channels(FbxExportIntent.Normals | FbxExportIntent.Tangents) + " of foliage").Count > 0);
-                if (saved.Length > 0) UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", saved));
+                    "the leaves' new normals and tangents, in every LOD", sources.Select(path => (path, -1)),
+                    partial: false, changes: FbxSaveChanges.Channels(FbxExportIntent.Normals | FbxExportIntent.Tangents) + " of the leaves").Count > 0);
+                if (saved.Length > 0)
+                {
+                    UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", saved));
+                    Tell(UiState.Ok, $"Written into {FileNames(saved)}: the leaf normals of {levels}. Every scene and prefab that uses the model shows them.");
+                }
             }
-            catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }
+            catch (Exception e) { TellFailure(e); }
             finally
             {
                 assetWriteInProgress = false;
@@ -879,7 +674,7 @@ namespace SashaRX.UnityMeshLab
 
         void SaveFbx()
         {
-            string folder = UiDialogs.OpenFolder("Save separate foliage FBX", Application.dataPath, "");
+            string folder = UiDialogs.OpenFolder("Folder for the new FBX, under Assets", Application.dataPath, "");
             if (string.IsNullOrEmpty(folder))
             {
                 return;
@@ -887,50 +682,23 @@ namespace SashaRX.UnityMeshLab
 
             try
             {
+                RequireCurrentSettings();
                 var saved = pipeline.SaveFbx(FileUtil.GetProjectRelativePath(folder));
                 UvtLog.Info("[Foliage] Saved separate FBX: " + string.Join(", ", saved));
+                keptResult = pipeline.TransferDiagnostics;
+                Tell(UiState.Ok, $"Saved as {FileNames(saved)}, with the leaf normals of {ResultLevels}. The scene still shows the old model: put the new file into it.");
             }
-            catch (Exception e) { UvtLog.Error("[Foliage] " + e.Message); }
+            catch (Exception e) { TellFailure(e); }
+            Repaint();
         }
-        void DrawDiagnostics()
+
+        static string FileNames(string[] paths) => Listed(paths.Select(System.IO.Path.GetFileName).ToArray());
+
+        // The first few by name, the rest by their number.
+        static string Listed(IReadOnlyList<string> names)
         {
-            if (!pipeline.Has(FoliageNormalsPipeline.Stage.Capture) || !UiSection.Fold(Fold + "Numbers", "Numbers", false)) return;
-            var s = pipeline.Samples;
-            if (s != null)
-            {
-                EditorGUILayout.LabelField($"{s.faces:N0} selected faces · area {s.area:G5} · {s.islands:N0} islands\n" +
-                $"{s.generated:N0} samples → {s.deduplicated:N0} dedup → {s.samples.Length:N0} primitives · {s.skippedDegenerate} degenerate\n" +
-                $"Neighbour min/mean/max: {s.minNeighbour:G4}/{s.meanNeighbour:G4}/{s.maxNeighbour:G4}", EditorStyles.wordWrappedMiniLabel);
-                if (pipeline.Primitives?.Length > 0)
-                    EditorGUILayout.LabelField($"Base sphere radius: {s.spacing * settings.radiusMultiplier:G5} capture units · variation ±{settings.sampleRadiusVariation:P0} · Scatter preview: {pipeline.ScatterPreviewCount:N0} / {pipeline.Primitives.Length:N0} spheres", EditorStyles.wordWrappedMiniLabel);
-                if (s.retainedForIslandMinimum > 0)
-                    EditorGUILayout.LabelField($"{s.retainedForIslandMinimum:N0} close samples retained to preserve Minimum / island.", EditorStyles.wordWrappedMiniLabel);
-            }
-
-            if (pipeline.Envelope != null)
-            {
-                EditorGUILayout.LabelField($"{pipeline.Envelope.TriangleCount:N0} proxy triangles · {pipeline.ProxyComponents} components", EditorStyles.miniLabel);
-            }
-
-            if (pipeline.ShapeProxy != null)
-            {
-                EditorGUILayout.LabelField($"{pipeline.ProxyName}\nCenter {pipeline.ShapeProxy.center} · radii {pipeline.ShapeProxy.radii} · axis {pipeline.ShapeProxy.axis}", EditorStyles.wordWrappedMiniLabel);
-            }
-
-            if (pipeline.SmoothDiagnostics != null)
-            {
-                EditorGUILayout.LabelField($"Volume change: {pipeline.SmoothDiagnostics.VolumeChange:P1}", EditorStyles.miniLabel);
-            }
-
-            if (pipeline.RemeshDiagnostics != null)
-            {
-                EditorGUILayout.LabelField(pipeline.RemeshDiagnostics.ToString(), EditorStyles.wordWrappedMiniLabel);
-            }
-
-            if (pipeline.TransferDiagnostics != null)
-            {
-                EditorGUILayout.LabelField(pipeline.TransferDiagnostics.ToString(), EditorStyles.wordWrappedMiniLabel);
-            }
+            const int shown = 3;
+            return names.Count <= shown ? string.Join(", ", names) : string.Join(", ", names.Take(shown)) + $" and {names.Count - shown:N0} more";
         }
 
         bool CombinedPreview => preview == Preview.ProxyAndMesh || preview == Preview.PrimitiveSamples;
@@ -1089,6 +857,18 @@ namespace SashaRX.UnityMeshLab
             view.DrawPoints(subset, Matrix4x4.identity, FoliagePalette.Samples, 4);
         }
 
-        public override void OnDrawStatusBar() => GUILayout.Label($"{pipeline.RunningStage?.ToString() ?? "Foliage"} · {pipeline.NormalSource} · {pipeline.ElapsedSeconds:F1}s · {pipeline.Primitives?.Length ?? 0:N0} primitives · {(pipeline.Remeshed ?? pipeline.Smoothed ?? pipeline.Envelope)?.TriangleCount ?? 0:N0} proxy triangles / {pipeline.ProxyComponents} components · {pipeline.TransferDiagnostics?.transferred ?? 0:N0} transferred / {pipeline.TransferDiagnostics?.misses ?? 0:N0} missed");
+        public override void OnDrawStatusBar() => GUILayout.Label(StatusBarText());
+
+        string StatusBarText()
+        {
+            string text = pipeline.RunningStage is FoliageNormalsPipeline.Stage stage ? StageTitle(stage) : ToolName;
+            if (pipeline.ElapsedSeconds > 0) text += $" · {pipeline.ElapsedSeconds:F1} s";
+            if (pipeline.Primitives?.Length > 0) text += $" · {pipeline.Primitives.Length:N0} spheres";
+            var shape = pipeline.Remeshed ?? pipeline.Smoothed ?? pipeline.Envelope;
+            if (shape != null) text += $" · shape of {shape.TriangleCount:N0} triangles";
+            var result = pipeline.TransferDiagnostics;
+            if (result != null) text += $" · {result.transferred:N0} leaf vertices";
+            return text;
+        }
     }
 }

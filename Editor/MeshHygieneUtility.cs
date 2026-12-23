@@ -137,6 +137,15 @@ namespace SashaRX.UnityMeshLab
             return string.IsNullOrEmpty(clean) ? "Unnamed" : clean;
         }
 
+        /// <summary>
+        /// <see cref="SanitizeName"/> for an object of a model: a name with a LOD ending keeps it at its end, the number a
+        /// 3D program puts after it going before ("Crate_LOD1.001" → "Crate_001_LOD1"). As plain text it would become
+        /// "Crate_LOD1_001", which no longer names a level.
+        /// </summary>
+        internal static string SanitizeNodeName(string name)
+            => MeshNaming.TryParseLodSuffix(name, out string baseName, out int lod)
+                ? MeshNaming.LodName(SanitizeName(baseName), lod) : SanitizeName(name);
+
         // ── Collision enumeration ──
 
         /// <summary>
@@ -179,13 +188,9 @@ namespace SashaRX.UnityMeshLab
         internal static Mesh ExtractSubmesh(Mesh source, int[] tris) => MeshSplitMerge.ExtractSubmesh(source, tris);
 
         /// <summary>
-        /// Extract a single submesh from a mesh, returning a new mesh with only
-        /// the referenced vertices and a single submesh. Returns null on failure.
-        /// </summary>
-        /// <summary>
-        /// Best-effort equality check using vertex/submesh counts, bounds, and (when
-        /// both are readable) endpoint vertices. Used to detect duplicate collider
-        /// meshes under the same LODGroup.
+        /// Whether two meshes are the same shape: every position within a ten-thousandth of the mesh's size of its
+        /// counterpart, and the same triangles in the same order. A mesh with Read/Write off is read through
+        /// <see cref="MeshAccess"/>; one that cannot be read is no duplicate, since what is called one may be deleted.
         /// </summary>
         public static bool AreMeshesDuplicate(Mesh a, Mesh b)
         {
@@ -195,23 +200,49 @@ namespace SashaRX.UnityMeshLab
             if (a.subMeshCount != b.subMeshCount) return false;
             for (int s = 0; s < a.subMeshCount; s++)
             {
-                if (a.GetIndexCount(s) != b.GetIndexCount(s)) return false;
+                if (a.GetIndexCount(s) != b.GetIndexCount(s) || a.GetTopology(s) != b.GetTopology(s)) return false;
             }
 
-            float eps = 0.01f;
-            if ((a.bounds.center - b.bounds.center).sqrMagnitude > eps) return false;
-            if ((a.bounds.size - b.bounds.size).sqrMagnitude > eps) return false;
+            // The bounds first: they are there without reading the mesh.
+            float eps = Mathf.Max(a.bounds.size.magnitude, b.bounds.size.magnitude) * DuplicateTolerance;
+            // Compared this way round, a NaN is no match.
+            if (!((a.bounds.center - b.bounds.center).magnitude <= eps)) return false;
+            if (!((a.bounds.size - b.bounds.size).magnitude <= eps)) return false;
 
-            if (a.isReadable && b.isReadable)
+            Mesh readA = null, readB = null;
+            bool copyA = false, copyB = false;
+            try
             {
-                var va = a.vertices;
-                var vb = b.vertices;
-                if (va.Length == 0) return true;
-                float vEps = 1e-5f;
-                if ((va[0] - vb[0]).sqrMagnitude > vEps) return false;
-                if ((va[va.Length - 1] - vb[vb.Length - 1]).sqrMagnitude > vEps) return false;
+                readA = MeshAccess.Readable(a, out copyA);
+                readB = MeshAccess.Readable(b, out copyB);
+                return SameShape(readA, readB, eps);
             }
+            catch (InvalidOperationException) { return false; } // the editor gives no copy of its data
+            finally
+            {
+                if (copyA) UnityEngine.Object.DestroyImmediate(readA);
+                if (copyB) UnityEngine.Object.DestroyImmediate(readB);
+            }
+        }
 
+        /// <summary>How far apart two vertices of one shape may lie, as a part of the mesh's size: the noise of an export.</summary>
+        const float DuplicateTolerance = 1e-4f;
+
+        static bool SameShape(Mesh a, Mesh b, float eps)
+        {
+            var va = a.vertices;
+            var vb = b.vertices;
+            if (va.Length != a.vertexCount || vb.Length != va.Length) return false;
+            for (int i = 0; i < va.Length; i++)
+                if (!((va[i] - vb[i]).magnitude <= eps)) return false;
+            for (int s = 0; s < a.subMeshCount; s++)
+            {
+                var ia = a.GetIndices(s);
+                var ib = b.GetIndices(s);
+                if (ia.Length != ib.Length) return false;
+                for (int i = 0; i < ia.Length; i++)
+                    if (ia[i] != ib[i]) return false;
+            }
             return true;
         }
 
@@ -674,26 +705,37 @@ namespace SashaRX.UnityMeshLab
                 WeldVertices,
                 MeshCompression,
                 MeshOptimization,
+                /// <summary>No longer reported: the meshes are read whatever Read/Write says.</summary>
                 NotReadable,
             }
             public string assetPath;
             public Kind kind;
             public string description;
-            public bool isHardIssue; // false = informational
+            /// <summary>The setting damages lightmap UVs the model has; false: it would, once it has some.</summary>
+            public bool isHardIssue;
         }
 
         /// <summary>
         /// Scans a ModelImporter for flags that conflict with the tool's UV2/mesh
         /// workflow. See <see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>
-        /// for the canonical enforcement logic — this scan only reports state.
+        /// for the canonical enforcement logic — this scan only reports state. A model
+        /// with lightmap UVs of the tool in its sidecar has hard issues; on any other
+        /// these are Unity's own defaults, and nothing is broken yet.
         /// </summary>
         public static void ScanImportSettings(string assetPath, List<ImportSettingsIssue> sink)
+            => ScanImportSettings(assetPath, sink, SidecarStore.TryFindFirst(new[] { assetPath }, out _, out _, withUv2: true));
+
+        internal static void ScanImportSettings(string assetPath, List<ImportSettingsIssue> sink, bool hasLightmapUvs)
         {
             if (string.IsNullOrEmpty(assetPath) || sink == null) return;
             var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
             if (importer == null) return;
 
             string fbxName = System.IO.Path.GetFileName(assetPath);
+            // What the setting does to the lightmap UVs the model has, or would do to those it gets.
+            string Words(string setting, string does) => hasLightmapUvs
+                ? $"{fbxName}: {setting}: Unity {does} the lightmap UVs Mesh Lab made."
+                : $"{fbxName}: {setting}. No fault now: it matters once Mesh Lab makes lightmap UVs for this model.";
 
             if (importer.generateSecondaryUV)
             {
@@ -701,8 +743,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.GenerateSecondaryUV,
-                    isHardIssue = true,
-                    description = $"{fbxName}: generateSecondaryUV is ON — Unity will overwrite authored UV2 on reimport.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Generate Lightmap UVs is on", "writes its own over"),
                 });
             }
             if (importer.weldVertices)
@@ -711,8 +753,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.WeldVertices,
-                    isHardIssue = true,
-                    description = $"{fbxName}: weldVertices is ON — Unity will merge vertices by position and break UV shells.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Weld Vertices is on", "may change"),
                 });
             }
             if (importer.meshCompression != ModelImporterMeshCompression.Off)
@@ -721,8 +763,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.MeshCompression,
-                    isHardIssue = true,
-                    description = $"{fbxName}: meshCompression is {importer.meshCompression} — quantization breaks UV2 precision.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Mesh Compression is " + importer.meshCompression, "rounds"),
                 });
             }
             // Unity 2022.1+ unified the two booleans into this bitmask.
@@ -733,18 +775,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     assetPath = assetPath,
                     kind = ImportSettingsIssue.Kind.MeshOptimization,
-                    isHardIssue = true,
-                    description = $"{fbxName}: meshOptimizationFlags is {optFlags} — Unity reorders mesh data and invalidates sidecar fingerprints.",
-                });
-            }
-            if (!importer.isReadable)
-            {
-                sink.Add(new ImportSettingsIssue
-                {
-                    assetPath = assetPath,
-                    kind = ImportSettingsIssue.Kind.NotReadable,
-                    isHardIssue = false,
-                    description = $"{fbxName}: Read/Write is OFF — mesh fixers must clone before mutating.",
+                    isHardIssue = hasLightmapUvs,
+                    description = Words("Optimize Mesh is on", "reorders the vertices and may no longer find"),
                 });
             }
         }

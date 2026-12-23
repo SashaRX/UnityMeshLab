@@ -1,0 +1,104 @@
+// PrepareRunStamp.cs — what a run's result was read from, so that the Prepare tab can say when it no longer holds: the
+// files of its targets and of their models, a scene object as it stands, and the recipes with the settings they share.
+// A preview is applied without being made again only while its stamp still stands.
+//
+// Taken when a run's chains are made, before the run: a recipe holds its settings' copies in its chain from then on, so
+// what is edited or exported while the run goes on is a change it knows nothing of. A run that writes the files itself
+// takes them again at its end (TakeFiles).
+//
+// Reads assets' hashes and components' change counts on the main thread; asked after an event that may have changed
+// them (a selection, an import, a setting, an edit), never while drawing.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class PrepareRunStamp
+    {
+        sealed class Subject
+        {
+            internal PrepareTarget target;
+            internal string name, model, stamp;
+        }
+
+        readonly List<Subject> subjects = new List<Subject>();
+        readonly List<PrepareRecipe> used;
+        readonly string recipes;
+
+        /// <summary>The state of <paramref name="targets"/> and of their recipes as they are now.</summary>
+        internal PrepareRunStamp(IEnumerable<(PrepareTarget target, PrepareChain chain)> targets)
+        {
+            var all = targets.ToList();
+            used = all.Select(t => t.chain.Recipe).Where(r => r != null).Distinct().ToList();
+            recipes = RecipesNow();
+            foreach (var (target, _) in all)
+            {
+                string model = target.ModelPath;
+                subjects.Add(new Subject { target = target, name = target.Name, model = model, stamp = Of(target, model) });
+            }
+        }
+
+        /// <summary>
+        /// The files and objects as the run itself left them, once it is over. The recipes stay as they were when its chains
+        /// were made: one edited meanwhile is told.
+        /// </summary>
+        internal void TakeFiles()
+        {
+            foreach (var subject in subjects)
+            {
+                // A scene object may have taken its prefab's name.
+                subject.name = subject.target.Name ?? subject.name;
+                subject.model = subject.target.ModelPath;
+                subject.stamp = Of(subject.target, subject.model);
+            }
+        }
+
+        /// <summary>What changed since, in words ("SM_Chair and 2 more changed", "the recipe changed"); null while nothing did.</summary>
+        internal string Changed()
+        {
+            if (recipes != RecipesNow()) return used.Count == 1 ? $"the recipe '{used[0].name}' changed" : "the recipes changed";
+            var changed = subjects.Where(s => s.stamp != Of(s.target, s.model)).Select(s => s.name).ToList();
+            return changed.Count == 0 ? null : $"{Named(changed)} changed";
+        }
+
+        /// <summary>"SM_Chair", "SM_Chair and SM_Table", "SM_Chair and 4 more".</summary>
+        internal static string Named(IReadOnlyList<string> names)
+        {
+            if (names.Count == 0) return "";
+            if (names.Count == 1) return names[0];
+            return names.Count == 2 ? $"{names[0]} and {names[1]}" : $"{names[0]} and {names.Count - 1} more";
+        }
+
+        // Which recipe a model takes hangs on every recipe's name and folder, in their order; what it does, on its own fields.
+        string RecipesNow()
+        {
+            var settings = MeshLabProjectSettings.Instance;
+            var patterns = (settings.recipes ?? new List<PrepareRecipe>()).Where(r => r != null).Select(r => $"{r.namePattern}\t{r.folderPattern}");
+            return string.Join("\n", patterns.Concat(used.Select(recipe => JsonUtility.ToJson(recipe))).Append(JsonUtility.ToJson(settings.surfaceBinding))
+                .Concat(settings.lodGroupComponents ?? new List<string>()));
+        }
+
+        static string Of(PrepareTarget target, string model)
+        {
+            string stamp = model == null ? "" : AssetDatabase.GetAssetDependencyHash(model).ToString();
+            if (target.Kind != PrepareTargetKind.SceneObject)
+                return target.AssetPath == model ? stamp : stamp + AssetDatabase.GetAssetDependencyHash(target.AssetPath);
+            var root = target.SceneObject;
+            if (root == null) return "removed";
+            long edits = 0;
+            int parts = 0;
+            foreach (var component in root.GetComponentsInChildren<Component>(true))
+            {
+                if (component == null) continue;
+                parts++;
+                edits += EditorUtility.GetDirtyCount(component);
+                if (component is Transform node) edits += EditorUtility.GetDirtyCount(node.gameObject);
+            }
+            return FormattableString.Invariant($"{stamp} {root.GetInstanceID()} {parts} {edits}");
+        }
+    }
+}

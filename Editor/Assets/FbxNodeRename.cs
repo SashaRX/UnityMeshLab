@@ -281,13 +281,10 @@ namespace SashaRX.UnityMeshLab
                 var root = plan.model.transform;
                 var node = string.IsNullOrEmpty(path) ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                var data = SidecarStore.Load(modelPath);
                 outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the model"
                     : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
                     : mesh == null ? $"'{node.name}' shows no mesh"
-                    : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
-                        ? $"the sidecar keeps UV2 or collision of '{mesh.name}', which the split would leave behind"
-                    : null;
+                    : SidecarStore.KeptFor(SidecarStore.Load(modelPath), new[] { mesh.name });
                 plan.split = node;
                 if (outcome.Done)
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -379,9 +376,7 @@ namespace SashaRX.UnityMeshLab
             if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its elements share its bones";
             if (mesh == null) return $"'{node.name}' shows no mesh";
             if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
-            if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
-                return $"the sidecar keeps UV2 or collision of '{mesh.name}', which taking elements out would leave behind";
-            return null;
+            return SidecarStore.KeptFor(data, new[] { mesh.name });
         }
 
         // What an instance does to a node whose elements leave it, and the new node beside it would not do alike: the part
@@ -531,10 +526,7 @@ namespace SashaRX.UnityMeshLab
             if (other != null) return $"'{other.name}' and '{plan.mergeInto.name}' are of different LOD levels";
             var parent = plan.mergedAway.FirstOrDefault(t => t.childCount > 0);
             if (parent != null) return $"'{parent.name}' has children, which would leave with it: move them out first";
-            var data = SidecarStore.Load(plan.modelPath);
-            var named = meshes.Select(m => m.name).ToList();
-            if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
-                return "the sidecar keeps UV2 or collision of a picked mesh, which the merge would leave behind";
+            if (SidecarStore.KeptFor(SidecarStore.Load(plan.modelPath), meshes.Select(m => m.name).ToList()) is string kept) return kept;
             // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
             var placed = new HashSet<Transform>();
             foreach (var t in plan.mergedAway)
@@ -2677,7 +2669,7 @@ namespace SashaRX.UnityMeshLab
             int collision = data.collisionEntries.RemoveAll(e => plan.sidecarDropped.Contains(e.sourceMeshName));
             if (uv2 + collision == 0) return;
             SidecarStore.Save(data);
-            warnings.Add($"the sidecar lost the data of the removed meshes: {uv2} UV2 entr{(uv2 == 1 ? "y" : "ies")}, {collision} collision entr{(collision == 1 ? "y" : "ies")}");
+            warnings.Add($"what Mesh Lab had made for the removed meshes went with them: {uv2} UV2, {collision} collision");
         }
 
         static bool RenameInSidecar(Plan plan, Dictionary<string, string> meshNames)

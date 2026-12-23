@@ -29,18 +29,19 @@ namespace SashaRX.UnityMeshLab
 
         void DrawDraftSettings(bool running)
         {
-            UiStatus.Note("The probes between a calculation and a LightProbeGroup. Take a result or load a group, edit the probes in the Scene view, "
+            UiStatus.Note("The probes between a calculation and a Light Probe Group. Take a result or load a group, edit the probes in the Scene view, "
                 + "then write them to a group in one Undo step.");
             if (draft == null)
                 return;
             UiSection.Draw("Probes from", () => DrawDraftSources(running), "Where the draft's probes come from");
             if (draft.probes.Count == 0)
                 return;
-            UiSection.Draw("Write to", DrawWriteTarget, "The LightProbeGroup the draft's probes go to");
+            UiSection.Draw("Write to", DrawWriteTarget, "The Light Probe Group the draft's probes go to");
             UiSection.Gap();
             var target = draft.writeTarget;
-            if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a LightProbeGroup and Write",
-                    "The draft's coordinates become the group's probes; what was written is read back and compared. Saving the scene is yours.",
+            if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a Light Probe Group and Write",
+                    "The draft's probes replace the group's (one Undo step); they are read back and compared. Save the scene after it (Ctrl+S), then bake: "
+                    + "the probes hold no light until a bake.",
                     running ? RunningReason : TargetError(target)))
                 Later(WriteDraft);
         }
@@ -55,9 +56,16 @@ namespace SashaRX.UnityMeshLab
                         + "a probe from stays empty.", UiRole.Neutral, running ? RunningReason : TakeBlockedBy()))
                     Later(TakeResultIntoDraft);
                 if (UiActions.Button(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
-                        "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.",
-                        UiRole.Neutral, selectedGroup == null ? "Select a LightProbeGroup in the Hierarchy first." : TargetError(selectedGroup)))
+                        "Replace the draft with the probes of the Light Probe Group selected in the Hierarchy, to edit them here and write them back to it.",
+                        UiRole.Neutral, selectedGroup == null ? "Select a Light Probe Group in the Hierarchy first." : TargetError(selectedGroup)))
                     Later(() => LoadGroupAsked(selectedGroup, UiDialogs.Ask));
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Pin All", "Pin every probe of the draft: a later Take Result keeps them all, also those loaded from a group, and adds its own only "
+                        + "where none of them stands. P in the Scene view unpins the selected ones.", UiRole.Neutral,
+                        draft.probes.Count == 0 ? EmptyDraftReason : AllPinned() ? "Every probe of the draft is pinned." : null))
+                    PinAll();
                 if (UiActions.Button("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back).", UiRole.Neutral,
                         draft.probes.Count == 0 && draft.deleted.Count == 0 ? EmptyDraftReason : null, GUILayout.ExpandWidth(false)))
                 {
@@ -69,10 +77,25 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Whether nothing is left to pin, counted once a change of the draft.
+        bool allPinned;
+        (ProbeDraft draft, int version) allPinnedFor;
+
+        bool AllPinned()
+        {
+            var asked = (draft, draft.version);
+            if (!allPinnedFor.Equals(asked))
+            {
+                allPinnedFor = asked;
+                allPinned = draft.probes.All(probe => probe.pinned);
+            }
+            return allPinned;
+        }
+
         // The group the draft is written to, or the name of a new one; the other groups standing in the same place.
         void DrawWriteTarget()
         {
-            var writeTarget = UiFields.Object("Group", "The LightProbeGroup whose probes the draft replaces (one Undo step). Empty: a new group at the root "
+            var writeTarget = UiFields.Object("Group", "The Light Probe Group whose probes the draft replaces (one Undo step). Empty: a new group at the root "
                 + "of the scene.", draft.writeTarget);
             if (writeTarget != draft.writeTarget)
             {
@@ -114,7 +137,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Message(UiState.Warning,
                 $"Writing replaces the {MeshValidation.Plural(writeLossOf, Probe, Probes)} of {writeTarget.name}: {writeLoss} of them "
                 + $"{(writeLoss == 1 ? "is" : "are")} not in the draft and will be gone. To keep them, select {writeTarget.name} in the Hierarchy "
-                + "and Load it into the draft before taking a result or adding at the gaps, or empty Group to write the draft as a new group "
+                + "and Load it into the draft before taking a result or adding missing probes, or empty Group to write the draft as a new group "
                 + "at the root of the scene, blended with this one.");
         }
 
@@ -127,14 +150,14 @@ namespace SashaRX.UnityMeshLab
             return "LightProbes_" + (AreaScopeReady ? roomKeys?.NameOf(state.zones[0]) ?? "Interior" : "Interior");
         }
 
-        // Other groups in the same place are named and left alone.
+        // Other groups in the same place are named and left alone: the Groups step switches them off.
         void DrawOverlapping()
         {
             var others = overlapping.Where(group => group != null).ToList();
             if (others.Count == 0)
                 return;
-            UiStatus.Message(UiState.Warning, $"There {(others.Count == 1 ? "is another probe group" : $"are {others.Count} other probe groups")} here. They stay "
-                + "and are blended with the new one: switch them off or delete them yourself when they are not needed. The tab does not touch them.");
+            UiStatus.Message(UiState.Warning, (others.Count == 1 ? "There is another probe group here. It stays and is" : $"There are {others.Count} other probe groups here. They stay and are")
+                + " blended with the new one. Untick a group you do not need in the Groups step: a bake then leaves it out. A write never changes other groups.");
             foreach (var group in others.Take(6))
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -157,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (draft.probes.Count == 0 && !editDraft)
             {
-                UiEmptyState.Draw("The draft is empty", "Take Result brings the calculated probes here; Load brings the probes of the LightProbeGroup selected in "
+                UiEmptyState.Draw("The draft is empty", "Take Result brings the calculated probes here; Load Group brings the probes of the Light Probe Group selected in "
                     + "the Hierarchy, to edit them here and write them back.");
                 DrawDraftMessage();
                 return;
@@ -198,7 +221,7 @@ namespace SashaRX.UnityMeshLab
             if (draft.probes.Count > 0)
                 UiStatus.Note(DraftCounts() + $"places kept empty {draft.deleted.Count}. "
                     + (string.IsNullOrEmpty(draft.scenePath) ? "The scene is not saved yet: the draft is in memory only, save the scene to keep it."
-                        : "Kept in Library/, it survives a restart."));
+                        : "Saved on this computer only (Library folder). Write puts the probes into the scene."));
             if (ResultNotTaken)
                 UiStatus.Message(UiState.Warning, "The draft does not include the latest calculation. Take Result applies it (probes you added, moved or pinned stay).");
             DrawDraftEditing();
@@ -235,6 +258,7 @@ namespace SashaRX.UnityMeshLab
                 SceneView.RepaintAll();
             }
             DrawDraftClassFilter();
+            DrawShown();
             if (editDraft)
                 UiStatus.Note("In the Scene view: click a probe to select it, Shift+click adds to the selection; drag the arrows to move; Ctrl+click on a "
                     + "surface puts a new probe 15 cm off it; Delete removes; P pins (a pinned probe survives a recalculation); Esc clears the selection. "
@@ -318,8 +342,8 @@ namespace SashaRX.UnityMeshLab
             string whole = QualityHasRun ? " The draft as a whole can be measured below, against the places and the objects of the last Calculate." : "";
             if (!ChecksHaveRun)
                 UiStatus.Note(result != null && result.Rooms != null && runScene == draftScene
-                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together." + whole
-                    : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
+                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the rooms calculated together." + whole
+                    : "Only duplicates are looked for now. After Calculate for these rooms the draft is also checked for probes inside a model, too close to a "
                       + "surface and where the player cannot be, and its coverage can be measured.");
             if (draftIssues.Count == 0)
                 UiStatus.Line(UiState.Ok, "The draft's probes: no problems found.");
@@ -340,7 +364,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button("Measure the Draft's Coverage", "As in the calculation: is every place the player can be at inside the probes, and is "
                         + "light from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed. After a "
-                        + "Calculate with the open space, the draft is also measured as a whole by the common measure: the same places of the player, "
+                        + "Calculate with the open ground, the draft is also measured as a whole by the common measure: the same places of the player, "
                         + "objects and walls as the calculation's own set, so the two compare.",
                         UiRole.Check, null, GUILayout.ExpandWidth(false)))
                     Later(MeasureDraft);
@@ -383,7 +407,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             UiStatus.Line(ProbeResultSummary.QualityClean(draftQuality) ? UiState.Ok : UiState.Warning,
                 ProbeResultSummary.Quality(draftQuality, ProbeResultSummary.DraftSet),
-                "Measured against the places of the player, the objects and the walls of the last Calculate, with the probes tetrahedralized as Unity will.");
+                "Measured against the places of the player, the objects and the walls of the last Calculate, with the probes joined as Unity will.");
             if (result != null && result.Quality != null)
                 UiStatus.Note(ProbeResultSummary.Quality(result.Quality, ProbeResultSummary.CalculatedSet));
         }

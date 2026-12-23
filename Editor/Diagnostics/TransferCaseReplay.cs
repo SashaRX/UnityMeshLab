@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidDataException("Unsupported transfer manifest.");
             string root = file.DirectoryName;
             int ready = VerifyPairs(root, manifest);
-            if (ready == 0) throw new InvalidDataException("This capture has no completed transfer pairs. Arm Capture next run, then run Transfer or Full Pipeline.");
+            if (ready == 0) throw new InvalidDataException(LastTransferCapture.NothingToReplay);
             var report = new Report { capture = file.FullName, capturedStatus = manifest.status, unityVersion = Application.unityVersion,
                 folder = Path.Combine(root, "replay_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
                     + "_" + Guid.NewGuid().ToString("N").Substring(0, 8)) };

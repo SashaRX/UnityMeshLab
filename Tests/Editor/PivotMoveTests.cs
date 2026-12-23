@@ -39,6 +39,97 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void BottomSide_IsTheOneThatFacesTheFloorWhereTheObjectStands()
+        {
+            var box = PivotMove.AlongAxes(Box);
+            // As it stands: the lowest y.
+            int side = PivotMove.BottomSide(box, Matrix4x4.TRS(new Vector3(5, 1, 0), Quaternion.Euler(0, 30, 0), Vector3.one), Matrix4x4.identity);
+            Assert.AreEqual(new Vector3(1, 0, 3), PivotMove.SideCentre(box, side));
+            // A file that stands z up is turned -90 degrees about x and scaled 100: its floor is the lowest z.
+            var zUp = Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(-90, 0, 0), Vector3.one * 100);
+            Assert.AreEqual(new Vector3(1, 2, 0), PivotMove.SideCentre(box, PivotMove.BottomSide(box, zUp, zUp)));
+            // Leaning in the scene: as the model stands in its own file.
+            var leaning = Matrix4x4.Rotate(Quaternion.Euler(0, 0, 50)) * zUp;
+            Assert.AreEqual(new Vector3(1, 2, 0), PivotMove.SideCentre(box, PivotMove.BottomSide(box, leaning, zUp)));
+            // Lying on its side in the scene: the side it lies on.
+            var lying = Matrix4x4.Rotate(Quaternion.Euler(0, 0, 90));
+            Assert.AreEqual(new Vector3(0, 2, 3), PivotMove.SideCentre(box, PivotMove.BottomSide(box, lying, Matrix4x4.identity)));
+        }
+
+        [Test]
+        public void SideFacing_GoesByTheSidesNormalOnAFlattenedNode()
+        {
+            // Turned 40 degrees about z, then flattened ten times along the world's y: the side below y now faces the floor.
+            var placed = Matrix4x4.Scale(new Vector3(1, .1f, 1)) * Matrix4x4.Rotate(Quaternion.Euler(0, 0, 40));
+            int side = PivotMove.SideFacing(PivotMove.AlongAxes(Box), placed, Vector3.down, out float facing);
+            Assert.AreEqual(2, side, "the minimum of y");
+            Assert.Greater(facing, .985f);
+        }
+
+        [Test]
+        public void Metres_AreTheScenesAlongTheNodesAxes()
+        {
+            var placed = Matrix4x4.TRS(new Vector3(3, 0, 0), Quaternion.Euler(-90, 20, 0), new Vector3(100, 100, 50));
+            var perUnit = PivotMove.MetresPerUnit(placed);
+            Assert.That(Vector3.Distance(new Vector3(100, 100, 50), perUnit), Is.LessThan(1e-3f));
+            var pivot = new Vector3(.01f, -.02f, .04f);
+            var metres = PivotMove.ToMetres(pivot, perUnit);
+            Assert.That(Vector3.Distance(new Vector3(1, -2, 2), metres), Is.LessThan(1e-4f));
+            Assert.That(Vector3.Distance(pivot, PivotMove.FromMetres(metres, perUnit)), Is.LessThan(1e-6f));
+            Assert.AreEqual(1f, PivotMove.MetresPerUnit(Matrix4x4.Scale(new Vector3(0, 1, 1))).x, "a scale of zero takes the value as it is");
+        }
+
+        [Test]
+        public void MovesAlong_NamesThePartsAndTheEmptyNodes()
+        {
+            Assert.IsNull(PivotMove.MovesAlong(0, 0));
+            StringAssert.Contains("4 part(s) and 2 empty node(s) move", PivotMove.MovesAlong(4, 2));
+            StringAssert.Contains("Its 1 empty node(s) move", PivotMove.MovesAlong(0, 1));
+        }
+
+        [Test]
+        public void ClosedScenes_AreTheSceneFilesNotOpenEachOnceByName()
+        {
+            var files = new[] { "Assets/B/Yard.unity", "Assets/Door.prefab", "Assets/A/Attic.unity", "Assets/B/Yard.unity", "Assets/Hall.unity" };
+            CollectionAssert.AreEqual(new[] { "Assets/A/Attic.unity", "Assets/B/Yard.unity" },
+                PivotClosedScenes.Closed(files, new[] { "Assets/Hall.unity" }));
+            Assert.AreEqual("Attic, Yard and 1 more", PivotClosedScenes.Names(new[] { "Assets/A/Attic.unity", "Assets/B/Yard.unity", "Assets/Z.unity" }, 2));
+        }
+
+        [Test]
+        public void WhatTheSidecarKeeps_IsSaidWithTheWayOut()
+        {
+            Assert.IsNull(SidecarStore.KeptFor(null));
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
+                Assert.IsNull(SidecarStore.KeptFor(data), "a sidecar that holds only settings is in nobody's way");
+                data.entries.Add(new MeshUv2Entry { meshName = "Door" });
+                data.entries.Add(new MeshUv2Entry { meshName = "Frame" });
+                string all = SidecarStore.KeptFor(data, null, true);
+                StringAssert.Contains("UV2 of 2 mesh(es)", all);
+                Assert.Less(all.IndexOf("Overwrite FBX"), all.IndexOf("Remove Saved UV2"), "the file takes the UV2 before it is removed here");
+                string unused = SidecarStore.KeptFor(data, null, false);
+                StringAssert.Contains("Sidecar UV2 Mode is off", unused, "why it can go");
+                StringAssert.Contains("Remove Saved UV2", unused);
+                StringAssert.Contains("turn the mode on", unused);
+                Assert.Less(unused.IndexOf("turn the mode on"), unused.IndexOf("Overwrite FBX"), "a save takes no UV2 the import did not put on the model");
+                StringAssert.Contains("UV2 of 'Door'", SidecarStore.KeptFor(data, new[] { "Door" }));
+                Assert.IsNull(SidecarStore.KeptFor(data, new[] { "Handle" }), "nothing is kept for that mesh");
+
+                data.collisionEntries.Add(new CollisionMeshEntry { sourceMeshName = "Door" });
+                StringAssert.Contains("Remove from FBX", SidecarStore.KeptFor(data, new[] { "Door" }));
+                foreach (bool replayed in new[] { true, false })
+                    StringAssert.Contains("Remove Saved UV2", SidecarStore.KeptFor(data, new[] { "Door" }, replayed), "both kept: both ways out");
+                data.entries.Clear();
+                string collision = SidecarStore.KeptFor(data);
+                StringAssert.Contains("collision of 'Door'", collision);
+                StringAssert.DoesNotContain("UV2", collision);
+            }
+            finally { Object.DestroyImmediate(data); }
+        }
+
+        [Test]
         public void MeshOffset_IsTheRootMoveInTheNodesSpace()
         {
             // A node turned 90° about Y and scaled 2 under the root, 5 m along X.

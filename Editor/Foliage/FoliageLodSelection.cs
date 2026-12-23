@@ -32,7 +32,14 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerable<bool> ResolveSteps(GameObject root, FoliageNormalsSettings settings, CancellationToken token,
             Func<MeshRenderer, Mesh> meshFor, List<Target> result)
         {
-            meshFor ??= SharedMesh;
+            // Asked many times a renderer, and a copy's contents are looked at each time (ModelMesh): once here.
+            var ask = meshFor ?? ModelMesh;
+            var read = new Dictionary<MeshRenderer, Mesh>();
+            meshFor = renderer =>
+            {
+                if (!read.TryGetValue(renderer, out var mesh)) read.Add(renderer, mesh = ask(renderer));
+                return mesh;
+            };
             bool filtered = settings.filterRenderers || settings.renderers.Length > 0;
             var levels = new List<(MeshRenderer renderer, int level)>();
             foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>())
@@ -94,6 +101,9 @@ namespace SashaRX.UnityMeshLab
             var filter = renderer ? renderer.GetComponent<MeshFilter>() : null;
             return filter ? filter.sharedMesh : null;
         }
+
+        /// <summary>The mesh a renderer shows, or the model's mesh behind it where Apply to Scene put a copy there.</summary>
+        internal static Mesh ModelMesh(MeshRenderer renderer) => FoliageAppliedMeshes.ModelOf(SharedMesh(renderer));
 
         static bool Eligible(MeshRenderer renderer, Mesh mesh) => renderer && renderer.enabled &&
             renderer.gameObject.activeInHierarchy && mesh && !MeshNaming.IsCollision(renderer.name) && !MeshNaming.IsCollision(mesh.name) && HasTriangles(mesh);

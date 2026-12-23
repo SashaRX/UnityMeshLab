@@ -13,6 +13,27 @@ namespace SashaRX.UnityMeshLab
         public int Width { get; }
         public int Height { get; }
         public Color32[] Pixels { get; }
+        private bool? opaque;
+
+        /// <summary>
+        /// The alpha is white in every pixel: a file without an alpha channel, or one that uses none. Looks at the pixels
+        /// once; the loader has it done on a worker.
+        /// </summary>
+        internal bool Opaque
+        {
+            get
+            {
+                if (opaque == null) opaque = AlphaIsWhite(Pixels);
+                return opaque.Value;
+            }
+        }
+
+        private static bool AlphaIsWhite(Color32[] pixels)
+        {
+            foreach (var pixel in pixels)
+                if (pixel.a != 255) return false;
+            return true;
+        }
 
         public TexturePackingImage(int width, int height, Color32[] pixels)
         {

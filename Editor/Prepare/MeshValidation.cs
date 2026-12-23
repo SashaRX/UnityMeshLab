@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (vertices, streams) = NonFiniteVertices(mesh, positions, normals);
                 if (vertices > 0)
-                    report.Add(requirements.finiteValues, subject, "Finite values",
+                    report.Add(requirements.finiteValues, subject, ModelRequirements.FiniteValuesCheck,
                         $"{Plural(vertices, "vertex", "vertices")} with NaN or infinite values ({string.Join(", ", streams)})");
             }
 
@@ -133,28 +133,28 @@ namespace SashaRX.UnityMeshLab
             {
                 var (faces, zeroEdge) = DegenerateFaces(positions, triangles);
                 if (faces > 0)
-                    report.Add(requirements.degenerateFaces, subject, "Degenerate faces",
+                    report.Add(requirements.degenerateFaces, subject, ModelRequirements.DegenerateFacesCheck,
                         $"{Plural(faces, "face", "faces")} without area ({zeroEdge} with a zero-length edge); they break lightmap UVs, tangents and collision");
             }
 
             if (collision) return;
 
             if (requirements.maxVertices > 0 && positions.Length > requirements.maxVertices)
-                report.Add(requirements.vertexLimit, subject, "Vertex limit",
+                report.Add(requirements.vertexLimit, subject, ModelRequirements.VertexLimitCheck,
                     $"{positions.Length} vertices, over the limit of {requirements.maxVertices}");
 
             if (requirements.unusedVertices != RequirementLevel.Off)
             {
                 int unused = UnusedVertices(triangles, positions.Length);
                 if (unused > 0)
-                    report.Add(requirements.unusedVertices, subject, "Unused vertices", $"{Plural(unused, "vertex", "vertices")} in no face");
+                    report.Add(requirements.unusedVertices, subject, ModelRequirements.UnusedVerticesCheck, $"{Plural(unused, "vertex", "vertices")} in no face");
             }
 
             if (requirements.nonManifoldEdges != RequirementLevel.Off)
             {
                 int edges = NonManifoldEdges(positions, triangles);
                 if (edges > 0)
-                    report.Add(requirements.nonManifoldEdges, subject, "Non-manifold edges", $"{Plural(edges, "edge", "edges")} shared by more than two faces");
+                    report.Add(requirements.nonManifoldEdges, subject, ModelRequirements.NonManifoldEdgesCheck, $"{Plural(edges, "edge", "edges")} shared by more than two faces");
             }
 
             CheckSmallGeometry(positions, triangles, subject, requirements, report);
@@ -163,7 +163,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int flipped = FlippedFaces(positions, normals, triangles);
                 if (flipped > 0)
-                    report.Add(requirements.flippedNormals, subject, "Flipped normals",
+                    report.Add(requirements.flippedNormals, subject, ModelRequirements.FlippedNormalsCheck,
                         $"{Plural(flipped, "face", "faces")} whose vertex normals point against the face winding");
             }
 
@@ -182,14 +182,14 @@ namespace SashaRX.UnityMeshLab
                 for (int f = 0; f < small.Length; ++f)
                     if (small[f] && !Degenerate(positions, triangles, f * 3)) ++count;
                 if (count > 0)
-                    report.Add(requirements.smallFaces, subject, "Tiny faces",
+                    report.Add(requirements.smallFaces, subject, ModelRequirements.TinyFacesCheck,
                         $"{Plural(count, "face", "faces")} with an area of at most {Number(requirements.maxFaceArea, "G3")} m²");
             }
             if (requirements.shortEdges != RequirementLevel.Off)
             {
                 var (edges, zero, _) = ShortEdges(positions, triangles, requirements.maxEdgeLength);
                 if (edges > 0)
-                    report.Add(requirements.shortEdges, subject, "Short edges",
+                    report.Add(requirements.shortEdges, subject, ModelRequirements.ShortEdgesCheck,
                         $"{Plural(edges, "edge", "edges")} at most {Number(requirements.maxEdgeLength, "G3")} m long ({zero} of zero length)");
             }
         }
@@ -357,21 +357,26 @@ namespace SashaRX.UnityMeshLab
             if (requirements.channels == RequirementLevel.Off) return;
             var missing = new List<string>();
             if (requirements.requireUv0 && !mesh.HasVertexAttribute(VertexAttribute.TexCoord0)) missing.Add("UV0");
-            if (requirements.requireLightmapUv && !mesh.HasVertexAttribute(VertexAttribute.TexCoord1)) missing.Add("UV1 (lightmap)");
             if (requirements.requireNormals && !mesh.HasVertexAttribute(VertexAttribute.Normal)) missing.Add("normals");
             if (requirements.requireTangents && !mesh.HasVertexAttribute(VertexAttribute.Tangent)) missing.Add("tangents");
-            if (missing.Count > 0) report.Add(requirements.channels, subject, "Channels", $"missing {string.Join(", ", missing)}");
+            if (missing.Count > 0) report.Add(requirements.channels, subject, ModelRequirements.ChannelsCheck, $"missing {string.Join(", ", missing)}");
         }
 
         static void CheckLightmap(Mesh mesh, string subject, ModelRequirements requirements, PrepareReport report)
         {
-            if (requirements.lightmapInsideUnit == RequirementLevel.Off || !mesh.HasVertexAttribute(VertexAttribute.TexCoord1)) return;
+            if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
+            {
+                if (requirements.requireLightmapUv)
+                    report.Add(requirements.missingLightmapUv, subject, ModelRequirements.NoLightmapUvCheck, "no lightmap UV (UV2 in Mesh Lab, channel UV1 of the mesh)");
+                return;
+            }
+            if (requirements.lightmapInsideUnit == RequirementLevel.Off) return;
             var uv = new List<Vector2>();
             mesh.GetUVs(1, uv);
             var (outside, min, max) = OutsideUnit(uv, LightmapTolerance);
             if (outside > 0)
-                report.Add(requirements.lightmapInsideUnit, subject, "Lightmap UV",
-                    $"{Plural(outside, "UV1 vertex lies", "UV1 vertices lie")} outside [0,1] (U {Number(min.x, "F3")}..{Number(max.x, "F3")}, V {Number(min.y, "F3")}..{Number(max.y, "F3")}); they sample other charts' texels");
+                report.Add(requirements.lightmapInsideUnit, subject, ModelRequirements.LightmapUvCheck,
+                    $"{Plural(outside, "vertex of the lightmap UV lies", "vertices of the lightmap UV lie")} outside [0,1] (U {Number(min.x, "F3")}..{Number(max.x, "F3")}, V {Number(min.y, "F3")}..{Number(max.y, "F3")}); they take other objects' light");
         }
 
         /// <summary>Vertices with a non-finite value in any stream, and the streams that have one.</summary>

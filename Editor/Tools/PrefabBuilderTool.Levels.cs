@@ -1,9 +1,9 @@
-// PrefabBuilderTool.Levels.cs — the level Prefab Builder's names and LOD levels are written to.
+// PrefabBuilderTool.Levels.cs — the level LOD Setup's names and LOD levels are written to.
 //
 // Applied names and the LODGroup's levels (add, remove, move a renderer) are hierarchy and component
 // edits: on a scene instance they go by default to its nearest prefab, or to the instance's overrides
-// where the user picks it (EditOperation, EditTargetWrite). LOD transitions are dragged on sliders and
-// change the instance only; Normalize and Regenerate make meshes, which stay scene copies until the FBX
+// where the user picks it (EditOperation, EditTargetWrite). LOD distances are dragged on sliders and
+// change the instance only; Normalize and Remake make meshes, which stay scene copies until the FBX
 // is saved, and change the instance only too.
 
 using System;
@@ -22,7 +22,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>A slider dragged every frame: written to the instance, never a prefab saved per frame.</summary>
         internal static readonly EditOperation TransitionsOperation =
-            new EditOperation("PrefabBuilder.Transitions", "LOD transitions", EditLevel.Instance);
+            new EditOperation("PrefabBuilder.Transitions", "LOD distances", EditLevel.Instance);
+
+        /// <summary>Bakes the children's placement into scene copies of their meshes: a prefab cannot hold those.</summary>
+        internal static readonly EditOperation NormalizeOperation =
+            new EditOperation("PrefabBuilder.Normalize", "Normalize", EditLevel.Instance);
 
         /// <summary>
         /// Runs <paramref name="edit"/> at the level Names &amp; LOD levels writes to, then refreshes the tab. A prefab
@@ -37,13 +41,15 @@ namespace SashaRX.UnityMeshLab
             try { changed = EditTargetWrite.Run(target, sceneRoot, undoLabel, edit); }
             catch (Exception ex)
             {
-                UvtLog.Error($"[Prefab Builder] {undoLabel} could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
+                UvtLog.Error($"[LOD Setup] {undoLabel} could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
                 return false;
             }
             if (changed && target != null && target.Level == EditLevel.Prefab && !target.OpenInPrefabMode)
                 WarnOverridden(chain.Instance?.Root, touched, undoLabel);
             if (changed)
             {
+                // What the checks found was for the model before.
+                buildIssues = null;
                 ctx.RefreshShown();
                 requestRepaint?.Invoke();
             }
@@ -57,7 +63,7 @@ namespace SashaRX.UnityMeshLab
             var overridden = new HashSet<Object>(PrefabUtility.GetObjectOverrides(instanceRoot, false).Select(o => o.instanceObject));
             var shown = touched.Where(t => t != null && overridden.Contains(t)).Select(t => t.name).Distinct().ToList();
             if (shown.Count > 0)
-                UvtLog.Warn($"[Prefab Builder] {undoLabel}: saved in the prefab, but the instance overrides {string.Join(", ", shown)}: " +
+                UvtLog.Warn($"[LOD Setup] {undoLabel}: saved in the prefab, but the instance overrides {string.Join(", ", shown)}: " +
                             "it shows its own value until that override is reverted.");
         }
 
@@ -70,7 +76,7 @@ namespace SashaRX.UnityMeshLab
                 var go = map(pair.Key);
                 if (go == null)
                 {
-                    UvtLog.Warn($"[Prefab Builder] '{pair.Key.name}' is not in the level written to (the instance added it): not renamed.");
+                    UvtLog.Warn($"[LOD Setup] '{pair.Key.name}' is not in the level written to (the instance added it): not renamed.");
                     continue;
                 }
                 if (string.IsNullOrEmpty(pair.Value) || go.name == pair.Value) continue;
@@ -103,7 +109,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Level <paramref name="index"/> removed. <paramref name="shownCount"/> is how many levels the tab showed: a level
+        /// Level <paramref name="index"/> removed, its renderers put into the level before it (LOD0's into the next): in no
+        /// level they would be drawn at every distance over the others. <paramref name="shownCount"/> is how many levels the tab showed: a level
         /// written to with another count (the instance overrides its levels) is left, since its index names another level.
         /// </summary>
         internal static bool RemoveLevel(LODGroup lodGroup, int index, int shownCount)
@@ -112,14 +119,20 @@ namespace SashaRX.UnityMeshLab
             var lods = lodGroup.GetLODs();
             if (lods.Length != shownCount)
             {
-                UvtLog.Warn($"[Prefab Builder] The LODGroup written to has {lods.Length} levels, the instance {shownCount}: LOD{index} not removed there.");
+                UvtLog.Warn($"[LOD Setup] The LODGroup written to has {lods.Length} levels, the instance {shownCount}: LOD{index} not removed there.");
                 return false;
             }
             if (index < 0 || index >= lods.Length || lods.Length <= 1) return false;
+            var moved = (lods[index].renderers ?? Array.Empty<Renderer>()).Where(r => r != null).ToArray();
+            int to = index > 0 ? index - 1 : 1;
+            lods[to].renderers = (lods[to].renderers ?? Array.Empty<Renderer>()).Union(moved).ToArray();
             var newLods = lods.Where((_, i) => i != index).ToArray();
             LodGroupUtility.ApplyLods(lodGroup, newLods);
             lodGroup.RecalculateBounds();
-            UvtLog.Info($"Removed LOD{index}");
+            // The levels after a removed LOD0 move up by one.
+            int now = index > 0 ? index - 1 : 0;
+            UvtLog.Info(moved.Length == 0 ? $"Removed LOD{index}."
+                : $"Removed LOD{index}: {string.Join(", ", moved.Select(r => r.name))} now in LOD{now}.");
             return true;
         }
 
@@ -133,7 +146,7 @@ namespace SashaRX.UnityMeshLab
             var lods = lodGroup.GetLODs();
             if (toLod < 0 || toLod >= lods.Length)
             {
-                UvtLog.Warn($"[Prefab Builder] The LODGroup written to has no LOD{toLod}: '{renderer.name}' not moved.");
+                UvtLog.Warn($"[LOD Setup] The LODGroup written to has no LOD{toLod}: '{renderer.name}' not moved.");
                 return false;
             }
             int from = Array.FindIndex(lods, l => l.renderers != null && l.renderers.Contains(renderer));
@@ -151,7 +164,7 @@ namespace SashaRX.UnityMeshLab
             var go = shown != null ? map(shown.gameObject) : null;
             var mapped = go != null ? go.GetComponent<LODGroup>() : null;
             if (shown != null && mapped == null)
-                UvtLog.Warn($"[Prefab Builder] The level written to has no LODGroup on '{shown.name}' (the instance added it).");
+                UvtLog.Warn($"[LOD Setup] The level written to has no LODGroup on '{shown.name}' (the instance added it).");
             return mapped;
         }
 
@@ -160,7 +173,7 @@ namespace SashaRX.UnityMeshLab
             var go = shown != null ? map(shown.gameObject) : null;
             var mapped = go != null ? go.GetComponent<Renderer>() : null;
             if (shown != null && mapped == null)
-                UvtLog.Warn($"[Prefab Builder] '{shown.name}' has no renderer at the level written to (the instance added it).");
+                UvtLog.Warn($"[LOD Setup] '{shown.name}' has no renderer at the level written to (the instance added it).");
             return mapped;
         }
     }

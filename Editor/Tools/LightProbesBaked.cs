@@ -1,6 +1,7 @@
-// LightProbesBaked.cs — the Light Probes tab's After a Bake step: in the settings column the two checks of the baked probes,
-// each with its thresholds and its button (dark probes here, the interpolation in LightProbesPrediction.cs) and the refinement
-// of the draft from both (LightProbesRefine.cs), in the pane beside it what they found. The checks read the baked data as a
+// LightProbesBaked.cs — the Light Probes tab's After a Bake step: in the settings column the refinement of the draft from the
+// bake first (LightProbesRefine.cs), which is the whole step for most, then the two checks it makes, each by itself to look
+// before anything is changed (dark probes here, missing and unneeded ones in LightProbesPrediction.cs), and their thresholds
+// under Fine-tuning; in the pane beside it what they found. The checks read the baked data as a
 // job of the tab (UiJob): the window stays live, progress and Cancel are in the strip at its bottom, and a bake that ends
 // meanwhile stops them. The scene is not changed.
 
@@ -47,18 +48,52 @@ namespace SashaRX.UnityMeshLab
         void DrawBakedSettings()
         {
             int count = BakedCount;
-            UiStatus.Note(count > 0
-                ? $"Two checks of the {MeshValidation.Plural(count, "baked probe", "baked probes")} of the open scenes. They read the baked data; the scene is not changed."
-                : "Two checks of a bake's light probes. They read the baked data; the scene is not changed.");
+            UiStatus.Note((count > 0 ? $"The open scenes hold {MeshValidation.Plural(count, "baked probe", "baked probes")}. " : "")
+                + "Looks at what the bake gave the probes: which came out dark, which are not needed, where one is missing. The scene is not changed.");
             if (count > 0)
                 UiStatus.Message(UiState.Warning, BakeOutOfDate(count));
-            string noBake = count > 0 ? null : NoBakeReason;
+            string noBake = count > 0 ? null : probeVolumes ? ProbeVolumesNoBake : NoBakeReason;
+            DrawRefineSettings(noBake);
+            UiSection.Gap();
+            UiStatus.Note("Or look first, one check at a time. Neither changes the draft.");
             UiSection.Draw("Dark probes", () => DrawDarkSettings(noBake), "A probe that is black (no light from any side) or many times darker than every probe Unity "
                 + "blends it with usually sits inside a model, under the floor or behind a wall, and darkens characters near it.");
-            UiSection.Draw("Interpolation", () => DrawPredictionSettings(noBake), "Each baked probe is taken out and its light interpolated from the others, as Unity "
-                + "does for a moving object there. A large error: a probe is missing next to it. A small one: the probe is redundant.");
-            UiSection.Draw("Refine the draft", () => DrawRefineSettings(noBake), "Both checks into the draft in one step: dark probes moved toward the light or taken "
-                + "out, redundant probes taken out, a probe added at each gap. The draft changes (one Undo step); the scene does not until the draft is written.");
+            UiSection.Draw("Missing and unneeded probes", () => DrawPredictionSettings(noBake), "Each baked probe is taken out and its light worked out from the others, "
+                + "as Unity does for a moving object there. Far off: a probe is missing next to it. Nearly the same: the probe is not needed.");
+            UiSection.Gap();
+            DrawBakeTuning();
+        }
+
+        const string BakeTuningFold = "LightProbes.BakeTuning";
+        static readonly UiRange DarkerRange = new UiRange(2f, 50f, .5f), MissingRange = new UiRange(.2f, 3f, .05f), UnneededRange = new UiRange(.005f, .3f, .005f),
+            GapRange = new UiRange(.5f, 12f, .1f);
+
+        // From what on a probe is called dark, missing or unneeded: a new value judges the findings again at once.
+        void DrawBakeTuning()
+        {
+            var fresh = new State();
+            bool isDefault = Mathf.Approximately(state.darkTimes, fresh.darkTimes) && Mathf.Approximately(state.predictUndersampled, fresh.predictUndersampled)
+                && Mathf.Approximately(state.predictRedundant, fresh.predictRedundant) && Mathf.Approximately(state.predictGapLength, fresh.predictGapLength);
+            if (!UiSection.Tuning(BakeTuningFold, isDefault, () =>
+                    (state.darkTimes, state.predictUndersampled, state.predictRedundant, state.predictGapLength)
+                        = (fresh.darkTimes, fresh.predictUndersampled, fresh.predictRedundant, fresh.predictGapLength)))
+                return;
+            state.darkTimes = UiSetting.Slider(null, "Dark: times darker", "A probe this many times darker than the ones around it is called dark. A black one always is.",
+                "Compared with the middle one of the probes Unity blends it with. A black probe (no light from any side) is dark whatever this is.",
+                state.darkTimes, DarkerRange);
+            state.predictUndersampled = UiSetting.Slider(null, "Missing: light off by", "Report a missing probe when the light is off by this much. 1 = 100 %.",
+                "How far the light the other probes give at a probe's place may be from its own, against how bright the place is, before a probe is missing there",
+                state.predictUndersampled, MissingRange);
+            state.predictRedundant = UiSetting.Slider(null, "Unneeded: off by less", "Call a probe unneeded when the light without it is off by less than this. 0.05 = 5 %.",
+                "The others give the same light there: taking the probe out changes nothing one sees. Higher: more probes are called unneeded",
+                state.predictRedundant, UnneededRange);
+            state.predictGapLength = UiSetting.Slider(null, "Missing: farther than, m", "Between two probes closer than this no probe is reported missing.",
+                "The light changes there over less than a step of the player. Missing probes nearer than half this to a worse one are the same place.",
+                state.predictGapLength, GapRange);
+            if (prediction == null || gaps == null)
+                return;
+            UiStatus.Note(predictionErrors);
+            UiStatus.Note(predictionValues);
         }
 
         // Why the bake may not be of the probes the groups hold now; null when nothing says so.
@@ -85,8 +120,6 @@ namespace SashaRX.UnityMeshLab
 
         void DrawDarkSettings(string noBake)
         {
-            state.darkTimes = UiFields.Slider("Darker, times", "A probe this many times darker than the median of the probes Unity blends it with is dark. "
-                + "A black probe (no light from any side) is dark whatever this is.", state.darkTimes, 2f, 50f);
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Find Dark Probes", "Looks through the baked probes for the black ones and the ones far darker than their neighbours. "
@@ -117,7 +150,7 @@ namespace SashaRX.UnityMeshLab
             // Unity's tetrahedralization is one editor call, a step of its own; the measure over it runs on a worker, and the
             // groups are matched a group a step.
             var job = new UiJob(ToolName)
-                .InSlices("Dark probes: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
+                .InSlices("Dark probes: Unity joins the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
                 .OnWorker("Dark probes: measuring the baked probes", worker =>
                     found = BakedProbeCheck.Measure(positions, baked, BakedProbeCheck.Given(indices, output)))
                 .InSlices("Dark probes: finding their groups", () => BakedProbeCheck.MapToGroupsSteps(found))
@@ -203,10 +236,13 @@ namespace SashaRX.UnityMeshLab
             if (dark == null && gaps == null)
             {
                 if (BakedCount == 0)
-                    UiEmptyState.Draw("No baked probes", "The open scenes have no baked light probes. Write the draft to a group and bake the lighting, then check the bake here.");
+                    UiEmptyState.Draw("No baked probes", probeVolumes ? ProbeVolumesNoBake + " Choose Light Probe Groups in the render pipeline asset, then bake."
+                        : "The open scenes have no baked light probes. Write the draft to a group, save the scene and bake the lighting (Window > Rendering > Lighting), "
+                            + "then come back here.");
                 else
-                    UiEmptyState.Draw("Nothing checked yet", "Find Dark Probes looks for probes that came out black or far darker than their neighbours. "
-                        + "Measure Interpolation finds where a probe is missing and which probes are redundant.");
+                    UiEmptyState.Draw("Nothing checked yet", "Refine the Draft from the Bake checks the bake and mends the draft in one step. To only look: Find Dark Probes "
+                        + "shows the probes that came out black or far darker than their neighbours, Find Missing and Unneeded Probes where one is missing and "
+                        + "which can go.");
                 UiStatus.Message(UiState.Error, bakedError);
                 return;
             }
@@ -246,7 +282,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (dark != null)
                 UiSection.Gap();
-            if (UiSection.Fold(InterpolationFold, "Interpolation", true, PredictionSummary()))
+            if (UiSection.Fold(InterpolationFold, "Missing and unneeded probes", true, PredictionSummary()))
                 DrawPrediction();
         }
 
@@ -257,7 +293,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (dark.Count == 0)
             {
-                UiStatus.Line(UiState.Ok, $"No dark probes among {measured.Count}: none is 0 0 0 or black, none is more than {state.darkTimes:0.#} times darker than its "
+                UiStatus.Line(UiState.Ok, $"No dark probes among {measured.Count}: none is black, none is more than {state.darkTimes:0.#} times darker than its "
                     + "neighbours.");
                 return;
             }
@@ -290,9 +326,9 @@ namespace SashaRX.UnityMeshLab
         {
             int zero = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Zero), black = dark.Count(finding => finding.kind == BakedProbeCheck.Darkness.Black);
             var kinds = new BakedProbeCheck.Darkness?[] { null, BakedProbeCheck.Darkness.Zero, BakedProbeCheck.Darkness.Black, BakedProbeCheck.Darkness.Darker };
-            var kindLabels = new[] { "Every kind", $"Exactly 0 0 0 ({zero})", $"Black ({black})", $"Darker than neighbours ({dark.Count - zero - black})" };
+            var kindLabels = new[] { "Every kind", $"No light data ({zero})", $"Black ({black})", $"Darker than neighbours ({dark.Count - zero - black})" };
             int kindPicked = Array.IndexOf(kinds, darkKind);
-            int kindChosen = UiFields.Popup("Kind", "Exactly 0 0 0: every coefficient is zero, nothing reached the probe or it was never baked. "
+            int kindChosen = UiFields.Popup("Kind", "No light data: nothing reached the probe or it was never baked. "
                 + "Black: almost no light. Darker: lit, but many times darker than the probes around it.", kindPicked, kindLabels);
             if (kindChosen == kindPicked)
                 return;
@@ -312,11 +348,26 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                     return;
                 }
-                UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Zero), "exactly 0 0 0", "Every coefficient is zero: nothing reached the probe or it was never baked");
+                UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Zero), "no light data", "Nothing reached the probe, or it was never baked");
                 UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Black), "black", "Almost no light from any side");
                 UiStatus.Swatch(ProbePalette.Dark(BakedProbeCheck.Darkness.Darker), "darker than its neighbours", "Lit, but many times darker than the probes around it");
                 GUILayout.FlexibleSpace();
             }
+        }
+
+        // The dark probe framed with its mark on, and selected where the draft holds it: a selected probe is drawn over the
+        // geometry and takes a click, so it can be moved right there.
+        void ShowDark(BakedProbeCheck.Finding finding)
+        {
+            state.showInScene = state.showDark = true;
+            int own = draft != null ? DraftIndexAt(finding.position) : -1;
+            if (own >= 0)
+            {
+                draftSelection.Clear();
+                draftSelection.Add(own);
+                state.showDraft = true;
+            }
+            Frame(finding.position);
         }
 
         void DrawDarkRow(BakedProbeCheck.Finding finding)
@@ -328,8 +379,9 @@ namespace SashaRX.UnityMeshLab
                 string room = darkRoom == null ? finding.room.label + ", " : "";
                 EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
                     EditorStyles.miniLabel);
-                if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
-                    Frame(finding.position);
+                if (UiActions.Row("Show", "Frame the probe in the Scene view: its mark is drawn over the model it is in. A probe the draft holds is selected in it.",
+                        UiTheme.RowButtonWidth))
+                    ShowDark(finding);
                 if (UiActions.Row("To Draft", "Select the probe in the draft, to move or delete it and write the group back. A draft that does not hold the probe "
                         + "is replaced by the probe's group (asked first).",
                         UiTheme.RowWideButtonWidth, UiRole.Neutral, CanTakeFinding(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "

@@ -26,9 +26,10 @@ namespace SashaRX.UnityMeshLab
         /// Every case of <paramref name="suite"/> with every technique in `suite.techniques` as a job, not started
         /// (<see cref="Cases"/>). Artefacts land under
         /// `BenchmarkReports/bench_&lt;stamp&gt;/&lt;idx&gt;_&lt;label&gt;/{legacy,hier}/`. Null when there is nothing
-        /// to run or another job runs.
+        /// to run or another job runs. It writes into <paramref name="folder"/> (<see cref="NewFolder"/>; null: one of
+        /// its own) and hands <paramref name="over"/> the cases that produced anything.
         /// </summary>
-        internal static UiJob Job(IBenchmarkHost host, TestSuiteAsset suite)
+        internal static UiJob Job(IBenchmarkHost host, TestSuiteAsset suite, string folder = null, Action<int> over = null)
         {
             if (!Runnable(host, suite, out _)) return null;
             string busy = UiJob.BusyReason;
@@ -38,8 +39,11 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             return new UiJob($"Benchmark ({suite.cases.Count} models)")
-                .InSlices("Running the cases", () => Cases(host, suite, null));
+                .InSlices("Running the cases", () => Cases(host, suite, over, folder));
         }
+
+        /// <summary>The folder of a benchmark started now, not made yet: `BenchmarkReports/bench_&lt;stamp&gt;`.</summary>
+        internal static string NewFolder() => Path.Combine(SweepRunner.ReportsRoot(), $"bench_{SweepRunner.Stamp()}");
 
         static bool Runnable(IBenchmarkHost host, TestSuiteAsset suite, out TestSuiteAsset.BenchTechniques tech)
         {
@@ -64,7 +68,7 @@ namespace SashaRX.UnityMeshLab
         /// sweep's pipeline runs awaited a frame at a time. Stopped while a pipeline runs, the spawn goes and the
         /// operator's LODGroup comes back once that run has stopped. <paramref name="over"/> gets the cases that produced anything.
         /// </summary>
-        internal static IEnumerator<float> Cases(IBenchmarkHost host, TestSuiteAsset suite, Action<int> over)
+        internal static IEnumerator<float> Cases(IBenchmarkHost host, TestSuiteAsset suite, Action<int> over, string folder = null)
         {
             if (!Runnable(host, suite, out var tech)) yield break;
             var ctx = host.Context;
@@ -75,16 +79,14 @@ namespace SashaRX.UnityMeshLab
             var origLodGroup = ctx.LodGroup;
             if (origLodGroup != null) host.ResetWorkingCopies();
 
-            string runStamp = SweepRunner.Stamp();
-            string benchRunDir = Path.Combine(SweepRunner.ReportsRoot(), $"bench_{runStamp}");
-            Directory.CreateDirectory(benchRunDir);
-
+            string benchRunDir = string.IsNullOrEmpty(folder) ? NewFolder() : folder;
             int caseCount = suite.cases.Count;
             int doneCases = 0;
             bool cancelled = false, finished = false;
             var inFlight = new SweepRunner.InFlight();
             try
             {
+                Directory.CreateDirectory(benchRunDir);
                 for (int ci = 0; ci < caseCount; ci++)
                 {
                     if (UvProgress.CancelRequested) { cancelled = true; break; }
@@ -183,7 +185,7 @@ namespace SashaRX.UnityMeshLab
                     }.Where(s => s != null));
                     UvtLog.Info(UvtLog.Category.Benchmark,
                         $"[Bench] complete: {doneCases}/{caseCount} cases [{techList}]" + (cancelled || !finished ? " (cancelled)" : "") +
-                        $". Per-case dirs: BenchmarkReports/bench_{runStamp}/<idx>_<label>/{{hier,legacy}}/");
+                        $". Per-case dirs: {benchRunDir}/<idx>_<label>/{{hier,legacy}}/");
                     over?.Invoke(doneCases);
                 }
                 if (inFlight.Running) inFlight.run.ContinueWith(_ => Restore(), TaskScheduler.FromCurrentSynchronizationContext());

@@ -25,22 +25,27 @@ namespace SashaRX.UnityMeshLab
         readonly HashSet<Transform> elementModels = new HashSet<Transform>();
 
         const string ElementsTooltip =
-            "Colours each element of the picked mesh (a piece whose polygons share no point with the rest) in the 3D view, each its own " +
-            "colour, and matches the elements of its other LODs to it (by centre, as the vertex paint does): an element keeps its colour " +
-            "on every LOD. Click an element in the 3D view to pick it, again to drop it; the pick is the same element on every LOD.";
+            "Gives each element of the picked mesh (a piece whose polygons touch no other piece's) its own colour in the 3D view, the same colour " +
+            "on every LOD. Click an element in the 3D view to pick it, again to drop it; it is picked on every LOD at once.";
 
-        bool ElementsShown => showElements && elements != null && elements.Ready && elementOverlays != null
+        bool ElementsShown => showElements && part == Part.Meshes && elements != null && elements.Ready && elementOverlays != null
             && ReferenceEquals(elements.target, target) && elements.node == edited;
 
         void DrawElements()
         {
-            if (target == null || edited < 0 || edited >= target.nodes.Count || !Node.hasMesh) return;
+            if (target == null || edited < 0 || edited >= target.nodes.Count) return;
             if (elements != null && (!ReferenceEquals(elements.target, target) || elements.node != edited)) DropElements();
             if (elementsProblem != null && (!ReferenceEquals(problemTarget, target) || problemNode != edited)) elementsProblem = null;
-            if (showElements && elements == null && !elementsWorking && elementsProblem == null && JobBlockedBy == null) Later(StartElements);
+            bool hasMesh = Node.hasMesh;
+            if (showElements && hasMesh && elements == null && !elementsWorking && elementsProblem == null && JobBlockedBy == null) Later(StartElements);
 
-            UiSection.Draw("Elements", () =>
+            UiSection.Draw("Take elements out", () =>
             {
+                if (!hasMesh)
+                {
+                    UiStatus.Note($"'{Short(Node.name)}' shows no mesh of its own: click a part that does.");
+                    return;
+                }
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Chip(ref showElements, "Show Elements", ElementsTooltip))
@@ -59,7 +64,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (!showElements)
                 {
-                    UiStatus.Note("Colour the mesh's elements to pick the ones to take out.");
+                    UiStatus.Note("Colours the elements (separate pieces) of the mesh in the 3D view, to pick those that become a part of their own.");
                     return;
                 }
                 if (elementsProblem != null) { UiStatus.Line(UiState.Error, elementsProblem); return; }
@@ -69,8 +74,9 @@ namespace SashaRX.UnityMeshLab
                         : JobBlockedBy ?? "Starting…");
                     return;
                 }
+                if (canvasInUv) DrawShow3D("The view shows the UV layout: the elements to click are on the model.");
                 UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {l.elements} element(s)")),
-                    "Each LOD's elements; an element of a lower LOD takes the colour of the nearest one (by centre) of the first.");
+                    "How many elements each LOD has. An element of a lower LOD takes the colour of the nearest one of the first.");
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     string picked = pickedElements.Count == 0 ? "Nothing picked: click an element in the 3D view"
@@ -78,46 +84,32 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Line(pickedElements.Count == 0 ? UiState.NotRun : UiState.Ok, picked,
                         "Elements picked on each LOD. A click picks or drops the element under the cursor on every LOD at once.");
                     GUILayout.FlexibleSpace();
-                    if (UiActions.Row("Clear", "Drop every picked element", UiTheme.DefaultsWidth, blockedBy: pickedElements.Count == 0 ? "Nothing is picked" : null))
+                    if (UiActions.Row("Clear", "Drops every picked element.", UiTheme.DefaultsWidth, blockedBy: pickedElements.Count == 0 ? "Nothing is picked" : null))
                     {
                         pickedElements.Clear();
                         Recolour();
                     }
                 }
-                if (UiActions.Button("Take Out Picked", DetachTooltip, UiRole.Overwrite, DetachBlockedBy()))
-                    Later(StartDetach);
-            }, ElementsTooltip);
-            UiSection.Gap();
+                DrawWrite("Take Out Picked", DetachTooltip, "The picked elements become a part of their own, on every LOD.", DetachProblem(), DetachBlockedBy(), StartDetach);
+                if (elements.lods.Exists(l => l.node == 0)) DrawRootMeshWay();
+            }, ElementsTooltip, "reStruct.Elements");
         }
 
         const string DetachTooltip =
-            "Takes the picked elements out of the mesh on every LOD where they are, in the FBX. The parts of a LOD chain go together into one " +
-            "new node beside the LOD nodes, {name}_Part{N}, as {name}_Part{N}_LOD0, _LOD1 … inside it, so the import makes the part one object " +
-            "with a LODGroup of its own; a mesh with no LOD suffix gets its part {name}_Part{N} beside it. The parts stand where they were, " +
-            "with the node's materials and their polygons, UVs, normals and colours as the file has them; the node keeps the rest in its mesh " +
-            "(its name and ID kept). Scenes and prefabs using the model are rebound. The file cannot be undone.";
+            "Takes the picked elements out of the mesh into a new node {name}_Part{N} beside it, on every LOD where they are: with LODs, the new part gets the same " +
+            "levels and a LODGroup of its own. The elements stay where they are, with their materials, UVs, normals and colours; the rest stays in the mesh.\n\n" +
+            "Undo does not take the file back (Show Backup).";
 
-        string DetachBlockedBy()
-        {
-            if (!ElementsShown || pickedElements.Count == 0) return "Pick elements in the 3D view first";
-            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            if (CopyBlockedBy(elements.lods.Select(l => l.node)) is string copyBlock) return copyBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
-            if (elements.lods.Exists(l => l.node == 0)) return "The model's root shows this mesh: put the mesh on a child node first";
-            return null;
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
-        }
+        string DetachProblem()
+            => pickedElements.Count == 0 ? "Click the elements to take out in the 3D view."
+                : elements.lods.Exists(l => l.node == 0) ? RootMeshProblem : null;
+
+        string DetachBlockedBy() => WriteNowBlockedBy(elements.lods.Select(l => l.node).ToArray());
 
         void StartDetach()
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (DetachBlockedBy() != null) return;
+            if (!ElementsShown || DetachProblem() != null || DetachBlockedBy() != null) return;
             string modelPath = target.fbxPath;
             var picks = new List<FbxNodeRename.ElementPick>();
             for (int i = 0; i < elements.lods.Count; i++)
@@ -127,47 +119,17 @@ namespace SashaRX.UnityMeshLab
                 var lod = elements.lods[i];
                 picks.Add(new FbxNodeRename.ElementPick
                 {
-                    path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[lod.node].model),
+                    path = FilePath(lod.node),
                     meshName = lod.meshName,
                     positions = places,
                     others = elements.PickedPlaces(i, pickedElements, others: true),
                 });
             }
             string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));
-            FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Taking the picked elements out of {what} in {System.IO.Path.GetFileName(modelPath)}",
-                    () => FbxNodeRename.DetachElements(modelPath, picks), took => outcome = took)
-                .Then((_, error) => Detached(error, outcome, what)));
+            RunMeshWrite(Place.Elements, $"Taking the picked elements out of {what}", () => FbxNodeRename.DetachElements(modelPath, picks),
+                "The elements were not taken out", _ => $"The picked elements of {what} are a part of their own now", $"elements taken out of {what}");
 #endif
         }
-
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // Take Out Picked over: its result in the tab's line, the elements read again from the changed model.
-        void Detached(System.Exception error, FbxNodeRename.Outcome outcome, string what)
-        {
-            if (error is System.OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
-            else if (error != null)
-            {
-                resultState = UiState.Error;
-                resultLine = "The elements were not taken out: " + error.Message;
-                UvtLog.Error("[Pivot] " + error);
-            }
-            else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-            else if (!outcome.Done) { resultState = UiState.Error; resultLine = "The elements were not taken out: " + outcome.refusal; }
-            else
-            {
-                resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                resultLine = $"The picked elements of {what} are taken out; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                    + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                Context?.RefreshShown();
-            }
-            DropElements();
-            draft = null;
-            stale = true;
-            Repaint();
-            SceneView.RepaintAll();
-        }
-#endif
 
         void StartElements()
         {
@@ -188,7 +150,7 @@ namespace SashaRX.UnityMeshLab
                     if (error != null)
                     {
                         elementsProblem = "The elements were not found: " + error.Message;
-                        UvtLog.Error("[Pivot] " + error);
+                        UvtLog.Error("[reStruct] " + error);
                     }
                     else if (outcome == UiJobOutcome.Done && found != null && found.Ready)
                     {
@@ -200,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                         for (int i = 0; i < elementOverlays.Length; i++) elementOverlays[i] = found.Overlay(i);
                         Recolour();
                     }
-                    else if (outcome == UiJobOutcome.Done) elementsProblem = "The picked node shows no mesh the instance draws";
+                    else if (outcome == UiJobOutcome.Done) elementsProblem = $"'{Node.name}' draws no mesh in this copy of the model";
                     else showElements = false;
                     Repaint();
                 }));

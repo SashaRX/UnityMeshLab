@@ -1,4 +1,4 @@
-// UiCheckRow.cs — a check of a tab that checks and fixes (Cleanup, Prefab Builder): one look
+// UiCheckRow.cs — a check of a tab that checks and fixes (Cleanup, LOD Setup): one look
 // for a check everywhere. A row holds the state's icon, the check's name, what its last run
 // found ("not checked", "OK", "3 meshes", "(out of date)" after a fix that may have changed
 // it), Show where the problems have a place on the model, and one button: Check, which reads
@@ -48,6 +48,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A fix exists for what the run found: the button is Fix.</summary>
         public bool Fixable;
         public string FixTooltip;
+        /// <summary>The words on the button while it fixes, where Fix alone would hide what it does ("Fix in FBX…"); null for Fix.</summary>
+        public string FixLabel;
+        /// <summary>The fix writes a file at once, with no Undo: its button has the colour of an overwrite.</summary>
+        public bool FixOverwrites;
+        /// <summary>What Check checks, where one run fills several rows; null for this row only.</summary>
+        public string CheckTooltip;
+        /// <summary>The row has no button of its own: one button over several rows runs their check.</summary>
+        public bool NoButton;
     }
 
     internal static class UiCheckRow
@@ -55,9 +63,11 @@ namespace SashaRX.UnityMeshLab
         internal const string NotCheckedWords = "not checked";
         internal const string OkWords = "OK";
         internal const string StaleWords = " (out of date)";
+        internal const string FixWords = "Fix";
+        const string CheckWords = "Check";
         const string CheckTooltip = "Check this row only: reads and changes nothing.";
         const string StaleTooltip = "A change made after this check may have changed what it found. The row's button checks it again first.";
-        const string ShowTooltip = "Highlight these problems in the 3D and UV previews.";
+        const string ShowTooltip = "Highlight these problems in the 3D and UV previews of this window; the Scene view does not show them.";
 
         static GUIStyle statusStyle;
 
@@ -77,6 +87,12 @@ namespace SashaRX.UnityMeshLab
             return check.Run == UiCheckRun.Stale ? text + StaleWords : text;
         }
 
+        /// <summary>The row's button fixes: the last run found something a fix can mend.</summary>
+        internal static bool OffersFix(UiCheck check) => check.Fixable && check.Found > 0 && check.Run != UiCheckRun.NotChecked;
+
+        /// <summary>The words on the row's button.</summary>
+        internal static string ButtonLabel(UiCheck check) => OffersFix(check) ? check.FixLabel ?? FixWords : CheckWords;
+
         /// <summary>
         /// The row. Its button is Fix while the check's last run found something <see cref="UiCheck.Fixable"/>, else
         /// Check; <paramref name="blockedBy"/> turns it off with the reason. The press comes back for the caller to act
@@ -92,6 +108,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal();
             UiStatus.Icon(state, statusTip);
             EditorGUILayout.LabelField(new GUIContent(check.Name, check.Tooltip), GUILayout.Width(UiTheme.CheckNameWidth));
+            int name = UiLandmarks.MarkLast(check.Name, check.Tooltip);
             // The status takes what the row leaves and is cut there: long words never widen the sidebar.
             var status = new GUIContent(StatusText(check), statusTip);
             // The row's height, so the small text stands level with the name.
@@ -108,11 +125,17 @@ namespace SashaRX.UnityMeshLab
                     press = show ? UiCheckPress.Show : UiCheckPress.Hide;
             }
 
-            bool fix = check.Fixable && check.Found > 0 && check.Run != UiCheckRun.NotChecked;
-            if (UiActions.Row(fix ? "Fix" : "Check", fix ? check.FixTooltip : CheckTooltip,
-                    UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, blockedBy))
-                press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
+            if (!check.NoButton)
+            {
+                bool fix = OffersFix(check);
+                string label = ButtonLabel(check);
+                float width = Mathf.Max(UiTheme.RowButtonWidth, EditorStyles.miniButton.CalcSize(UiContent.Temp(label, null)).x);
+                var role = !fix ? UiRole.Check : check.FixOverwrites ? UiRole.Overwrite : UiRole.Apply;
+                if (UiActions.Row(label, fix ? check.FixTooltip : check.CheckTooltip ?? CheckTooltip, width, role, blockedBy))
+                    press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
+            }
             EditorGUILayout.EndHorizontal();
+            UiLandmarks.EndsRow(name);
             return press;
         }
 

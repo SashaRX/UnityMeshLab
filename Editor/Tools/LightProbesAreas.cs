@@ -23,16 +23,20 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
         {
-            "Open ground: Calculate takes its colliders for the open space, and a zone under it is no room",
-            "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
-            "Left out: its objects are not read, and the open space puts no probe in its boxes",
+            "Open ground: Calculate takes its colliders for the open ground, and a named room under it is no room",
+            "Rooms: an object that holds named rooms is their group; an object that holds none is a room itself",
+            "Left out: its objects are not read, and the open ground gets no probe in its boxes",
             "The calculation's volume: its boxes and the boxes round its objects. With one on, nothing outside is calculated: a room "
-                + "whose middle is outside is not listed, and the open space ends at the volume's sides",
+                + "whose middle is outside is not listed, and the open ground ends at the volume's sides",
         };
         // The objects missing from the scene that the warning names before "and N more".
         const int MissingShown = 6;
 
         ProbeAreaSet areas;
+        // The same areas as Undo steps, while the tab shows them.
+        ProbeAreaUndo areasUndo;
+        // An Undo step of the areas was read back and the window was not told yet (TakeUndo).
+        bool areasUndone;
         // The scene the areas belong to: an untitled scene keeps its areas when it is first saved under a path.
         Scene areasScene;
         // A box moved or sized by its handles since the mouse went down: written when the drag ends.
@@ -68,6 +72,7 @@ namespace SashaRX.UnityMeshLab
             {
                 areasScene = scene;
                 areas = ProbeAreaSet.Load(scene.path);
+                ReleaseAreasUndo();
                 areaScope = null;
                 areaScopeVersion = -1;
                 editArea = editBox = -1;
@@ -75,7 +80,28 @@ namespace SashaRX.UnityMeshLab
                 areaRows = null;
                 missingObjects = null;
             }
+            // Made before any edit: the first step undoes to the areas as they are now.
+            if (areasUndo == null && IsActive)
+                areasUndo = ProbeAreaUndo.Of(areas);
             return areas;
+        }
+
+        void ReleaseAreasUndo()
+        {
+            if (areasUndo != null)
+                areasUndo.Release();
+            areasUndo = null;
+        }
+
+        // An Undo or a Redo of an edit of the areas: they are saved and read again as after the edit itself.
+        void UndoAreas()
+        {
+            if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene() || !areasUndo.Restore(areas))
+                return;
+            areasUndone = true;
+            ChooseArea(ChosenArea(areas));
+            missingObjects = null;
+            SaveAreas();
         }
 
         internal ProbeAreaScope AreaScope(bool force = false) => ReadAreaScope(force, Event.current != null);
@@ -218,6 +244,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ReferenceEquals(areaScopeJob, job))
                     areaScopeJob = null;
+                // A calculation's read that went on behind another tab: the rooms are not watched any longer.
+                if (then != null && !IsActive)
+                    WatchRooms(false);
                 // Dropped meanwhile (the tab left, a read in one call): what it read is not the tab's.
                 if (ReferenceEquals(areaScopeDropped, job))
                 {
@@ -246,10 +275,18 @@ namespace SashaRX.UnityMeshLab
             var previous = areaScopeJob;
             areaScopeJob = job;
             if (Run(job))
+            {
+                areaScopeForStart = then != null;
                 return true;
+            }
             areaScopeJob = previous;
             return false;
         }
+
+        // The read in flight is a calculation's own, not the view's: leaving the tab, or coming back to it, does not stop it.
+        bool areaScopeForStart;
+
+        bool StartReads => areaScopeForStart && areaScopeJob != null && areaScopeJob.IsRunning && !ReferenceEquals(areaScopeDropped, areaScopeJob);
 
         // A read of the areas cancelled (declined until the areas or the scene change) or failed, said in the status.
         void SayReadEnd(UiJobOutcome outcome, Exception error, ProbeAreaSet set, Scene scene)
@@ -268,15 +305,14 @@ namespace SashaRX.UnityMeshLab
         // status says so, not a button that did nothing.
         void NotStarted(Action then)
         {
-            if (then != null && IsActive)
+            if (then != null && !closed)
                 SetStatus("The areas or the scene changed while they were read: nothing was started. Start it again.", false);
         }
 
         // Another of the tab's jobs starts now, or once the view's read of the areas in flight is over (it is short): the strip
         // holds one job at a time, and a read cancelled for it would leave the job waiting for its end anyway.
-        // A start left waiting is dropped when the tab is left or the window closes meanwhile (DropDeferredStarts): leaving
-        // cancels the read, and its end must not start work behind a tab the user left or a window that is gone; and when
-        // another scene is active by then.
+        // A start left waiting goes on when the tab is left, as soon as the view's read, cancelled then, is over. It is dropped
+        // when the window closes meanwhile (DropDeferredStarts), and when another scene is active by then.
         internal void AfterAreaRead(Action start)
         {
             var reading = ViewRead();
@@ -289,7 +325,7 @@ namespace SashaRX.UnityMeshLab
             var scene = SceneManager.GetActiveScene();
             reading.Then((outcome, error) =>
             {
-                if (asked != deferredStarts || !IsActive)
+                if (asked != deferredStarts)
                     return;
                 // Asked in another scene than the one now active: what it would start is not the scene the user asked about.
                 if (scene == SceneManager.GetActiveScene())
@@ -302,7 +338,7 @@ namespace SashaRX.UnityMeshLab
         // The view's read in flight, of the areas or of the probe groups (a dropped one until it is over): the strip holds one job.
         UiJob ViewRead() => new[] { areaScopeJob, groupsJob, groupsDropped }.FirstOrDefault(job => job != null && job.IsRunning);
 
-        // Counts the times the tab was left: a start waiting for a read from before is out of date.
+        // Counts the times the window closed: a start waiting for a read from before is out of date.
         int deferredStarts;
 
         void DropDeferredStarts() => deferredStarts++;
@@ -332,7 +368,7 @@ namespace SashaRX.UnityMeshLab
         static void UnsubscribeAreaScopeRefresh(EditorApplication.CallbackFunction callback) => UiLater.Cancel(callback);
 
         // A read in one call, a calculation's own read or leaving the tab supersedes the view's read, queued or in flight: the
-        // scene is not read twice.
+        // scene is not read twice. A calculation's own read ends here too when what it reads is forgotten (ForgetZones).
         void CancelAreaScopeRefresh()
         {
             UnsubscribeAreaScopeRefresh(RefreshAreaScopeAfterGui);
@@ -362,7 +398,15 @@ namespace SashaRX.UnityMeshLab
             return scope;
         }
 
-        void AreasChanged()
+        // An edit of the areas, already made: one Undo step, named by what was done.
+        void AreasChanged(string edit)
+        {
+            if (areasUndo != null)
+                areasUndo.Record(areas, edit);
+            SaveAreas();
+        }
+
+        void SaveAreas()
         {
             areas.Save();
             ForgetZones();
@@ -371,23 +415,43 @@ namespace SashaRX.UnityMeshLab
 
         // ── Areas ──
 
-        const string RemoveObjectHelp = "Take the object out of the area";
-        const string NoAreasHint = "The open space takes every collider outside the rooms, and the rooms are the objects named by the zone prefix. "
-            + "Add a Street for open ground filed elsewhere, or several streets to calculate one at a time.";
+        const string HierarchyRoomsFold = "LightProbes.HierarchyRooms", GeometryRoomsFold = "LightProbes.GeometryRooms";
+        const string RemoveObjectHelp = "Take the object out of the area; Undo (Ctrl+Z) puts it back";
+        const string NoAreasHint = "Nothing has to be set up here: Calculate (step 2) finds the rooms and takes everything the player can stand on outside them as "
+            + "open ground. Add a Street for open ground that lies inside a room's objects, or several streets to calculate one at a time; Exclude "
+            + "leaves a part out, a Volume limits the calculation to a box.";
 
-        // The settings column: what an area is, a new one from the selection, the scene's areas to pick one from.
+        // The settings column: what an area is, a new one from the selection, the scene's areas, then what the readings of the
+        // rooms find.
         void DrawAreasSettings()
         {
             var set = Areas();
             UiStatus.Note("An area is a part of this scene picked by hand: objects from the Hierarchy, a rule by name, tag or layer, and boxes drawn in the "
-                + "Scene view. Kept for this scene under Library/; the scene is not changed.");
+                + "Scene view. Optional: without areas the whole scene is taken. The scene is not changed.");
+            UiStatus.Note("Saved on this computer only (Library folder): teammates do not get them, and deleting Library deletes them.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
-            UiSection.Draw("Scene structure", DrawStructure, "The scene's hierarchy read for rooms, by names, nesting and contents, and what is wrong with it");
-            UiSection.Draw("Find rooms automatically", DrawAutomaticAreas, "Rooms read from the geometry alone, with no zone prefix and no areas");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
-            if (set.areas.Count == 0)
-                return;
+            if (set.areas.Count > 0)
+                DrawAreasOf(set);
+            UiSection.Gap();
+            DrawRoomLooks();
+        }
+
+        // The two readings that find rooms, looked at before a calculation: an addition, closed until asked for, under the areas.
+        // Calculate makes both by itself (its Rooms box, step 2), which is said over them.
+        void DrawRoomLooks()
+        {
+            UiStatus.Note("Optional: see which rooms Calculate would find. It finds them by itself (step 2, Rooms).");
+            UiSection.FoldBox(HierarchyRoomsFold, "Rooms from the hierarchy", () => StructureReport != null ? RoomCount(StructureReport.Rooms.Count) : "not looked at",
+                DrawStructure, openByDefault: false);
+            UiSection.FoldBox(GeometryRoomsFold, "Rooms from the geometry", () => FoundInSpace && FoundRooms != null ? RoomCount(FoundRooms.Count) : "not looked at",
+                DrawAutomaticAreas, openByDefault: false);
+        }
+
+        // The scene's areas to pick one from, and what is wrong with them.
+        void DrawAreasOf(ProbeAreaSet set)
+        {
             UiSection.Draw($"Areas: {set.areas.Count}", () => DrawAreaList(set), "A click on a name shows the area's objects, rule and boxes beside the list");
             // Read when the tab is laid out: a frame is drawn against one list of the missing.
             if (Event.current.type == EventType.Layout || missingObjects == null)
@@ -440,7 +504,7 @@ namespace SashaRX.UnityMeshLab
                 if (enabled != area.enabled)
                 {
                     area.enabled = enabled;
-                    AreasChanged();
+                    AreasChanged(enabled ? "Switch an area on" : "Switch an area off");
                 }
                 if (GUILayout.Button(new GUIContent(area.name, "Click: its objects, rule and boxes beside the list"), chosen ? EditorStyles.boldLabel : EditorStyles.label,
                         GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)))
@@ -467,7 +531,7 @@ namespace SashaRX.UnityMeshLab
             if (area.HasRule)
                 parts.Add("rule");
             if (area.structure && area.kind == ProbeAreaKind.Rooms)
-                parts.Add("structure");
+                parts.Add("rooms from the hierarchy");
             if (area.boxes.Count > 0)
                 parts.Add(MeshValidation.Plural(area.boxes.Count, "box", "boxes"));
             return parts.Count > 0 ? string.Join(", ", parts) : "empty";
@@ -486,7 +550,7 @@ namespace SashaRX.UnityMeshLab
             };
             set.areas.Add(area);
             ChooseArea(set.areas.Count - 1);
-            AreasChanged();
+            AreasChanged("Add an area");
         }
 
         // The pane beside the list: the chosen area, or what having no areas means.
@@ -523,30 +587,33 @@ namespace SashaRX.UnityMeshLab
             changed |= EditorGUI.EndChangeCheck();
             if (DrawAreaActions(set, index, running))
                 return;
+            UiStatus.Note(area.note);
             UiSection.Draw($"Objects: {area.objects.Count}", () => changed |= DrawAreaObjects(area), "Objects from the Hierarchy; what lies under them comes with them");
             UiSection.Draw("Rule", () => changed |= DrawAreaRule(area, width), "Objects that match every field set: the highest match is taken, with what lies under it");
             UiSection.Draw($"Boxes: {area.boxes.Count}", () => changed |= DrawAreaBoxes(area, index), "Boxes drawn in the Scene view");
             if (changed)
-                AreasChanged();
+                AreasChanged("Edit an area");
         }
 
-        // Open Space of a street, Select, Delete. True when the area is gone.
+        // The street's own calculation, Select, Delete. True when the area is gone.
         bool DrawAreaActions(ProbeAreaSet set, int index, bool running)
         {
             var area = set.areas[index];
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate Open Space", "Calculate the open space of this street alone", UiRole.Neutral,
+                if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate This Street", "Calculate the open ground of this street alone: no rooms, no other street",
+                        UiRole.Neutral,
                         running ? RunningReason : area.enabled ? null : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
                     Later(() => StartOutdoorRun(index));
                 if (UiActions.Button("Select", "Select the area's objects in the Hierarchy and frame them with its boxes", UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
                     SelectArea(area);
                 GUILayout.FlexibleSpace();
-                if (UiActions.Button("Delete", "Delete the area: its objects stay in the scene", UiRole.Danger, null, GUILayout.ExpandWidth(false)))
+                if (UiActions.Button("Delete", $"Delete the area with what it picks ({AreaHolds(area)}); the objects stay in the scene. Undo (Ctrl+Z) brings the area back.",
+                        UiRole.Danger, null, GUILayout.ExpandWidth(false)))
                 {
                     set.areas.RemoveAt(index);
                     ChooseArea(Mathf.Max(0, index - 1));
-                    AreasChanged();
+                    AreasChanged("Delete an area");
                     return true;
                 }
             }
@@ -593,7 +660,7 @@ namespace SashaRX.UnityMeshLab
             if (rules.Areas != null && rules.Areas.IsExcluded(picked))
             {
                 row.state = UiState.Error;
-                row.remark = "An Exclude area also takes this object (or what holds it), and Exclude wins: Open Space reads none of its colliders. "
+                row.remark = "An Exclude area also takes this object (or what holds it), and Exclude wins: the open ground takes none of its colliders. "
                     + "Take it out of the Exclude area.";
                 return row;
             }
@@ -603,8 +670,8 @@ namespace SashaRX.UnityMeshLab
             if (room != null)
             {
                 row.state = UiState.Warning;
-                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
-                    + "Its room's box still keeps the open space's probes out.";
+                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, roofs one walks on). "
+                    + "Its room's box still keeps the open ground's probes out.";
             }
             return row;
         }
@@ -661,7 +728,7 @@ namespace SashaRX.UnityMeshLab
                 () => area.tag = UiFields.OptionalTag("Tag", "Ticked: objects with this tag", area.tag),
                 () => area.layer = UiFields.OptionalLayer("Layer", "Ticked: objects on this layer", area.layer));
             if (area.kind == ProbeAreaKind.Rooms)
-                area.structure = UiFields.Check("By structure", StructureRuleHelp, area.structure);
+                area.structure = UiFields.Check("Rooms from the hierarchy", StructureRuleHelp, area.structure);
             return EditorGUI.EndChangeCheck();
         }
 
@@ -694,7 +761,7 @@ namespace SashaRX.UnityMeshLab
             var box = area.boxes[boxIndex];
             using (UiList.Row())
             {
-                if (UiActions.Row("−", "Delete the box", UiTheme.RowIconButtonWidth))
+                if (UiActions.Row("−", "Delete the box; Undo (Ctrl+Z) brings it back", UiTheme.RowIconButtonWidth))
                 {
                     area.boxes.RemoveAt(boxIndex);
                     EditBox(-1, -1);
@@ -773,7 +840,7 @@ namespace SashaRX.UnityMeshLab
                         if (boxDragged && (eventType == EventType.MouseUp || Event.current.type == EventType.MouseUp))
                         {
                             boxDragged = false;
-                            AreasChanged();
+                            AreasChanged("Move or size an area's box");
                         }
                         continue;
                     }

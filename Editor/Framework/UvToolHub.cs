@@ -1,5 +1,5 @@
 // UvToolHub.cs — Main EditorWindow for Mesh Lab.
-// Toolbar at top selects the active IUvTool; sidebar shows that tool's controls.
+// Two rows at the top select the active IUvTool (UvToolHub.Tabs.cs); sidebar shows that tool's controls.
 // UV canvas is a shared UvCanvasView component.
 
 using System;
@@ -13,8 +13,8 @@ namespace SashaRX.UnityMeshLab
 {
     public partial class UvToolHub : EditorWindow
     {
-        const string WindowTitle = nameof(UvToolHub);
-        const string WindowBrand = "Mesh Lab";
+        // The window's name everywhere the user meets it: its tab, the menu, the log.
+        const string WindowTitle = "Mesh Lab";
 
         // ── Tool registry ──
         List<IUvTool> tools;
@@ -55,7 +55,6 @@ namespace SashaRX.UnityMeshLab
         Vector2 inspectionScroll;
         readonly Dictionary<(int, int), MeshEntry> inspectionEntries = new Dictionary<(int, int), MeshEntry>();
         bool canvas3D;
-        const string Canvas3DPref = "MeshLab.Canvas3D";
         readonly List<MeshViewport3D.Item> viewportItems = new List<MeshViewport3D.Item>();
         readonly List<MeshEntry> viewportEntries = new List<MeshEntry>();   // parallel to viewportItems; null for tool content
         readonly List<MeshEntry> uvContentEntries = new List<MeshEntry>();  // a tool's own UV canvas content (IUvToolUvContent)
@@ -65,6 +64,9 @@ namespace SashaRX.UnityMeshLab
         bool reapplyPreview;        // re-apply the preview once the entries list the newly selected model/LOD
         int preferredUvChannel = 1; // the channel the user picked; a LOD switch returns to it when the LOD has it
         Vector2 viewportSpotPointer;
+        // Where the left button went down over the 3D view with Spot on: it comes up there for a click, elsewhere for a turn.
+        Vector2? viewportSpotPress;
+        const float SpotClickSlop = 4f;
         bool viewportSpotPointerValid, selectViewportSpotWhenReady;
         Rect canvasArea;   // the canvas column's content rect, from the last repaint
         float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
@@ -79,11 +81,6 @@ namespace SashaRX.UnityMeshLab
         bool rightSideDragging;
         float resizeStartX, resizeStartWidth;
         Vector2 rightSideScroll;
-        Vector2 toolTabsScroll;
-        // The tab and the row width the tab row was last scrolled for: a change of either brings the active tab into view.
-        int shownTab = -1;
-        float shownTabsWidth = -1f;
-        static readonly GUIContent AllTabsLabel = new GUIContent("", "All tabs: the window is too narrow to show every one in the row.");
         int _cachedLodCount;
         int _cachedRendererCount;
         int cachedLodRendererKey;
@@ -99,10 +96,8 @@ namespace SashaRX.UnityMeshLab
         string pendingToolId;
         string windowDebugTag;
 
-        // The window opener and the validator submenu must share the same
-        // top-level "Tools/Mesh Lab" namespace, otherwise Unity collapses the
-        // action item into the submenu and the entry to open the window
-        // disappears (only "Validators ▸" remains visible).
+        // An item of its own under Tools/Mesh Lab, beside the submenus: an item named "Tools/Mesh Lab"
+        // itself would be lost under the submenu of that name.
         [MenuItem("Tools/Mesh Lab/Open Mesh Lab", false, 0)]
         static void Open()
         {
@@ -123,10 +118,7 @@ namespace SashaRX.UnityMeshLab
         {
             wantsMouseMove = true;
             windowDebugTag = BuildWindowDebugTag();
-            // Keep the actual dock/window title stable and aligned with the
-            // EditorWindow type name. Unity can log "Invalid editor window"
-            // on maximize/minimize for custom windows with a different title.
-            titleContent = new GUIContent(WindowTitle, BuildWindowBrandText());
+            titleContent = new GUIContent(WindowTitle, VersionText());
 
             // Safety: if the window was closed while a preview was active (e.g., checker
             // materials on renderers), the static IsActive flag persists across editor
@@ -138,6 +130,11 @@ namespace SashaRX.UnityMeshLab
             ctx.BeforeRefresh += PrepareModelSelection;
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
             ctx.OnEditTargetCounted += Repaint;
+            ctx.ShowModelIn3D = () => SetCanvas3D(true);
+            ctx.KeepsModel = WhyModelIsKept;
+            ctx.NamesUnsaved = next => HeldWords(tools, next);
+            ctx.DropsUnsaved = DropUnsaved;
+            ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -158,7 +155,6 @@ namespace SashaRX.UnityMeshLab
                 DiagnosticWorkflow?.InvalidateTransferSources(meshes);
             };
             VertexChannels.ManyChanged += meshesInvalidated;
-            canvas3D = EditorPrefs.GetBool(Canvas3DPref, false);
 
             ctx.Assets.BeforeWrite = BeforeAssetWrite;
             ctx.Assets.AfterWrite = AfterAssetWrite;
@@ -181,6 +177,7 @@ namespace SashaRX.UnityMeshLab
             ObjectChangeEvents.changesPublished += OnObjectChanges;
             EditorApplication.projectChanged -= ForgetEditTarget;
             EditorApplication.projectChanged += ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, true);
         }
 
         // A drag in the Scene view publishes changes every frame: what they do to the Target fold is gathered and done
@@ -235,7 +232,7 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void SelectToolById(string toolId)
+        internal void SelectToolById(string toolId)
         {
             if (string.IsNullOrEmpty(toolId) || tools == null || tools.Count == 0) return;
             int idx = tools.FindIndex(t => t.ToolId == toolId);
@@ -247,6 +244,7 @@ namespace SashaRX.UnityMeshLab
         void OnDisable()
         {
             OnLostFocus();
+            ForgetGuide();
             // Cleanup order matters:
             // 1. Deactivate active tool (lets it restore its own preview state)
             // 2. Restore all remaining previews (checker, shell color, lightmap)
@@ -261,6 +259,7 @@ namespace SashaRX.UnityMeshLab
             WaitForObjectChangesToStop(false);
             objectChangesEffect = EditTargetChanges.Effect.None;
             EditorApplication.projectChanged -= ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, false);
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             // A save between two files stops here and finishes its bookkeeping (the files written are imported and
@@ -274,6 +273,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.OnEditTargetCounted -= Repaint;
                 ctx.ForgetEditTarget();
                 ctx.Assets.BeforeWrite = null; ctx.Assets.AfterWrite = null; ctx.Assets.WriteFinished = null;
+                ctx.SavedUv2Removed = null;
             }
 
             // Restore all previews
@@ -287,8 +287,7 @@ namespace SashaRX.UnityMeshLab
             RestoreLightmapPreview();
             if (canvas != null) canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
 
-            if (ctx?.LodGroup != null)
-                ctx.LodGroup.ForceLOD(-1);
+            ctx?.HoldSceneLod(-1);
 
             canvas?.Cleanup();
             DisposeUvQuality();
@@ -365,9 +364,6 @@ namespace SashaRX.UnityMeshLab
         // (none is expected) still finds them.
         bool canvasEntriesCollected;
 
-        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
-        bool selectionChangePending;
-
         /// <summary>
         /// A tool's operation is in flight between editor frames. It reads and writes the
         /// context's entries, so nothing the hub does on its own may rebuild them meanwhile.
@@ -382,78 +378,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        void OnSelectionChange()
-        {
-            if (ctx == null) return;
-            // Selecting another model while a pipeline awaits its native pack used to refresh the
-            // context: the run then published its meshes onto entries nothing releases any more.
-            if (ToolBusy()) { selectionChangePending = true; return; }
-            selectionChangePending = false;
-
-            var go = Selection.activeGameObject;
-            if (go != null)
-            {
-                var lg = go.GetComponentInParent<LODGroup>();
-                if (lg != null && lg != ctx.LodGroup)
-                {
-                    PrepareModelSelection();
-                    ctx.Refresh(lg);
-                    _cachedLodCount = ctx.LodCount;
-                    _cachedRendererCount = CountValidRenderers(lg);
-                    ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-                    ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                }
-                else if (lg == null)
-                {
-                    // Selected object has no LODGroup — check for standalone mesh
-                    // or LOD siblings so clicking a Light/Camera doesn't disrupt workflow.
-                    var mr = go.GetComponent<MeshRenderer>();
-                    var mf = go.GetComponent<MeshFilter>();
-                    bool isStandaloneMesh = mr != null && mf != null && mf.sharedMesh != null;
-
-                    // Skip if already showing this standalone renderer, or the model without a
-                    // LODGroup it belongs to (as a click on a LOD keeps its LODGroup).
-                    bool alreadyShown = ctx.ShowsStandalone(go);
-                    if (alreadyShown) { /* no-op */ }
-                    else
-                    {
-                        bool hasMeshRelevance = isStandaloneMesh
-                                             || go.GetComponentInChildren<MeshFilter>() != null
-                                             || go.GetComponentInChildren<MeshRenderer>() != null
-                                             || LodGroupUtility.FindLodSiblings(go) != null;
-                        if (hasMeshRelevance)
-                        {
-                            PrepareModelSelection();
-
-                            if (isStandaloneMesh)
-                            {
-                                ctx.RefreshStandalone(mr);
-                                _cachedLodCount = 1;
-                                _cachedRendererCount = 1;
-                            }
-                            else
-                            {
-                                ctx.Refresh(null);
-                                _cachedLodCount = 0;
-                                _cachedRendererCount = 0;
-                            }
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                    }
-                }
-            }
-
-            UpdateSelectedSidecar();
-            Repaint();
-        }
-
         void PrepareModelSelection()
         {
             // Work going on behind the shown tab was started on the entries about to go: it is dropped first.
             RefreshToolsBehind();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(-1);
+            ctx.HoldSceneLod(-1);
             RestoreWorkingMeshes();
             reapplyPreview = true;
         }
@@ -499,7 +430,10 @@ namespace SashaRX.UnityMeshLab
         void OnUndoRedo()
         {
             if (ctx == null) return;
+            // A slider of a tab taken back changes nothing of the model: what other tabs made of it stays.
+            if (TabTookUndo(tools) && ModelStandsAsRead()) { Repaint(); return; }
             ctx.Assets?.StopSave();
+            var held = WorkByTab(tools);
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,
@@ -523,6 +457,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+            SayUndoDropped(held);
             Repaint();
         }
 
@@ -534,8 +469,6 @@ namespace SashaRX.UnityMeshLab
             // A draw (or a button's handler inside it) that holds the editor is named in the log.
             using var hold = UiHoldMeter.Measure("Mesh Lab window", ActiveTool?.ToolName, Event.current?.type);
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
-            if (tools == null || tools.Count == 0)
-                EditorGUILayout.HelpBox("No tools enabled. Mesh inspection remains available; enable tools and their required libraries in Project Settings > Mesh Lab.", MessageType.Info);
 
             // The selection that changed during a tool's operation, now that it is over.
             if (selectionChangePending && !ToolBusy()) OnSelectionChange();
@@ -544,32 +477,39 @@ namespace SashaRX.UnityMeshLab
             // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
-            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) RefreshLodStructure();
+            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); }
 
             canvas.SyncSnapshotVersion(ctx);
-            using (UiHoldMeter.Part("hub toolbar")) DrawHubToolbar();
+            BeginGuide(layoutPass);
+            using var tabWidth = UiColumns.Body(BodyWidth);
+            using (UiHoldMeter.Part("hub toolbar")) { DrawHubToolbar(); DrawHeldStrip(TabRowHeight * 2f); }
 
             if (ActiveTool is IUvToolFullWindow fullWindow)
             {
                 // A full-window tab takes the body, never the strips: its work in flight and its Cancel stand
                 // where every other tab's do.
-                float top = EditorGUIUtility.singleLineHeight + 2;
-                GUILayout.BeginArea(new Rect(0, top, position.width, Mathf.Max(0, position.height - top - ProgressStripsHeight)));
+                float top = HubToolbarHeight;
+                var whole = new Rect(0, top, BodyWidth, Mathf.Max(0, position.height - top - ProgressStripsHeight));
+                UiLandmarks.Column(whole);
+                UiLandmarks.DrawnByWindow(false);
+                GUILayout.BeginArea(whole);
                 fullWindow.OnDrawWindowContent();
                 GUILayout.EndArea();
+                DrawGuide();
                 DrawProgressStrips();
+                EndGuide();
                 return;
             }
 
             var rightSidebar = ActiveTool as IUvToolRightSidebar;
-            var widths = ResolveColumnWidths(position.width, sideW, rightSideW, rightSidebar != null);
-            float handleW = SplitterWidth(position.width, rightSidebar != null);
-            float toolbarHeight = EditorGUIUtility.singleLineHeight + 2;
-            var body = new Rect(0, toolbarHeight, position.width, Mathf.Max(0, position.height - toolbarHeight - ProgressStripsHeight));
+            var widths = ResolveColumnWidths(BodyWidth, sideW, rightSideW, rightSidebar != null);
+            float handleW = SplitterWidth(BodyWidth, rightSidebar != null);
+            float toolbarHeight = HubToolbarHeight;
             // Areas isolate content's minimum widths (toolbars, long labels and
-            // scroll views) from adjacent columns. Always use the window width,
-            // even if the toolbar's GUILayout group requests a wider root.
-            body.x = 0; body.width = position.width;
+            // scroll views) from adjacent columns. Always use the window width
+            // (less the guide's, while it stands beside the tab), even if the
+            // toolbar's GUILayout group requests a wider root.
+            var body = new Rect(0, toolbarHeight, BodyWidth, Mathf.Max(0, position.height - toolbarHeight - ProgressStripsHeight));
             var leftRect = new Rect(body.x, body.y, widths.x, body.height);
             var canvasRect = new Rect(leftRect.xMax + handleW, body.y, widths.y, body.height);
             var rightRect = new Rect(canvasRect.xMax + handleW, body.y, widths.z, body.height);
@@ -577,16 +517,21 @@ namespace SashaRX.UnityMeshLab
             UiKeys.ViewUnderPointer(canvasRect.Contains(Event.current.mousePosition));
 
             // ── Left sidebar ���─
+            UiLandmarks.Column(leftRect);
             GUILayout.BeginArea(leftRect);
             sideScroll = EditorGUILayout.BeginScrollView(sideScroll);
             // The sidebar is a settings column as wide as the user dragged it: its fields fit it (UiFields).
             float outerColumn = UiFields.BeginColumn(widths.x);
             try
             {
+                if (ActiveTool == null)
+                    UiStatus.Message(UiState.Warning, "Every tab is turned off in Project Settings > Mesh Lab. The model can still be looked at here.");
                 using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                UiLandmarks.DrawnByWindow(false);
                 using (UiHoldMeter.Part("sidebar")) ActiveTool?.OnDrawSidebar();
             }
             finally { UiFields.EndColumn(outerColumn); }
+            UiLandmarks.DrawnByWindow(true);
             EditorGUILayout.EndScrollView();
             DrawSidebarFooter();
             GUILayout.EndArea();
@@ -595,6 +540,7 @@ namespace SashaRX.UnityMeshLab
 
             // Middle column with explicit Width so it's the first thing to
             // shrink when the window is too narrow.
+            UiLandmarks.Column(canvasRect);
             GUILayout.BeginArea(canvasRect);
             // The entries the canvas and the 3D view show, collected on the layout pass and kept for the event that
             // follows it, so a mouse move or a repaint collects them once instead of twice. An event something over the
@@ -622,7 +568,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.IsolatedMeshGroupKey = null;
             }
             // The column the canvas and the list share: never past the window's edge, where the list would be cut off.
-            float canvasColumn = Mathf.Max(0f, Mathf.Min(canvasRect.width, position.width - canvasRect.x));
+            float canvasColumn = Mathf.Max(0f, Mathf.Min(canvasRect.width, BodyWidth - canvasRect.x));
             float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasColumn, MeshGroupPanelWanted) : 0f;
             float canvasW = showGroupPanel ? MeshGroupCanvasWidth(canvasColumn, groupPanelW) : canvasColumn;
 
@@ -675,7 +621,13 @@ namespace SashaRX.UnityMeshLab
             {
                 GUILayout.BeginArea(new Rect(canvasColumn - groupPanelW, slotTop, groupPanelW, slotHeight));
                 using (UiHoldMeter.Part("mesh list"))
-                    if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                    if (toolMeshPanel)
+                    {
+                        // The list is the tab's: the guide explains it on the tab's page.
+                        UiLandmarks.DrawnByWindow(false);
+                        meshPanel.DrawMeshPanel(groupPanelW);
+                        UiLandmarks.DrawnByWindow(true);
+                    }
                     else DrawMeshGroupPanel(groupPanelW);
                 GUILayout.EndArea();
             }
@@ -688,6 +640,8 @@ namespace SashaRX.UnityMeshLab
             if (rightSidebar != null)
             {
                 DrawResizeHandle(new Rect(canvasRect.xMax, body.y, handleW, body.height), true, widths, true);
+                UiLandmarks.Column(rightRect);
+                UiLandmarks.DrawnByWindow(false);
                 GUILayout.BeginArea(rightRect);
                 rightSideScroll = EditorGUILayout.BeginScrollView(rightSideScroll);
                 using (UiHoldMeter.Part("right sidebar")) rightSidebar.OnDrawRightSidebar();
@@ -699,7 +653,9 @@ namespace SashaRX.UnityMeshLab
             // status-bar-style row that doesn't displace the toolbar / sub-tabs
             // layout when the active state toggles. The reserved height is
             // unconditional so appearing / disappearing also doesn't shift.
+            DrawGuide();
             DrawProgressStrips();
+            EndGuide();
         }
 
         // The strips at the bottom of the window, under whatever tab is shown.
@@ -752,7 +708,7 @@ namespace SashaRX.UnityMeshLab
             if (GUIUtility.hotControl != id) return;
             if (e.type == EventType.MouseDrag) {
                 float requested = resizeStartWidth + (right ? -1 : 1) * (e.mousePosition.x - resizeStartX);
-                var resolved = ResizeColumns(position.width, widths, requested, right, hasRight);
+                var resolved = ResizeColumns(BodyWidth, widths, requested, right, hasRight);
                 sideW = resolved.x; if (hasRight) rightSideW = resolved.z;
                 e.Use(); Repaint();
             }
@@ -775,157 +731,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ════════════════════════════════════════════════════════════
-        //  Hub Toolbar (tool selector)
-        // ══════��═══════════��═════════════════════════════════════════
-
-        void DrawHubToolbar()
-        {
-            float height = EditorGUIUtility.singleLineHeight + 2;
-            var bar = new Rect(0, 0, position.width, height);
-            GUI.Box(bar, GUIContent.none, EditorStyles.toolbar);
-
-            // Debug-only tabs (IUvToolDebugOnly) show with Show Debug UI on; when the
-            // setting goes off while one is active, the hub falls back to the first tab.
-            bool debug = DebugUi.Enabled;
-            if (!debug && activeToolIndex >= 0 && activeToolIndex < tools.Count && tools[activeToolIndex] is IUvToolDebugOnly)
-                SwitchTool(tools.FindIndex(t => !(t is IUvToolDebugOnly)));
-            float brandWidth = position.width >= 1100 ? 220 : 0;
-            float controlsWidth = 154 + brandWidth;
-            float rowWidth = Mathf.Max(0, position.width - controlsWidth);
-            DrawTabRow(rowWidth, height, debug);
-            float x = rowWidth;
-            if (brandWidth > 0) {
-                GUI.Label(new Rect(x, 0, brandWidth, height), BuildWindowBrandText(), EditorStyles.miniLabel);
-                x += brandWidth;
-            }
-            if (GUI.Button(new Rect(x, 0, 60, height), "Modules", EditorStyles.toolbarButton))
-                SettingsService.OpenProjectSettings("Project/Mesh Lab");
-
-            // ── Log level ──
-            GUI.Label(new Rect(x + 62, 0, 24, height), "Log:", EditorStyles.miniLabel);
-            var lvl = (UvtLog.Level)EditorGUI.EnumPopup(new Rect(x + 86, 0, 64, height), UvtLog.Current, EditorStyles.toolbarPopup);
-            if (lvl != UvtLog.Current) UvtLog.Current = lvl;
-        }
-
-        // The tabs, in a row that scrolls when the window is too narrow for every one: the wheel over it moves it (either
-        // axis), the active tab is brought into view when it or the row's width changes, and a menu at the row's end
-        // lists every tab.
-        void DrawTabRow(float rowWidth, float height, bool debug)
-        {
-            float contentWidth = MeasureTabs(debug, out float activeStart, out float activeWidth);
-            bool overflows = HubTabBar.Overflows(contentWidth, rowWidth);
-            float tabsWidth = overflows ? Mathf.Max(0, rowWidth - HubTabBar.MenuWidth) : rowWidth;
-            if (shownTab != activeToolIndex || !Mathf.Approximately(shownTabsWidth, tabsWidth))
-            {
-                toolTabsScroll.x = HubTabBar.Reveal(toolTabsScroll.x, activeStart, activeWidth, contentWidth, tabsWidth);
-                shownTab = activeToolIndex;
-                shownTabsWidth = tabsWidth;
-            }
-            var e = Event.current;
-            if (overflows && e.type == EventType.ScrollWheel && new Rect(0, 0, tabsWidth, height).Contains(e.mousePosition))
-            {
-                toolTabsScroll.x = HubTabBar.Wheel(toolTabsScroll.x, e.delta, contentWidth, tabsWidth);
-                e.Use();
-                Repaint();
-            }
-            toolTabsScroll.x = HubTabBar.Clamp(toolTabsScroll.x, contentWidth, tabsWidth);
-            toolTabsScroll = GUI.BeginScrollView(new Rect(0, 0, tabsWidth, height), toolTabsScroll,
-                new Rect(0, 0, contentWidth, height), false, false, GUIStyle.none, GUIStyle.none);
-            float x = 0;
-            for (int i = 0; i < tools.Count; i++)
-            {
-                if (!debug && tools[i] is IUvToolDebugOnly) continue;
-                float width = TabWidth(tools[i]);
-                DrawTab(i, new Rect(x, 0, width, height));
-                x += width;
-            }
-            GUI.EndScrollView();
-            if (overflows) DrawTabMenu(new Rect(tabsWidth, 0, HubTabBar.MenuWidth, height), debug);
-        }
-
-        // The width of every tab shown, and where the active one stands among them.
-        float MeasureTabs(bool debug, out float activeStart, out float activeWidth)
-        {
-            float contentWidth = 0;
-            activeStart = activeWidth = 0;
-            for (int i = 0; i < tools.Count; i++)
-            {
-                if (!debug && tools[i] is IUvToolDebugOnly) continue;
-                float width = TabWidth(tools[i]);
-                if (i == activeToolIndex) { activeStart = contentWidth; activeWidth = width; }
-                contentWidth += width;
-            }
-            return contentWidth;
-        }
-
-        void DrawTab(int index, Rect rect)
-        {
-            var bg = GUI.backgroundColor;
-            bool selected = index == activeToolIndex;
-            Color accent = UiTheme.TabAccent(tools[index].ToolId);
-            float tint = EditorGUIUtility.isProSkin ? (selected ? .7f : .35f) : (selected ? .4f : .2f);
-            GUI.backgroundColor = bg * Color.Lerp(Color.white, accent, tint);
-            // A tab whose work is in flight says so wherever the user is: the work goes on behind the tab shown.
-            var background = tools[index] as IUvToolBackground;
-            bool working = background != null && background.Working;
-            float fraction = working ? background.WorkProgress : 0f;
-            var label = working ? new GUIContent(tools[index].ToolName, HubTabBar.ProgressTooltip(tools[index].ToolName, fraction)) : new GUIContent(tools[index].ToolName);
-            if (GUI.Button(rect, label, EditorStyles.toolbarButton) && index != activeToolIndex)
-            {
-                // A hold of this event is the switch (the old tab let go, the new one opened and drawn): named after it.
-                UiHoldMeter.Pressed("the " + tools[index].ToolName + " tab");
-                SwitchTool(index);
-            }
-            GUI.backgroundColor = bg;
-            if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
-            if (working && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
-        }
-
-        // The done part of the button tinted over the bar; the tint pulses and a glint runs along the bar, so the
-        // work is seen to be alive from any tab, also while its percentage stands still. Nothing repaints the row
-        // for it: the window's OnInspectorUpdate already repaints it ten times a second.
-        static void DrawTabProgress(Rect tab, float fraction)
-        {
-            double time = EditorApplication.timeSinceStartup;
-            var track = HubTabBar.ProgressTrack(tab);
-            EditorGUI.DrawRect(HubTabBar.ProgressWash(tab, fraction), UiTheme.TabProgressWash(HubTabBar.Pulse(time)));
-            EditorGUI.DrawRect(track, fraction < 0f ? UiTheme.TabProgressUnknown : UiTheme.TabProgressTrack);
-            if (fraction >= 0f) EditorGUI.DrawRect(HubTabBar.ProgressFill(track, fraction), UiTheme.TabProgress);
-            EditorGUI.DrawRect(HubTabBar.ProgressGlint(track, time), UiTheme.TabProgressGlint);
-        }
-
-        // A tab's width by its name and the style's font, measured once: the row measures every tab on every event
-        // of the window. A font of another size (the editor's text size changed) measures again.
-        static readonly Dictionary<(string name, int size, int font), float> tabWidths = new Dictionary<(string, int, int), float>();
-
-        static float TabWidth(IUvTool tool)
-        {
-            var style = EditorStyles.toolbarButton;
-            var key = (tool.ToolName ?? "", style.fontSize, style.font ? style.font.GetInstanceID() : 0);
-            if (!tabWidths.TryGetValue(key, out float width))
-                tabWidths[key] = width = Mathf.Max(80, style.CalcSize(new GUIContent(key.Item1)).x);
-            return width;
-        }
-
-        // Every tab by name, the active one ticked: what the row cannot show is one click away.
-        void DrawTabMenu(Rect rect, bool debug)
-        {
-            if (!EditorGUI.DropdownButton(rect, AllTabsLabel, FocusType.Passive, EditorStyles.toolbarDropDown)) return;
-            var menu = new GenericMenu();
-            for (int i = 0; i < tools.Count; i++)
-            {
-                if (!debug && tools[i] is IUvToolDebugOnly) continue;
-                int index = i;
-                menu.AddItem(new GUIContent(tools[i].ToolName), i == activeToolIndex, () =>
-                {
-                    UiHoldMeter.Pressed("the " + tools[index].ToolName + " tab");
-                    SwitchTool(index);
-                });
-            }
-            menu.DropDown(rect);
-        }
-
-        // ════════════════════════════════════════════════════════════
         //  Inline progress strip — sits at the very bottom of the window
         //  (status-bar pattern). The full row width is reserved
         //  unconditionally so toggling the active state doesn't displace
@@ -936,6 +741,7 @@ namespace SashaRX.UnityMeshLab
         //  button flush with the right edge.
         // ════════════════════════════════════════════════════════════
         const float kProgressStripHeight = 22f;
+        const float SeenSeconds = .5f;
 
         // Every work in flight has its row in this one place, with its Cancel in the same spot: the job's strip, and
         // over it a row for each tab's own run (IUvToolOwnWork) that goes on beside it. Read on the layout event, so
@@ -1002,8 +808,9 @@ namespace SashaRX.UnityMeshLab
             if (!snap.active)
             {
                 // Idle — show last operation outcome if we have one.
+                // One done before it could be seen (a tab reading what it shows) is no news.
                 var last = UvProgress.Last;
-                if (!last.valid) return;
+                if (!last.valid || last.status == UnityEditor.Progress.Status.Succeeded && last.duration < SeenSeconds) return;
                 string symbol;
                 Color symbolColor;
                 switch (last.status)
@@ -1145,9 +952,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        string BuildWindowBrandText()
+        string VersionText()
         {
-            string text = WindowBrand + " v" + Uv2DataAsset.ToolVersionStr;
+            string text = WindowTitle + " v" + Uv2DataAsset.ToolVersionStr;
             if (!string.IsNullOrEmpty(windowDebugTag))
                 text += " [" + windowDebugTag + "]";
             return text;
@@ -1177,183 +984,6 @@ namespace SashaRX.UnityMeshLab
             {
                 return null;
             }
-        }
-
-        // ════════════════════════════════════════════════════════════
-        //  Canvas Toolbar (LOD, UV channel, spot, zoom, etc.)
-        // ���═══════════════��═════════════════════════════════════════��═
-
-        void DrawCanvasToolbar()
-        {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            DrawLodButtons();
-            DrawUvCanvasToolbarBody();
-        }
-
-        // The LOD row shared by the UV and 3D canvas toolbars.
-        void DrawLodButtons()
-        {
-            // ── LOD buttons ──
-            if (ctx.LodCount > 0)
-            {
-                for (int i = 0; i < ctx.LodCount; i++)
-                {
-                    string label = i == ctx.SourceLodIndex ? "LOD" + i + "(S)" : "LOD" + i;
-                    var bg = GUI.backgroundColor;
-                    if (ctx.PreviewLod == i) GUI.backgroundColor = new Color(.35f, .65f, 1f);
-                    else GUI.backgroundColor = new Color(.75f, .85f, .95f);
-                    if (GUILayout.Button(label, EditorStyles.toolbarButton, GUILayout.Width(58)))
-                        SetPreviewLod(i);
-                    GUI.backgroundColor = bg;
-                }
-
-                GUILayout.Space(8);
-                var sep = GUILayoutUtility.GetRect(1, 18, GUILayout.Width(1));
-                EditorGUI.DrawRect(sep, new Color(.5f, .5f, .5f, .6f));
-                GUILayout.Space(4);
-
-                // ── LOD tri count ──
-                long lodTris = LodTriangles();
-                var triStyle = new GUIStyle(EditorStyles.toolbarButton) {
-                    normal = { textColor = new Color(.3f, 1f, .5f) },
-                    fontStyle = FontStyle.Bold,
-                    alignment = TextAnchor.MiddleCenter
-                };
-                GUILayout.Label("▲ " + lodTris.ToString("N0"), triStyle, GUILayout.Width(72));
-                GUILayout.Space(4);
-            }
-        }
-
-        void DrawUvCanvasToolbarBody()
-        {
-            DrawUvChannelToggle();
-            DrawSpotControls();
-
-            // ── Zoom + Fit ──
-            if (canvas3D || UseGeometry2D) {
-                viewport.Lit = GUILayout.Toggle(viewport.Lit, "Lit", EditorStyles.toolbarButton, GUILayout.Width(30));
-                viewport.ShowGrid = GUILayout.Toggle(viewport.ShowGrid,
-                    new GUIContent(canvas3D ? "Floor" : "Grid", "Show or hide the reference grid in the preview."),
-                    EditorStyles.toolbarButton, GUILayout.Width(40));
-                if (canvas3D)
-                    viewport.Up = (MeshViewport3D.UpAxis)EditorGUILayout.Popup((int)viewport.Up, UpAxisLabels,
-                        EditorStyles.toolbarPopup, GUILayout.Width(60));
-                if (GUILayout.Button("Frame", EditorStyles.toolbarButton, GUILayout.Width(44))) viewport.FrameContent();
-            }
-            else {
-                canvas.Zoom = EditorGUILayout.Slider(canvas.Zoom, .01f, 20f, GUILayout.Width(90));
-                if (GUILayout.Button("Fit", EditorStyles.toolbarButton, GUILayout.Width(28))) canvas.FitToUvBounds(ctx);
-            }
-
-            DrawToolbarTail();
-        }
-
-        static readonly GUIContent[] UpAxisLabels = {
-            new GUIContent("X Up", "Use X as vertical for the perspective camera and floor."),
-            new GUIContent("Y Up", "Use Y as vertical for the perspective camera and floor (Unity convention)."),
-            new GUIContent("Z Up", "Use Z as vertical for the perspective camera and floor (3ds Max convention).")
-        };
-
-        long lodTrianglesKey = long.MinValue, lodTriangles;
-
-        /// <summary>The triangles of the previewed LOD's meshes, counted again only when its meshes, the LOD or the
-        /// context's version change: counted on every event, a level root's 18,493 meshes took a toolbar 30 ms.</summary>
-        long LodTriangles()
-        {
-            var entries = ctx.ForLod(ctx.PreviewLod);
-            long key;
-            unchecked {
-                key = ((long)ctx.PreviewCacheVersion * 31 + ctx.PreviewLod) * 31 + entries.Count;
-                foreach (var e in entries) {
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                    key = key * 31 + (ReferenceEquals(m, null) ? 0 : m.GetInstanceID());
-                }
-            }
-            if (key == lodTrianglesKey) return lodTriangles;
-            // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
-            if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
-            long triangles = 0;
-            foreach (var e in entries)
-            {
-                Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
-                if (m == null) continue;
-                int id = m.GetInstanceID();
-                if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(m);
-                triangles += count;
-            }
-            if (meshTriangles.Count > 4 * entries.Count + 1024) meshTriangles.Clear();
-            lodTrianglesKey = key; lodTriangles = triangles;
-            return triangles;
-        }
-
-        readonly Dictionary<int, long> meshTriangles = new Dictionary<int, long>();
-        int meshTrianglesVersion = int.MinValue;
-
-        void DrawUvChannelToggle()
-        {
-            // ── UV channel toggle ──
-            {
-                var bg = GUI.backgroundColor;
-                for (int ch = 0; ch < 8; ch++)
-                {
-                    if (!canvas.HasPreviewChannel(ctx, ch)) continue;
-                    bool active = ctx.PreviewUvChannel == ch;
-                    GUI.backgroundColor = active ? new Color(.4f, .55f, 1f) : new Color(.65f, .65f, .7f);
-                    string lbl = "UV" + ch;
-                    if (GUILayout.Button(lbl, EditorStyles.toolbarButton, GUILayout.Width(34)))
-                    {
-                        if (!active) OnPreviewChannelChanged(ch);
-                    }
-                }
-                GUI.backgroundColor = bg;
-            }
-
-            GUILayout.Space(6);
-        }
-
-        void DrawSpotControls()
-        {
-            // ── Spot / Lock / Clear ──
-            bool spotNext = GUILayout.Toggle(canvas.SpotMode, "Spot", EditorStyles.toolbarButton, GUILayout.Width(52));
-            if (spotNext != canvas.SpotMode)
-            {
-                canvas.SpotMode = spotNext;
-                if (!canvas.SpotMode) canvas.ClearHoverState();
-                SceneView.RepaintAll();
-            }
-            bool lockNext = GUILayout.Toggle(canvas.LockSelection, "Lock", EditorStyles.toolbarButton, GUILayout.Width(40));
-            if (lockNext != canvas.LockSelection) canvas.SetSelectionLock(lockNext);
-            using (new EditorGUI.DisabledScope(!canvas.HasSelectedShell))
-            {
-                if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(42)))
-                {
-                    canvas.ClearSpotSelection();
-                }
-            }
-
-            GUILayout.Space(6);
-        }
-
-        void DrawToolbarTail()
-        {
-            // ── Tool extra toolbar ──
-            ActiveTool?.OnDrawToolbarExtra();
-
-            // ── Right side ──
-            GUILayout.FlexibleSpace();
-
-            // ── Reset UV2 for selected model ──
-            if (selectedSidecarPath != null)
-            {
-                var bg3 = GUI.backgroundColor;
-                GUI.backgroundColor = new Color(.95f, .35f, .3f);
-                if (GUILayout.Button("Reset UV2: " + selectedResetLabel, EditorStyles.toolbarButton))
-                    ResetSelectedUv2();
-                GUI.backgroundColor = bg3;
-                GUILayout.Space(6);
-            }
-
-            EditorGUILayout.EndHorizontal();
         }
 
         // ════════════════════════════════════════════════════════════
@@ -1397,6 +1027,10 @@ namespace SashaRX.UnityMeshLab
         static Rect CanvasModeSwitchRect(Rect canvasRect) => new Rect(canvasRect.center.x - 90f, canvasRect.yMax - 32f, 180f, 24f);
         static bool CanvasModeSwitchFits(Rect canvasRect) => canvasRect.width >= 200f && canvasRect.height >= 60f;
         static readonly string[] CanvasModeLabels = { "UV", "3D" };
+        static readonly string[] CanvasModeTooltips = {
+            "Show the UV layout of the model (Tab over the canvas switches the view).",
+            "Show the model itself, with what the tab made on it (Tab over the canvas switches the view)."
+        };
 
         void HandleCanvasModeSwitchInput(Rect canvasRect)
         {
@@ -1405,6 +1039,7 @@ namespace SashaRX.UnityMeshLab
             if (e.type != EventType.MouseDown || e.button != 0) return;
             int hit = SegmentHit(CanvasModeSwitchRect(canvasRect), 2, e.mousePosition);
             if (hit < 0) return;
+            UiLandmarks.Pressed(CanvasModeLabels[hit]);
             SetCanvas3D(hit == 1);
             e.Use();
         }
@@ -1413,7 +1048,7 @@ namespace SashaRX.UnityMeshLab
         void HandleCanvasModeKey(Rect canvasRect)
         {
             var e = Event.current;
-            if (e.type != EventType.KeyDown || e.keyCode != KeyCode.Tab || GUIUtility.keyboardControl != 0) return;
+            if (e.type != EventType.KeyDown || e.keyCode != KeyCode.Tab || EditorGUIUtility.editingTextField) return;
             if (!canvasRect.Contains(e.mousePosition)) return;
             SetCanvas3D(!canvas3D);
             e.Use();
@@ -1424,6 +1059,12 @@ namespace SashaRX.UnityMeshLab
             if (!CanvasModeSwitchFits(canvasRect)) return;
             var rect = CanvasModeSwitchRect(canvasRect);
             DrawSegmented(rect, CanvasModeLabels, canvas3D ? 1 : 0);
+            for (int i = 0; i < CanvasModeLabels.Length; i++)
+            {
+                var half = new Rect(rect.x + i * rect.width / 2f, rect.y, rect.width / 2f, rect.height);
+                GUI.Label(half, UiContent.Temp("", CanvasModeTooltips[i]));
+                UiLandmarks.Mark(CanvasModeLabels[i], CanvasModeTooltips[i], half);
+            }
             if (Event.current.type == EventType.Repaint)
                 GUI.Label(new Rect(rect.xMax + 6, rect.y + 4, 60, 16), "Tab", new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
         }
@@ -1432,6 +1073,8 @@ namespace SashaRX.UnityMeshLab
         // window does not jump as meshes are ticked and unticked.
         bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
             viewportItems.Any(item => item.mesh && !inspection.OnlyTriangles(item.mesh)));
+
+        static readonly string[] PlanarViews = { "UV layout", "XY", "XZ", "YZ" };
 
         void DrawInspectionToolbar()
         {
@@ -1459,7 +1102,8 @@ namespace SashaRX.UnityMeshLab
                 modes.Add(shading); names.Add(label);
             }
             int selected = Mathf.Max(0, modes.IndexOf(viewport.Mode));
-            var next = modes[EditorGUILayout.Popup(selected, names.ToArray(), EditorStyles.toolbarPopup, GUILayout.Width(150))];
+            var next = modes[UiToolbar.Popup(selected, names.ToArray(), "Shading",
+                "What the surface shows: the model shaded, or its vertex colours, normals, tangents or a UV channel as colours. Only what the meshes have is listed.", 150f)];
             if (next != viewport.Mode) {
                 viewport.Mode = next;
                 CollectViewportItems();
@@ -1467,9 +1111,10 @@ namespace SashaRX.UnityMeshLab
                     OnPreviewChannelChanged(next - MeshViewport3D.Shading.UV0);
                 Repaint();
             }
-            inspectMesh = GUILayout.Toggle(inspectMesh, "Inspect", EditorStyles.toolbarButton, GUILayout.Width(55));
+            inspectMesh = UiToolbar.Toggle(inspectMesh, "Inspect", "List what a mesh holds: its size, channels, submeshes and bounds. Ctrl+click a surface to choose the mesh.", 55f);
             DrawUvQualityButton();
-            if (!canvas3D) planarProjection = EditorGUILayout.Popup(planarProjection, new[] { "UV layout", "XY", "XZ", "YZ" }, EditorStyles.toolbarPopup, GUILayout.Width(85));
+            if (!canvas3D) planarProjection = UiToolbar.Popup(planarProjection, PlanarViews, "Flat view",
+                "The UV layout, or the model seen straight from the front, the top or the side.", 85f);
             if (UseGeometry2D && !canvas3D && planarProjection == 0)
                 GUILayout.Label("UV layout unavailable · XY geometry", EditorStyles.miniLabel);
             else if (!canvas3D && planarProjection == 0) {
@@ -1498,11 +1143,33 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.LabelField("Ctrl+click a surface to inspect that mesh. Values are in mesh local space.", EditorStyles.miniLabel);
         }
 
+        // The user turned the canvas: this tab opens so from now on.
         void SetCanvas3D(bool on)
+        {
+            if (ActiveTool != null) canvasOfTab[ActiveTool.ToolId] = on;
+            TurnCanvas(on);
+        }
+
+        // Which way each tab's canvas was left (true: 3D). A tab not turned yet opens as its work is seen: UV2 Transfer
+        // on the UV layout, a pivot, a collider or a LOD level on the model (HubTabInfo.WorksInUv).
+        readonly Dictionary<string, bool> canvasOfTab = new Dictionary<string, bool>();
+
+        bool CanvasOfTab(string toolId) => canvasOfTab.TryGetValue(toolId, out bool on) ? on : OpensIn3D(tools.Find(tool => tool.ToolId == toolId));
+
+        /// <summary>
+        /// The view a tab opens in while the user has not turned it: the table's word, and for a project's own tab the one
+        /// it draws in (IUvTool3D, else its overlay on the UV canvas).
+        /// </summary>
+        internal static bool OpensIn3D(IUvTool tool)
+        {
+            var info = HubTabGroups.Info(tool?.ToolId);
+            return info != null ? !info.WorksInUv : tool is IUvTool3D;
+        }
+
+        void TurnCanvas(bool on)
         {
             if (canvas3D == on) return;
             canvas3D = on;
-            EditorPrefs.SetBool(Canvas3DPref, on);
             viewportSpotPointerValid = false; selectViewportSpotWhenReady = false;
             canvas.ForgetUvSpotPointer();
             // Hover belongs to the view it was picked in; selection carries over.
@@ -1790,28 +1457,42 @@ namespace SashaRX.UnityMeshLab
         void HandleViewportSpot(Rect rect, Event e)
         {
             if (!canvas.SpotMode) { viewportSpotPointerValid = false; return; }
-            if (!UvCanvasView.IsSpotInput(e.type)) return;
+            bool select = SpotClick(rect, e);
+            if (!select && !UvCanvasView.IsSpotInput(e.type)) return;
             viewport.PrepareRect(rect, e.type);
             if (!rect.Contains(e.mousePosition)) {
                 viewportSpotPointerValid = false; selectViewportSpotWhenReady = false;
                 if (!canvas.SpotSelectionLocked) canvas.ClearSpotHover();
                 return;
             }
-            bool select = e.type == EventType.MouseDown && e.button == 0 && !e.alt;
             if (!canvas.SpotSelectionLocked) {
                 viewportSpotPointer = e.mousePosition; viewportSpotPointerValid = true;
                 selectViewportSpotWhenReady = select;
                 RefreshViewportSpot();
                 Repaint(); SceneView.RepaintAll();
             }
-            if (select) {
-                if (e.clickCount == 2 && canvas.HasSelectedShell) {
-                    try { canvas.OnDoubleClickShell?.Invoke(canvas.SelectedShell); }
-                    catch (Exception ex) { UvtLog.Error($"[3D] Double-click shell focus failed: {ex.Message}"); }
-                }
-                // Surface selection consumes the left click before orbit input sees it.
+            if (e.type == EventType.MouseDown && e.button == 0 && e.clickCount == 2 && canvas.HasSelectedShell) {
+                viewportSpotPress = null;
+                try { canvas.OnDoubleClickShell?.Invoke(canvas.SelectedShell); }
+                catch (Exception ex) { UvtLog.Error($"[3D] Double-click shell focus failed: {ex.Message}"); }
                 e.Use();
             }
+        }
+
+        // True when the left button came up where it went down. The view turns by a drag with it, as without Spot, so
+        // the press itself picks nothing and is left to the view.
+        bool SpotClick(Rect rect, Event e)
+        {
+            if (e.button != 0) return false;
+            if (e.type == EventType.MouseDown)
+            {
+                viewportSpotPress = !e.alt && rect.Contains(e.mousePosition) ? e.mousePosition : (Vector2?)null;
+                return false;
+            }
+            if (e.type != EventType.MouseUp) return false;
+            var press = viewportSpotPress;
+            viewportSpotPress = null;
+            return press.HasValue && (e.mousePosition - press.Value).sqrMagnitude <= SpotClickSlop * SpotClickSlop;
         }
 
         void DrawViewport()
@@ -1830,8 +1511,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = Event.current;
                 viewport.PrepareRect(rect, e.type);
-                topologyPreview.Input(viewport, e, items);
+                // The tab first: a click it waits for (a point for the pivot, an element) is its own, also with Pick or Holes of
+                // the bar on. It uses such a click, and those two then leave it; every other click reaches them as before.
                 if (rect.Contains(e.mousePosition)) (ActiveTool as IUvTool3DInput)?.On3DInput(viewport, e);
+                topologyPreview.Input(viewport, e, items);
                 if (inspectMesh && e.type == EventType.MouseDown && e.button == 0 && e.control && rect.Contains(e.mousePosition) &&
                     viewport.TryScreenRay(e.mousePosition, out var origin, out var direction)) {
                     if (inspection.Pick(items, origin, direction, out int item)) { inspectedItem = item; Repaint(); }
@@ -1854,167 +1537,6 @@ namespace SashaRX.UnityMeshLab
             }
             DrawCanvasModeSwitch(rect);
             if (Event.current.type == EventType.Repaint) canvasArea = rect;
-        }
-
-        // ═���════════════════════════════════���═════════════════════════
-        //  Status Bar
-        // ═══���═════════════════════════════════════════════════���══════
-
-        void DrawStatusBar()
-        {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-
-            // ── Fill mode dropdown ──
-            var modes = canvas.FillModes;
-            if (modes != null && modes.Count > 0)
-            {
-                var names = modes.Select(m => m.name).ToArray();
-                int idx = canvas.ActiveFillModeIndex;
-                if (idx < 0 || idx >= names.Length) idx = 0;
-                int newIdx = EditorGUILayout.Popup(idx, names, EditorStyles.toolbarPopup, GUILayout.Width(80));
-                if (newIdx != canvas.ActiveFillModeIndex)
-                    canvas.ActiveFillModeIndex = newIdx;
-
-                // Show/hide toggle
-                bool fillVisible = !canvas.FillHidden;
-                bool next = GUILayout.Toggle(fillVisible, fillVisible ? "\u25C9" : "\u25CB", EditorStyles.toolbarButton, GUILayout.Width(22));
-                if (next != fillVisible)
-                    canvas.FillHidden = !next;
-            }
-
-            GUILayout.Space(2);
-
-            // ── Wire / Bdr toggles ──
-            canvas.ShowWireframe = GUILayout.Toggle(canvas.ShowWireframe, "Wire", EditorStyles.toolbarButton, GUILayout.Width(36));
-            canvas.ShowBorder = GUILayout.Toggle(canvas.ShowBorder, new GUIContent("Borders", "UV shell boundaries and seams; turn Wire off to show only these."), EditorStyles.toolbarButton, GUILayout.Width(52));
-
-            GUILayout.Space(4);
-
-            // ── Fill alpha slider ──
-            if (!canvas.FillHidden)
-            {
-                var alphaRect = GUILayoutUtility.GetRect(80, 14, GUILayout.Width(80));
-                alphaRect.y += 2f;
-                alphaRect.height = 12f;
-                EditorGUI.DrawRect(alphaRect, new Color(0.15f, 0.15f, 0.15f));
-                var fillRect = new Rect(alphaRect.x, alphaRect.y, alphaRect.width * Mathf.InverseLerp(0.05f, 0.6f, canvas.FillAlpha), alphaRect.height);
-                EditorGUI.DrawRect(fillRect, new Color(0.35f, 0.55f, 0.85f, 0.7f));
-                var labelStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-                GUI.Label(alphaRect, canvas.FillAlpha.ToString("F2"), labelStyle);
-                var ev = Event.current;
-                if ((ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag) && alphaRect.Contains(ev.mousePosition))
-                {
-                    canvas.FillAlpha = Mathf.Lerp(0.05f, 0.6f, Mathf.Clamp01((ev.mousePosition.x - alphaRect.x) / alphaRect.width));
-                    ev.Use();
-                    Repaint();
-                }
-            }
-
-            GUILayout.Space(4);
-
-            // ── Preview mode dropdown ──
-            {
-                string[] previewModeLabels = { "Off", "Checker", "3D Shells", "Lightmap" };
-                var bg2 = GUI.backgroundColor;
-                if (canvas.CurrentPreviewMode != UvCanvasView.PreviewMode.Off)
-                {
-                    if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker) GUI.backgroundColor = new Color(1f, .4f, .3f);
-                    else if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap) GUI.backgroundColor = new Color(.4f, .7f, 1f);
-                    else GUI.backgroundColor = new Color(.35f, .85f, .4f);
-                }
-                var newMode = (UvCanvasView.PreviewMode)EditorGUILayout.Popup((int)canvas.CurrentPreviewMode, previewModeLabels, EditorStyles.toolbarPopup, GUILayout.Width(80));
-                GUI.backgroundColor = bg2;
-                if (newMode != canvas.CurrentPreviewMode)
-                    ApplyPreviewMode(newMode);
-            }
-
-            // ── Checker color mode ──
-            if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker)
-            {
-                GUILayout.Space(2);
-                var bgCh = GUI.backgroundColor;
-                // Color/Checker mode toggle
-                GUI.backgroundColor = _checkerColorMode ? new Color(.3f, .9f, .5f) : new Color(.65f, .65f, .7f);
-                if (GUILayout.Button(_checkerColorMode ? "Color" : "Grid", EditorStyles.toolbarButton, GUILayout.Width(38)))
-                {
-                    _checkerColorMode = !_checkerColorMode;
-                    ApplyPreviewMode(UvCanvasView.PreviewMode.Off);
-                    ApplyPreviewMode(UvCanvasView.PreviewMode.Checker);
-                }
-                GUI.backgroundColor = bgCh;
-
-                // R/G channel mask (only in color mode)
-                if (_checkerColorMode)
-                {
-                    GUI.backgroundColor = _checkerShowR ? new Color(1f, .3f, .3f) : new Color(.4f, .4f, .4f);
-                    if (GUILayout.Button("R", EditorStyles.toolbarButton, GUILayout.Width(20)))
-                    {
-                        _checkerShowR = !_checkerShowR;
-                        if (!_checkerShowR && !_checkerShowG) _checkerShowG = true;
-                        ApplyPreviewMode(UvCanvasView.PreviewMode.Off);
-                        ApplyPreviewMode(UvCanvasView.PreviewMode.Checker);
-                    }
-                    GUI.backgroundColor = _checkerShowG ? new Color(.3f, 1f, .3f) : new Color(.4f, .4f, .4f);
-                    if (GUILayout.Button("G", EditorStyles.toolbarButton, GUILayout.Width(20)))
-                    {
-                        _checkerShowG = !_checkerShowG;
-                        if (!_checkerShowR && !_checkerShowG) _checkerShowR = true;
-                        ApplyPreviewMode(UvCanvasView.PreviewMode.Off);
-                        ApplyPreviewMode(UvCanvasView.PreviewMode.Checker);
-                    }
-                    GUI.backgroundColor = bgCh;
-                }
-            }
-
-            // ── Lightmap exposure slider ──
-            if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap)
-            {
-                GUILayout.Space(2);
-                var expRect = GUILayoutUtility.GetRect(60, 14, GUILayout.Width(60));
-                expRect.y += 2f;
-                expRect.height = 12f;
-                EditorGUI.DrawRect(expRect, new Color(0.15f, 0.15f, 0.15f));
-                var expFillRect = new Rect(expRect.x, expRect.y, expRect.width * Mathf.InverseLerp(0f, 2f, canvas.LmExposure), expRect.height);
-                EditorGUI.DrawRect(expFillRect, new Color(0.85f, 0.7f, 0.3f, 0.7f));
-                var expLabelStyle = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-                GUI.Label(expRect, "E:" + canvas.LmExposure.ToString("F2"), expLabelStyle);
-                var ev2 = Event.current;
-                if ((ev2.type == EventType.MouseDown || ev2.type == EventType.MouseDrag) && expRect.Contains(ev2.mousePosition))
-                {
-                    canvas.LmExposure = Mathf.Lerp(0f, 2f, Mathf.Clamp01((ev2.mousePosition.x - expRect.x) / expRect.width));
-                    ev2.Use();
-                    Repaint();
-                }
-            }
-
-            GUILayout.Space(6);
-
-            // ── Status info ──
-            var ee = canvas.Entries(ctx);
-            long tV = 0, tT = 0;
-            foreach (var e in ee)
-            {
-                Mesh m = canvas.DisplayMesh(ctx, e);
-                if (m == null)
-                {
-                    continue;
-                }
-
-                tV += m.vertexCount;
-                tT += MeshInspection.TriangleCount(m);
-            }
-            string hoverInfo = canvas.HoverHitValid
-                ? $" | UV:{canvas.UvSpot.x:F3},{canvas.UvSpot.y:F3} S:{canvas.HoveredShellId}"
-                : (canvas.SpotMode ? " | UV:--" : string.Empty);
-            string what = toolOwnsUvContent ? (ActiveTool?.ToolName ?? "Mesh") + " result" : "LOD" + ctx.PreviewLod + " " + ee.Count + "m";
-            EditorGUILayout.LabelField(what + " V:" + tV + " T:" + tT + " " + ("UV" + ctx.PreviewUvChannel) + hoverInfo, EditorStyles.miniLabel);
-
-            GUILayout.FlexibleSpace();
-
-            // ── Tool status ──
-            ActiveTool?.OnDrawStatusBar();
-
-            EditorGUILayout.EndHorizontal();
         }
 
         // ══════════════════════════════════��═════════════════════════
@@ -2061,6 +1583,7 @@ namespace SashaRX.UnityMeshLab
 
         void FinishAssetWrite()
         {
+            UpdateSelectedSidecar();   // the write may have made the file Remove Saved UV2 is about, or emptied it
             if (!suspendedPreviewMode.HasValue) return;
             canvas.CurrentPreviewMode = suspendedPreviewMode.Value;
             suspendedPreviewMode = null;
@@ -2139,6 +1662,7 @@ namespace SashaRX.UnityMeshLab
             // The list the keys went to was the old tab's.
             UiKeys.Release();
             ActivateTool();
+            if (ActiveTool != null) TurnCanvas(CanvasOfTab(ActiveTool.ToolId));
             if (canvas != null && ActiveTool != null && mode != UvCanvasView.PreviewMode.Off
                 && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Off)
             {
@@ -2169,69 +1693,7 @@ namespace SashaRX.UnityMeshLab
             finally { FinishAssetWrite(); }
         }
 
-        void DrawSidebarFooter()
-        {
-            var previewExport = ActiveTool as IUvToolFbxExport;
-            bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
-            bool hasFbxWorkflow = previewExport != null || ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);
-            if ((!hasMeshEntries && previewExport == null) || modules.LibraryUnavailableReason(MeshLabLibraries.Assets) != null) return;
-
-            EditorGUILayout.Space(2);
-            var r = GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true));
-            EditorGUI.DrawRect(r, new Color(.3f, .3f, .3f));
-            EditorGUILayout.Space(2);
-
-            if (!hasFbxWorkflow)
-            {
-                EditorGUILayout.HelpBox("No source FBX: this edit stays in the open session only. Mesh Lab saves results into FBX files.", MessageType.Info);
-                return;
-            }
-
-            EditorGUILayout.Space(4);
-
-            var bg = GUI.backgroundColor;
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (previewExport == null && !PostprocessorDefineManager.IsEnabled())
-            {
-                EditorGUILayout.HelpBox(
-                    "Sidecar UV2 Mode is OFF. FBX overwrite/apply will use temporary sidecar replay for this import only.",
-                    MessageType.Info);
-            }
-
-            if (previewExport != null)
-                EditorGUILayout.HelpBox($"FBX export uses the current {ActiveTool.ToolName} result.", MessageType.Info);
-            using (new EditorGUI.DisabledScope(UvProgress.IsActive || previewExport != null && !previewExport.CanExportFbx))
-            {
-                EditorGUILayout.BeginHorizontal();
-                GUI.backgroundColor = new Color(.95f, .6f, .2f);
-                if (GUILayout.Button("Overwrite FBX", GUILayout.Height(24)))
-                {
-                    ExportSidebarFbx(true);
-                    GUI.backgroundColor = bg;
-                    GUIUtility.ExitGUI();
-                }
-                GUI.backgroundColor = new Color(.4f, .7f, .95f);
-                if (GUILayout.Button("Export New FBX", GUILayout.Height(24)))
-                {
-                    ExportSidebarFbx(false);
-                    GUI.backgroundColor = bg;
-                    GUIUtility.ExitGUI();
-                }
-                GUI.backgroundColor = bg;
-                EditorGUILayout.EndHorizontal();
-            }
-#else
-            EditorGUILayout.HelpBox("Install com.unity.formats.fbx for FBX export.", MessageType.Info);
-#endif
-
-            if (previewExport == null && ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath)
-                && GUILayout.Button("Backup from main", EditorStyles.miniButton))
-            {
-                BackupFbxFromGitMain(ctx.SourceFbxPath);
-            }
-        }
-
-        // Backup from main as a job: git reads the file from the branch on a worker (an LFS file may be fetched, which
+        // Get Version from main as a job: git reads the file from the branch on a worker (an LFS file may be fetched, which
         // takes as long as the network does), Cancel clickable all along; the one file written is imported in a step.
         internal static void BackupFbxFromGitMain(string assetPath)
         {
@@ -2255,7 +1717,7 @@ namespace SashaRX.UnityMeshLab
             string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
             string stagedPath = backupPath + ".tmp";
             string error = null;
-            var job = new UiJob("Backup from main")
+            var job = new UiJob("Get version from main")
                 .OnWorker("Reading '" + relativePath + "' from main", worker =>
                     error = ExtractFromMain(repoRoot, relativePath, stagedPath, worker.Token), stallSeconds: 0)
                 .InSlices("Importing the backup", () => ImportBackup(stagedPath, backupPath, backupAssetPath, () => error))
@@ -2391,9 +1853,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static void NukeAllSidecarsStatic() => NukeAllSidecars();
 
+        // Every sidecar of the project, after one question that says how many there are and what goes with them.
         static void NukeAllSidecars()
         {
-            // Find and delete all sidecar assets
             var sidecarGuids = AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset");
             var sidecarPaths = new List<string>();
             foreach (var guid in sidecarGuids)
@@ -2405,38 +1867,25 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                UiDialogs.Ask("Nothing to clean",
-                    "No sidecar assets found in the project.", "OK");
+                UiDialogs.Ask("Delete All Sidecars", "There is no sidecar (_uv2data.asset) in this project: nothing to delete.", "OK");
                 return;
             }
 
+            string files = MeshValidation.Plural(sidecarPaths.Count, "sidecar", "sidecars");
             if (!UiDialogs.Ask("Delete All Sidecars",
-                $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
-                "Import settings (weldVertices etc.) are left as-is —\n" +
-                "they do not break meshes.\n\nThis cannot be undone.",
+                $"Delete {files} (_uv2data.asset) from this project?\n\n"
+                + "Lost with them: the lightmap UVs and collision that are not saved into the FBX files, and the settings Mesh Lab keeps for each model. "
+                + "The FBX files and their import settings stay as they are.\n\n"
+                + (PostprocessorDefineManager.IsEnabled() ? "Sidecar UV2 Mode stays on: a sidecar is made again when a lightmap UV is saved.\n\n" : "")
+                + "There is no Undo.",
                 "Delete", "Cancel"))
                 return;
 
-            int deleted = 0;
-            foreach (var sp in sidecarPaths)
-            {
-                if (AssetDatabase.DeleteAsset(sp))
-                    deleted++;
-            }
-
-            // Offer to disable persistent sidecar mode if active
-            if (PostprocessorDefineManager.IsEnabled())
-            {
-                if (UiDialogs.Ask("Disable Sidecar Mode?",
-                    "Sidecar UV2 Mode is currently enabled.\n" +
-                    "Disable it to stop persistent UV replay on future reimports?\n" +
-                    "One-shot replay during overwrite/apply will still work.",
-                    "Disable", "Keep Enabled"))
-                    PostprocessorDefineManager.SetEnabled(false);
-            }
-
-            UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            var kept = sidecarPaths.Where(path => !AssetDatabase.DeleteAsset(path)).ToList();
+            UvtLog.Info($"[Sidecar] deleted {sidecarPaths.Count - kept.Count} of {files}.");
+            if (kept.Count == 0) return;
+            UvtLog.Warn("[Sidecar] Unity could not delete: " + string.Join(", ", kept));
+            UiDialogs.Ask("Delete All Sidecars", $"{kept.Count} of {files} could not be deleted; the Console lists them. A file may be read-only or locked by version control.", "OK");
         }
 
         void SetPreviewLod(int lodIndex)
@@ -2449,11 +1898,13 @@ namespace SashaRX.UnityMeshLab
             // row already stood on it: before, the row switched only the Scene view there.
             foreach (var tool in tools) (tool as IUvToolPreviewLod)?.OnPreviewLodPicked(clamped);
             if (!changed) {
+                // The level the canvas stands on already, pressed after Auto: the Scene view goes back to it.
+                ctx.HoldSceneLod(clamped);
                 Repaint();
                 return;
             }
             canvas.ClearHoverState();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(clamped);
+            ctx.HoldSceneLod(clamped);
             // The canvas still lists the previous LOD's entries: CollectCanvasEntries
             // re-applies the active 3D preview next frame, to the renderers now shown.
             reapplyPreview = true;
@@ -2534,12 +1985,8 @@ namespace SashaRX.UnityMeshLab
 
             canvas.CurrentPreviewMode = newMode;
 
-            // Ensure fill is visible in preview modes
-            if (newMode != UvCanvasView.PreviewMode.Off)
-            {
-                canvas.FillHidden = false;
-                if (canvas.FillAlpha < 0.3f) canvas.FillAlpha = 0.45f;
-            }
+            // The canvas shows by its fill what the preview shows on the model; its strength stays the user's.
+            if (newMode != UvCanvasView.PreviewMode.Off) canvas.FillHidden = false;
 
             switch (newMode)
             {
@@ -2736,7 +2183,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The selection's UV2 sidecar is looked for a few ms an editor tick; Reset UV2 shows once it is found.
+        // The selection's UV2 sidecar is looked for a few ms an editor tick; Remove Saved UV2 shows once it is found.
         IEnumerator<bool> sidecarRead;
 
         void UpdateSelectedSidecar()
@@ -2793,54 +2240,44 @@ namespace SashaRX.UnityMeshLab
             if (selectedSidecarPath != null) Repaint();
         }
 
+        // The button over the canvas and UV2 Transfer's of the same name are one action (SavedUv2Removal).
         void ResetSelectedUv2()
         {
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!UiDialogs.Ask("Reset UV2",
-                $"Delete UV2 sidecar for '{selectedResetLabel}'?\nFBX will be reimported without UV2.",
-                "Delete", "Cancel"))
-                return;
+            // Every file of the model shown, else the one found under the selected object.
+            var files = SavedUv2Removal.Files(SidecarStore.FbxPaths(ctx.MeshEntries));
+            if (!files.Contains(selectedFbxPath)) files = SavedUv2Removal.Files(new[] { selectedFbxPath });
+            // Taken away meanwhile, by a pull: the bar only has not heard of it.
+            if (files.Count == 0) { UpdateSelectedSidecar(); return; }
+            string busy = UiJob.BusyReason;
+            if (busy != null) ShowNotification(new GUIContent(busy));
+            else if (SavedUv2Removal.Ask(ctx, files, HeldWords(tools)) && !SavedUv2Removal.Start(ctx, files))
+                ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
+        }
 
-            // The sidecar deleted and the FBX reimported without it as a job (ModelReimport): the editor draws around
-            // the import. DeleteAsset needs no project-wide Refresh.
-            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            string fbxPath = selectedFbxPath, label = selectedResetLabel;
-            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, BeforeAssetWrite,
-                outcome =>
-                {
-                    try
-                    {
-                        if (outcome == UiJobOutcome.Done) UvtLog.Info($"[Reset] Deleted sidecar for '{label}', reimported FBX");
-                        if (ctx?.LodGroup != null)
-                        {
-                            ctx.Refresh(ctx.LodGroup);
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                        if (ctx != null)
-                        {
-                            ctx.PostResetColoring = true;
-                            ctx.ShellColorKeyCache.Clear();
-                            ctx.ShellColorKeyCacheDirty = true;
-                        }
-                        UpdateSelectedSidecar();
-                        Repaint();
-                    }
-                    finally { previewWrite?.Dispose(); }
-                },
-                // The sidecar deleted and the importer set in the import's own step: a Cancel before it changes nothing.
-                fbx =>
-                {
-                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx });
-                    var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
-                    if (imp != null)
-                    {
-                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
-                        if (imp.isReadable) imp.isReadable = false;
-                    }
-                });
-            if (!started) previewWrite?.Dispose();
+        // The saved UV2 went, by the button over the canvas or the tab's own. shown: of the model shown, read again by now.
+        void AfterSavedUv2Removed(bool shown)
+        {
+            if (shown)
+            {
+                if (ActiveTool is UvTransferWorkflow workflow) workflow.AfterSavedUv2Removed();
+                else ActiveTool?.OnRefresh();
+                InvalidateViewportCaches();
+                ctx.PostResetColoring = true;
+                ctx.ShellColorKeyCache.Clear();
+                ctx.ShellColorKeyCacheDirty = true;
+            }
+            UpdateSelectedSidecar();
+            Repaint();
+        }
+
+        // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
+        void DropUnsaved(GameObject next)
+        {
+            foreach (var tool in tools)
+                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, next)) holder.DropUnsaved();
         }
     }
 }

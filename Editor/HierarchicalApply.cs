@@ -24,9 +24,9 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class HierarchicalApply
     {
-        const string kMenuPath = "Tools/Mesh Lab/Diagnostics/Hierarchical UV2 to Selected LODGroup";
+        const string kMenuPath = DiagnosticsMenu.Root + "Hierarchical UV2 to Selected LODGroup";
 
-        [MenuItem(kMenuPath)]
+        [MenuItem(kMenuPath, false, DiagnosticsMenu.Reports + 3)]
         static void ApplyToSelectedLodGroup()
         {
             var sel = Selection.activeGameObject;
@@ -163,7 +163,6 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(kMenuPath, true)]
         static bool ApplyToSelectedLodGroupValidate()
         {
-            // Experimental cascade surface — hidden unless debug UI is enabled.
             if (!DebugUi.Enabled) return false;
             var sel = Selection.activeGameObject;
             return sel != null && sel.GetComponentInParent<LODGroup>() != null;

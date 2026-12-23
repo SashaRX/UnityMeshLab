@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // Prefab Builder's names and LOD levels written at the level Names & LOD levels picks: the
+    // LOD Setup's names and LOD levels written at the level Names & LOD levels picks: the
     // instance's overrides, or the prefab the instance comes from, loaded, edited and saved.
     public sealed class PrefabBuilderLevelsTests
     {
@@ -21,6 +21,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var go = new GameObject("Crate", typeof(LODGroup));
             var lod0 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod0.name = "Crate_LOD0"; lod0.transform.SetParent(go.transform, false);
             var lod1 = GameObject.CreatePrimitive(PrimitiveType.Cube); lod1.name = "Crate_LOD1"; lod1.transform.SetParent(go.transform, false);
+            Object.DestroyImmediate(lod0.GetComponent<Collider>());
+            Object.DestroyImmediate(lod1.GetComponent<Collider>());
             go.GetComponent<LODGroup>().SetLODs(new[]
             {
                 new LOD(.5f, new Renderer[] { lod0.GetComponent<Renderer>() }),
@@ -69,6 +71,115 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, lodGroup.lodCount);
             Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 2));
             Assert.AreEqual(1, lodGroup.lodCount);
+        }
+
+        [Test]
+        public void ARemovedLevelsObjectsGoToTheLevelBefore()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lod0 = instance.transform.Find("Crate_LOD0").GetComponent<Renderer>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 2));
+            CollectionAssert.AreEquivalent(new[] { lod0, lod1 }, lodGroup.GetLODs()[0].renderers,
+                "An object in no level is drawn at every distance over the others.");
+        }
+
+        [Test]
+        public void ARemovedFirstLevelsObjectsGoToTheNext()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lod0 = instance.transform.Find("Crate_LOD0").GetComponent<Renderer>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 0, 2));
+            var lods = lodGroup.GetLODs();
+            Assert.AreEqual(1, lods.Length);
+            CollectionAssert.AreEquivalent(new[] { lod0, lod1 }, lods[0].renderers);
+            Assert.AreEqual(.1f, lods[0].screenRelativeTransitionHeight, 1e-5f, "The level kept has its own distance.");
+        }
+
+        [Test]
+        public void NormalizeIsRefusedWhereAPlacementCannotGoIntoAMesh()
+        {
+            var root = instance.transform;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Meshes right under the root take their own placement.");
+            root.Find("Crate_LOD1").localPosition = Vector3.right;
+            root.localScale = Vector3.one * 2f;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "And the root's scale.");
+
+            var group = new GameObject("Lids");
+            group.transform.SetParent(root, false);
+            var lid = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lid.name = "Lid_LOD0";
+            lid.transform.SetParent(group.transform, false);
+            StringAssert.Contains("Lids", PrefabBuilderTool.NormalizeBlockedBy(root), "A mesh inside a group would change its size with the root's scale.");
+            root.localScale = Vector3.one;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Without a scale on the root the group stays where it is.");
+
+            lid.transform.SetParent(root.Find("Crate_LOD1"), false);
+            StringAssert.Contains("Lid_LOD0", PrefabBuilderTool.NormalizeBlockedBy(root), "It would move with the placement taken off its parent.");
+        }
+
+        [Test]
+        public void NormalizeIsRefusedWhereItWouldMoveACollider()
+        {
+            var root = instance.transform;
+            var lod1 = root.Find("Crate_LOD1");
+            var box = lod1.gameObject.AddComponent<BoxCollider>();
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Without a placement nothing moves.");
+            lod1.localPosition = Vector3.right;
+            string blocked = PrefabBuilderTool.NormalizeBlockedBy(root);
+            StringAssert.Contains("Crate_LOD1", blocked);
+            StringAssert.Contains("Box Collider", blocked);
+
+            Object.DestroyImmediate(box);
+            lod1.gameObject.AddComponent<MeshCollider>().sharedMesh = lod1.GetComponent<MeshFilter>().sharedMesh;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "A mesh collider takes the placement into its mesh.");
+
+            instance.AddComponent<SphereCollider>();
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "The root itself does not move.");
+            root.localScale = Vector3.one * 2f;
+            StringAssert.Contains("Sphere Collider", PrefabBuilderTool.NormalizeBlockedBy(root), "It would lose the root's scale.");
+        }
+
+        [Test]
+        public void APlacementGoesIntoCopiesAndUndoTakesThemAway()
+        {
+            var mesh = new Mesh { name = "Post", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            var left = new GameObject("Post_LOD0", typeof(MeshFilter), typeof(MeshRenderer), typeof(MeshCollider));
+            var right = new GameObject("Post_LOD1", typeof(MeshFilter), typeof(MeshRenderer));
+            try
+            {
+                left.GetComponent<MeshFilter>().sharedMesh = mesh;
+                left.GetComponent<MeshCollider>().sharedMesh = mesh;
+                right.GetComponent<MeshFilter>().sharedMesh = mesh;
+                Undo.IncrementCurrentGroup();
+
+                var baked = new PrefabBuilderTool.BakedMeshes();
+                var by = Matrix4x4.Translate(Vector3.right * 3f);
+                PrefabBuilderTool.BakeMatrixIntoMesh(left.GetComponent<MeshFilter>(), by, baked);
+                PrefabBuilderTool.BakeMatrixIntoColliders(left.transform, by, baked);
+                PrefabBuilderTool.BakeMatrixIntoMesh(right.GetComponent<MeshFilter>(), by, baked);
+
+                var copy = left.GetComponent<MeshFilter>().sharedMesh;
+                Assert.AreNotSame(mesh, copy, "Undo would not bring the vertices of a mesh changed in place back.");
+                Assert.AreEqual(Vector3.zero, mesh.vertices[0]);
+                Assert.AreEqual(3f, copy.vertices[0].x, 1e-5f);
+                Assert.AreSame(copy, left.GetComponent<MeshCollider>().sharedMesh, "The collision goes where the mesh goes.");
+                Assert.AreSame(copy, right.GetComponent<MeshFilter>().sharedMesh, "One mesh on two objects takes a placement once.");
+
+                Undo.PerformUndo();
+                Assert.AreSame(mesh, left.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(mesh, left.GetComponent<MeshCollider>().sharedMesh);
+                Assert.AreSame(mesh, right.GetComponent<MeshFilter>().sharedMesh);
+            }
+            finally
+            {
+                Object.DestroyImmediate(left);
+                Object.DestroyImmediate(right);
+                Object.DestroyImmediate(mesh);
+            }
         }
 
         [Test]

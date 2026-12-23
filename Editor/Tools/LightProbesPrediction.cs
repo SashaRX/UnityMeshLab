@@ -1,9 +1,10 @@
-// LightProbesPrediction.cs — After a Bake: how well the baked probes tell each other's light (ProbeBakedPrediction). Each
-// baked probe is taken out and its light interpolated from the others; where the error is large the light changes faster than
-// the probes follow, and the edges from such a probe to a neighbour lit very differently, not through a wall, are gaps where a
-// probe is missing. Where the error is small the probe is redundant. The scene is not changed; the draft is, by the two
-// buttons here (the redundant probes that can go at once taken out, a probe added at each gap) or by the refinement that does
-// both with the dark probes in one step (LightProbesRefine.cs), for the user to write and bake.
+// LightProbesPrediction.cs — After a Bake: the missing and the unneeded probes, by how well the baked probes tell each other's
+// light (ProbeBakedPrediction). Each baked probe is taken out and its light interpolated from the others; where the error is
+// large the light changes faster than the probes follow, and the edges from such a probe to a neighbour lit very differently,
+// not through a wall, are gaps where a probe is missing. Where the error is small the probe is redundant: unneeded, in the
+// words on screen. The scene is not changed; the draft is, by the two buttons here (the redundant probes that can go at once
+// taken out, a probe added at each gap) or by the refinement that does both with the dark probes in one step
+// (LightProbesRefine.cs), for the user to write and bake.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -57,20 +58,14 @@ namespace SashaRX.UnityMeshLab
 
         void DrawPredictionSettings(string noBake)
         {
-            state.predictUndersampled = UiFields.Slider("Missing a probe over", "A probe whose light the others predict worse than this (root mean square over the "
-                + "sphere, relative to how bright the place is) is in light that changes faster than the probes follow.", state.predictUndersampled, .2f, 3f);
-            state.predictRedundant = UiFields.Slider("Redundant under", "A probe the others predict better than this gives no light they do not give already.",
-                state.predictRedundant, .005f, .3f);
-            state.predictGapLength = UiFields.Slider("Gaps longer than, m", "An edge shorter than this smears a change of light over less than a step of the player: "
-                + "no probe is missing on it. Gaps nearer than half this to a worse one are the same place.", state.predictGapLength, .5f, 12f);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button("Measure Interpolation", "Takes each baked probe out and interpolates its light from the others, as Unity does for a moving "
-                        + "object there. Reads the baked data; the scene is not changed.", UiRole.Check,
+                if (UiActions.Button("Find Missing and Unneeded Probes", "Takes each baked probe out and works out its light from the others, as Unity does for a "
+                        + "moving object there. Reads the baked data; the scene is not changed.", UiRole.Check,
                         noBake ?? (WrittenAfterBake ? WrittenAfterBakeReason : JobBlockedBy)))
                     Later(MeasurePrediction);
-                if (UiActions.Button("Clear", "Forget the measurement and take its marks off the Scene view", UiRole.Neutral,
-                        prediction == null ? "Nothing was measured yet." : null, GUILayout.ExpandWidth(false)))
+                if (UiActions.Button("Clear", "Forget what was found and take its marks off the Scene view", UiRole.Neutral,
+                        prediction == null ? "Nothing was looked for yet." : null, GUILayout.ExpandWidth(false)))
                     ClearPrediction();
             }
         }
@@ -101,17 +96,15 @@ namespace SashaRX.UnityMeshLab
         // ── The pane ──
 
         // What the closed fold says.
-        string PredictionSummary() => $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")}, {predictionRedundant} redundant of {prediction.probes.Count} baked";
+        string PredictionSummary() => $"{gaps.Count} missing, {predictionRedundant} unneeded of {prediction.probes.Count} baked";
 
         void DrawPrediction()
         {
-            UiStatus.Note(predictionErrors);
             UiStatus.Note(predictionVerdicts);
-            UiStatus.Note(predictionValues);
-            UiStatus.Note(prediction.hasOcclusion ? "Probe occlusion (Shadowmask from Mixed lights) is measured too."
-                : "No varying probe occlusion was found: only the light in the probes is measured.");
+            UiStatus.Note(prediction.hasOcclusion ? "The shadows of Mixed lights the probes hold (Shadowmask) are compared too."
+                : "The probes hold no shadows of Mixed lights: only their light is compared.");
             UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, GapsLine(),
-                $"A gap is an edge between probes lit very differently, no wall between them, its middle at most {GapReach:0.#} m over a floor.");
+                $"Between two probes lit very differently, with no wall between them and the middle at most {GapReach:0.#} m over a floor.");
             DrawPredictionMarks();
             DrawGapRoom();
             var shown = ShownGapList();
@@ -130,7 +123,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField(new GUIContent("Probes by value", "What a probe holds that the others do not predict, 0 to 1: its light, its probe "
-                    + "occlusion and its light's colour, each against its threshold, the largest of the three. A probe on the hull or a dark one has none."),
+                    + "occlusion and its light's colour, each against its threshold, the largest of the three. A probe at the outer edge or a dark one has none."),
                     EditorStyles.miniBoldLabel);
                 UiActions.Chip(ref state.valueMostFirst, "Most first", "Off: the probes that hold the least first. On: the ones that hold the most.");
                 GUILayout.FlexibleSpace();
@@ -174,7 +167,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Chip(ref state.showPrediction, "Mark", "Mark the probes and the gaps in the Scene view"))
+                if (UiActions.Chip(ref state.showPrediction, "Mark", "Mark the probes and the places a probe is missing at in the Scene view"))
                     SceneView.RepaintAll();
                 if (!state.showPrediction)
                 {
@@ -187,14 +180,14 @@ namespace SashaRX.UnityMeshLab
                 {
                     UiStatus.Swatch(ProbePalette.ValueLow, "holds little", "A probe the others predict: its light, probe occlusion and colour are theirs");
                     UiStatus.Swatch(ProbePalette.ValueHigh, "holds much", "A probe that holds light, a shadow's edge or a colour the others do not give");
-                    UiStatus.Swatch(ProbePalette.Gap, $"a gap {gaps.Count}", "Where a probe is missing: the middle of an edge between probes lit very differently");
+                    UiStatus.Swatch(ProbePalette.Gap, $"a probe is missing {gaps.Count}", "Halfway between two probes lit very differently");
                     GUILayout.FlexibleSpace();
                     return;
                 }
-                UiStatus.Swatch(ProbePalette.Undersampled, $"missing a probe next to {predictionUndersampled}", "A probe the others predict badly: the light changes "
-                    + "there faster than the probes follow");
-                UiStatus.Swatch(ProbePalette.Redundant, $"redundant {predictionRedundant}", "A probe the others predict well: it gives no light they do not give already");
-                UiStatus.Swatch(ProbePalette.Gap, $"a gap {gaps.Count}", "Where a probe is missing: the middle of an edge between probes lit very differently");
+                UiStatus.Swatch(ProbePalette.Undersampled, $"one is missing next to it {predictionUndersampled}", "Its light is far from what the others give there: the light "
+                    + "changes faster than the probes follow");
+                UiStatus.Swatch(ProbePalette.Redundant, $"unneeded {predictionRedundant}", "The others give the same light there already");
+                UiStatus.Swatch(ProbePalette.Gap, $"a probe is missing {gaps.Count}", "Halfway between two probes lit very differently");
                 GUILayout.FlexibleSpace();
             }
         }
@@ -233,11 +226,10 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 string room = gapRoom == null ? gap.room.label + ", " : "";
-                EditorGUILayout.LabelField(new GUIContent($"{room}{gap.Source} smeared over {gap.length:0.0} m, {gap.difference:0.00} apart",
-                    $"Probes #{gap.from} and #{gap.to} of the bake; RMS light difference over the sphere divided by the mean brightness of both probes "
-                    + $"(at least {ProbeBakedPrediction.Floor:0.##}), or the largest Shadowmask channel difference scaled by the light threshold / "
-                    + $"{ProbeBakedPrediction.UndersampledOcclusion:0.##}, whichever is larger."), EditorStyles.miniLabel);
-                if (UiActions.Row("Show", "Frame the gap in the Scene view", UiTheme.RowButtonWidth))
+                EditorGUILayout.LabelField(new GUIContent($"{room}{gap.Source} smeared over {gap.length:0.0} m, {gap.difference * 100f:0} % apart",
+                    $"Between probes #{gap.from} and #{gap.to} of the bake: how far apart their light is, 100 % being as much as the two are bright, or their "
+                    + "baked shadows, whichever is further apart"), EditorStyles.miniLabel);
+                if (UiActions.Row("Show", "Frame the place in the Scene view", UiTheme.RowButtonWidth))
                     Frame(gap.at);
             }
         }
@@ -279,7 +271,7 @@ namespace SashaRX.UnityMeshLab
             int sunChannel = -1;
             int[] indices = null;
             Vector3[] output = null;
-            job.AtOnce("Interpolation: reading the baked probes", () =>
+            job.AtOnce("Missing and unneeded: reading the baked probes", () =>
                 {
                     var light = new SphericalHarmonicsL2[positions.Length];
                     occlusion = new Vector4[positions.Length];
@@ -288,13 +280,13 @@ namespace SashaRX.UnityMeshLab
                     sunChannel = BakedProbeCheck.SunOcclusionChannel(RenderSettings.sun,
                         Object.FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None));
                 })
-                .InSlices("Interpolation: tetrahedralizing the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
-                .OnWorker("Interpolation: finding the dark probes", worker =>
+                .InSlices("Missing and unneeded: Unity joins the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
+                .OnWorker("Missing and unneeded: finding the dark probes", worker =>
                 {
                     predictionRun.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
                     predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
                 })
-                .InSlices("Interpolation: probes taken out and told by the others", () => predictionRun.measuring.Steps());
+                .InSlices("Missing and unneeded: each probe against the others", () => predictionRun.measuring.Steps());
             return predictionRun;
         }
 
@@ -303,7 +295,7 @@ namespace SashaRX.UnityMeshLab
             if (run.generation != predictionGeneration)
                 return;
             if (outcome == UiJobOutcome.Failed)
-                bakedError = "Interpolation: " + error.Message;
+                bakedError = "Missing and unneeded probes: " + error.Message;
             // Shown or behind another tab, a measurement that ran through gives its findings: a bake since would have stopped it.
             if (outcome != UiJobOutcome.Done || run.measuring?.Result == null)
                 return;
@@ -355,14 +347,15 @@ namespace SashaRX.UnityMeshLab
             int Count(ProbeBakedPrediction.Verdict verdict) => verdicts.TryGetValue(verdict, out int count) ? count : 0;
             predictionUndersampled = Count(ProbeBakedPrediction.Verdict.Undersampled);
             predictionRedundant = Count(ProbeBakedPrediction.Verdict.Redundant);
-            predictionErrors = $"Prediction error of {MeshValidation.Plural(prediction.probes.Count, Probe, Probes)}: half under "
+            predictionErrors = $"How far the light without a probe is off, {MeshValidation.Plural(prediction.probes.Count, Probe, Probes)}: half under "
                 + $"{ProbeBakedPrediction.Percentile(prediction, .5f):0.000}, 90% under {ProbeBakedPrediction.Percentile(prediction, .9f):0.000}, "
                 + $"99% under {ProbeBakedPrediction.Percentile(prediction, .99f):0.000}.";
-            predictionValues = $"Value of the probes (what each holds that the others do not predict, 0 to 1): half under "
+            predictionValues = $"Value of the probes (what each holds that the others do not give, 0 to 1): half under "
                 + $"{ProbeBakedPrediction.ValuePercentile(prediction, .5f):0.00}, 90% under {ProbeBakedPrediction.ValuePercentile(prediction, .9f):0.00}.";
             valueList = null;
-            predictionVerdicts = $"Missing a probe next to {predictionUndersampled}, redundant {predictionRedundant}, kept {Count(ProbeBakedPrediction.Verdict.Kept)}, "
-                + $"on the hull {Count(ProbeBakedPrediction.Verdict.Edge)}, dark {Count(ProbeBakedPrediction.Verdict.Dark)}.";
+            predictionVerdicts = $"Of {MeshValidation.Plural(prediction.probes.Count, "baked probe", "baked probes")}: {predictionRedundant} unneeded, {predictionUndersampled} with one "
+                + $"missing next to them, {Count(ProbeBakedPrediction.Verdict.Kept)} fine, {Count(ProbeBakedPrediction.Verdict.Edge)} at the outer edge (always kept), "
+                + $"{Count(ProbeBakedPrediction.Verdict.Dark)} dark.";
         }
 
         // The measurement into the draft: the redundant probes that can go at once (the room chosen, not pinned) deleted, so a
@@ -400,20 +393,20 @@ namespace SashaRX.UnityMeshLab
 
         void DrawTakeRedundantOut()
         {
-            if (UiActions.Button($"Take {predictionTakeOut.Count} Redundant Out of the Draft",
-                    "The redundant probes no two of which share a tetrahedron: each was measured with the probes around it in place, so they can go together. "
+            if (UiActions.Button($"Take {predictionTakeOut.Count} Unneeded Out of the Draft",
+                    "The unneeded probes no two of which are neighbours: each was measured with the probes around it in place, so they can go together. "
                     + "Deleted from the draft (a recalculation leaves their places empty); pinned probes stay. Write the draft and bake, then measure again for the next ones.",
-                    UiRole.Neutral, predictionTakeOut.Count == 0 ? "No redundant probe of the draft can go now: none here, pinned, or taken out already." : null,
+                    UiRole.Neutral, predictionTakeOut.Count == 0 ? "No unneeded probe of the draft can go now: none here, pinned, or taken out already." : null,
                     GUILayout.ExpandWidth(false)))
                 Later(TakeRedundantOut);
         }
 
         void DrawAddAtGaps()
         {
-            if (UiActions.Button($"Add {predictionToAdd.Count} at the Gaps to the Draft",
-                    "A probe in the middle of each gap listed (the room chosen), pinned, in the room of the probe the gap starts at. "
-                    + "Gaps nearer than half the length set are one: write the draft and bake, then measure again for what is left.",
-                    UiRole.Neutral, predictionToAdd.Count == 0 ? "No gap listed is without a probe." : null, GUILayout.ExpandWidth(false)))
+            if (UiActions.Button($"Add {predictionToAdd.Count} Missing to the Draft",
+                    "A probe, pinned, at each place listed (the room chosen), in the room of the probe beside it. "
+                    + "Write the draft and bake, then look again for what is left.",
+                    UiRole.Neutral, predictionToAdd.Count == 0 ? "Every place listed has got its probe." : DraftNotBaked(), GUILayout.ExpandWidth(false)))
                 Later(AddAtGaps);
         }
 
@@ -441,11 +434,11 @@ namespace SashaRX.UnityMeshLab
             if (draft == null || prediction == null || predictionDraft == null || predictionDraftOf != draft || predictionDraftVersion != draft.version)
                 return;
             var takeOut = predictionTakeOut;
-            Undo.RecordObject(draft, "Take redundant probes out of the draft");
+            Undo.RecordObject(draft, "Take unneeded probes out of the draft");
             draft.Delete(takeOut.Select(index => predictionDraft[index]));
             PredictionDone().predictionTakenOut.AddRange(takeOut);
             DraftChanged();
-            SetDraftMessage($"{MeshValidation.Plural(takeOut.Count, "redundant probe", "redundant probes")} taken out of the draft. Write it and bake to see the light.", false);
+            SetDraftMessage($"{MeshValidation.Plural(takeOut.Count, "unneeded probe", "unneeded probes")} taken out of the draft. Write it and bake to see the light.", false);
         }
 
         void AddAtGaps()
@@ -453,7 +446,7 @@ namespace SashaRX.UnityMeshLab
             if (draft == null || prediction == null || predictionDraft == null || predictionDraftOf != draft || predictionDraftVersion != draft.version)
                 return;
             var toAdd = predictionToAdd;
-            Undo.RecordObject(draft, "Add probes at the gaps");
+            Undo.RecordObject(draft, "Add the missing probes");
             PredictionDone().predictionAddedGaps.AddRange(toAdd.Select(GapKey));
             foreach (var gap in toAdd)
             {
@@ -462,7 +455,7 @@ namespace SashaRX.UnityMeshLab
                 draft.probes[added].reason = gap.AdditionReason;
             }
             DraftChanged();
-            SetDraftMessage($"{MeshValidation.Plural(toAdd.Count, "probe", "probes")} added at the gaps. Write the draft and bake to see the light.", false);
+            SetDraftMessage($"{MeshValidation.Plural(toAdd.Count, "probe", "probes")} added where one was missing. Write the draft and bake to see the light.", false);
         }
 
         long GapKey(ProbeBakedPrediction.Gap gap) => ProbeBakedRefine.GapKey(prediction, gap);
@@ -490,8 +483,10 @@ namespace SashaRX.UnityMeshLab
         {
             if (gapsLineFor != gaps)
             {
-                gapsLine = $"{MeshValidation.Plural(gaps.Count, "gap", "gaps")} where a probe is missing, "
-                    + $"{gaps.Count(gap => gap.shadowmask)} across Shadowmask ({gaps.Count(gap => gap.sun)} confirmed as the sun's shadow); the most smeared first.";
+                int shadows = gaps.Count(gap => gap.shadowmask);
+                gapsLine = gaps.Count == 0 ? "No probe is missing anywhere."
+                    : $"A probe is missing at {MeshValidation.Plural(gaps.Count, "place", "places")}"
+                        + (shadows > 0 ? $", {shadows} of them across a baked shadow ({gaps.Count(gap => gap.sun)} the sun's)" : "") + "; the most visible first.";
                 gapsLineFor = gaps;
             }
             return gapsLine;
@@ -540,12 +535,16 @@ namespace SashaRX.UnityMeshLab
                     Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .06f, EventType.Repaint);
                 }
             }
-            Handles.color = ProbePalette.Gap;
-            foreach (var gap in ShownGaps())
+            // What the list's Show flies to: seen through what stands in front of it, as a dark probe's mark is.
+            DrawOverSurfaces(tint =>
             {
-                Handles.DrawDottedLine(prediction.probes[gap.from].position, prediction.probes[gap.to].position, 3f);
-                Handles.SphereHandleCap(0, gap.at, Quaternion.identity, HandleUtility.GetHandleSize(gap.at) * .12f, EventType.Repaint);
-            }
+                Handles.color = tint(ProbePalette.Gap);
+                foreach (var gap in ShownGaps())
+                {
+                    Handles.DrawDottedLine(prediction.probes[gap.from].position, prediction.probes[gap.to].position, 3f);
+                    Handles.SphereHandleCap(0, gap.at, Quaternion.identity, HandleUtility.GetHandleSize(gap.at) * .12f, EventType.Repaint);
+                }
+            });
         }
     }
 }

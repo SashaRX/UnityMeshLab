@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     internal static class LodDistanceBench
     {
-        const string MenuPath = "Tools/Mesh Lab/Diagnostics/LOD Distance Timing (C# vs Burst)";
+        const string MenuPath = DiagnosticsMenu.Root + "LOD Distance Timing (C# vs Burst)";
         const string Tag = "[LOD distance bench]";
 
         internal sealed class Settings
@@ -92,9 +92,9 @@ namespace SashaRX.UnityMeshLab
         static int running;
 
         [MenuItem(MenuPath, validate = true)]
-        static bool CanRun() => UiJob.BusyReason == null && Volatile.Read(ref running) == 0;
+        static bool CanRun() => DebugUi.Enabled && UiJob.BusyReason == null && Volatile.Read(ref running) == 0;
 
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, DiagnosticsMenu.Timing)]
         static void Run()
         {
             if (UiJob.BusyReason != null) { UvtLog.Warn(Tag + " " + UiJob.BusyReason); return; }

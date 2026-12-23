@@ -8,7 +8,7 @@
 // model's levels again, use LOD Gen.
 //
 // It takes seconds, so it runs in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu
-// items, a recipe's Run on Import: PrepareJob) the levels are made and the FBX is read on workers, the editor drawing
+// items, a recipe's Run on First Import: PrepareJob) the levels are made and the FBX is read on workers, the editor drawing
 // meanwhile, and only the write with its import is one step. In batch mode the same runs in the call. One call in
 // the editor itself (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing
 // and says where to run it.
@@ -47,13 +47,13 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "A model with no LOD levels gets them made by LOD Gen and written into its FBX. A model that has levels is left as it is.";
+        public string Purpose => "Makes LODs for a model that has none, as LOD Gen does, and writes them into its FBX. A model with LODs stays as it is.";
 
         public string SkipReason(PrepareContext context)
         {
             string model = context.Target.ModelPath;
-            if (model == null) return "it is not made from a model: there is no file to give levels";
-            if (!model.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return "only an FBX file can take levels";
+            if (model == null) return "it is not made from a model: there is no file to add LODs to";
+            if (!model.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return "only an FBX file can take LODs";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             return null;
 #else
@@ -71,7 +71,7 @@ namespace SashaRX.UnityMeshLab
                 string model = context.Target.ModelPath;
                 if (Needed(model, report, false))
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "not made here: making the levels takes seconds, and this run is one call that would hold the editor for them. "
+                        "not made here: making LODs takes seconds, and this run is one call that would hold the editor for them. "
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make them in the background, or in a batch run");
                 return;
             }
@@ -87,12 +87,12 @@ namespace SashaRX.UnityMeshLab
             int has = levelsOf(model);
             if (has > 1)
             {
-                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LOD levels: it is left as it is");
+                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LODs: it stays as it is");
                 return false;
             }
             if (planned)
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
-                    $"no LOD levels: {MeshValidation.Plural(count, "level is", "levels are")} made by LOD Gen and written into the FBX");
+                    $"no LODs yet: {MeshValidation.Plural(count, "LOD is", "LODs are")} made as LOD Gen does and written into the FBX");
             return true;
         }
 
@@ -127,24 +127,24 @@ namespace SashaRX.UnityMeshLab
         {
             if (made == null)
             {
-                report.Add(PrepareLevel.Warning, Subject(model), Check, "no levels were made (see the Console); the model is as it was");
+                report.Add(PrepareLevel.Warning, Subject(model), Check, "no LODs were made (see the Console); the model is as it was");
                 return;
             }
             var lines = made.levels.Select(Line).ToList();
             int levels = made.levels.Select(level => level.lodLevel).Distinct().Count();
             if (made.written)
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
-                    $"{MeshValidation.Plural(levels, "LOD level", "LOD levels")} made by LOD Gen and written into the FBX", lines);
+                    $"{MeshValidation.Plural(levels, "LOD", "LODs")} made as LOD Gen does and written into the FBX", lines);
             else
-                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no levels were written: {made.refusal ?? "see the Console"}; "
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs were written: {made.refusal ?? "see the Console"}; "
                     + (made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})"), lines);
             if (made.written && made.renamed.Count > 0)
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
                     $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
             if (made.written && made.ungrouped)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
-                    "the FBX holds the levels, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
-                    + "has unsaved changes), so the import makes no LOD group and every level shows. Save the scene, then save the model from LOD Gen");
+                    "the FBX holds the LODs, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
+                    + "has unsaved changes), so the import makes no LOD Group and every LOD shows at once. Save the scene, then save the model from LOD Gen");
             foreach (var level in made.levels.Where(level => level.targetNotReached && !string.IsNullOrEmpty(level.reductionNote)))
                 report.Add(PrepareLevel.Warning, $"'{level.meshName}'", Check, level.reductionNote);
         }

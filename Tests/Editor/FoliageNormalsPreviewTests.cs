@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
     public class FoliageNormalsPreviewTests
     {
         const string Preferences = "MeshLab.FoliageNormals.Settings";
-        sealed class ToolFixture : IDisposable
+        internal sealed class ToolFixture : IDisposable
         {
             readonly string preferences = EditorPrefs.HasKey(Preferences) ? EditorPrefs.GetString(Preferences) : null;
             readonly Object selection = Selection.activeObject;
@@ -44,7 +44,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator HierarchySelectionChangesTreeWithoutDraggingAndReleasesPreviousPreview()
+        public IEnumerator AResultStaysWhenAnotherTreeIsSelectedUntilTheUserLetsItGo()
         {
             using var first = new FoliageNormalTransferTests.Fixture();
             using var second = new FoliageNormalTransferTests.Fixture();
@@ -57,8 +57,14 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return FoliageNormalsToolTests.Await(task); Assert.IsTrue(task.Result, tool.pipeline.Status);
             tool.preview = FoliageNormalsTool.Preview.BeforeAfter;
             Selection.activeGameObject = second.root;
-            for (int i = 0; i < 5 && tool.root != second.root; i++) yield return null;
-            Assert.AreSame(second.root, tool.root);
+            for (int i = 0; i < 5; i++) yield return null;
+            Assert.AreSame(first.root, tool.root, "Selecting something never costs a result.");
+            Assert.IsTrue(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Transfer));
+            Assert.AreEqual("the new leaf normals", tool.Unsaved, "The window says what it holds.");
+            tool.DropUnsaved();
+            Assert.IsNull(tool.Unsaved);
+            Assert.AreSame(second.root, tool.root, "The user chose the selected tree over the result.");
+            for (int i = 0; i < 5 && previous; i++) yield return null;
             Assert.AreEqual(FoliageNormalsTool.Preview.SelectionMask, tool.preview, "A new tree cannot retain a stale side-by-side result mode.");
             Assert.IsFalse(previous, "Old selection paint is destroyed when the source changes.");
             Assert.AreEqual(0, tool.pipeline.Targets.Count);
@@ -72,7 +78,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator SelectionDuringCaptureCancelsAndShowsLatestTree()
+        public IEnumerator SelectingDuringARunLetsItEndAndDroppingItShowsTheLatestTree()
         {
             using var first = new FoliageNormalTransferTests.Fixture();
             using var second = new FoliageNormalTransferTests.Fixture();
@@ -82,10 +88,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Selection.activeGameObject = first.root; tool.OnActivate(null, null);
             var task = tool.pipeline.Run(first.root, tool.settings, FoliageNormalsPipeline.Stage.Transfer);
             Assert.IsTrue(tool.pipeline.IsRunning);
-            Selection.activeGameObject = second.root;
-            Selection.activeGameObject = third.root;
+            Assert.AreEqual("the leaf normals being made", tool.Unsaved);
+            Selection.activeGameObject = second.root; tool.FollowSelection();
+            Selection.activeGameObject = third.root; tool.FollowSelection();
+            Assert.AreSame(first.root, tool.root);
+            tool.DropUnsaved();
+            Assert.IsNull(tool.Unsaved, "The user let the run go: nothing holds the window any more.");
             yield return FoliageNormalsToolTests.Await(task);
-            Assert.IsFalse(task.Result);
             for (int i = 0; i < 5 && tool.root != third.root; i++) yield return null;
             Assert.AreSame(third.root, tool.root);
             yield return AwaitPreview(tool.sourcePreview);
@@ -102,10 +111,15 @@ namespace SashaRX.UnityMeshLab.Tests
             var tool = fixture.tool;
             Selection.activeGameObject = first.root; tool.OnActivate(null, null);
             var task = tool.pipeline.Run(first.root, tool.settings, FoliageNormalsPipeline.Stage.Transfer);
-            Selection.activeGameObject = second.root; Selection.activeGameObject = first.root;
+            Selection.activeGameObject = second.root; tool.FollowSelection();
+            Selection.activeGameObject = first.root; tool.FollowSelection();
             yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(task.Result, "Another selection does not cancel the run: " + tool.pipeline.Status);
             for (int i = 0; i < 3; i++) yield return null;
-            Assert.AreSame(first.root, tool.root, "Returning to the source cancels the queued replacement.");
+            Assert.AreSame(first.root, tool.root);
+            tool.pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
+            for (int i = 0; i < 3; i++) yield return null;
+            Assert.AreSame(first.root, tool.root, "Returning to the source takes the waiting selection back.");
             tool.followSelection = false; Selection.activeGameObject = second.root;
             Assert.AreSame(first.root, tool.root);
             tool.followSelection = true; tool.OnDeactivate();
@@ -175,9 +189,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 task = tool.pipeline.Run(first.root, tool.settings, FoliageNormalsPipeline.Stage.Transfer);
                 Selection.activeGameObject = member.root; tool.FollowSelection();
                 Selection.activeGameObject = light; tool.FollowSelection();
-                yield return FoliageNormalsToolTests.Await(task); Assert.IsFalse(task.Result);
+                yield return FoliageNormalsToolTests.Await(task); Assert.IsTrue(task.Result, tool.pipeline.Status);
+                tool.pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
                 for (int frame = 0; frame < 5; frame++) yield return null;
-                Assert.AreSame(first.root, tool.root, "An unsupported latest LOD child clears a queued replacement.");
+                Assert.AreSame(first.root, tool.root, "An unsupported latest LOD child takes the waiting selection back.");
                 Selection.activeGameObject = standalone.root; tool.FollowSelection();
                 Assert.AreSame(standalone.root, tool.root, "An eligible nonmember is followed without promoting unrelated LOD renderers.");
                 Selection.activeGameObject = member.root; tool.FollowSelection(); Assert.AreSame(group, tool.root);
@@ -191,7 +206,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator IneligibleLatestSelectionCancelsTheQueuedTreeReplacement()
+        public IEnumerator IneligibleLatestSelectionTakesTheWaitingTreeBack()
         {
             using var first = new FoliageNormalTransferTests.Fixture();
             using var second = new FoliageNormalTransferTests.Fixture();
@@ -225,7 +240,8 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsTrue(fixture.tool.pipeline.IsRunning);
                     Selection.activeGameObject = second.root; fixture.tool.FollowSelection();
                     Selection.activeObject = selection; fixture.tool.FollowSelection();
-                    yield return FoliageNormalsToolTests.Await(task); Assert.IsFalse(task.Result, selection ? selection.name : "empty selection");
+                    yield return FoliageNormalsToolTests.Await(task); Assert.IsTrue(task.Result, fixture.tool.pipeline.Status);
+                    fixture.tool.pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture);
                     for (int frame = 0; frame < 5; frame++) yield return null;
                     Assert.AreSame(first.root, fixture.tool.root, "An ineligible latest selection keeps the current tree.");
                 }
@@ -302,6 +318,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(previous); Assert.AreEqual(2, tool.sourcePreview.Sources(0).Count());
                 Assert.IsTrue(tool.sourcePreview.Sources(0).All(source => source.mask));
                 Assert.AreEqual(!fail, tool.pipeline.Has(FoliageNormalsPipeline.Stage.Capture));
+                if (fail) Assert.That(FoliageNormalsWords.Failure(tool.pipeline.Failure), Does.Contain("The plant changed"), "Dropping what was read does not take the reason away.");
                 Assert.AreSame(leaf.mesh, leaf.root.GetComponent<MeshFilter>().sharedMesh);
             }
         }

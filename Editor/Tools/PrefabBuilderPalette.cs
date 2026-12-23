@@ -1,4 +1,4 @@
-// PrefabBuilderPalette.cs — the colours Prefab Builder's Scene previews draw on the model, named in
+// PrefabBuilderPalette.cs — the colours LOD Setup's Scene previews draw on the model, named in
 // the tab's legend. They are no state of a row (UiTheme colours those): an edge kind or a problem
 // stands out on any mesh.
 using UnityEngine;

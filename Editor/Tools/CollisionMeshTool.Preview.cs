@@ -1,4 +1,4 @@
-// CollisionMeshTool.Preview.cs — the Parts mode's live preview: a moment after the plan stops changing, the
+// CollisionMeshTool.Preview.cs — Per Part's live preview: a moment after the plan stops changing, the
 // model's parts are made again in the background and drawn on the model, each in its method's colour, with
 // what each row came to after its name. The editor's update drives it, as it drives the Simplified estimate:
 // the meshes read a few milliseconds a step, the parts built on a worker (a part whose geometry and settings
@@ -110,9 +110,12 @@ namespace SashaRX.UnityMeshLab
         /// and where it stands against the model, the hierarchy as read, whether a shell can be made, and the plan. Two equal keys make the same
         /// parts, as far as a mesh edited in place shows in its stamp; Generate reads the meshes themselves.
         /// </summary>
-        string PreviewKey()
+        string PreviewKey() => PartsModelKey() + "|" + JsonUtility.ToJson(plan);
+
+        // All of the preview's key but the plan: the model as the parts are made of it.
+        string PartsModelKey()
         {
-            var key = new System.Text.StringBuilder(EstimateSourceKey());
+            var key = new System.Text.StringBuilder(SourcesKey());
             key.Append('/').Append(ModelNodes()).Append(WrapAvailable ? "|w" : "|-");
             // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh. And
             // where each stands against the model: meshes joined into a part are put together by their placement,
@@ -124,12 +127,14 @@ namespace SashaRX.UnityMeshLab
                     key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
                     if (entry.renderer != null) key.Append('@').Append(PlacementHash(toModel * entry.renderer.transform.localToWorldMatrix));
                 }
-            return key.Append('|').Append(JsonUtility.ToJson(plan)).ToString();
+            return key.ToString();
         }
 
         // The model's nodes as a number: each one's name, the node it stands under, whether it is on and the mesh it
         // holds. The rows are the nodes by their paths and a collision mesh made by hand is a node by its name, so a
-        // node renamed, moved, added or removed is another model to the plan. Walked only after a hierarchy changed.
+        // node renamed, moved, added or removed is another model to the plan. Not the ones Mesh Lab saved: they are
+        // what the plan made, and a save that puts them under the model leaves the plan's result as it is. Walked only
+        // after a hierarchy changed.
         ulong ModelNodes()
         {
             int model = ctx.LodGroup.GetInstanceID();
@@ -139,6 +144,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var node in ctx.LodGroup.GetComponentsInChildren<Transform>(true))
                 {
+                    if (CollisionHierarchyAnalyzer.InstanceMesh(node.name) != null) continue;
                     foreach (char letter in node.name) hash = (hash ^ letter) * 1099511628211UL;
                     hash = (hash ^ (uint)(node.parent != null ? node.parent.GetInstanceID() : 0)) * 1099511628211UL;
                     var filter = node.GetComponent<MeshFilter>();
@@ -304,7 +310,7 @@ namespace SashaRX.UnityMeshLab
             }
             var made = task.Result;
             foreach (var (part, lines) in made.edges)
-                made.shown.Add(new Shown { source = PlaceOf(part), method = part.decision.method, lines = lines });
+                made.shown.Add(new Shown { source = PlaceOf(part), method = part.decision.method, row = part.host, lines = lines });
             made.edges.Clear();
             foreach (var part in made.parts)
             {
@@ -384,39 +390,45 @@ namespace SashaRX.UnityMeshLab
         void DrawPreviewLine()
         {
             bool live = UiFields.Check("Live Preview",
-                "Make the parts in the background a moment after each change of the plan and draw them on the model, each in its method's colour, " +
-                "with what each row came to after its name. Generate keeps a result for the save, and takes the parts already built as they are. Off: nothing is made before Generate.",
+                "Makes the parts in the background a moment after each change and draws them on the model, each in its method's colour. " +
+                "It is only shown, not kept: Generate keeps it for the save. Off: nothing is made before Generate, for a model that takes long.",
                 livePreview);
-            if (live != livePreview)
-                Later(() =>
-                {
-                    livePreview = live;
-                    previewStoppedKey = null;
-                    if (!live)
-                    {
-                        StopPreview();
-                        DropPreview();
-                    }
-                    Repaint();
-                    SceneView.RepaintAll();
-                });
+            if (live != livePreview) Later(() => SetLivePreview(live));
             if (!livePreview) return;
-            const string tooltip = "What the plan makes as it stands, made in the background. Nothing is kept for the save before Generate.";
+            const string tooltip = "What the settings make as they stand. It is only shown: press Generate to keep it for the save.";
             if (previewFailure != null) UiStatus.Line(UiState.Warning, "The preview failed: " + previewFailure, tooltip);
             else if (PreviewBusy || previewPendingKey != null)
-                UiStatus.Line(UiState.Running, preview != null ? PreviewWords(preview) + "; making it again…" : "Making the parts…", tooltip);
+                UiStatus.Line(UiState.Running, preview != null ? PreviewWords(preview) + ", making it again…" : "Making the preview…", tooltip);
             else if (preview != null)
-                UiStatus.Line(preview.failed > 0 || preview.budget != null && preview.budget.Over ? UiState.Warning : UiState.Ok, PreviewWords(preview), tooltip);
-            else UiStatus.Line(UiState.NotRun, "Not made yet", tooltip);
+            {
+                bool over = preview.budget != null && preview.budget.Over;
+                UiStatus.Line(preview.failed > 0 || over ? UiState.Warning : UiState.Ok,
+                    PreviewWords(preview) + (ResultCurrent ? ", as Generate made it." : ". Press Generate to keep it."), tooltip);
+                if (CollisionReport.Says(preview.budget)) UiStatus.Note(CollisionReport.Line(preview.budget));
+            }
+            else UiStatus.Line(UiState.NotRun, "No preview yet", tooltip);
             if (PreviewShown) DrawMethodKey();
+        }
+
+        void SetLivePreview(bool live)
+        {
+            livePreview = live;
+            WritePreferences();
+            previewStoppedKey = null;
+            if (!live)
+            {
+                StopPreview();
+                DropPreview();
+            }
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         static string PreviewWords(PartsPreview made)
         {
-            string words = FormattableString.Invariant($"Preview: {made.colliders} {(made.colliders == 1 ? "collider" : "colliders")}, {made.triangles:N0} triangles");
-            if (made.failed > 0) words += FormattableString.Invariant($", {made.failed} not built");
-            if (CollisionReport.Says(made.budget)) words += ". " + CollisionReport.Line(made.budget);
-            return words;
+            // Of a part each, and one can be several shapes. Collision, not colliders: those come after the save.
+            string words = FormattableString.Invariant($"Preview: collision for {made.colliders} {(made.colliders == 1 ? "part" : "parts")}, {made.triangles:N0} triangles");
+            return made.failed > 0 ? words + FormattableString.Invariant($", {made.failed} not built") : words;
         }
 
         /// <summary>What the preview made of a row, or null: what a test reads.</summary>

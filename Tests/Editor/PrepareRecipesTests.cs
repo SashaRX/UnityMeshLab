@@ -145,6 +145,173 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARecipeWithNeitherNameNorFolder_TakesNoModel()
+        {
+            var empty = new PrepareRecipe { namePattern = "", folderPattern = " " };
+            Assert.IsTrue(empty.TakesNothing);
+            Assert.IsFalse(empty.Matches("SM_Bench", "Assets/Props"));
+            StringAssert.Contains("no model", empty.Patterns());
+
+            Assert.IsTrue(new PrepareRecipe { namePattern = "*" }.Matches("Rock", "Assets"), "* alone takes every name");
+            Assert.IsTrue(new PrepareRecipe { namePattern = "", folderPattern = "Assets/Props" }.Matches("Rock", "Assets/Props/City"), "a folder alone takes every name in it");
+        }
+
+        [Test]
+        public void TheModelsOfAProject_AreCountedForTheFirstRecipeThatTakesThem()
+        {
+            var recipes = new List<PrepareRecipe>
+            {
+                new PrepareRecipe { namePattern = "SM_*" },
+                new PrepareRecipe { namePattern = "*", folderPattern = "Assets/Props" },
+                new PrepareRecipe { namePattern = "" },
+            };
+            var paths = new[] { "Assets/Props/SM_Crate.fbx", "Assets/Props/Rock.FBX", "Assets/SM_Bench.fbx", "Assets/Props/Rock.png", "Assets/Tree.obj" };
+
+            var count = PrepareRecipeCount.Of(paths, recipes);
+
+            Assert.AreEqual(2, count.Taken(0));
+            Assert.AreEqual(1, count.Taken(1), "SM_Crate went to the recipe before it");
+            Assert.AreEqual(0, count.Taken(2));
+            Assert.AreEqual("Takes 2 models, SM_Crate the first.", count.Words(0));
+            Assert.AreEqual("Takes 1 model, Rock.", count.Words(1));
+            Assert.AreEqual("Takes no model of this project.", count.Words(2));
+            Assert.IsTrue(count.IsOf(recipes));
+            recipes[1].folderPattern = "Assets/Env";
+            Assert.IsFalse(count.IsOf(recipes), "a changed recipe is to be counted again");
+        }
+
+        [Test]
+        public void TurnOn_IsWhatTheChainThenRuns()
+        {
+            var recipe = new PrepareRecipe { colliderSurfaces = false };
+            foreach (string step in recipe.Steps().Select(s => s.Name).ToList())
+            {
+                recipe.Turn(step, false);
+                Assert.IsFalse(recipe.Has(step), step);
+                Assert.IsInstanceOf<SkippedStep>(recipe.Steps().Single(s => s.Name == step), step);
+                recipe.Turn(step, true);
+                Assert.IsTrue(recipe.Has(step), step);
+                Assert.IsNotInstanceOf<SkippedStep>(recipe.Steps().Single(s => s.Name == step), step);
+            }
+        }
+
+        [Test]
+        public void TheStartingRecipe_StopsOnWhatBreaksAModel_AndLeavesWhatAnArtistMayStillNeed()
+        {
+            var recipe = PrepareRecipe.StaticMeshes();
+            var requirements = recipe.requirements;
+
+            Assert.AreEqual(RequirementLevel.Error, requirements.finiteValues);
+            Assert.AreEqual(RequirementLevel.Error, requirements.vertexLimit);
+            Assert.AreEqual(RequirementLevel.Warning, requirements.fileUnits, "an FBX in centimetres imports at the right size");
+            Assert.AreEqual(RequirementLevel.Warning, requirements.smoothingGroups);
+            Assert.AreEqual(RequirementLevel.Warning, requirements.MissingLightmapUv);
+            Assert.AreEqual(FbxSceneFaults.None, recipe.fixScene & (FbxSceneFaults.HiddenObjects | FbxSceneFaults.Animation));
+        }
+
+        [Test]
+        public void Requirements_HaveARowPerCheck_WithItsHintAndItsLimits()
+        {
+            var requirements = new ModelRequirements();
+            var fields = typeof(ModelRequirements).GetFields().Where(f => f.FieldType == typeof(RequirementLevel)).ToList();
+            foreach (var row in ModelRequirements.Rows)
+            {
+                Assert.IsTrue(PrepareHelp.TryGet(row.Check, out _), row.Check + " has no hint");
+                foreach (var level in new[] { RequirementLevel.Error, RequirementLevel.Off, RequirementLevel.Warning })
+                {
+                    row.Set(requirements, level);
+                    Assert.AreEqual(level, row.Get(requirements), row.Check);
+                }
+                foreach (var limit in row.Limits)
+                {
+                    limit.Set(requirements, 12f);
+                    Assert.AreEqual(12f, limit.Get(requirements), 1e-3f, row.Check + ", " + limit.Label);
+                }
+            }
+            foreach (var field in fields) Assert.AreEqual(RequirementLevel.Warning, field.GetValue(requirements), field.Name + " has no row");
+        }
+
+        [Test]
+        public void AFindingsName_IsThatOfItsRow_AndOfNoOther()
+        {
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => row.Check));
+            // What the guide points at is found by its words without their numbers and what stands in brackets.
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => UiLandmarks.Key(row.Check)));
+
+            // A LOD with too many triangles kept is not one with none taken off: each error leads to its own row.
+            var requirements = new ModelRequirements { lodReduction = RequirementLevel.Error, lodRatio = RequirementLevel.Error };
+            var report = new PrepareReport("Bench");
+            ModelLodChecks.CheckLods(new[] { ("Seat_LOD0", 1000), ("Seat_LOD1", 950), ("Back_LOD0", 100), ("Back_LOD1", 100) }, requirements, report);
+            var kept = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Seat'").check);
+            var same = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Back'").check);
+
+            kept.Set(requirements, RequirementLevel.Off);
+            Assert.AreEqual(RequirementLevel.Off, requirements.lodRatio);
+            Assert.AreEqual(RequirementLevel.Error, requirements.lodReduction);
+            same.Set(requirements, RequirementLevel.Warning);
+            Assert.AreEqual(RequirementLevel.Warning, requirements.lodReduction);
+            Assert.IsNull(ModelRequirements.RowOf("a mesh that could not be read"));
+        }
+
+        [Test]
+        public void ARecipeOfTheirOwn_IsACopyBeforeTheGeneralOne_ForThatFolderAlone()
+        {
+            var walls = new PrepareRecipe { name = "Walls", namePattern = "SM_Wall*" };
+            var general = new PrepareRecipe { lods = true, lodCount = 2 };
+            general.requirements.maxLodRatio = .5f;
+            var recipes = new List<PrepareRecipe> { walls, general };
+
+            var own = PrepareRecipes.AddOwn(recipes, "Assets/Props/Doors", general);
+
+            CollectionAssert.AreEqual(new[] { walls, own, general }, recipes);
+            Assert.AreEqual("Doors", own.name);
+            Assert.AreEqual("SM_*", own.namePattern);
+            Assert.AreEqual("Assets/Props/Doors", own.folderPattern);
+            Assert.IsTrue(own.lods && own.prefabStatic);
+            Assert.AreEqual(2, own.lodCount);
+            Assert.AreEqual(.5f, own.requirements.maxLodRatio, 1e-6f);
+            own.requirements.maxLodRatio = .9f;
+            own.prefabStatic = false;
+            Assert.AreEqual(.5f, general.requirements.maxLodRatio, 1e-6f, "the general recipe keeps its own requirements");
+            Assert.IsTrue(general.prefabStatic);
+
+            Assert.AreSame(own, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Door", "Assets/Props/Doors") }, recipes).recipe);
+            Assert.AreSame(general, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Bench", "Assets/Props") }, recipes).recipe);
+        }
+
+        [Test]
+        public void AFoldersOwnRecipe_IsOfferedOnlyWhereItWouldTakeTheModel()
+        {
+            var general = new PrepareRecipe();
+            PrepareRecipes.Subject Named(string name, string folder) => new PrepareRecipes.Subject("the name", name, folder);
+
+            Assert.AreEqual("Assets/Doors", PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }));
+            Assert.IsNull(PrepareRecipes.OwnFolder(null, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "no recipe takes it");
+            Assert.IsNull(PrepareRecipes.OwnFolder(new PrepareRecipe { folderPattern = "Assets/Doors" }, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "it has one");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets", new[] { Named("SM_Door", "Assets") }), "that is the whole project");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "", new[] { Named("SM_Door", "") }), "a scene object made from no model");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Scenes"), Named("Door", "Assets/Doors") }),
+                "the recipe takes the object by its own name, and the model in the folder has another");
+        }
+
+        [Test]
+        public void Settings_KeepWhatARecipeWithoutANameTook_AndTheLevelOfAMissingLightmapUv()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"recipesVersion\":5}", settings);
+            var recipe = settings.recipes[0];
+            recipe.namePattern = "";
+            recipe.requirements = new ModelRequirements { channels = RequirementLevel.Error, fileUnits = RequirementLevel.Error };
+
+            Assert.IsTrue(settings.MigrateRecipes());
+
+            Assert.IsTrue(recipe.Matches("Rock", "Assets"), "it took every model before");
+            Assert.AreEqual(RequirementLevel.Error, recipe.requirements.MissingLightmapUv, "a missing lightmap UV was one of the channels");
+            Assert.AreEqual(RequirementLevel.Error, recipe.requirements.fileUnits, "a choice saved stays");
+        }
+
+        [Test]
         public void Settings_MoveTheImporterPresetSetBeforeRecipesIntoTheRecipe()
         {
             var host = Root("Host");
@@ -238,7 +405,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void Settings_GiveARecipeFromBeforeSceneCleanupAllOfItAndKeepItsOtherChoices()
+        public void Settings_GiveARecipeFromBeforeSceneCleanupWhatANewOneTakesOut_AndKeepItsOtherChoices()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
             owned.Add(settings);
@@ -249,9 +416,23 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsTrue(settings.MigrateRecipes());
 
-            Assert.AreEqual(FbxSceneFaults.All, recipe.fixScene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, recipe.fixScene);
+            Assert.AreEqual(FbxSceneFaults.None, recipe.fixScene & (FbxSceneFaults.HiddenObjects | FbxSceneFaults.Animation), "nobody asked for these to be taken out");
             Assert.IsFalse(recipe.prefabLodComponents, "a later choice is kept");
-            Assert.AreEqual(FbxSceneFaults.All, ((FixStep)recipe.Steps()[1]).Scene);
+            Assert.AreEqual(PrepareRecipe.DefaultCleanup, ((FixStep)recipe.Steps()[1]).Scene);
+        }
+
+        [Test]
+        public void SettingsFromBeforeRecipes_StartWithTheRecipeANewProjectHas()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"atlasResolution\":512}", settings);
+
+            settings.MigrateRecipes();
+
+            Assert.AreEqual(1, settings.recipes.Count);
+            Assert.AreEqual(JsonUtility.ToJson(PrepareRecipe.StaticMeshes()), JsonUtility.ToJson(settings.recipes[0]));
         }
 
         [Test]

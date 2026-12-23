@@ -22,7 +22,10 @@ namespace SashaRX.UnityMeshLab
         static bool CreateAsset_Validate() => DebugUi.Enabled;
 
         [MenuItem(CreateMenuPath, priority = 600)]
-        static void CreateAsset()
+        static void CreateFromMenu() => CreateAsset();
+
+        /// <summary>A new suite with the default matrix, in the folder selected in the Project window; it is selected there.</summary>
+        internal static TestSuiteAsset CreateAsset()
         {
             var asset = CreateInstance<TestSuiteAsset>();
             // Resolve target folder: selected Project-window folder, or the
@@ -40,6 +43,7 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.SaveAssets();
             EditorUtility.FocusProjectWindow();
             Selection.activeObject = asset;
+            return asset;
         }
 
 
@@ -125,12 +129,12 @@ namespace SashaRX.UnityMeshLab
             public SymmetrySplitShells.ThresholdMode[] symSplitThresholdModeVariants =
                 { SymmetrySplitShells.ThresholdMode.LegacyFixed };
 
-            [Tooltip("Call ResetPipelineState between sweep cells so each cell starts from the " +
+            [Tooltip("Drop the working copies between sweep cells so each cell starts from the " +
                      "unmodified FBX meshes. Disable only for debugging a single cell.")]
             public bool resetBetweenRuns = true;
         }
 
-        [Tooltip("Parameter sweep driven by LightmapTransferTool.ExecSweep (Run Sweep button).")]
+        [Tooltip("Parameter sweep run by the Diagnostics tab (Run Sweep).")]
         public SweepMatrix sweep = new SweepMatrix();
 
         /// <summary>
@@ -193,8 +197,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(6);
             EditorGUILayout.LabelField("Quick actions", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
-                "Open a case to select the FBX LODGroup in the scene; wire it into " +
-                "LightmapTransferTool manually from there (no automatic scene spawn).",
+                "Ping FBX shows the file of a case in the Project window. To try it by hand, drag it into a scene and " +
+                "select it: Mesh Lab follows the selection.",
                 MessageType.Info);
 
             for (int i = 0; i < asset.cases.Count; i++)

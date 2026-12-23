@@ -40,14 +40,14 @@ namespace SashaRX.UnityMeshLab.Tests
             public string SkipReason(PrepareContext context) => null;
             public void Plan(PrepareContext context, PrepareReport report)
             {
-                if (model.broken) report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                if (model.broken) report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
             }
             public void Apply(PrepareContext context, PrepareReport report)
             {
                 if (!model.broken) return;
                 model.applied.Add(Name);
                 if (model.curable) model.broken = false;
-                report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
             }
         }
 
@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public string Name => FixStep.StepName;
             public string Purpose => "";
             public string SkipReason(PrepareContext context) => null;
-            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
             public void Apply(PrepareContext context, PrepareReport report)
             {
                 calledAtOnce = true;
@@ -76,7 +76,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     yield return .6f;
                     model.applied.Add(Name);
                     model.broken = false;
-                    report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                    report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
                     over = true;
                 }
                 finally
@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             readonly Model model;
             readonly string check, subject;
-            internal Check(Model model, string check = "Lightmap UV", string subject = "'Bench/Seat'")
+            internal Check(Model model, string check = ModelRequirements.LightmapUvCheck, string subject = "'Bench/Seat'")
             {
                 this.model = model; this.check = check; this.subject = subject;
             }
@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void Help_ExplainsEveryMeshFindingAndItsGeometryIsDrawn()
         {
-            foreach (string check in new[] { "Lightmap UV", "Degenerate faces", "Tiny faces", "Short edges", "Flipped normals", "Non-manifold edges" })
+            foreach (string check in new[] { ModelRequirements.LightmapUvCheck, "Degenerate faces", "Tiny faces", "Short edges", "Flipped normals", "Non-manifold edges" })
             {
                 Assert.IsTrue(PrepareHelp.TryGet(check, out var hint), check);
                 Assert.IsNotEmpty(hint.Why, check);
@@ -215,7 +215,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.IsTrue(FindingGeometry.Build("Flipped normals", mesh, null).IsEmpty, "no face is flipped");
             CollectionAssert.AreEqual(new[] { 4 }, FindingGeometry.Build("Unused vertices", mesh, null).points);
-            var outside = FindingGeometry.Build("Lightmap UV", mesh, null);
+            var outside = FindingGeometry.Build(ModelRequirements.LightmapUvCheck, mesh, null);
             CollectionAssert.AreEqual(new[] { 0 }, outside.points, "the vertex outside [0,1]");
             Assert.AreEqual(6, outside.triangles.Count, "both faces are on it");
 
@@ -280,7 +280,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Apply(target, steps);
 
             Assert.IsFalse(result.Applied, result.ToString());
-            StringAssert.Contains("file was changed", result.Refused);
+            StringAssert.Contains("the model's FBX was changed, the object was not", result.Refused);
+            StringAssert.StartsWith("partly applied", result.State());
             CollectionAssert.AreEqual(new[] { FixStep.StepName }, model.applied, "the Colliders step was stopped");
             StringAssert.StartsWith("not applied", result.Steps[2].Skipped);
         }

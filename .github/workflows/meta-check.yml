@@ -13,6 +13,7 @@ on:
       - 'Plugins/**'
       - 'Shaders/**'
       - 'Tools~/**'
+      - 'Documentation~/Guide/**'
       - '*.md'
       - 'package.json'
       - '.github/workflows/sonar-*.yml'
@@ -24,6 +25,7 @@ on:
       - 'Plugins/**'
       - 'Shaders/**'
       - 'Tools~/**'
+      - 'Documentation~/Guide/**'
       - '*.md'
       - 'package.json'
       - '.github/workflows/sonar-*.yml'
@@ -222,6 +224,14 @@ jobs:
 
       - name: Check that nothing new holds the main thread
         run: python3 'Tools~/check_main_thread.py'
+
+      # The guide names the controls by the words on them, on GitHub and in the window's
+      # lessons: a label renamed in code fails here until both languages say the new one.
+      - name: Test the guide check
+        run: python3 'Tools~/check_guide.py' --self-test
+
+      - name: Check that the guide matches the interface
+        run: python3 'Tools~/check_guide.py'
 
   csharp-compile:
     name: Compile C# against Unity reference assemblies

@@ -361,7 +361,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The included entries with a result, grouped by the FBX they export into: the
+        /// The entries a save takes (<see cref="MeshEntry.TakenBySave"/>), grouped by the FBX they export into: the
         /// entry's own FBX when it has one, else <paramref name="sourceFbxPath"/> (generated
         /// LODs live in `.asset` files). Entries with neither are left out.
         /// </summary>
@@ -372,7 +372,7 @@ namespace SashaRX.UnityMeshLab
             if (entries == null) return groups;
             foreach (var e in entries)
             {
-                if (e == null || !e.include) continue;
+                if (e == null || !e.TakenBySave) continue;
                 Mesh resultMesh = resultMeshOf(e);
                 if (resultMesh == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
@@ -764,7 +764,7 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 
-            // Hierarchy, material and collision intents (Prefab Builder's explicit rebuild)
+            // Hierarchy, material and collision intents (LOD Setup's explicit rebuild)
             // still re-export the file through Unity's FBX Exporter (polygons are rebuilt
             // from Unity's triangles).
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
@@ -2145,7 +2145,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Removes the importer's external material remaps named `Lit` or `No Name` (the
-        /// defaults it invents for collision-only nodes) and reimports when any were
+        /// defaults it invents for collision-only nodes; one whose material the model shows
+        /// stays, <see cref="IsStrayRemap"/>) and reimports when any were
         /// found; <paramref name="beforeReimport"/> runs first so the caller can re-arm a
         /// transient sidecar replay. Returns true when the importer changed.
         /// </summary>
@@ -2154,16 +2155,36 @@ namespace SashaRX.UnityMeshLab
             var imp = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
             if (imp == null) return false;
             var toRemove = new List<AssetImporter.SourceAssetIdentifier>();
+            var shown = ShownMaterials(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath));
             foreach (var kvp in imp.GetExternalObjectMap())
             {
                 if (kvp.Key.type != typeof(Material)) continue;
-                if (kvp.Key.name == "Lit" || kvp.Key.name == "No Name") toRemove.Add(kvp.Key);
+                if (IsStrayRemap(kvp.Key.name, kvp.Value, shown)) toRemove.Add(kvp.Key);
             }
             if (toRemove.Count == 0) return false;
             beforeReimport?.Invoke();
             foreach (var key in toRemove) imp.RemoveRemap(key);
             imp.SaveAndReimport();
             return true;
+        }
+
+        /// <summary>
+        /// Whether the remap of the file's material <paramref name="name"/> to <paramref name="target"/> only stands for a
+        /// default material. A file may name a material of its own so too: while the model shows the target
+        /// (<paramref name="shown"/>), the remap is what leads to it, and without it the model would lose that material.
+        /// </summary>
+        internal static bool IsStrayRemap(string name, Object target, ICollection<Material> shown) =>
+            (name == "Lit" || name == "No Name") && !(target is Material material && material != null && shown.Contains(material));
+
+        /// <summary>The materials of a model's drawn objects: those of its collision nodes are left out.</summary>
+        internal static HashSet<Material> ShownMaterials(GameObject model)
+        {
+            var shown = new HashSet<Material>();
+            if (model == null) return shown;
+            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
+                if (!renderer.GetComponentsInParent<Transform>(true).Any(node => MeshNaming.IsCollision(node.name)))
+                    shown.UnionWith(renderer.sharedMaterials.Where(m => m != null));
+            return shown;
         }
     }
 }

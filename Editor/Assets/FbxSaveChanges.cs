@@ -17,6 +17,21 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A file the save keeps whose edits the check could not read: it says so rather than nothing.</summary>
         internal const string Unread = "edits not read before the save (see the log after it)";
 
+        /// <summary>What the full save's check found it would change in one file.</summary>
+        internal readonly struct Found
+        {
+            /// <summary>For the file's row of the overwrite question.</summary>
+            internal readonly string words;
+            /// <summary>For the name proposed for a new file: what it will hold ("_uv", "_lods").</summary>
+            internal readonly string suffix;
+
+            internal Found(string words, string suffix)
+            {
+                this.words = words;
+                this.suffix = suffix;
+            }
+        }
+
         /// <summary>The parts that say something, joined; null when none does.</summary>
         internal static string Join(IEnumerable<string> parts)
         {
@@ -41,18 +56,21 @@ namespace SashaRX.UnityMeshLab
         internal static string OfIntent(FbxExportIntent intent)
             => Join(Channels(intent), (intent & (FbxExportIntent.Hierarchy | FbxExportIntent.LodGroup)) != 0 ? "LOD hierarchy rebuilt" : null);
 
-        /// <summary>New LOD meshes by name: "LOD1–2 added", "LOD1, LOD3 added", or "2 LODs added" when the names carry no level.</summary>
-        internal static string Lods(IEnumerable<string> names)
+        /// <summary>
+        /// LOD meshes written, by name: "LOD1–2 added", "LOD1, LOD3 added", or "2 LODs added" when the names carry no level.
+        /// <paramref name="how"/>: "replaced" for those that take the place of the file's own.
+        /// </summary>
+        internal static string Lods(IEnumerable<string> names, string how = "added")
         {
             var list = (names ?? Enumerable.Empty<string>()).ToList();
             if (list.Count == 0) return null;
             var levels = list.Select(MeshNaming.LodIndex).ToList();
-            if (levels.Any(l => l < 0)) return Count(list.Count, "LOD", "LODs") + " added";
+            if (levels.Any(l => l < 0)) return Count(list.Count, "LOD", "LODs") + " " + how;
             var distinct = levels.Distinct().OrderBy(l => l).ToList();
-            if (distinct.Count == 1) return $"LOD{distinct[0]} added";
+            if (distinct.Count == 1) return $"LOD{distinct[0]} {how}";
             bool run = distinct[distinct.Count - 1] - distinct[0] == distinct.Count - 1;
-            return run ? $"LOD{distinct[0]}–{distinct[distinct.Count - 1]} added"
-                : string.Join(", ", distinct.Select(l => "LOD" + l)) + " added";
+            return run ? $"LOD{distinct[0]}–{distinct[distinct.Count - 1]} {how}"
+                : string.Join(", ", distinct.Select(l => "LOD" + l)) + " " + how;
         }
 
         /// <summary>Collision meshes written and collision nodes taken out: "collision +3 / −1"; null for neither.</summary>
@@ -74,6 +92,13 @@ namespace SashaRX.UnityMeshLab
             return Collision(added, removed);
         }
 
+        /// <summary>
+        /// A source level written reduced (LOD Gen's Reduce LOD0): the one change of a save that takes away detail nothing
+        /// in the project keeps, so the question names it.
+        /// </summary>
+        internal static string Reduced(string mesh, int full, int reduced)
+            => $"'{mesh}' {full:N0} → {reduced:N0} tris: the full mesh leaves the file";
+
         internal static string Count(int n, string one, string many) => n == 1 ? "1 " + one : n + " " + many;
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -82,12 +107,15 @@ namespace SashaRX.UnityMeshLab
         {
             if (plan == null) return Channels(channels);
             int merged = plan.merges.Count;
-            int faces = Math.Max(0, plan.reshaped.Count - merged);
+            var reduced = plan.reshaped.Select(r => (r.name, r.mesh, full: LodSourceReductions.FullOf(r.mesh))).Where(r => r.full != null).ToList();
+            int faces = Math.Max(0, plan.reshaped.Count - merged - reduced.Count);
             int removed = plan.removedCollisionKeys.Count + plan.removedHandMade.Count;
             int pivots = Math.Max(plan.nodeMoves.Count, plan.pointShifts.Count);
             return Join(
                 Channels(channels),
-                Lods(plan.lods.Select(l => l.name)),
+                Lods(plan.lods.Where(l => l.takesPlace).Select(l => l.name), "replaced"),
+                Lods(plan.lods.Where(l => !l.takesPlace).Select(l => l.name)),
+                Join(reduced.Select(r => Reduced(r.name, LodMeshData.TriangleCount(r.full), LodMeshData.TriangleCount(r.mesh)))),
                 faces > 0 ? "faces of " + Count(faces, "mesh", "meshes") : null,
                 merged > 0 ? Count(plan.merges.Sum(m => m.absorbed.Count + 1), "node", "nodes") + " merged into " + merged : null,
                 plan.splits.Count > 0 ? Count(plan.splits.Count, "mesh", "meshes") + " split by material" : null,

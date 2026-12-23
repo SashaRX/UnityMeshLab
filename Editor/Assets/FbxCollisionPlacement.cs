@@ -27,8 +27,10 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class FbxCollisionPlacement
     {
-        const string MenuPath = "Assets/Mesh Lab/Bake Collision Offsets into FBX";
-        const string ToolsMenuPath = "Tools/Mesh Lab/Collision/Bake Offsets into FBX";
+        // One name in both menus, and in it what changes: the file here, the import in CollisionRootPlacement.
+        const string Item = "Move Collision to Model Origin (Changes FBX)";
+        const string MenuPath = "Assets/Mesh Lab/" + Item;
+        const string ToolsMenuPath = "Tools/Mesh Lab/Collision/" + Item;
 
         /// <summary>How far a baked surface may lie from where it was, relative to the mesh's size (at least 0.1 mm).</summary>
         const float SurfaceTolerance = 1e-4f;
@@ -210,7 +212,16 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(ToolsMenuPath, false, 40)]
         static void BakeSelection()
         {
-            foreach (string path in SelectedModels().ToList()) BakeOffsets(path);
+            foreach (string path in Approved(SelectedModels().ToList())) BakeOffsets(path);
+        }
+
+        /// <summary>The files the user lets the bake replace: asked once for them all, as every save that overwrites an FBX.</summary>
+        internal static List<string> Approved(List<string> paths)
+        {
+            var approved = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
+                "the collision meshes moved to the model's origin, where a Mesh Collider on the model's root lies",
+                paths.Select(path => (path, -1)), changes: "collision moved to the origin");
+            return paths.FindAll(approved.Contains);
         }
     }
 }

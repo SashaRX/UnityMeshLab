@@ -216,7 +216,7 @@ namespace SashaRX.UnityMeshLab
                 if (outcome == UiJobOutcome.Cancelled)
                 {
                     walking = null;
-                    error = "Cancelled: change a setting or Refresh to read the places again.";
+                    error = "Cancelled: change a setting or press Read Again to read the places again.";
                 }
                 else if (outcome == UiJobOutcome.Failed)
                 {

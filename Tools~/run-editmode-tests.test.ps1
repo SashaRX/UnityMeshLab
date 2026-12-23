@@ -47,6 +47,7 @@ Write-TextFile (Join-Path $source 'Editor/Fake.cs') 'class Fake {}'
 Write-TextFile (Join-Path $source 'Editor.meta') 'guid: 00000000000000000000000000000001'
 Write-TextFile (Join-Path $source 'Tests/Editor/FakeTests.cs') 'class FakeTests {}'
 Write-TextFile (Join-Path $source 'Documentation~/notes.md') 'not part of the package copy'
+Write-TextFile (Join-Path $source 'Documentation~/Guide/en/window.md') 'the guide the window reads'
 Write-TextFile (Join-Path $template 'Assets/Readme.txt') 'template asset'
 Write-TextFile (Join-Path $template 'ProjectSettings/ProjectVersion.txt') 'm_EditorVersion: 6000.2.6f2'
 Write-TextFile (Join-Path $template 'Packages/manifest.json') '{ "dependencies": { "com.unity.test-framework": "1.6.0" }, "testables": [ "com.other.package" ] }'
@@ -89,6 +90,7 @@ $packagePath = "$($manifest.dependencies.'com.sasharx.unitymeshlab')" -replace '
     manifest = $manifest
     lockfilePresent = Test-Path -LiteralPath (Join-Path $project 'Packages/packages-lock.json')
     packageEntries = @(if (Test-Path -LiteralPath $packagePath) { Get-ChildItem -LiteralPath $packagePath -Force | ForEach-Object Name | Sort-Object })
+    documentationEntries = @(if (Test-Path -LiteralPath (Join-Path $packagePath 'Documentation~/Guide/en/window.md')) { Get-ChildItem -LiteralPath (Join-Path $packagePath 'Documentation~') -Force | ForEach-Object Name | Sort-Object })
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $env:FAKE_UNITY_STATE "$run.json")
 
 # Like Unity: write into the generated project (import cache, an edited asset).
@@ -275,7 +277,7 @@ try {
             Check (!$seen.lockfilePresent) 'template packages-lock.json was copied'
             $entries = @($seen.packageEntries)
             foreach ($name in @('Editor', 'Editor.meta', 'Tests', 'package.json')) { Check ($entries -contains $name) "package copy lacks $name" }
-            Check ($entries -notcontains 'Documentation~') 'package copy holds Documentation~'
+            Check ((@($seen.documentationEntries) -join ',') -eq 'Guide') 'package copy holds more or less of Documentation~ than the guide'
             Check ($seen.args.'-testPlatform' -eq 'EditMode' -and $seen.args.'-runTests' -eq $true -and $seen.args.'-batchmode' -eq $true -and $seen.args.'-disableManagedDebugger' -eq $true -and $seen.args.'-force-d3d11' -eq $true) 'Unity arguments'
             Check (!$seen.args.PSObject.Properties['-testFilter']) 'an unfiltered run acquired a test filter'
         }

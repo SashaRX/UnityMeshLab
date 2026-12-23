@@ -103,7 +103,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         PreviewRenderUtility utility;
-        Material surface, flat, wire, points;
+        Material surface, flat, wire;
         Material wireXRay, overlaySurface, overlayXRay;
         Material pointDots, pointDotsXRay;
         Material materialChannels, translucentChannels, translucentSurface;
@@ -838,7 +838,7 @@ namespace SashaRX.UnityMeshLab
         bool EnsureResources()
         {
             if (utility == null) utility = new PreviewRenderUtility { cameraFieldOfView = 30f };
-            if (surface && flat && wire && points && overlaySurface && materialChannels) return true;
+            if (surface && flat && wire && overlaySurface && materialChannels) return true;
             var shader = Shader.Find("Hidden/MeshLab/RemeshPreview");
             var lineShader = Shader.Find("Hidden/MeshLab/PreviewLines");
             var overlayShader = Shader.Find("Hidden/MeshLab/ViewportOverlay");
@@ -869,8 +869,6 @@ namespace SashaRX.UnityMeshLab
             pointDotsXRay = new Material(pointShader) { hideFlags = HideFlags.HideAndDontSave };
             pointDotsXRay.SetFloat("_ZTest", (float)CompareFunction.Always);
             pointDotsXRay.renderQueue = 3040;
-            points = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            points.SetFloat("_Lit", 0); points.SetFloat(UseVertexColorId, 1); points.SetFloat("_DepthOffset", -3);
             return true;
         }
 
@@ -1208,7 +1206,6 @@ namespace SashaRX.UnityMeshLab
             if (surface) Object.DestroyImmediate(surface);
             if (flat) Object.DestroyImmediate(flat);
             if (wire) Object.DestroyImmediate(wire);
-            if (points) Object.DestroyImmediate(points);
             if (wireXRay) Object.DestroyImmediate(wireXRay);
             if (overlaySurface) Object.DestroyImmediate(overlaySurface);
             if (overlayXRay) Object.DestroyImmediate(overlayXRay);
@@ -1220,7 +1217,7 @@ namespace SashaRX.UnityMeshLab
             materialChannels = translucentChannels = translucentSurface = null;
             pointDots = pointDotsXRay = null;
             wireXRay = overlaySurface = overlayXRay = null;
-            surface = flat = wire = points = null;
+            surface = flat = wire = null;
         }
     }
 }

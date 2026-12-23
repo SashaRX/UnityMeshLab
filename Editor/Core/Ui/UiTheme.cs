@@ -252,6 +252,34 @@ namespace SashaRX.UnityMeshLab
 
         internal static Color TabProgressGlint => Color.Lerp(PrimaryColor, Color.white, .65f);
 
+        // ── The guide: its pane beside a tab, and what it points at in the tab ──
+        internal const float GuideWidth = 340f, GuideMinWidth = 260f, GuideMaxWidth = 640f;
+        /// <summary>A tab's body keeps this much beside the guide: its settings, the divider and a view wide enough for its UV | 3D switch.</summary>
+        internal const float GuideLeaves = 300f + SplitWidth + 200f;
+        internal const float GuidePadding = 8f;
+        internal const int GuideTitleFontSize = 15, GuideHeadingFontSize = 12;
+        /// <summary>A link's words, readable on both skins.</summary>
+        internal const string GuideLinkHtml = "#3c96dc";
+        internal const float GuideIndent = 14f;
+        /// <summary>The frame round the control a lesson points at.</summary>
+        internal const float GuideFrame = 2f;
+        internal static Color GuidePoint(float pulse) => Color.Lerp(PrimaryColor, Color.white, .5f * Mathf.Clamp01(pulse));
+        /// <summary>Over the rest of the window for a moment when a lesson points at a new place.</summary>
+        internal static Color GuideShade(float strength) => new Color(0f, 0f, 0f, .5f * Mathf.Clamp01(strength));
+        internal static Color GuideNote => new Color(PrimaryColor.r, PrimaryColor.g, PrimaryColor.b, .12f);
+        internal static Color GuideCallout => EditorGUIUtility.isProSkin ? new Color(.12f, .20f, .28f, .97f) : new Color(.86f, .93f, 1f, .97f);
+        internal const float GuideCalloutWidth = 230f;
+
+        // ── A bar of a toolbar dragged for a value (UiToolbar.Bar) ──
+        internal const float ToolbarBarHeight = 14f;
+        internal static Color ToolbarBarTrack => new Color(.15f, .15f, .15f);
+        internal static Color ToolbarBarFill => new Color(.35f, .55f, .85f, .7f);
+        internal static Color ToolbarExposureFill => new Color(.85f, .7f, .3f, .7f);
+
+        // ── Cards of the Start tab ──
+        internal const float CardMinWidth = 250f;
+        internal const float CardBarHeight = 3f;
+
         /// <summary>A button's background tint, or null when the role has none.</summary>
         internal static Color? Tint(UiRole role) => role switch
         {
@@ -303,6 +331,7 @@ namespace SashaRX.UnityMeshLab
             "visibility" => new Color(.47f, .86f, .70f),
             "pivot" => new Color(.62f, .70f, .98f),
             "diagnostics" => new Color(.72f, .72f, .78f),
+            "start" => new Color(.60f, .80f, 1f),
             _ => DefaultTabAccent,
         };
 

@@ -14,7 +14,7 @@ using SceneIssue = SashaRX.UnityMeshLab.CleanupScene.Issue;
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("cleanup", MeshLabLibraries.Geometry, MeshLabLibraries.Simplification, MeshLabLibraries.Assets)]
-    public partial class CleanupTool : IUvTool
+    public partial class CleanupTool : IUvTool, IUvToolSave
     {
         UvToolContext ctx;
         UvCanvasView canvas;
@@ -29,6 +29,9 @@ namespace SashaRX.UnityMeshLab
         // ── Ensure-attribute toggles ──
         bool ensureNormals, ensureTangents, ensureColors;
         bool[] ensureUv = new bool[8];
+        // The chips say what the model shown has until the user changes one of them; another model starts over.
+        bool wantedChosen;
+        Transform wantedFor;
 
         // ── Split/Merge state ──
         List<MeshSplitMerge.SplitCandidate> splitCandidates;
@@ -135,6 +138,8 @@ namespace SashaRX.UnityMeshLab
             meshReport = null;
             splitCandidates = null;
             mergeCandidates = null;
+            importIssues = null;
+            sceneStayed = colliderStayed = materialStayed = null;
         }
 
         // ── UI: Sidebar ──
@@ -147,6 +152,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (ctx.LodGroup == null) DrawWithoutLodGroup();
+            DrawUnsavedMeshes();
 
             DrawHierarchyGroup();
             DrawMaterialsGroup();
@@ -170,9 +176,10 @@ namespace SashaRX.UnityMeshLab
             // Where each fix writes: the scene's fixes go to a prefab by default, the colliders' (scene copies of meshes) to the instance.
             UiEditTarget.Operation(ctx.EditTarget, FixSceneOperation);
             UiEditTarget.Operation(ctx.EditTarget, FixCollidersOperation);
-            DrawGroupActions("Check the scene and the colliders.", () => { ScanScene(); ScanColliders(); },
-                "Fix what the scene and collider checks found in the scene.", () => { FixScene(); FixColliders(); },
-                scene.Found + colliders.Found > 0);
+            DrawGroupActions("Check the scene and the colliders: reads and changes nothing.", () => { ScanScene(); ScanColliders(); },
+                $"Fixes the ticked lines of both checks below. Scene: {SceneUndoWords()} Colliders: one Undo step.", FixHierarchy,
+                scene.Fixable || colliders.Fixable ? FixKeptBy(scene)
+                    : scene.Found + colliders.Found > 0 ? "No ticked line below has a fix." : "Nothing found to fix: press Check All first.");
             DrawSceneSection(scene);
             DrawCollidersSection(colliders);
         }
@@ -204,24 +211,28 @@ namespace SashaRX.UnityMeshLab
         void DrawImportSettingsGroup()
         {
             UiSection.Gap();
-            var import = ImportRow();
+            var import = ImportRow(importIssues);
             if (!UiSection.Fold(FoldKey + "ImportSettings", "Import Settings", false, Summary(importIssues != null, ImportCounts()))) return;
 
             DrawImportSettingsSection(import);
         }
 
         // A group's Check All and Fix All, side by side.
-        void DrawGroupActions(string checkTooltip, Action check, string fixTooltip, Action fix, bool found)
+        void DrawGroupActions(string checkTooltip, Action check, string fixTooltip, Action fix, string nothingToFix)
         {
             string busy = UiJob.BusyReason;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Check All", checkTooltip, UiRole.Check, busy))
                     Later(() => { check(); requestRepaint?.Invoke(); });
-                if (UiActions.Button("Fix All", fixTooltip, UiRole.Apply, busy ?? (found ? null : "Nothing found to fix: Check first.")))
+                if (UiActions.Button("Fix All", fixTooltip, UiRole.Apply, busy ?? nothingToFix))
                     Later(() => { fix(); requestRepaint?.Invoke(); });
             }
         }
+
+        // Why the fix of a row that reads the model again after it waits: what another tab holds would go with the meshes
+        // read before. The check alone reads nothing again.
+        string FixKeptBy(UiCheck row) => UiCheckRow.OffersFix(row) ? ctx.ModelKeptBy : null;
 
         // A row's press, acted on after the event.
         void Act(UiCheckPress press, Action check, Action fix)
@@ -253,34 +264,38 @@ namespace SashaRX.UnityMeshLab
         // ═══════════════════════════════════════════════════════════════
 
         UiCheck MaterialsRow() => IssueRow("Material slots",
-            "Empty slots, a tool's preview material left on, LODs whose materials differ from LOD0, spare and repeated slots, materials named in the FBX.",
-            materialIssues, i => LevelOf(i.kind), materialIssues != null && materialIssues.Any(i => i.kind != MaterialIssue.Kind.ImporterRemap),
-            "Fix the scene's material slots (Undo); the materials named in the FBX need Overwrite FBX.");
+            "Empty slots, a preview material left on, LODs whose materials differ from LOD0, slots too many, one material in two slots, wrong material names in the FBX.",
+            materialIssues, LevelOf, CleanupFindings.AnyTaken(materialIssues),
+            "Fixes the ticked lines below on the object in the scene. One Undo step.");
 
         void DrawMaterialsSection(UiCheck row)
         {
             Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanMaterials, FixMaterials);
-            if (materialIssues == null || materialIssues.Count == 0) return;
-
-            foreach (var issue in materialIssues)
-                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
-            if (materialIssues.Any(i => i.kind == MaterialIssue.Kind.ImporterRemap))
-                UiStatus.Note("The material names of the FBX's own slots are in the file: Overwrite FBX at the bottom of the window writes them anew.");
+            if (materialIssues == null) return;
+            DrawFindings("Cleanup.MaterialFindings", materialIssues, ref materialFocus, LevelOf);
+            UiStatus.Message(UiState.Warning, materialStayed);
         }
 
         void ScanMaterials()
         {
+            var before = materialIssues;
             materialIssues = new List<MaterialIssue>();
+            materialStayed = null;
             ScanModelMaterials();
             CleanupMaterials.Scan(ctx.MeshEntries, materialIssues);
+            CleanupFindings.KeepLeftOut(before, materialIssues);
             UvtLog.Info($"Material scan: {materialIssues.Count} issue(s) found.");
         }
 
         void FixMaterials()
         {
-            if (materialIssues == null || materialIssues.Count == 0) return;
-            CleanupMaterials.Fix(materialIssues);
-            materialIssues = null;
+            var taken = CleanupFindings.Taken(materialIssues);
+            if (taken.Count == 0) return;
+            // A preview that is on holds the slots with its own materials: the fix changes the model's.
+            MeshSplitMerge.RestorePreviews();
+            CleanupMaterials.Fix(taken);
+            ScanMaterials();
+            materialStayed = StayedWords(CleanupFindings.Stayed(taken, materialIssues));
             requestRepaint?.Invoke();
         }
 
@@ -289,34 +304,46 @@ namespace SashaRX.UnityMeshLab
         // ═══════════════════════════════════════════════════════════════
 
         UiCheck ColliderRow() => IssueRow("Colliders",
-            "Collision meshes with channels they do not need, copies of one collision mesh, collision objects drawn in the game.",
-            colliderIssues, i => LevelOf(i.kind), colliderIssues != null && colliderIssues.Any(i => i.gameObject != null),
-            "Fix the scene's collision objects (Undo).");
+            "Collision meshes drawn in the game, those no collider uses, copies of one collision mesh, and channels no collider reads.",
+            colliderIssues, i => LevelOf(i.kind), CleanupFindings.AnyTaken(colliderIssues),
+            "Fixes the ticked lines below on the object in the scene. One Undo step.");
 
         void DrawCollidersSection(UiCheck row)
         {
             Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanColliders, FixColliders);
-            if (colliderIssues == null || colliderIssues.Count == 0) return;
-
-            foreach (var issue in colliderIssues)
-                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
+            if (colliderIssues == null) return;
+            DrawFindings("Cleanup.ColliderFindings", colliderIssues, ref colliderFocus, i => LevelOf(i.kind));
+            UiStatus.Message(UiState.Warning, colliderStayed);
         }
 
         void ScanColliders()
         {
+            var before = colliderIssues;
             colliderIssues = new List<ColliderIssue>();
+            colliderStayed = null;
             var root = ModelRoot;
             if (root == null) return;
             CleanupColliders.Scan(root, colliderIssues);
+            CleanupFindings.KeepLeftOut(before, colliderIssues);
             UvtLog.Info($"Collider scan: {colliderIssues.Count} issue(s) found.");
         }
 
         void FixColliders()
         {
-            if (colliderIssues == null || colliderIssues.Count == 0) return;
-            CleanupColliders.Fix(colliderIssues);
-            colliderIssues = null;
+            var taken = CleanupFindings.Taken(colliderIssues);
+            if (taken.Count == 0) return;
+            CleanupColliders.Fix(taken);
+            // The scene check names collision meshes and objects too: a fix here may have mended its lines.
+            if (sceneIssues != null) ScanSceneAgain();
+            ScanColliders();
+            colliderStayed = StayedWords(CleanupFindings.Stayed(taken, colliderIssues));
             requestRepaint?.Invoke();
+        }
+
+        void FixHierarchy()
+        {
+            FixScene();
+            FixColliders();
         }
 
         // ═══════════════════════════════════════════════════════════════
@@ -325,22 +352,39 @@ namespace SashaRX.UnityMeshLab
 
         UiCheck SceneRow() => IssueRow("Scene",
             "LOD objects no LODGroup uses, a LODGroup that differs from its hierarchy, LOD0 without its suffix, a mesh on the root, a missing collider, names.",
-            sceneIssues, i => LevelOf(i.kind), true, "Fix what can be fixed in the scene (Undo), then check again.");
+            sceneIssues, i => LevelOf(i.kind), CleanupFindings.AnyTaken(sceneIssues), "Fixes the ticked lines below. " + SceneUndoWords());
+
+        // Where Fix Scene writes decides whether Ctrl+Z takes it back.
+        string SceneUndoWords() => UiEditTarget.UndoWords(EditTargetChoice.Target(FixSceneOperation, ctx.EditTarget));
 
         void DrawSceneSection(UiCheck row)
         {
-            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanScene, FixScene);
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason ?? FixKeptBy(row)), ScanScene, FixScene);
             if (sceneIssues == null) return;
-            foreach (var issue in sceneIssues)
-                UiStatus.Line(LevelOf(issue.kind), issue.description, LevelTip(LevelOf(issue.kind)));
+            DrawFindings("Cleanup.SceneFindings", sceneIssues, ref sceneFocus, i => LevelOf(i.kind),
+                i => i.kind == SceneIssue.Kind.OrphanedLod ? OrphanTip : null);
+            UiStatus.Message(UiState.Warning, sceneStayed);
         }
+
+        // A name alone does not keep it: an object named so and in no level is this very line. The LODGroup's own line fills the levels.
+        const string OrphanTip = "To keep it as a level: take the tick of this line away, name the object _LOD and its level, and leave the LODGroup's " +
+            "own line ticked, whose fix fills the levels by the names. Or drag the object into a level of the LODGroup in the Inspector.";
 
         void ScanScene()
         {
+            sceneStayed = null;
+            ScanSceneAgain();
+        }
+
+        // The check alone: what a fix of this row said stays until the row is checked or fixed again.
+        void ScanSceneAgain()
+        {
+            var before = sceneIssues;
             sceneIssues = new List<SceneIssue>();
             var root = ModelRoot;
             if (root == null) return;
             CleanupScene.Scan(root, ctx.LodGroup, sceneIssues);
+            CleanupFindings.KeepLeftOut(before, sceneIssues);
             UvtLog.Info($"Scene scan: {sceneIssues.Count} issue(s) found.");
         }
 
@@ -354,33 +398,35 @@ namespace SashaRX.UnityMeshLab
 
         void FixScene()
         {
-            if (sceneIssues == null || sceneIssues.Count == 0) return;
+            var taken = CleanupFindings.Taken(sceneIssues);
+            if (taken.Count == 0) return;
 
             var chain = ctx.EditTarget;
             var target = EditTargetChoice.Target(FixSceneOperation, chain);
             // The objects are mapped to a prefab's through their prefab links, so any root that holds them will do.
             var sceneRoot = chain.Instance?.Root ?? ctx.ShownRoot;
-            var issues = sceneIssues;
             var lodGroup = ctx.LodGroup;
             bool needsRefresh;
+            string failed = null;
             try
             {
                 needsRefresh = EditTargetWrite.Run(target, sceneRoot, "Cleanup: Fix Scene",
-                    (root, map) => CleanupScene.Fix(issues, map, lodGroup != null ? Mapped(map(lodGroup.gameObject)) : null));
+                    (root, map) => CleanupScene.Fix(taken, map, lodGroup != null ? Mapped(map(lodGroup.gameObject)) : null));
             }
             catch (Exception ex)
             {
                 UvtLog.Error($"[Cleanup] Fix Scene could not write to {UiEditTarget.Describe(target)}: {ex.Message}");
                 needsRefresh = false;
+                failed = $"Nothing was fixed: {UiEditTarget.Describe(target)} could not be written. {ex.Message}";
             }
 
-            sceneIssues = null;
-
-            if (needsRefresh)
-            {
-                ctx.RefreshShown();
-                requestRepaint?.Invoke();
-            }
+            if (needsRefresh) ctx.RefreshShown();
+            // Checked again by itself, the colliders too: their lines name objects this fix renamed or deleted.
+            ScanScene();
+            if (colliderIssues != null) ScanColliders();
+            int stayed = CleanupFindings.Stayed(taken, sceneIssues);
+            sceneStayed = failed ?? (UiEditTarget.SavesPrefab(target) ? StayedOnInstanceWords(stayed, target.Name) : StayedWords(stayed));
+            requestRepaint?.Invoke();
         }
 
         static LODGroup Mapped(GameObject go) => go != null ? go.GetComponent<LODGroup>() : null;
@@ -417,42 +463,59 @@ namespace SashaRX.UnityMeshLab
         void DrawMeshRecalcSection()
         {
             if (!UiSection.Fold(FoldKey + "Recalculate", "Recalculate / Optimize", false)) return;
-            UiStatus.Note("Standalone operations on the meshes shown (a LODGroup or a model without one).");
+            UiStatus.Note("These run on every mesh of the model, whatever the checks above found.");
 
             string busy = UiJob.BusyReason;
+            // Two and two: with their verb the four do not fit one row of the sidebar.
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button("Normals", "Recalculate the normals of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
+                if (UiActions.Button("Recalculate Normals", "Makes the normals of every mesh anew from its faces. An edge whose vertices are split, at a UV seam too, becomes a hard edge. One Undo step.", UiRole.Apply, busy))
                     Later(() => FixMeshRecalculate(RecalcKind.Normals));
-                if (UiActions.Button("Tangents", "Recalculate the tangents of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
+                if (UiActions.Button("Recalculate Tangents", "Makes the tangents of every mesh anew from its normals and UV0; a normal map is read through them. One Undo step.", UiRole.Apply, busy))
                     Later(() => FixMeshRecalculate(RecalcKind.Tangents));
-                if (UiActions.Button("Bounds", "Recalculate the bounds of the scene's copy of each mesh (Undo).", UiRole.Apply, busy))
-                    Later(() => FixMeshRecalculate(RecalcKind.Bounds));
             }
 
             // Read on Layout only: Layout and Repaint draw the same controls, and the paths are
             // not resolved for every mesh on every repaint.
             if (Event.current.type == EventType.Layout)
                 optimizeFbxNote = ctx.MeshEntries != null && ctx.MeshEntries.Any(e => e.include && FromFbx(e));
-            if (UiActions.Button("Optimize Mesh (meshopt)",
-                    "Reorders and merges the vertices of the scene's copy of each mesh."
-                    + (optimizeFbxNote ? " " + OptimizeFbxNote : ""), UiRole.Apply, busy))
-                Later(FixMeshOptimize);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Recalculate Bounds", "Fits the box by which Unity decides whether a mesh is on screen to the vertices of each mesh. One Undo step.", UiRole.Apply, busy))
+                    Later(() => FixMeshRecalculate(RecalcKind.Bounds));
+                if (UiActions.Button("Optimize Mesh",
+                        "Joins equal vertices of every mesh and puts vertices and faces in the order a graphics card reads fastest. One Undo step."
+                        + (optimizeFbxNote ? " " + OptimizeFbxNote : ""), UiRole.Apply, busy))
+                    Later(FixMeshOptimize);
+            }
             if (optimizeFbxNote)
                 UiStatus.Note(OptimizeFbxNote);
         }
 
-        UiCheck ImportRow() => IssueRow("FBX importers",
-            "Unity's own vertex weld and secondary UV generator break the tool's lightmap UV2: they stay off. " +
-            "The tool turns them off on every reimport; this check reads the importers of the model's FBX files as they are.",
-            importIssues, LevelOf, importIssues != null && importIssues.Any(i => i.isHardIssue),
-            "Turn the weld and the UV generator off on these FBX importers, and reimport them.");
+        /// <summary>
+        /// The row of the import settings: found only where the model has lightmap UVs for a setting to damage. On any other
+        /// model they are Unity's own defaults and no fault, so the row reads OK and its tooltip alone names them.
+        /// </summary>
+        internal static UiCheck ImportRow(List<MeshHygieneUtility.ImportSettingsIssue> issues)
+        {
+            var hard = issues?.Where(i => i.isHardIssue).ToList();
+            var row = IssueRow("FBX importers",
+                "Import settings of the model's FBX files that change lightmap UVs made by Mesh Lab: Generate Lightmap UVs, Weld Vertices, " +
+                "Mesh Compression and Optimize Mesh. Found only on a model that has such UVs.",
+                hard, LevelOf, hard != null && hard.Count > 0,
+                "Turns off Generate Lightmap UVs, Weld Vertices, Mesh Compression and Optimize Mesh on these FBX files and imports them again. No Undo.");
+            row.FixLabel = "Fix and Reimport";
+            row.FixOverwrites = true;
+            if (hard != null && hard.Count == 0 && issues.Count > 0)
+                row.StatusTooltip = string.Join("\n", issues.Where(i => !i.isHardIssue).Select(i => i.description));
+            return row;
+        }
 
         void DrawImportSettingsSection(UiCheck row)
         {
-            Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanImportSettings, FixImportSettings);
+            Act(UiCheckRow.Draw(row, UiJob.BusyReason ?? FixKeptBy(row)), ScanImportSettings, FixImportSettings);
             if (importIssues == null) return;
-            foreach (var issue in importIssues)
+            foreach (var issue in importIssues.Where(i => i.isHardIssue))
                 UiStatus.Line(LevelOf(issue), issue.description, LevelTip(LevelOf(issue)));
         }
 
@@ -495,34 +558,17 @@ namespace SashaRX.UnityMeshLab
                         (meshReport.unreadMeshes.Count > 0 ? $", {meshReport.unreadMeshes.Count} mesh(es) not read" : "") +
                         ".");
 
-            // Initialize desired-state toggles from current mesh attributes (union),
-            // but only on first scan (all toggles false = never initialized)
-            bool anyToggle = ensureNormals || ensureTangents || ensureColors;
-            if (!anyToggle) for (int ch = 0; ch < 8; ch++) if (ensureUv[ch]) { anyToggle = true; break; }
-            if (!anyToggle && meshReport.attributes.Count > 0)
-            {
-                foreach (var attr in meshReport.attributes)
-                {
-                    if (attr.hasNormals) ensureNormals = true;
-                    if (attr.hasTangents) ensureTangents = true;
-                    if (attr.hasColors) ensureColors = true;
-                    for (int ch = 0; ch < 8; ch++)
-                        if (attr.hasUv[ch]) ensureUv[ch] = true;
-                }
-            }
         }
 
-        static readonly GUIContent WeldModeLabel = new GUIContent("Weld",
-            "Strict: only false seams, where every UV, tangent, colour and normal agrees.\n" +
+        const string WeldModeTooltip = "Strict: only false seams, where every UV, tangent, colour and normal agrees.\n" +
             "By Position: every vertex at one position with one normal, whatever its UVs; the kept vertex's UVs win. " +
             "Hard edges (two normals) stay split. Overwrite FBX joins the points either way; Strict keeps them apart " +
-            "where an edge setting (smoothing, crease) differs, By Position keeps the hard edge.");
+            "where an edge setting (smoothing, crease) differs, By Position keeps the hard edge.";
 
         // The Weld mode, for the scan and the weld fix; a change asks for a new check of the weld row.
         void DrawWeldMode()
         {
-            var mode = (WeldMode)EditorGUILayout.EnumPopup(WeldModeLabel, WeldSettings.Mode);
-            SetWeldMode(mode);
+            SetWeldMode(UiFields.Choice("Weld", WeldModeTooltip, WeldSettings.Mode));
         }
 
         void SetWeldMode(WeldMode mode)
@@ -847,9 +893,8 @@ namespace SashaRX.UnityMeshLab
         // An edit it cannot take is released, and the renderer shows the file's mesh again.
         // The import keeps the file's order too: a save turns the importer's Optimize Mesh and
         // Weld Vertices off (Uv2AssetPostprocessor.PrepareImportSettings), so they are no way round.
-        const string OptimizeFbxNote = "Saving the FBX is not sure to keep it: the file keeps its own vertex order, and an "
-            + "edit the save cannot take is released for the file's mesh. The import gives the file's order again: "
-            + "Mesh Lab turns the importer's Optimize Mesh and Weld Vertices off on an FBX it saves.";
+        const string OptimizeFbxNote = "Overwrite FBX may not keep it: the file has a vertex order of its own, and a change the save cannot "
+            + "take is given up for the file's mesh. Mesh Lab also turns Optimize Mesh and Weld Vertices off in the import settings of an FBX it saves.";
 
         bool optimizeFbxNote;
 
@@ -894,15 +939,26 @@ namespace SashaRX.UnityMeshLab
         {
             if (splitCandidates == null || splitCandidates.Count == 0) return;
             MeshSplitMerge.SplitByMaterial(ctx, splitCandidates, "Cleanup: Split by Material");
-            splitCandidates = null; mergeCandidates = null; meshReport = null;
-            requestRepaint?.Invoke();
+            AfterObjectsChanged();
         }
 
         void FixMeshMerge()
         {
             if (mergeCandidates == null || mergeCandidates.Count == 0) return;
             MeshSplitMerge.MergeSameMaterial(ctx, mergeCandidates, "Cleanup: Merge Same-Material");
-            splitCandidates = null; mergeCandidates = null; meshReport = null;
+            AfterObjectsChanged();
+        }
+
+        // Objects were made and removed: what the checks said of the old ones goes. The quick checks run again by
+        // themselves; the mesh checks read every vertex and wait for Check All.
+        void AfterObjectsChanged()
+        {
+            ClearShownCheck();
+            meshReport = null;
+            ScanSplitMerge();
+            if (materialIssues != null) ScanMaterials();
+            if (sceneIssues != null) ScanScene();
+            if (colliderIssues != null) ScanColliders();
             requestRepaint?.Invoke();
         }
 
@@ -916,23 +972,28 @@ namespace SashaRX.UnityMeshLab
         // Section 5: Split / Merge
         // ═══════════════════════════════════════════════════════════════
 
+        const string SplitMergeCheckTooltip = "Checks Multi-material and Same material together: reads and changes nothing.";
+
         UiCheck SplitRow() => new UiCheck
         {
             Name = "Multi-material",
-            Tooltip = "Meshes with more than one submesh: Split makes an object of each material.",
+            Tooltip = "Meshes with more than one submesh, a part per material. That is no fault; Split makes an object of each material, " +
+                "where every object is to have one.",
+            CheckTooltip = SplitMergeCheckTooltip,
             Run = splitCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
             Found = splitCandidates?.Count ?? 0,
-            Level = UiState.Warning,
+            Level = UiState.Ok, // an offer, no finding: a sound model of two materials is OK
             Status = splitCandidates != null && splitCandidates.Count > 0 ? Meshes(splitCandidates.Count) : null,
         };
 
         UiCheck MergeRow() => new UiCheck
         {
             Name = "Same material",
-            Tooltip = "Objects of one LOD with one material: Merge makes one object of them.",
+            Tooltip = "Objects of one LOD with one material. That is no fault; Merge makes one object of them, which costs one draw call.",
+            CheckTooltip = SplitMergeCheckTooltip,
             Run = mergeCandidates == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
             Found = mergeCandidates?.Count ?? 0,
-            Level = UiState.Warning,
+            Level = UiState.Ok, // an offer, as above
             Status = mergeCandidates != null && mergeCandidates.Count > 0
                 ? (mergeCandidates.Count == 1 ? "1 group" : mergeCandidates.Count + " groups") : null,
         };
@@ -994,8 +1055,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             int selected = splitCandidates.Count(s => s.include);
-            if (UiActions.Button($"Split Selected ({selected})", "Make an object of each material of the chosen meshes (Undo).", UiRole.Apply,
-                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a mesh to split.")))
+            if (UiActions.Button($"Split Selected ({selected})", "Makes an object of each material of the ticked meshes and removes the meshes. One Undo step.", UiRole.Apply,
+                    UiJob.BusyReason ?? (selected > 0 ? null : "Tick a mesh to split.")))
                 Later(() => { FixMeshSplitByMaterial(); requestRepaint?.Invoke(); });
             UiStatus.Note("Overwrite FBX writes a split of an FBX node into the file: each part becomes a node of its own (beside the node, or under it when the node stays as their container) with the node's polygons as the file has them, and the node's mesh leaves the file.");
         }
@@ -1044,8 +1105,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             int selected = mergeCandidates.Count(g => g.include);
-            if (UiActions.Button($"Merge Selected ({selected})", "Make one object of each chosen group (Undo).", UiRole.Apply,
-                    UiJob.BusyReason ?? (selected > 0 ? null : "Choose a group to merge.")))
+            if (UiActions.Button($"Merge Selected ({selected})", "Makes one object of each ticked group and removes the others. One Undo step.", UiRole.Apply,
+                    UiJob.BusyReason ?? (selected > 0 ? null : "Tick a group to merge.")))
                 Later(() => { FixMeshMerge(); requestRepaint?.Invoke(); });
             UiStatus.Note("Overwrite FBX writes a merge of FBX nodes into the file: the first object's node takes the merged geometry, the other nodes are removed.");
         }
@@ -1070,60 +1131,84 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.LabelField(new GUIContent(attr.meshName, attr.meshName), new GUIContent(Channels(attr)), EditorStyles.miniLabel);
 
             DrawWantedChannels();
-            var (toAdd, toRemove) = DrawAttributeChanges();
-
-            var changes = new List<string>();
-            if (toAdd > 0) changes.Add($"+{toAdd} add");
-            if (toRemove > 0) changes.Add($"-{toRemove} remove");
-            string label = changes.Count > 0 ? $"Apply ({string.Join(", ", changes)})" : "Apply";
-            if (UiActions.Button(label, "Add and remove the channels on the scene's copy of each mesh (Undo).", UiRole.Apply,
-                    UiJob.BusyReason ?? (changes.Count > 0 ? null : "Every mesh already has these channels.")))
+            DrawAttributeChanges(out string adds, out string removes);
+            if (adds != null) UiStatus.Note($"Apply adds {adds}.");
+            if (removes != null)
+                UiStatus.Line(UiState.Warning, $"Apply removes {removes}.",
+                    "What the channel holds is gone from these meshes: lightmap UVs most often sit in UV1, baked occlusion in the colours.");
+            if (UiActions.Button("Apply", "Adds and removes these channels on the model's copies of the meshes. An added UV channel is all zero, "
+                    + "added colours are white. One Undo step.", UiRole.Apply,
+                    UiJob.BusyReason ?? (adds != null || removes != null ? null : "Every mesh already has exactly these channels.")))
                 Later(FixApplyAttributes);
         }
 
         // The channels every mesh should have, a chip each.
         void DrawWantedChannels()
         {
-            UiStatus.Note("The channels every mesh should have: on adds a missing one, off removes it.");
+            UiStatus.Note("The channels every mesh is to have, now those the model has. Turn one on to add it where it is missing, off to remove it.");
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiActions.Chip(ref ensureNormals, "Normals", "Every mesh has normals.");
-                UiActions.Chip(ref ensureTangents, "Tangents", "Every mesh has tangents.");
-                UiActions.Chip(ref ensureColors, "Colors", "Every mesh has vertex colours.");
+                wantedChosen |= UiActions.Chip(ref ensureNormals, "Normals", WantedTip("normals"));
+                wantedChosen |= UiActions.Chip(ref ensureTangents, "Tangents", WantedTip("tangents"));
+                wantedChosen |= UiActions.Chip(ref ensureColors, "Colors", WantedTip("vertex colours"));
             }
             for (int row = 0; row < 2; row++)
                 using (new EditorGUILayout.HorizontalScope())
                     for (int ch = row * 4; ch < row * 4 + 4; ch++)
-                        UiActions.Chip(ref ensureUv[ch], "UV" + ch, $"Every mesh has UV{ch}.");
+                        wantedChosen |= UiActions.Chip(ref ensureUv[ch], "UV" + ch, WantedTip("UV" + ch));
         }
 
-        // What Apply would change, a line per mesh it changes; the channels added and removed in all.
-        (int toAdd, int toRemove) DrawAttributeChanges()
+        static string WantedTip(string channel) => $"On: every mesh has {channel}, added by Apply where missing. Off: Apply removes {channel} from every mesh.";
+
+        // The chips on what the model has, as long as the user changed none of them: a model's own channels are never
+        // compared with those of the model shown before it.
+        void WantWhatTheModelHas()
         {
-            int toAdd = 0, toRemove = 0;
+            var root = ModelRoot;
+            if (root != wantedFor) { wantedFor = root; wantedChosen = false; }
+            if (wantedChosen) return;
+            ensureNormals = meshReport.attributes.Any(a => a.hasNormals);
+            ensureTangents = meshReport.attributes.Any(a => a.hasTangents);
+            ensureColors = meshReport.attributes.Any(a => a.hasColors);
+            for (int ch = 0; ch < ensureUv.Length; ch++) ensureUv[ch] = meshReport.attributes.Any(a => a.hasUv[ch]);
+        }
+
+        // What Apply would change, a line per mesh it changes; in all, each channel with the number of its meshes, null for none.
+        void DrawAttributeChanges(out string allAdds, out string allRemoves)
+        {
+            var added = new List<string>();
+            var removed = new List<string>();
             foreach (var attr in meshReport.attributes)
             {
                 var (adds, removes) = AttributeChanges(attr);
-                toAdd += adds.Count;
-                toRemove += removes.Count;
+                added.AddRange(adds);
+                removed.AddRange(removes);
                 if (adds.Count == 0 && removes.Count == 0) continue;
                 var parts = new List<string>();
                 if (adds.Count > 0) parts.Add("+" + string.Join(" +", adds));
                 if (removes.Count > 0) parts.Add("-" + string.Join(" -", removes));
                 EditorGUILayout.LabelField(new GUIContent(attr.meshName, attr.meshName), new GUIContent(string.Join("  ", parts)), EditorStyles.miniLabel);
             }
-            return (toAdd, toRemove);
+            allAdds = InMeshes(added, "to");
+            allRemoves = InMeshes(removed, "from");
+        }
+
+        /// <summary>"UV1 from 3 meshes, normals from 1 mesh": a channel named once per mesh, counted; null for none.</summary>
+        internal static string InMeshes(IEnumerable<string> channels, string preposition)
+        {
+            var words = channels.GroupBy(c => c).Select(c => $"{c.Key} {preposition} {Meshes(c.Count())}").ToList();
+            return words.Count == 0 ? null : string.Join(", ", words);
         }
 
         static string Channels(MeshAttributeInfo attr)
         {
             var present = new List<string>();
-            if (attr.hasNormals) present.Add("N");
-            if (attr.hasTangents) present.Add("T");
-            if (attr.hasColors) present.Add("C");
+            if (attr.hasNormals) present.Add("normals");
+            if (attr.hasTangents) present.Add("tangents");
+            if (attr.hasColors) present.Add("colours");
             for (int ch = 0; ch < 8; ch++)
                 if (attr.hasUv[ch]) present.Add($"UV{ch}");
-            return present.Count > 0 ? string.Join(" ", present) : "(none)";
+            return present.Count > 0 ? string.Join(", ", present) : "(none)";
         }
 
         // What Apply adds to and removes from one mesh.
@@ -1136,9 +1221,9 @@ namespace SashaRX.UnityMeshLab
                 if (want && !has) adds.Add(name);
                 else if (!want && has) removes.Add(name);
             }
-            Want(ensureNormals, attr.hasNormals, "N");
-            Want(ensureTangents, attr.hasTangents, "T");
-            Want(ensureColors, attr.hasColors, "C");
+            Want(ensureNormals, attr.hasNormals, "normals");
+            Want(ensureTangents, attr.hasTangents, "tangents");
+            Want(ensureColors, attr.hasColors, "colours");
             for (int ch = 0; ch < 8; ch++)
                 Want(ensureUv[ch], attr.hasUv[ch], $"UV{ch}");
             return (adds, removes);
@@ -1154,39 +1239,18 @@ namespace SashaRX.UnityMeshLab
             importIssues = new List<MeshHygieneUtility.ImportSettingsIssue>();
             if (!HasModel || ctx.MeshEntries == null) return;
 
-            var fbxPaths = new HashSet<string>();
-            foreach (var e in ctx.MeshEntries)
-            {
-                Mesh m = e.fbxMesh ?? e.originalMesh;
-                if (m == null) continue;
-                string p = AssetDatabase.GetAssetPath(m);
-                if (!string.IsNullOrEmpty(p) && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase))
-                    fbxPaths.Add(p);
-            }
-
+            var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries);
             foreach (var path in fbxPaths)
                 MeshHygieneUtility.ScanImportSettings(path, importIssues);
 
-            UvtLog.Info($"Import Settings scan: {importIssues.Count} issue(s) across {fbxPaths.Count} FBX file(s).");
+            UvtLog.Info($"Import Settings scan: {importIssues.Count(i => i.isHardIssue)} issue(s) across {fbxPaths.Count} FBX file(s).");
         }
 
         void FixImportSettings()
         {
-            if (importIssues == null || importIssues.Count == 0) return;
-
-            // Unique asset paths with hard issues.
-            var paths = new HashSet<string>();
-            foreach (var i in importIssues)
-                if (i.isHardIssue) paths.Add(i.assetPath);
-
-            if (paths.Count == 0)
-            {
-                UvtLog.Info("Import Settings: nothing to fix (only informational issues).");
-                importIssues = null;
-                requestRepaint?.Invoke();
-                return;
-            }
-
+            var paths = new HashSet<string>((importIssues ?? new List<MeshHygieneUtility.ImportSettingsIssue>())
+                .Where(i => i.isHardIssue).Select(i => i.assetPath));
+            if (paths.Count == 0) return;
             foreach (var path in paths)
             {
                 Uv2AssetPostprocessor.PrepareImportSettings(path, force: true);
@@ -1194,8 +1258,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Import Settings: fixed {paths.Count} FBX file(s).");
-            importIssues = null;
             ctx.RefreshShown();
+            ScanImportSettings();
             requestRepaint?.Invoke();
         }
 
@@ -1292,6 +1356,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Info($"Applied attribute changes to {changed} mesh(es).");
+            wantedChosen = false;
             AfterMeshEdit(MeshCheck.Weld, MeshCheck.EmptyChannels, MeshCheck.NonFinite, MeshCheck.Normals, MeshCheck.UvArea);
             requestRepaint?.Invoke();
         }

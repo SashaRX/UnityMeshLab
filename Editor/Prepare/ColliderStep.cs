@@ -61,7 +61,9 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "Every _COL node gets a collider (a hull a convex one, a hull that is a box, a sphere or a capsule that primitive), the largest on the root, and loses its renderer; each collider gets its surface.";
+        public string Purpose => "Adds a collider for each collision mesh (_COL), the largest on the root, and stops these meshes from being drawn. "
+            + "A mesh named _COL becomes a Mesh Collider that is not convex. A hull (_COL_Hull0, _COL_Hull1…) is convex, and one shaped like "
+            + "a box, a sphere or a capsule becomes that simple collider. Each collider can get its surface.";
 
         public string SkipReason(PrepareContext context) => context.Root == null ? context.NoRoot ?? "there is no hierarchy to change" : null;
 

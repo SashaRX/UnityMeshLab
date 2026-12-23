@@ -195,7 +195,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The alpha of the material's main colour, 1 without one.
-        static float ColourAlpha(Material material)
+        internal static float ColourAlpha(Material material)
         {
             var shader = material.shader;
             if (shader != null)

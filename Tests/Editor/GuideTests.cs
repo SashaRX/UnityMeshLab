@@ -1,0 +1,367 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    // The guide beside the tabs: its Markdown read, a lesson taken step by step, a control found by its words.
+    public class GuideTests
+    {
+        const string Page = @"<!-- page tab=cleanup order=20 -->
+# Cleanup: check a model and fix it
+
+Finds what is **wrong** with a model.
+It goes on here.
+
+## Controls
+
+| Control | What it does |
+|---|---|
+| **Check All** | Runs every check. |
+| **Fix** / **Fix N meshes** | Repairs what was found. |
+
+1. First
+2. Second [the lesson](lessons/first-steps.md)
+   - deeper
+
+> [!NOTE]
+> A note.
+
+```mermaid
+graph TD
+```
+";
+
+        static List<GuideBlock> Of(List<GuideBlock> blocks, GuideBlockKind kind) => blocks.FindAll(block => block.Kind == kind);
+
+        [Test]
+        public void APageIsReadIntoItsBlocks()
+        {
+            var blocks = GuideText.Parse(Page);
+            Assert.AreEqual("Finds what is <b>wrong</b> with a model. It goes on here.", Of(blocks, GuideBlockKind.Paragraph)[0].Text);
+            Assert.AreEqual(2, Of(blocks, GuideBlockKind.Row).Count, "The head of a table and its rule are no rows");
+            Assert.AreEqual("Runs every check.", Of(blocks, GuideBlockKind.Row)[0].Detail);
+            Assert.AreEqual("2", Of(blocks, GuideBlockKind.Number)[1].Detail);
+            Assert.AreEqual(1, Of(blocks, GuideBlockKind.Bullet)[0].Level);
+            Assert.AreEqual("A note.", Of(blocks, GuideBlockKind.Note)[0].Text);
+            Assert.IsEmpty(Of(blocks, GuideBlockKind.Code), "A diagram's source is not shown");
+        }
+
+        [Test]
+        public void ALinkKeepsWhereItLeads()
+        {
+            var item = Of(GuideText.Parse(Page), GuideBlockKind.Number)[1];
+            Assert.AreEqual("the lesson", item.Links[0].Text);
+            Assert.AreEqual("lessons/first-steps.md", item.Links[0].Target);
+        }
+
+        [Test]
+        public void StarsInCodeAreTheUsersToType()
+        {
+            Assert.AreEqual("Type <b>SM_*</b> or <b>*</b>", GuideText.Parse("Type `SM_*` or `*`")[0].Text);
+        }
+
+        [Test]
+        public void APageKnowsItsTabItsTitleAndItsControls()
+        {
+            var page = GuidePage.Parse("cleanup", Page);
+            Assert.AreEqual("cleanup", page.Tab);
+            Assert.AreEqual(20, page.Order);
+            Assert.IsFalse(page.IsLesson);
+            Assert.AreEqual("Cleanup: check a model and fix it", page.Title);
+            Assert.AreEqual("Finds what is wrong with a model. It goes on here.", page.Summary);
+            Assert.AreEqual("Repairs what was found.", page.Controls[UiLandmarks.Key("Fix 12 meshes")]);
+            Assert.AreEqual("Check a model and fix it", new GuideBook(new[] { page }).JobOfTab("cleanup"));
+        }
+
+        const string LessonText = @"<!-- lesson tab=cleanup order=1 minutes=5 -->
+# First steps
+
+What you will do.
+
+## Show a model
+<!-- step done=model -->
+
+Select it.
+
+## Check it
+<!-- step target=""Check All"" done=finish -->
+
+Press it.
+
+## The end
+
+That is all.
+";
+
+        [Test]
+        public void ALessonsHeadingsAreItsSteps()
+        {
+            var lesson = GuidePage.Parse("first-steps", LessonText);
+            Assert.IsTrue(lesson.IsLesson);
+            Assert.AreEqual(5, lesson.Minutes);
+            CollectionAssert.AreEqual(new[] { "Show a model", "Check it", "The end" }, lesson.Steps.Select(step => step.Title));
+            CollectionAssert.AreEqual(new[] { GuideStepDone.Model, GuideStepDone.Finish, GuideStepDone.Next }, lesson.Steps.Select(step => step.Done));
+            CollectionAssert.AreEqual(new[] { "Check All" }, lesson.Steps[1].Target);
+            Assert.AreEqual("cleanup", lesson.Steps[1].Tab, "A step without a tab is in the lesson's");
+            Assert.AreEqual("Press it.", lesson.Steps[1].Blocks[0].Text);
+        }
+
+        [Test]
+        public void WhatTheUserDidMovesTheLessonOn()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            Assert.IsFalse(run.Look(new GuideSight { Time = 0 }));
+            Assert.IsFalse(run.Look(new GuideSight { Model = true, Time = 1 }), "The tick is seen first");
+            Assert.IsTrue(run.StepDone);
+            Assert.IsTrue(run.Look(new GuideSight { Model = true, Time = 1 + GuideLessonRun.TickSeconds + .1 }));
+            Assert.AreEqual(1, run.Index);
+        }
+
+        [Test]
+        public void WhatWasThereAlreadyWaitsForNext()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            run.Look(new GuideSight { Model = true, Time = 0 });
+            Assert.IsTrue(run.StepDone);
+            Assert.IsFalse(run.Look(new GuideSight { Model = true, Time = 100 }));
+            Assert.AreEqual(0, run.Index);
+        }
+
+        [Test]
+        public void AStepOfWorkEndsWhenTheWorkDoes()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            run.Go(1);
+            run.Look(new GuideSight { Time = 0 });
+            run.Pressed(UiLandmarks.Key("Another button"), 1);
+            run.Look(new GuideSight { Time = 5 });
+            Assert.IsFalse(run.StepDone);
+            run.Pressed(UiLandmarks.Key("Check All"), 6);
+            run.Look(new GuideSight { Time = 6.1 });
+            Assert.IsFalse(run.StepDone, "The work may not have begun yet");
+            run.Look(new GuideSight { Busy = true, Time = 8 });
+            Assert.IsFalse(run.StepDone);
+            run.Look(new GuideSight { Time = 9 });
+            Assert.IsTrue(run.StepDone);
+        }
+
+        [Test]
+        public void ALessonStaysInItsSteps()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            run.Go(-3);
+            Assert.AreEqual(0, run.Index);
+            run.Go(30);
+            Assert.IsTrue(run.Last);
+        }
+
+        [TestCase("Fix 3 meshes", "Fix 12 meshes")]
+        [TestCase("Fix 3 meshes", "Fix N meshes")]
+        [TestCase("NaN / Inf", "nan / inf")]
+        [TestCase("Work on 'Crate'", "Work on")]
+        [TestCase("Fine-tuning (changed)", "Fine-tuning")]
+        [TestCase("Target: UV0", "Target")]
+        [TestCase("Save…", "Save")]
+        [TestCase("\u25B8 Source", "Source")]
+        [TestCase("<b>Check All</b>", "check all")]
+        [TestCase("LOD2 pixel error", "LOD0 pixel error")]
+        [TestCase("LOD12 triangle limit, %", "LOD N triangle limit, %")]
+        public void TwoLabelsOfOneControlAreOne(string drawn, string named) =>
+            Assert.AreEqual(UiLandmarks.Key(named), UiLandmarks.Key(drawn));
+
+        [Test]
+        public void ANamesDigitIsKept()
+        {
+            Assert.AreNotEqual(UiLandmarks.Key("UV1"), UiLandmarks.Key("UV2"));
+            Assert.AreNotEqual(UiLandmarks.Key("LOD0"), UiLandmarks.Key("LOD1"));
+            Assert.AreEqual("lod0", UiLandmarks.Key("LOD0 (S)"), "a level's button, the source marked");
+            Assert.AreNotEqual(UiLandmarks.Key("LOD1 pixel error"), UiLandmarks.Key("LOD1 triangle limit, %"));
+            Assert.AreEqual("3d", UiLandmarks.Key("3D"));
+        }
+
+        static UiLandmark Mark(string label, float y, bool onScreen = true) => new UiLandmark(label, null, new Rect(0, y, 100, 20), onScreen);
+
+        [Test]
+        public void AControlInAClosedFoldIsFoundByItsFold()
+        {
+            var closed = new[] { Mark("Bake", 0), Mark("Fine-tuning", 20) };
+            Assert.IsTrue(UiLandmarks.Find(closed, new[] { "Fine-tuning", "Radius" }, out var found, out bool reached));
+            Assert.AreEqual("Fine-tuning", found.Label);
+            Assert.IsFalse(reached);
+
+            var open = new[] { Mark("Radius", 0), Mark("Fine-tuning", 20), Mark("Radius", 40) };
+            Assert.IsTrue(UiLandmarks.Find(open, new[] { "Fine-tuning", "Radius" }, out found, out reached));
+            Assert.IsTrue(reached);
+            Assert.AreEqual(40, found.Rect.y, "The one inside the fold, not its namesake over it");
+        }
+
+        [Test]
+        public void ATitleHoldsOnlyWhatStandsInIt()
+        {
+            // Mesh Data is closed: the Check All after it is another part's.
+            var closed = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(2), Mark("LOD Levels", 40), Mark("Check All", 60) };
+            Assert.IsTrue(UiLandmarks.Find(closed, new[] { "Mesh Data", "Check All" }, out var found, out bool reached));
+            Assert.AreEqual("Mesh Data", found.Label);
+            Assert.IsFalse(reached);
+
+            var open = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(3), Mark("Check All", 40), Mark("Check All", 60) };
+            Assert.AreEqual(2, UiLandmarks.Find(open, new[] { "Mesh Data", "Check All" }, out reached));
+            Assert.IsTrue(reached);
+
+            Assert.IsFalse(UiLandmarks.Find(open, new[] { "Materials", "Check All" }, out _, out _), "A part that is not drawn is not one of its buttons");
+        }
+
+        [Test]
+        public void APressIsOfTheControlTheStepIsAbout()
+        {
+            var marks = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(3), Mark("Check All", 40) };
+            var path = new[] { "Mesh Data", "Check All" };
+            string key = UiLandmarks.Key("Check All");
+            Assert.IsTrue(UiLandmarks.IsPressOf(marks, path, key, new Vector2(10, 50)));
+            Assert.IsFalse(UiLandmarks.IsPressOf(marks, path, key, new Vector2(10, 10)), "Its namesake over it");
+            Assert.IsTrue(UiLandmarks.IsPressOf(marks, path, key, null), "By the keyboard: there is no place to go by");
+            Assert.IsFalse(UiLandmarks.IsPressOf(marks, new[] { "Mesh Data", "Fix All" }, UiLandmarks.Key("Mesh Data"), null), "The title of a control not there");
+        }
+
+        [Test]
+        public void AControlIsExplainedByThePageOfWhoeverDrawsIt()
+        {
+            var book = new GuideBook(new[]
+            {
+                GuidePage.Parse("window", "<!-- page order=2 -->\n# The window\n\nWords.\n\n| Control | What it does |\n|---|---|\n| **Clear** | Lets go of the island. |\n"),
+                GuidePage.Parse("cleanup", "<!-- page tab=cleanup order=20 -->\n# Cleanup: check\n\nWords.\n\n| Control | What it does |\n|---|---|\n| **Check All** | Runs every check. |\n"),
+            });
+            UiLandmark Drawn(string label, bool ofWindow) => new UiLandmark(label, "Its tooltip.", default, true, ofWindow);
+            Assert.AreEqual("Lets go of the island.", GuidePane.Explain(book, "cleanup", Drawn("Clear", true)));
+            Assert.AreEqual("Its tooltip.", GuidePane.Explain(book, "cleanup", Drawn("Clear", false)), "The tab's own Clear is not the window's");
+            Assert.AreEqual("Runs every check.", GuidePane.Explain(book, "cleanup", Drawn("Check All", false)));
+        }
+
+        [Test]
+        public void ATabsPageAndItsLessonHaveOneNameAndTwoIds()
+        {
+            Assert.AreEqual("cleanup", GuideLibrary.IdOf("/package/Guide/en/cleanup.md"));
+            Assert.AreEqual("lessons/cleanup", GuideLibrary.IdOf(@"C:\package\Guide\en\lessons\cleanup.md"));
+            var book = new GuideBook(new[] { GuidePage.Parse("cleanup", Page), GuidePage.Parse("lessons/cleanup", LessonText), GuidePage.Parse("lessons/first-steps", LessonText) });
+            Assert.IsFalse(book.Find("../cleanup.md#controls").IsLesson);
+            Assert.IsTrue(book.Find("lessons/cleanup.md").IsLesson);
+            Assert.IsTrue(book.Find("../lessons/cleanup.md").IsLesson);
+            Assert.AreEqual("lessons/first-steps", book.Find("first-steps.md").Id, "A lesson linked from the lesson beside it");
+            Assert.IsNotNull(book.Find(GuideLibrary.FirstLesson));
+        }
+
+        [Test]
+        public void TheButtonOnARowIsTakenBeforeTheRow()
+        {
+            var marks = new[] { new UiLandmark("Row", null, new Rect(0, 0, 200, 20)), new UiLandmark("Fix", null, new Rect(150, 0, 40, 20)) };
+            Assert.IsTrue(UiLandmarks.At(marks, new Vector2(160, 10), out var found));
+            Assert.AreEqual("Fix", found.Label);
+            Assert.IsTrue(UiLandmarks.At(marks, new Vector2(10, 10), out found));
+            Assert.AreEqual("Row", found.Label);
+            Assert.IsFalse(UiLandmarks.At(marks, new Vector2(10, 100), out _));
+        }
+
+        [Test]
+        public void TheWordsStandBesideTheControlInsideTheWindow()
+        {
+            var bounds = new Rect(0, 0, 800, 600);
+            var size = new Vector2(200, 60);
+            foreach (var target in new[] { new Rect(10, 10, 80, 20), new Rect(700, 300, 90, 20), new Rect(5, 570, 790, 25), new Rect(5, 5, 790, 25) })
+            {
+                Rect box = GuidePointer.Beside(target, size, bounds);
+                Assert.IsFalse(box.Overlaps(target), $"{box} over {target}");
+                Assert.IsTrue(bounds.Contains(box.min) && box.xMax <= bounds.xMax && box.yMax <= bounds.yMax, $"{box} leaves the window");
+            }
+        }
+
+        [Test]
+        public void TheShadeLeavesTheControlOpen()
+        {
+            var hole = new Rect(100, 100, 50, 20);
+            var parts = GuidePointer.Around(hole, new Rect(0, 0, 400, 300));
+            Assert.AreEqual(400 * 300 - 50 * 20, parts.Sum(part => part.width * part.height), .01f);
+            Assert.IsFalse(parts.Any(part => part.Overlaps(hole)));
+            Assert.AreEqual(0f, GuidePointer.Shade(GuidePointer.ShadeSeconds));
+            Assert.AreEqual(1f, GuidePointer.Shade(0d));
+        }
+
+        [Test]
+        public void TheGuideLeavesTheTabItsRoom()
+        {
+            Assert.AreEqual(UiTheme.GuideWidth, UvToolHub.GuideWidthFor(UiTheme.GuideWidth, 2000));
+            Assert.AreEqual(UiTheme.GuideMinWidth, UvToolHub.GuideWidthFor(UiTheme.GuideMaxWidth, 500));
+            Assert.AreEqual(UiTheme.GuideMaxWidth, UvToolHub.GuideWidthFor(5000, 6000));
+        }
+
+        [Test]
+        public void TheCardsFillTheWidth()
+        {
+            Assert.AreEqual(1, StartTool.CardColumns(100));
+            Assert.AreEqual(2, StartTool.CardColumns(UiTheme.CardMinWidth * 2 + 1));
+            Assert.AreEqual(4, StartTool.CardColumns(100000));
+        }
+
+        // ── The pages in the package ──
+
+        static string Root => Path.Combine(UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UvToolHub).Assembly).resolvedPath, GuideLibrary.Folder);
+
+        static GuideBook Book(GuideLanguage language)
+        {
+            var book = GuideLibrary.Read(Root, language);
+            Assert.IsFalse(book.Empty, "The guide is in the package: " + Root);
+            return book;
+        }
+
+        [Test]
+        public void TheGuideIsTheSameInBothLanguages()
+        {
+            var english = Book(GuideLanguage.English);
+            var russian = Book(GuideLanguage.Russian);
+            CollectionAssert.AreEquivalent(english.Pages.Select(page => page.Id), russian.Pages.Select(page => page.Id));
+            CollectionAssert.AreEquivalent(english.Lessons.Select(page => page.Id), russian.Lessons.Select(page => page.Id));
+            foreach (var lesson in english.Lessons)
+            {
+                var other = russian.Find(lesson.Id);
+                Assert.AreEqual(lesson.Steps.Count, other.Steps.Count, lesson.Id);
+                for (int i = 0; i < lesson.Steps.Count; i++)
+                {
+                    CollectionAssert.AreEqual(lesson.Steps[i].Target, other.Steps[i].Target, $"{lesson.Id}, step {i + 1}");
+                    Assert.AreEqual(lesson.Steps[i].Done, other.Steps[i].Done, $"{lesson.Id}, step {i + 1}");
+                    Assert.AreEqual(lesson.Steps[i].Tab, other.Steps[i].Tab, $"{lesson.Id}, step {i + 1}");
+                }
+            }
+        }
+
+        [Test]
+        public void EveryPageAndStepIsOfATabThereIs([Values] bool russian)
+        {
+            var book = Book(russian ? GuideLanguage.Russian : GuideLanguage.English);
+            foreach (var page in book.Pages.Concat(book.Lessons))
+            {
+                Assert.IsNotEmpty(page.Title, page.Id);
+                Assert.IsNotEmpty(page.Summary, page.Id);
+                if (page.Tab != null) Assert.IsNotNull(HubTabGroups.Info(page.Tab), $"{page.Id}: {page.Tab}");
+                foreach (var step in page.Steps)
+                    if (step.Tab != null) Assert.IsNotNull(HubTabGroups.Info(step.Tab), $"{page.Id}: {step.Title}");
+            }
+            Assert.IsNotNull(book.Find(GuideLibrary.FirstLesson), "The tour the Start tab offers");
+            Assert.IsNotNull(book.Find(GuidePane.WindowPage), "What the window's own controls do");
+        }
+
+        [Test]
+        public void ALinkLeadsToAPageOfTheGuide([Values] bool russian)
+        {
+            var book = Book(russian ? GuideLanguage.Russian : GuideLanguage.English);
+            var broken = new List<string>();
+            foreach (var page in book.Pages.Concat(book.Lessons))
+                foreach (var block in page.Blocks.Concat(page.Steps.SelectMany(step => step.Blocks)))
+                    foreach (var link in (IEnumerable<GuideLink>)block.Links ?? Array.Empty<GuideLink>())
+                        if (!link.Target.Contains("://") && book.Find(link.Target) == null) broken.Add($"{page.Id}: {link.Target}");
+            Assert.IsEmpty(broken);
+        }
+    }
+}

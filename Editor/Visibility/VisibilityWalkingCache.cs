@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The renderers the Visibility tab turned on or off itself, with what of them bears on the view: such a change is no
-        /// change to the scenes the walking is read from (VisibilityScene.Outdated). Set by the tab.
+        /// change to the scenes the walking is read from (VisibilityWalkingChanges.Touch, VisibilitySceneChanges). Set by the tab.
         /// </summary>
         internal static Dictionary<int, string> OwnToggles;
 
@@ -523,10 +523,14 @@ namespace SashaRX.UnityMeshLab
         }
     }
 
-    // Tells the walking cache of every import (no importer is changed: this is the all-assets callback, not a model's).
+    // Tells the walking cache and the results of every import (no importer is changed: this is the all-assets callback, not
+    // a model's).
     internal sealed class VisibilityWalkingAssetWatch : AssetPostprocessor
     {
-        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths) =>
+        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        {
             VisibilityWalkingCache.CountAssetChanges(importedAssets.Concat(deletedAssets).Concat(movedAssets).Concat(movedFromAssetPaths));
+            VisibilityKeptResult.AssetsChanged(importedAssets, deletedAssets);
+        }
     }
 }

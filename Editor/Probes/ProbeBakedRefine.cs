@@ -79,9 +79,9 @@ namespace SashaRX.UnityMeshLab
                 if (darkTakenOut > 0)
                     parts.Add($"{Plural(darkTakenOut, "dark probe", "dark probes")} inside geometry taken out");
                 if (redundant > 0)
-                    parts.Add($"{Plural(redundant, "redundant probe", "redundant probes")} taken out");
+                    parts.Add($"{Plural(redundant, "unneeded probe", "unneeded probes")} taken out");
                 if (added > 0)
-                    parts.Add($"{Plural(added, "probe", "probes")} added at the gaps");
+                    parts.Add($"{Plural(added, "probe", "probes")} added where one was missing");
                 string done = parts.Count > 0 ? "Refined from the bake: " + string.Join(", ", parts) + "." : "The bake asks for no change of the draft.";
                 return left > 0 ? $"{done} {Plural(left, "dark probe has", "dark probes have")} no better place near and stayed." : done;
             }

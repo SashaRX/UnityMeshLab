@@ -55,6 +55,9 @@ namespace SashaRX.UnityMeshLab.Tests
                     if (entry.originalMesh && entry.originalMesh != entry.fbxMesh) Object.DestroyImmediate(entry.originalMesh);
                 }
             if (root) Object.DestroyImmediate(root);
+            // Both are kept in the project's user settings.
+            UvTransferInputPreparation.Keep(new[] { path });
+            UvTransferTriedImports.Forget(new[] { path });
             if (folder != null) AssetDatabase.DeleteAsset(folder);
         }
 
@@ -175,6 +178,107 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ModelImporterMeshCompression.High, ((ModelImporter)AssetImporter.GetAtPath(path)).meshCompression);
         }
 
+        [Test]
+        public void ImportSettingsTurnedOffForARunCanBePutBack()
+        {
+            SetImport(ModelImporterMeshCompression.Medium, true, true);
+            var optimized = ((ModelImporter)AssetImporter.GetAtPath(path)).meshOptimizationFlags;
+            CollectionAssert.IsEmpty(UvTransferInputPreparation.TurnedOffHere(new[] { path }), "no run has touched it");
+            Assert.IsTrue(workflow.PrepareTransferInputs());
+            CollectionAssert.AreEqual(new[] { path }, UvTransferInputPreparation.TurnedOffHere(new[] { path }));
+            Assert.AreEqual("Mesh Compression (Medium), Optimize Mesh, Weld Vertices", UvTransferInputPreparation.TurnedOffWords(path));
+
+            UvTransferInputPreparation.PutBack(path);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            Assert.AreEqual(ModelImporterMeshCompression.Medium, importer.meshCompression);
+            Assert.AreEqual(optimized, importer.meshOptimizationFlags);
+            Assert.IsTrue(importer.weldVertices);
+            CollectionAssert.IsEmpty(UvTransferInputPreparation.TurnedOffHere(new[] { path }), "nothing left to put back");
+        }
+
+        [Test]
+        public void GenerateLightmapUvsTurnedOffForANewUv2IsPutBackAfterARestartToo()
+        {
+            void Generate(bool on)
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.generateSecondaryUV = on;
+                importer.SaveAndReimport();
+            }
+            UvTransferInputPreparation.Remember(path, (ModelImporter)AssetImporter.GetAtPath(path), generateUv2: true);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "nothing was on");
+            Generate(true);
+            UvTransferInputPreparation.Remember(path, (ModelImporter)AssetImporter.GetAtPath(path), generateUv2: true);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "not turned off yet");
+            Generate(false);
+
+            // The script domain starts empty after a restart: what is known then is what the settings file holds.
+            typeof(UvTransferInputPreparation).GetField("memory", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
+            Assert.AreEqual("Generate Lightmap UVs", UvTransferInputPreparation.TurnedOffWords(path));
+            UvTransferInputPreparation.PutBack(path);
+            Assert.IsTrue(((ModelImporter)AssetImporter.GetAtPath(path)).generateSecondaryUV);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "nothing left to put back");
+        }
+
+        [Test]
+        public void ASettingTurnedOnAgainByHandIsLeftAsItIs()
+        {
+            SetImport(ModelImporterMeshCompression.High, false, true);
+            Assert.IsTrue(workflow.PrepareTransferInputs());
+            Assert.AreEqual("Mesh Compression (High), Weld Vertices", UvTransferInputPreparation.TurnedOffWords(path));
+            SetImport(ModelImporterMeshCompression.Low, false, false);
+            Assert.AreEqual("Weld Vertices", UvTransferInputPreparation.TurnedOffWords(path));
+            UvTransferInputPreparation.PutBack(path);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            Assert.AreEqual(ModelImporterMeshCompression.Low, importer.meshCompression, "the user's own choice since");
+            Assert.IsTrue(importer.weldVertices);
+        }
+
+        [Test]
+        public void ATriedUv2IsKnownUntilTheFilesNextImport()
+        {
+            void Import() => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            Assert.IsFalse(UvTransferTriedImports.Holds(path));
+            UvTransferTriedImports.Try(new[] { path }, Import);
+            Assert.IsTrue(UvTransferTriedImports.Holds(path), "the import that puts it on keeps it");
+            Import();
+            Assert.IsFalse(UvTransferTriedImports.Holds(path), "any other import takes it off");
+        }
+
+        [Test]
+        public void WhatWasTriedIsKeptAsLongAsTheImportThatShowsIt()
+        {
+            var entries = new System.Collections.Generic.List<MeshUv2Entry> { new MeshUv2Entry { meshName = "Part_LOD0", uv2 = new[] { new Vector2(.25f, .5f) } } };
+            UvTransferTriedImports.KeepEntries(path, entries);
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path), "nothing is on the model outside a try");
+            UvTransferTriedImports.Try(new[] { path }, () => UvTransferTriedImports.KeepEntries(path, entries));
+            var kept = UvTransferTriedImports.Entries(path).Single();
+            Assert.AreEqual("Part_LOD0", kept.meshName);
+            CollectionAssert.AreEqual(entries[0].uv2, kept.uv2);
+
+            UvTransferTriedImports.Forget(new[] { path });
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path));
+            UvTransferTriedImports.Try(new[] { path }, () => { });
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path), "the next try starts from nothing");
+        }
+
+        [Test]
+        public void ATriedUv2IsAnEditForASaveIntoTheFbx()
+        {
+            var entry = ctx.MeshEntries[0];
+            entry.hasExistingUv2 = true;
+            var read = typeof(UvTransferWorkflow).GetMethod("ReadUv2Place", Private);
+            read.Invoke(workflow, null);
+            Assert.AreEqual(FbxExportIntent.None, entry.writtenChannels, "a UV2 the file holds is no edit");
+            UvTransferTriedImports.Try(new[] { path }, () => { });
+            try
+            {
+                read.Invoke(workflow, null);
+                Assert.AreEqual(FbxExportIntent.UV1, entry.writtenChannels, "the asset mesh holds what its file does not");
+            }
+            finally { UvTransferTriedImports.Forget(new[] { path }); }
+        }
+
         [TestCase("ExecAnalyzeUv0")]
         [TestCase("ExecMeshOptimize")]
         [TestCase("ExecWeldUv0")]
@@ -206,7 +310,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var args = singleLod ? new object[] { 1, false } : new object[] { false };
             var task = (Task)typeof(UvTransferWorkflow).GetMethod(method, Private).Invoke(workflow, args);
             var error = Assert.Throws<InvalidOperationException>(() => task.GetAwaiter().GetResult());
-            StringAssert.Contains("Run Full Pipeline", error.Message);
+            StringAssert.Contains("Make Lightmap UVs", error.Message);
             Assert.IsFalse(packed); Assert.IsFalse(ctx.HasTransfer || ctx.HasRepack);
             AssertFresh();
         }

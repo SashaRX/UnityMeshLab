@@ -1,5 +1,5 @@
 // LightProbesOverlay.cs — the Light Probes tab's panel in the Scene view's corner: the key to the probes' colours, what is
-// drawn, and a walk through the problem places.
+// drawn, and a walk through the problem places. The tab's Scene Panel switch hides it.
 
 using System;
 using System.Collections.Generic;
@@ -29,6 +29,7 @@ namespace SashaRX.UnityMeshLab
         // The legend, what is drawn and a walk through the problem places, in the Scene view's corner.
         void DrawOverlay(SceneView sv)
         {
+            AskShownAgain();
             if (!state.showOverlay)
                 return;
             Handles.BeginGUI();
@@ -75,7 +76,8 @@ namespace SashaRX.UnityMeshLab
             using (new GUILayout.HorizontalScope())
             {
                 bool changed = UiActions.Chip(ref state.probesThroughWalls, "Through walls",
-                    "On: every probe, also those behind walls and floors. Off: only the probes no surface stands in front of; a click goes only to them",
+                    "On: every probe, also those behind walls and floors. Off: only the probes no surface stands in front of; a click goes only to them. "
+                    + "Dark probes, problem places and the selected probe are drawn over the geometry either way",
                     width: OverlayLayer);
                 const string distanceHelp = "Probes farther from the eye than this many metres are left out (a selected one stays). 0: at any distance";
                 UiFields.Label(state.probeDistance > 0f ? "Within" : "Any", distanceHelp, UiTheme.SmallLabelWidth);
@@ -87,7 +89,11 @@ namespace SashaRX.UnityMeshLab
                     changed = true;
                 }
                 if (changed)
+                {
+                    state.sightByHand = true;
                     SceneView.RepaintAll();
+                    RequestRepaint?.Invoke();
+                }
             }
         }
 
