@@ -74,6 +74,13 @@ namespace SashaRX.UnityMeshLab
             return Collision(added, removed);
         }
 
+        /// <summary>
+        /// A source level written reduced (LOD Gen's Reduce LOD0): the one change of a save that takes away detail nothing
+        /// in the project keeps, so the question names it.
+        /// </summary>
+        internal static string Reduced(string mesh, int full, int reduced)
+            => $"'{mesh}' {full:N0} → {reduced:N0} tris: the full mesh leaves the file";
+
         internal static string Count(int n, string one, string many) => n == 1 ? "1 " + one : n + " " + many;
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -82,12 +89,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (plan == null) return Channels(channels);
             int merged = plan.merges.Count;
-            int faces = Math.Max(0, plan.reshaped.Count - merged);
+            var reduced = plan.reshaped.Select(r => (r.name, r.mesh, full: LodSourceReductions.FullOf(r.mesh))).Where(r => r.full != null).ToList();
+            int faces = Math.Max(0, plan.reshaped.Count - merged - reduced.Count);
             int removed = plan.removedCollisionKeys.Count + plan.removedHandMade.Count;
             int pivots = Math.Max(plan.nodeMoves.Count, plan.pointShifts.Count);
             return Join(
                 Channels(channels),
                 Lods(plan.lods.Select(l => l.name)),
+                Join(reduced.Select(r => Reduced(r.name, LodMeshData.TriangleCount(r.full), LodMeshData.TriangleCount(r.mesh)))),
                 faces > 0 ? "faces of " + Count(faces, "mesh", "meshes") : null,
                 merged > 0 ? Count(plan.merges.Sum(m => m.absorbed.Count + 1), "node", "nodes") + " merged into " + merged : null,
                 plan.splits.Count > 0 ? Count(plan.splits.Count, "mesh", "meshes") + " split by material" : null,

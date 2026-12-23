@@ -54,6 +54,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AReducedSourceLevelSaysThatItsFullMeshGoes()
+        {
+            string words = FbxSaveChanges.Reduced("Crate_LOD0", 900, 300);
+            Assert.AreEqual("'Crate_LOD0' 900 → 300 tris: the full mesh leaves the file", words);
+        }
+
+        [Test]
         public void EmptyPartsAreLeftOut()
         {
             Assert.AreEqual("UV2 · LOD1 added", FbxSaveChanges.Join("UV2", null, "", "LOD1 added"));
