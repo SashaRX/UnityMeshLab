@@ -11,7 +11,8 @@ namespace SashaRX.UnityMeshLab
     public partial class PrefabBuilderTool
     {
         string IUvToolSave.SaveNote =>
-            "Saves every change made to this model, in any tab, into its FBX. Runs the checks of Check before Saving first.";
+            "Saves what is on this model's meshes into its FBX. A result another tab still holds is saved from that tab. " +
+            "Names, levels and distances stay in the scene or the prefab. Missing meshes and materials are checked first: they stop the save.";
 
         string IUvToolSave.SaveBlockedBy => "Select a model with a mesh first.";
 

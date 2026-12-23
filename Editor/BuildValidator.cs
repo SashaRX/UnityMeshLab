@@ -5,6 +5,7 @@
 // surfaced as warnings.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -31,24 +32,54 @@ namespace SashaRX.UnityMeshLab
         internal static bool IsBlocker(IssueGroup group)
             => group == IssueGroup.NullRefs || group == IssueGroup.Materials;
 
+        /// <summary>The checks that take no time, whatever the meshes hold: all but the mesh faults (<see cref="Steps"/>).</summary>
         internal static List<Issue> Run(UvToolContext ctx)
         {
             var issues = new List<Issue>();
-            if (ctx == null || ctx.MeshEntries == null) return issues;
-
-            foreach (var e in ctx.MeshEntries)
+            foreach (var e in Entries(ctx))
             {
-                if (!e.include) continue;
-                string label = e.renderer != null ? e.renderer.name : (e.fbxMesh != null ? e.fbxMesh.name : "<unknown>");
+                string label = Label(e);
                 var target = e.renderer != null ? e.renderer.gameObject : null;
-
                 CheckNullRefs(e, label, target, issues);
                 CheckMaterials(e, label, target, issues);
                 CheckUv2Readable(e, label, target, issues);
-                CheckTopology(e, label, target, issues);
             }
-
+            CheckUnread(ctx, issues);
             return issues;
+        }
+
+        /// <summary>Every check into <paramref name="issues"/>: those of <see cref="Run"/>, then the faults of each mesh, a mesh a step.</summary>
+        internal static IEnumerator<float> Steps(UvToolContext ctx, List<Issue> issues)
+        {
+            issues.AddRange(Run(ctx));
+            var entries = Entries(ctx);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                yield return (float)i / entries.Count;
+                string label = Label(entries[i]);
+                UiJob.Doing($"the faces and vertices of '{label}'");
+                CheckTopology(entries[i], label, entries[i].renderer != null ? entries[i].renderer.gameObject : null, issues);
+            }
+        }
+
+        // What a save takes, each object once: one shown at several levels has an entry in each.
+        static List<MeshEntry> Entries(UvToolContext ctx)
+        {
+            var seen = new HashSet<Renderer>();
+            return ctx?.MeshEntries == null ? new List<MeshEntry>()
+                : ctx.MeshEntries.Where(e => e != null && e.include && (e.renderer == null || seen.Add(e.renderer))).ToList();
+        }
+
+        static string Label(MeshEntry e) => e.renderer != null ? e.renderer.name : e.fbxMesh != null ? e.fbxMesh.name : "<unknown>";
+
+        // An object of a level whose MeshFilter is empty is left out when the model is read, so no entry tells of it.
+        static void CheckUnread(UvToolContext ctx, List<Issue> issues)
+        {
+            if (ctx?.LodGroup == null) return;
+            var read = new HashSet<Renderer>(ctx.MeshEntries.Where(e => e?.renderer != null).Select(e => e.renderer));
+            foreach (var renderer in ctx.LodGroup.GetLODs().SelectMany(lod => lod.renderers ?? System.Array.Empty<Renderer>()))
+                if (renderer != null && read.Add(renderer) && renderer.TryGetComponent(out MeshFilter filter) && filter.sharedMesh == null)
+                    issues.Add(new Issue { group = IssueGroup.NullRefs, meshName = renderer.name, detail = "no mesh", target = renderer.gameObject });
         }
 
         static void CheckNullRefs(MeshEntry e, string label, GameObject target, List<Issue> issues)
@@ -67,7 +98,8 @@ namespace SashaRX.UnityMeshLab
         static void CheckMaterials(MeshEntry e, string label, GameObject target, List<Issue> issues)
         {
             if (e.renderer == null) return;
-            var mats = e.renderer.sharedMaterials;
+            // The object's own, not those of a preview that is on: it fills an empty slot, and a save takes it off first.
+            var mats = PreviewMaterials.Original(e.renderer, forAssetWrite: true);
             if (mats == null || mats.Length == 0)
             {
                 issues.Add(new Issue { group = IssueGroup.Materials, meshName = label, detail = "no material", target = target });

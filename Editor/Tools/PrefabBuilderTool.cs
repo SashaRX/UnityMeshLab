@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
         // The level whose Remake settings are open; -1: none.
         int remakeLevel = -1;
         List<BuildValidator.Issue> buildIssues;
+        // Whether buildIssues tells about the mesh faults too: a save checks without them.
+        bool faultsChecked;
 
         // ── Edge report cache ──
         struct MeshEdgeReport
@@ -781,7 +783,7 @@ namespace SashaRX.UnityMeshLab
 
         string BuildSummary() => UiCheckRow.Summary(System.Array.ConvertAll(BuildChecks, BuildCheckRow));
 
-        // The checks run before a save, a row each: one run fills them all.
+        // The checks, a row each. A save runs those that take no time and leaves the mesh faults, which stop no save.
         static readonly (BuildValidator.IssueGroup group, string name, string tooltip)[] BuildChecks =
         {
             (BuildValidator.IssueGroup.NullRefs, "Meshes", "Objects of the LODGroup without a mesh, or whose mesh is gone."),
@@ -794,11 +796,12 @@ namespace SashaRX.UnityMeshLab
         {
             var found = buildIssues?.Where(i => i.group == check.group).ToList();
             bool blocks = BuildValidator.IsBlocker(check.group);
+            bool checkedNow = buildIssues != null && (faultsChecked || check.group != BuildValidator.IssueGroup.Topology);
             return new UiCheck
             {
                 Name = check.name,
                 Tooltip = check.tooltip + (blocks ? " A finding here stops the save." : " A finding here does not stop the save."),
-                Run = buildIssues == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+                Run = checkedNow ? UiCheckRun.Checked : UiCheckRun.NotChecked,
                 Found = found?.Count ?? 0,
                 Level = blocks ? UiState.Error : UiState.Warning,
                 Status = found != null && found.Count > 0 ? UiCheckRow.Counted(blocks ? found.Count : 0, blocks ? 0 : found.Count) : null,
@@ -808,9 +811,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawBuildValidate()
         {
-            if (UiActions.Button("Check All", "Run the four checks below: reads and changes nothing. Overwrite FBX and Export New FBX run them too.",
+            if (UiActions.Button("Check All", "Run the four checks below: reads and changes nothing. Overwrite FBX and Export New FBX run the first two themselves.",
                     UiRole.Check, UiJob.BusyReason))
-                AfterThisEvent(() => { if (ctx?.LodGroup != null) buildIssues = BuildValidator.Run(ctx); requestRepaint?.Invoke(); });
+                AfterThisEvent(StartChecks);
             foreach (var check in BuildChecks)
             {
                 UiCheckRow.Draw(BuildCheckRow(check));
@@ -853,9 +856,31 @@ namespace SashaRX.UnityMeshLab
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);
 
+        // Check All: a mesh a step, for the faults of each are counted over all its faces.
+        void StartChecks()
+        {
+            if (ctx?.LodGroup == null) return;
+            var group = ctx.LodGroup;
+            var found = new List<BuildValidator.Issue>();
+            RunJob(new UiJob("Check before Saving").InSlices("Reading meshes", () => BuildValidator.Steps(ctx, found)).Then((outcome, failed) =>
+            {
+                if (outcome == UiJobOutcome.Done && ctx != null && ctx.LodGroup == group)
+                {
+                    buildIssues = found;
+                    faultsChecked = true;
+                }
+                else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD Setup] Check before Saving: {failed?.Message}");
+                requestRepaint?.Invoke();
+            }), "Check before Saving");
+        }
+
         void ExecBuildSave(bool overwriteSource)
         {
+            // Without the mesh faults: they stop no save, and each mesh would be read whole for them. What Check All found of them stays.
+            var faults = faultsChecked && buildIssues != null ? buildIssues.Where(i => i.group == BuildValidator.IssueGroup.Topology).ToList() : null;
+            faultsChecked = faults != null;
             buildIssues = BuildValidator.Run(ctx);
+            if (faults != null) buildIssues.AddRange(faults);
             var blockers = buildIssues.Where(i => BuildValidator.IsBlocker(i.group)).ToList();
             if (blockers.Count > 0)
             {
@@ -1064,46 +1089,58 @@ namespace SashaRX.UnityMeshLab
             WriteStructure("Remove LOD Level", new Object[] { shown }, (root, map) => RemoveLevel(MappedLodGroup(map, shown), lodIndex, shownCount));
         }
 
-        // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
-        // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
-        // prefab instance keeps its structure; only their meshes change, in one Undo step.
-        // The remake job in flight: the hub keeps the context still while it runs, and when
+        // The job in flight, a remake or the checks: the hub keeps the context still while it runs, and when
         // the window closes it asks the job to stop and waits for it through WhenIdle.
-        UiJob regenJob;
-        readonly List<System.Action> whenRegenIdle = new List<System.Action>();
+        UiJob job;
+        readonly List<System.Action> whenIdle = new List<System.Action>();
 
-        bool IUvToolBusy.Busy => regenJob != null && regenJob.IsRunning;
+        bool Busy => job != null && job.IsRunning;
+        bool IUvToolBusy.Busy => Busy;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
             if (action == null) return;
-            if (regenJob != null && regenJob.IsRunning) whenRegenIdle.Add(action);
+            if (Busy) whenIdle.Add(action);
             else action();
         }
 
-        void RegenJobEnded(UiJob ended)
+        // Starts a job as this tab's own, where none of it runs.
+        void RunJob(UiJob next, string what)
         {
-            if (!ReferenceEquals(regenJob, ended)) return;
-            regenJob = null;
-            var waiting = whenRegenIdle.ToArray();
-            whenRegenIdle.Clear();
+            if (Busy) return;
+            next.Then((outcome, failed) => JobEnded(next));
+            job = next;
+            if (next.Start()) return;
+            job = null;
+            UvtLog.Warn($"[LOD Setup] {what}: {UiJob.BusyReason}");
+        }
+
+        void JobEnded(UiJob ended)
+        {
+            if (!ReferenceEquals(job, ended)) return;
+            job = null;
+            var waiting = whenIdle.ToArray();
+            whenIdle.Clear();
             foreach (var action in waiting)
             {
                 try { action(); }
-                catch (System.Exception ex) { UvtLog.Warn("[LOD] After the remake: " + ex.Message); }
+                catch (System.Exception ex) { UvtLog.Warn("[LOD Setup] After the job: " + ex.Message); }
             }
         }
 
         static void AfterThisEvent(EditorApplication.CallbackFunction call) => UiLater.Run(call);
 
+        // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
+        // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
+        // prefab instance keeps its structure; only their meshes change, in one Undo step.
         void RegenerateLod(int lodIndex)
         {
-            if (ctx.LodGroup == null || (regenJob != null && regenJob.IsRunning)) return;
+            if (ctx.LodGroup == null || Busy) return;
             float ratio = RemakeShare(lodIndex);
             var core = LodPipelineOps.CoreOptions.Default;
             core.pixelError = buildPixelError;
             var group = ctx.LodGroup;
-            var job = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
+            var remake = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
             {
                 if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
@@ -1114,14 +1151,8 @@ namespace SashaRX.UnityMeshLab
                 else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD] Remake LOD{lodIndex}: {failed?.Message}");
                 requestRepaint?.Invoke();
             }, out string error);
-            if (job == null) { UvtLog.Warn($"[LOD] {error}"); return; }
-            job.Then((outcome, failed) => RegenJobEnded(job));
-            regenJob = job;
-            if (!job.Start())
-            {
-                regenJob = null;
-                UvtLog.Warn($"[LOD] Remake LOD{lodIndex}: {UiJob.BusyReason}");
-            }
+            if (remake == null) { UvtLog.Warn($"[LOD] {error}"); return; }
+            RunJob(remake, $"Remake LOD{lodIndex}");
         }
 
         void MoveRendererBetweenLods(Renderer renderer, int toLod)
