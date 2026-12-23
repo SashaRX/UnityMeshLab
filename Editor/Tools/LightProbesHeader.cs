@@ -51,6 +51,12 @@ namespace SashaRX.UnityMeshLab
                 headerState = UiState.Running;
                 return;
             }
+            if (calculateWaits)
+            {
+                headerLine = WaitingLine() + ".";
+                headerState = UiState.Running;
+                return;
+            }
             headerLine = string.IsNullOrEmpty(status) ? null : OnScreen(StatusText);
             headerState = StatusState;
         }
@@ -81,7 +87,10 @@ namespace SashaRX.UnityMeshLab
             return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
         }
 
-        // The room and the stage a run is at (the bar above counts).
+        // Between the two parts of a calculation (FindRoomsThenCalculate).
+        static string WaitingLine() => JobBlockedBy != null ? "Finding rooms: waits for the other job to end" : "Finding rooms";
+
+        // The room and the stage a run is at (its bar in the window's strip counts).
         string RunStage()
         {
             string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";

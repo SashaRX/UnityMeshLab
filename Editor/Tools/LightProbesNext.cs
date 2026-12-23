@@ -192,7 +192,7 @@ namespace SashaRX.UnityMeshLab
         {
             var facts = new LightProbesNext.Facts
             {
-                running = run != null,
+                running = Calculating,
                 hasResult = result != null,
                 stale = result != null && sceneChanged,
                 canTake = CanTakeResult,

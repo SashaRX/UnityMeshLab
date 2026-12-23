@@ -142,7 +142,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (CanTakeResult)
                 return null;
-            if (run != null)
+            if (Calculating)
                 return RunningReason;
             if (result == null)
                 return "No calculation yet: Calculate in step 2.";
