@@ -1791,8 +1791,10 @@ namespace SashaRX.UnityMeshLab
             }
             // Nothing holds this draft past here to take a write's end: written at once, within the scene's own save.
             var read = ProbeDraft.Load(path);
-            read.TakeTargetId();
-            SaveAndReleaseIfHidden(read);
+            if (read.TakeTargetId())
+                SaveAndReleaseIfHidden(read);
+            else
+                UnityEngine.Object.DestroyImmediate(read); // The group is gone, or the file could not be read now: left as it is.
         }
 
         static void OnSceneSaved(Scene scene)
@@ -1987,7 +1989,10 @@ namespace SashaRX.UnityMeshLab
         {
             // One write at a time: what is edited meanwhile is written after it (FollowWrites).
             if (changed != null && changed.BeingWritten)
+            {
+                changed.NameChosenTarget();
                 return;
+            }
             // A first write decides by what stands at the new path, with the draft in hand.
             var write = changed == null || firstWrites.Contains(changed) ? null : changed.BeginSave();
             if (write == null)

@@ -684,6 +684,13 @@ namespace SashaRX.UnityMeshLab
         internal static bool FileNamesNewTarget(string scenePath) =>
             !string.IsNullOrEmpty(scenePath) && SessionState.GetInt(NewTargetKey(scenePath), 0) != 0;
 
+        /// <summary>Names a write target chosen since the last write began, for the write after it: the scene may be gone by then.</summary>
+        public void NameChosenTarget()
+        {
+            if (!ReferenceEquals(namedTarget, writeTarget))
+                NameTarget();
+        }
+
         /// <summary>
         /// Names the write target by its ID when it was named without one and its scene was saved with it since: the file is to be
         /// written once more then. False when there is nothing to name anew.
@@ -790,6 +797,7 @@ namespace SashaRX.UnityMeshLab
         {
             ForgetReadAhead(path);
             MarkSaved(path);
+            ForgetNewTarget();
         }
 
         // The file at path holds this draft as it is now.
@@ -802,7 +810,13 @@ namespace SashaRX.UnityMeshLab
             savedTarget = target;
             savedResultId = resultId;
             savedTargetId = asTargetId;
-            if (target == null || asTargetId.Length > 0)
+        }
+
+        // The file was written: a group it names by its ID, or no longer names, needs no name of this session (NewTargetKey).
+        // Not by a read of the file: a group deleted then can come back by Undo.
+        private void ForgetNewTarget()
+        {
+            if (savedTarget == null || savedTargetId.Length > 0)
                 SessionState.EraseInt(NewTargetKey(scenePath));
         }
 
@@ -848,7 +862,10 @@ namespace SashaRX.UnityMeshLab
                 return false;
             writing = null;
             if (write.Error == null)
+            {
                 MarkSaved(write.Path, write.Version, write.Target, write.ResultId, write.TargetId);
+                ForgetNewTarget();
+            }
             return true;
         }
 
