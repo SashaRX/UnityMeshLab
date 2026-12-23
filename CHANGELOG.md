@@ -224,6 +224,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: with nothing selected the steps show what a new project's recipe turns on.
 - Foliage Normals: Crown shape 'Around the Leaves' names the choice that fits a shell around the leaves.
 - Remesh & Bake: Reset All Settings is off while every setting is at its default, and a line says when settings differ.
+- Remesh & Bake: the line under the canvas keeps to the mesh it shows; what the last run came to stands in the tab alone, where it was said already.
 - Remesh & Bake: the names in the right column are not cut off, and what is said about the textures' islands stands only where they are looked at.
 - Texture Packer: Folder shows the path from Assets; a new preview is scrolled into view.
 - Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane. A remark about a room shows where the room is and says what to do.
