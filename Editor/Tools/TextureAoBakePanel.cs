@@ -132,27 +132,48 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The occlusion's settings in one list, for a tab that has other things to call rays and radius (Remesh &amp; Bake).</summary>
         internal static void DrawSourceSettings(SourceAoSettings s)
         {
-            DrawRays(s, "AO ");
-            DrawRayTuning(s, "AO ");
+            DrawRays(s, AmongOthers);
+            DrawRayTuning(s, AmongOthers);
         }
 
-        // The words are the vertex bake's. Its distances are in metres, these are parts of the model's size: "(of size)".
-        static void DrawRays(SourceAoSettings s, string of)
+        // The same settings in two tabs, each label a whole string: the guide finds a setting by its label.
+        sealed class RayLabels
         {
-            s.samples = IntChoice(of + "Rays", "How many rays each point sends out. More: smoother and slower.", s.samples, RayCounts);
-            s.radius = UiFields.Slider(of + "Radius (of size)", "How far away a surface can still darken another, as a part of the model's size (the diagonal of its box): 0.2 is a fifth of it.\nToo large: everything turns grey. Too small: only the tightest corners darken.", s.radius, .001f, 2f);
-            s.groundPlane = UiFields.Check("Ground Plane", "The model stands on a ground that darkens it from below.", s.groundPlane);
+            public string rays, radius, ground, darkness, straight, distance, backFaces, normalMap, rayOffset, groundOffset;
         }
 
-        static void DrawRayTuning(SourceAoSettings s, string of)
+        // Here the words are the vertex bake's. Its distances are in metres, these are parts of the model's size: "(of size)".
+        static readonly RayLabels Own = new RayLabels
         {
-            s.intensity = UiFields.Slider(of + "Darkness", "How dark the occluded places get. Above 1: darker, below 1: lighter.", s.intensity, .25f, 4f);
-            s.cosineWeighted = UiFields.Check("Favour Straight Rays", "On: what stands straight in front of a surface darkens it more than what stands to its side, as light does (cosine weighted).\nOff: every direction counts the same, for harder shadows.", s.cosineWeighted);
-            s.binaryHit = UiFields.Check("Ignore Distance", "On: anything within the radius darkens fully, however far it is.\nOff: what is farther darkens less.", s.binaryHit);
-            s.backfaceCulling = UiFields.Check("Ignore Back Faces", "A face seen from behind does not darken. Less false shadow on thin walls and open meshes.", s.backfaceCulling);
-            s.normalMap = UiFields.Check("Source Normal Map", "The bumps of the material's normal map darken too, with its tiling and strength.", s.normalMap);
-            s.bias = UiFields.Slider(of + "Ray Offset (of size)", "How far off the surface a ray starts, as a part of the model's size, so that a surface does not darken itself. Raise it when flat surfaces get dark spots.", s.bias, .000001f, .005f);
-            if (s.groundPlane) s.groundOffset = UiFields.Slider("Ground Offset (of size)", "How far below the lowest point of the model the ground is, as a part of the model's size.", s.groundOffset, 0, .2f);
+            rays = "Rays", radius = "Radius (of size)", ground = "Ground Plane", darkness = "Darkness", straight = "Favour Straight Rays",
+            distance = "Ignore Distance", backFaces = "Ignore Back Faces", normalMap = "Source Normal Map",
+            rayOffset = "Ray Offset (of size)", groundOffset = "Ground Offset (of size)",
+        };
+
+        // Among the settings of another bake each says that it is the occlusion's.
+        static readonly RayLabels AmongOthers = new RayLabels
+        {
+            rays = "AO rays", radius = "AO radius (of size)", ground = "AO ground plane", darkness = "AO darkness", straight = "AO favours straight rays",
+            distance = "AO ignores distance", backFaces = "AO ignores back faces", normalMap = "AO uses normal map",
+            rayOffset = "AO ray offset (of size)", groundOffset = "AO ground gap (of size)",
+        };
+
+        static void DrawRays(SourceAoSettings s, RayLabels label)
+        {
+            s.samples = IntChoice(label.rays, "How many rays each point sends out. More: smoother and slower.", s.samples, RayCounts);
+            s.radius = UiFields.Slider(label.radius, "How far away a surface can still darken another, as a part of the model's size (the diagonal of its box): 0.2 is a fifth of it.\nToo large: everything turns grey. Too small: only the tightest corners darken.", s.radius, .001f, 2f);
+            s.groundPlane = UiFields.Check(label.ground, "The model stands on a ground that darkens it from below.", s.groundPlane);
+        }
+
+        static void DrawRayTuning(SourceAoSettings s, RayLabels label)
+        {
+            s.intensity = UiFields.Slider(label.darkness, "How dark the occluded places get. Above 1: darker, below 1: lighter.", s.intensity, .25f, 4f);
+            s.cosineWeighted = UiFields.Check(label.straight, "On: what stands straight in front of a surface darkens it more than what stands to its side, as light does (cosine weighted).\nOff: every direction counts the same, for harder shadows.", s.cosineWeighted);
+            s.binaryHit = UiFields.Check(label.distance, "On: anything within the radius darkens fully, however far it is.\nOff: what is farther darkens less.", s.binaryHit);
+            s.backfaceCulling = UiFields.Check(label.backFaces, "A face seen from behind does not darken. Less false shadow on thin walls and open meshes.", s.backfaceCulling);
+            s.normalMap = UiFields.Check(label.normalMap, "The bumps of the material's normal map darken too, with its tiling and strength.", s.normalMap);
+            s.bias = UiFields.Slider(label.rayOffset, "How far off the surface a ray starts, as a part of the model's size, so that a surface does not darken itself. Raise it when flat surfaces get dark spots.", s.bias, .000001f, .005f);
+            if (s.groundPlane) s.groundOffset = UiFields.Slider(label.groundOffset, "How far below the lowest point of the model the ground is, as a part of the model's size.", s.groundOffset, 0, .2f);
         }
 
         internal string SaveLabel => lighting ? "Save Lit TGA" : "Save AO TGA";
@@ -185,11 +206,11 @@ namespace SashaRX.UnityMeshLab
                     sourceRoot = UiFields.Object("Bake From", lighting
                         ? "The model whose lit look is baked, with its own materials. " + SourceWhenEmpty
                         : "The model whose shading is baked: a detailed version of the target, in the same place. " + SourceWhenEmpty, sourceRoot);
-                    if (!lighting) DrawRays(settings.sourceAO, "");
+                    if (!lighting) DrawRays(settings.sourceAO, Own);
                     if (UiSection.Tuning(lighting ? "VertexColors.TextureLightTuning" : "VertexColors.TextureAoTuning", TuningIsDefault, ResetTuning))
                         DrawTuning();
                     if (lighting)
-                        UiStatus.Note("Bakes the scene's lights with their shadows, lightmaps, ambient and reflection probes, as the player sees them. For light per vertex: Vertices, Colours, a layer with Fill set to Lighting. For a new mesh with UVs of its own: Remesh & Bake, with Beauty.");
+                        UiStatus.Note("Bakes the scene's lights with their shadows, lightmaps, ambient and reflection probes, as the player sees them. For light per vertex: Vertices, Colours, a layer with Fill set to Lighting. For a new mesh with UVs of its own: Remesh & Bake, with Bake mode set to Lit look.");
                 }, "Which mesh gets a texture, what it is baked from and how finely.", "VertexColors.TextureBake");
             UiSection.Gap();
             string blocked = running ? "A bake is running: the strip at the bottom of the window shows it, with Cancel."
@@ -253,7 +274,7 @@ namespace SashaRX.UnityMeshLab
             lod0Only = UiFields.Check("Source LOD0 Only", lighting ? "On: only LOD0 of the source is read for the colour and casts shadows. Off: all its LODs." : "On: only LOD0 of the source darkens. Off: all its LODs.", lod0Only);
             if (!lighting)
             {
-                DrawRayTuning(settings.sourceAO, "");
+                DrawRayTuning(settings.sourceAO, Own);
                 settings.multiplySourceAO = UiFields.Check("Multiply by Its AO Map", "The occlusion map the source's material already has darkens the result too.", settings.multiplySourceAO);
             }
             settings.projectionDistance = UiFields.Slider("Projection (of size)", "How far from the target's surface the source is looked for, as a part of the model's size. Raise it when texels find no source, lower it when the bake picks up a wrong part.",
