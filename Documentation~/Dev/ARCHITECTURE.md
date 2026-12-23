@@ -2,7 +2,7 @@
 
 Read this first when you change Mesh Lab's code. It says which assembly holds what, how a tab is made, how long work
 runs, how a mesh travels from the FBX and back, and where native code is called. The rules an agent works by are in
-`CLAUDE.md` and `AGENTS.md`; the look of a tab is in [UI_GUIDELINES](../UI_GUIDELINES.md).
+`CLAUDE.md` and `AGENTS.md`; the look of a tab is in [UI_GUIDELINES](UI_GUIDELINES.md).
 
 The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the namespace `SashaRX.UnityMeshLab`.
 

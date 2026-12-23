@@ -8,7 +8,7 @@ and the auto-tune score that picks the published attempt ignores some defects
 entirely. This document lists the definitions, the decisions each one drives,
 and concrete layouts the stages judge differently. It changes no code.
 
-Status on 2026-12-23. Done, all on 2026-10-21, see `../../EXPERIMENTS.md`: fix 1 (auto-tune judges stretch and bounds), disagreement 7 (zero-area 3D
+Status on 2026-12-23. Done, all on 2026-10-21, see `../EXPERIMENTS.md`: fix 1 (auto-tune judges stretch and bounds), disagreement 7 (zero-area 3D
 faces start the seam trial) and fix 3: a re-projection by the safety net is judged by `ShellLayoutScore`. Refused there: writing a rejected shell's candidate
 (PR #305) and an unjudged scan of small sources (PR #310). Open: fixes 2, 4, 5, 6 and 7. The tables describe `7aaecf9`.
 
@@ -249,7 +249,7 @@ so the whole shell/LOD bakes into a single texel with no warning.
   in the orchestrator vs. raw shell indices inside the transfer.
 
 #### T3. Absolute epsilons / thresholds that don't scale with mesh size
-`../../EXPERIMENTS.md` limitation #3 ("пороги не масштабируются") is alive in
+`../EXPERIMENTS.md` limitation #3 ("пороги не масштабируются") is alive in
 many concrete places:
 - `GroupedShellTransfer.cs:367` — 3D match gate `max(10% diag, 0.03)`
   mixes an absolute world-unit floor with squared-vs-linear distances;

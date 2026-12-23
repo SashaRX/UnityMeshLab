@@ -545,7 +545,7 @@ Actual comparisons: `Cafe_Table_A_01-all-lods.png`, `Modern_Kitchen_A-all-lods.p
 and `kamaz_Off-all-lods.png` in the artifact root. Columns show ordinary Transfer,
 exclusive Reverse and overlap Reverse. Independent numeric and geometry checks
 are in `independent-audit.json`; full implementation details and rejected trials
-are documented in [the experiment log](../../EXPERIMENTS.md).
+are documented in [the experiment log](../EXPERIMENTS.md).
 
 ### Historical: required full repack with prepared or existing donor UV
 

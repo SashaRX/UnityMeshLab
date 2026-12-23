@@ -4,7 +4,7 @@ For autonomous algorithm comparisons, imported FBX preparation and a portable
 capture corpus, use [COMPARISON.md](COMPARISON.md). The protocol
 below describes the older packing/settings sweep.
 
-> See `../../EXPERIMENTS.md` for the experiments log (what we tried and why).
+> See `../EXPERIMENTS.md` for the experiments log (what we tried and why).
 > This doc is about **how to measure** each run reproducibly.
 
 ## Purpose
@@ -377,4 +377,4 @@ ranges for review, but the current runner does not enforce them automatically.
 - **WateringCan** — simple mirror symmetry; canonical SymSplit binary case.
 - **Carousel** — N-fold rotational symmetry; exercises `ApplyNFoldSplit`.
 
-See `../../EXPERIMENTS.md` for the history of failed approaches on each of these.
+See `../EXPERIMENTS.md` for the history of failed approaches on each of these.

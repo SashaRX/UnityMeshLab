@@ -1,7 +1,7 @@
 # Hierarchical Cascade Projection Plan (v2 — group-then-final-pack)
 
 Status: carried out. Stages A–E2 were in by 2026-06-03 and the metrics (E3) on 2026-06-11; what each of them showed is in
-[the experiment log](../../EXPERIMENTS.md). The code is `Editor/HierarchicalRepack.cs` and `Editor/HierarchicalApply.cs`. The plan below (in Russian)
+[the experiment log](../EXPERIMENTS.md). The code is `Editor/HierarchicalRepack.cs` and `Editor/HierarchicalApply.cs`. The plan below (in Russian)
 is kept for the architecture, the data model and the non-goals; its stage marks are those of its day. Stage E was built differently: projecting the
 members onto the canonical shell's geometry folded curved shells, so each shell keeps its own UV0 and takes its group's placement (`BuildCascadedUv2`;
 the log's entry of 2026-06-03, Stage E fix 2).

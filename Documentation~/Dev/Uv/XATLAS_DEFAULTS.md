@@ -6,7 +6,7 @@ merged stretch results with the same selected xatlas defaults.
 
 The measured balanced default changes **roundness from 0.01 to 0.5**. Other
 chart weights, iteration count and packing defaults stay unchanged. This is a
-continuation of the [chart-merge experiment](../../EXPERIMENTS.md), using its repaired
+continuation of the [chart-merge experiment](../EXPERIMENTS.md), using its repaired
 UV pipeline. It is a corpus-based choice, not a universal optimum for every mesh.
 
 ## Recommended settings

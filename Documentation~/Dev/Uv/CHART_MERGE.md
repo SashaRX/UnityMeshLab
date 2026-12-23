@@ -28,7 +28,7 @@ put the seams where an artist would: see the [seam research](SEAM_RESEARCH.md).
 
 Status: in the package since 2026-10-04; the ground for running it after the merge and for 50 iterations.
 
-Continuation of the [chart-merge experiment](../../EXPERIMENTS.md). A guarded,
+Continuation of the [chart-merge experiment](../EXPERIMENTS.md). A guarded,
 free-boundary conformal relax now runs **after a successful merge and before
 repack**, over all resulting charts. Merge remains opt-in. The original xatlas
 charting settings, merge-pair fit/limits and unmerged pipeline are unchanged.
