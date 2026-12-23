@@ -303,6 +303,26 @@ namespace SashaRX.UnityMeshLab.Tests
         });
 
         [Test]
+        public void AddLodGroupLeavesACopyOfADrawnLodSwitchedOff()
+        {
+            var root = Node("Crate", null);
+            var crate0 = Node("Crate_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var crate1 = Node("Crate_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            crate1.enabled = false;
+            var backup = Node("Backup", root.transform);
+            Node("Crate_LOD0", backup.transform, Tris(4));
+            backup.SetActive(false);
+
+            var lods = AddLodGroupOptions.AddTo(root, out string words).GetLODs();
+
+            Assert.AreEqual(2, lods.Length);
+            CollectionAssert.AreEqual(new[] { crate0 }, lods[0].renderers, "both would be drawn over each other");
+            CollectionAssert.AreEqual(new[] { crate1 }, lods[1].renderers);
+            Assert.IsFalse(backup.activeSelf);
+            StringAssert.Contains("1 LOD object switched on", words);
+        }
+
+        [Test]
         public void AddLodGroupTakesTheLodsOfTheMeshesThatAreSwitchedOff()
         {
             var root = Node("Crate", null);

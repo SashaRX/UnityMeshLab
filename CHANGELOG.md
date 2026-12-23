@@ -93,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. A single level is hidden only below 1 % of the screen, before below half of it.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
 - 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.

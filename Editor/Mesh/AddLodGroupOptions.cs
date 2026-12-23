@@ -79,10 +79,19 @@ namespace SashaRX.UnityMeshLab
         {
             if (counted.Count == 0) return new List<MeshRenderer>();
             var root = model.transform;
-            var parts = new HashSet<(Transform owner, string name)>(counted.Select(r => LodHierarchy.PartOf(r.transform, root)), LodHierarchy.SamePart);
+            var drawn = counted.ToLookup(r => LodHierarchy.PartOf(r.transform, root), LodHierarchy.SamePart);
             return model.GetComponentsInChildren<MeshRenderer>(true).Where(r => MeshNaming.LodIndex(r.name) >= 0
-                && !(r.enabled && r.gameObject.activeInHierarchy) && parts.Contains(LodHierarchy.PartOf(r.transform, root))
+                && !(r.enabled && r.gameObject.activeInHierarchy) && IsFurtherLod(r.transform, drawn[LodHierarchy.PartOf(r.transform, root)], root)
                 && UvToolContext.IsStandaloneMesh(r, root)).ToList();
+        }
+
+        // A LOD its part is not drawn at: a copy of a drawn one stays off, or both would be drawn. A mesh without a number is
+        // the LOD0 of those beside it alone, as LodHierarchy.CreateByName takes it, or of all when it is the root's own.
+        static bool IsFurtherLod(Transform lod, IEnumerable<MeshRenderer> drawn, Transform root)
+        {
+            var levels = drawn.Where(r => MeshNaming.LodIndex(r.name) >= 0 || r.transform == root || r.transform.parent == lod.parent)
+                .Select(r => Mathf.Max(0, MeshNaming.LodIndex(r.name))).ToList();
+            return levels.Count > 0 && !levels.Contains(MeshNaming.LodIndex(lod.name));
         }
 
         /// <summary>What became of the parts with fewer LODs than a new group, for the log and the tab: "" for none.</summary>
