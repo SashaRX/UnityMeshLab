@@ -78,7 +78,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Why nothing can be saved now; null when it can.</summary>
         internal static string SaveBlockedBy(IUvTool tool, bool working)
         {
-            if (working) return "Work is in flight: wait until the strip at the bottom of the window is empty.";
+            if (working) return "Work is in flight: wait for it to finish, or cancel it at the bottom of the window.";
             if (!(tool is IUvToolFbxExport exporter) || exporter.CanExportFbx) return null;
             string said = (tool as IUvToolSave)?.SaveBlockedBy;
             return string.IsNullOrEmpty(said) ? "There is no result to save yet." : said;

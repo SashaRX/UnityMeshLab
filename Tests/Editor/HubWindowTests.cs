@@ -35,7 +35,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(UvToolHub.SaveBlockedBy(new SavingTool { CanExportFbx = true, SaveBlockedBy = "Bake first." }, false));
             Assert.IsNotEmpty(UvToolHub.SaveBlockedBy(new SavingTool(), false));
             Assert.AreEqual("Bake first.", UvToolHub.SaveBlockedBy(new SavingTool { SaveBlockedBy = "Bake first." }, false));
-            StringAssert.Contains("in flight", UvToolHub.SaveBlockedBy(new SavingTool { CanExportFbx = true }, true));
+            string working = UvToolHub.SaveBlockedBy(new SavingTool { CanExportFbx = true }, true);
+            StringAssert.Contains("in flight", working);
+            StringAssert.Contains("cancel it at the bottom of the window", working);
+            StringAssert.DoesNotContain("empty", working, "The strip keeps the last work's line after its end: it is not empty");
         }
 
         [Test]
