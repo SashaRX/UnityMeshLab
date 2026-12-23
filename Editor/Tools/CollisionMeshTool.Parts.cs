@@ -729,7 +729,8 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.BeginChangeCheck();
             int target = UiFields.Popup("The Object",
                 "Stands Still: it has no Rigidbody, so a part may collide as a mesh of any form (Proxy, Wrap, LOD). " +
-                "Moves: it has a Rigidbody. Unity then needs convex shapes: Compound (several), Hull (one) or Primitive (box, capsule, sphere).",
+                "Moves: it has a Rigidbody. Unity then needs convex shapes: Compound (several), Hull (one) or Primitive (box, capsule, sphere). " +
+                "With Auto a part that one convex shape follows gets that shape, and any other a Compound.",
                 (int)plan.target, TargetOptions);
             if (EditorGUI.EndChangeCheck()) Change("Collision: The Object " + TargetOptions[target], () => plan.target = (CollisionPlan.Target)target);
         }
@@ -1577,9 +1578,10 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The parts at <paramref name="indices"/> built on the cores, each on its own: every generator is pure data
-        /// over its part, so a part comes out as it would one after another. A wrap goes through the native voxel
-        /// remesh, which is not known to be safe from two threads and holds a large grid, so the wraps are built one
-        /// at a time after the rest. A core is left to the editor. Progress is the parts done and the share of each in flight.
+        /// over its part, so a part comes out as it would one after another. The wraps are started first, being the
+        /// longest; only their fill of the native voxel grid, large and not known to be safe from two threads, runs one
+        /// at a time (<see cref="CollisionWrap"/> holds the gate). A core is left to the editor. Progress is the parts done
+        /// and the share of each in flight.
         /// </summary>
         static void BuildAll(List<Source> all, List<int> indices, CollisionPlan.Target target, UiJobWorker worker)
         {

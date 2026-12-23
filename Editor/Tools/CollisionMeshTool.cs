@@ -1027,7 +1027,6 @@ namespace SashaRX.UnityMeshLab
             maxClosedGap = convexMaxClosedGap
         };
 
-        // One source mesh a step on the main thread: the decomposition makes Unity meshes.
         // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until it
         // ends, and the next job's waits for it on its worker.
         static readonly object DecomposeGate = new object();
