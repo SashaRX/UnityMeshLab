@@ -1,0 +1,56 @@
+name: Test Probe
+
+# The EditMode tests named by TEST_FILTER alone, on the runner that runs them all. Runs on a push to this branch only.
+on:
+  push:
+    branches: [claude/test-probe]
+
+concurrency:
+  group: test-probe
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pictures:
+    name: Tests (${{ matrix.version }})
+    runs-on: ${{ vars.UNITY_TESTS_RUNNER || 'meshlab-unity' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - version: after
+            ref: ''
+    env:
+      UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
+      TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
+      POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.(?:HubHeldModelTests|StandaloneModelContextTests|CleanupMeshDefectRowTests|CollisionPlanTests|ForwardRunReuseTests|ModelFileChecksTests|ProbeSceneStructureTests|TextureChannelPackerTabTests|DiagnosticsMenuTests)\.'
+      MSYS2_ARG_CONV_EXCL: '*'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Run the tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
+          UNITY_PATH="${MESHLAB_UNITY_PATH:-$UNITY_PATH}"
+          TEMPLATE_PROJECT="${MESHLAB_TEMPLATE_PROJECT:-$TEMPLATE_PROJECT}"
+          POWERSHELL="${MESHLAB_POWERSHELL:-$POWERSHELL}"
+          rm -rf "$RUNNER_TEMP/test-probe"
+          mkdir -p "$RUNNER_TEMP/test-probe"
+          WORK_ROOT_ARGS=()
+          if [ -n "${MESHLAB_WORK_ROOT:-}" ]; then WORK_ROOT_ARGS=(-WorkRoot "$MESHLAB_WORK_ROOT"); fi
+          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
+            -Root "$(winpath "$GITHUB_WORKSPACE")" \
+            -Output "$(winpath "$RUNNER_TEMP/test-probe")" \
+            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" -TimeoutSeconds 2400 "${WORK_ROOT_ARGS[@]}" \
+            -TestFilter "$TEST_FILTER"
+
