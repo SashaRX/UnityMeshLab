@@ -70,6 +70,12 @@ namespace SashaRX.UnityMeshLab
 
         static bool IsModel(string path) => path != null && ModelFiles.Contains(Path.GetExtension(path));
 
+        /// <summary>
+        /// The model files under a folder on disk, <paramref name="named"/> as the project names it (Assets/…). Files alone:
+        /// runs on a worker, however large the folder.
+        /// </summary>
+        internal static IEnumerable<string> ModelsUnder(string folder, string named, UiJobWorker worker) => Files(folder, named, worker).Where(IsModel);
+
         // The files under a folder as Unity names them (Assets/…), but for the folders it does not import: .name and name~.
         static IEnumerable<string> Files(string folder, string named, UiJobWorker worker)
         {

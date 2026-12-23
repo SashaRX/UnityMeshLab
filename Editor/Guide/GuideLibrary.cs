@@ -225,7 +225,8 @@ namespace SashaRX.UnityMeshLab
             reading.Clear();
         }
 
-        static string Root
+        /// <summary>The guide's folder on disk; null when the package was copied into the project's Assets.</summary>
+        internal static string Root
         {
             get
             {

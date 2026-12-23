@@ -46,12 +46,17 @@ namespace SashaRX.UnityMeshLab
         readonly List<string> failures = new List<string>();
         bool disposed;
 
-        FileBackup(string what, string model, string projectRoot)
+        FileBackup(string what, string model, string projectRoot, string at = null)
         {
             this.what = what;
             this.model = model;
             this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Application.dataPath, ".."));
             started = DateTime.Now;
+            if (at != null)
+            {
+                folder = Path.Combine(this.projectRoot, at);
+                return;
+            }
             string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
             string stamp = started.ToString("yyyyMMdd-HHmmss-fff");
             string root = Path.Combine(this.projectRoot, FolderName);
@@ -111,9 +116,12 @@ namespace SashaRX.UnityMeshLab
             return backup;
         }
 
-        /// <summary>A backup filled through <see cref="Add"/> alone, from any thread: never the current one.</summary>
-        internal static FileBackup Detached(string what, string modelPath, string projectRoot = null)
-            => new FileBackup(what, modelPath, projectRoot);
+        /// <summary>
+        /// A backup filled through <see cref="Add"/> alone, from any thread: never the current one. <paramref name="at"/>: a
+        /// folder of its owner's instead of one among the backups, which its owner drops when it is old.
+        /// </summary>
+        internal static FileBackup Detached(string what, string modelPath, string projectRoot = null, string at = null)
+            => new FileBackup(what, modelPath, projectRoot, at);
 
         /// <summary>
         /// Hands <paramref name="backup"/> to the next <see cref="Begin"/> for its model on this thread, so a write in two
