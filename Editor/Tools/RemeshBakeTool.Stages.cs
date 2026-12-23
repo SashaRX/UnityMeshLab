@@ -188,6 +188,8 @@ namespace SashaRX.UnityMeshLab
             }, "The model the new mesh is made from, and its size. Check here that the whole model is taken, not one part of it.");
         }
 
+        const string ResetAll = "Reset All Settings";
+
         void DrawMainSettings()
         {
             settings.sourceShape = (RemeshShape)UiFields.Popup("Shape",
@@ -224,8 +226,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Note("The same settings serve every model.");
-                if (UiActions.Row("Defaults", "Puts every setting of this tab back to its default, the stages' too.", UiTheme.DefaultsWidth)
-                    && UiDialogs.Ask("Defaults", "Every setting of Remesh & Bake goes back to its default, in the four stages too.", "Reset All", "Cancel")) ResetSettings();
+                // Not "Defaults", as the button of each Fine-tuning is called: that one puts back its own fold, and asks nothing.
+                if (UiActions.Row(ResetAll, "Puts every setting of this tab back to its default, those of the four stages too. It asks first.", 2f * UiTheme.RowWideButtonWidth)
+                    && UiDialogs.Ask(ResetAll, "Every setting of Remesh & Bake goes back to its default, in the four stages too.", "Reset All", "Cancel")) ResetSettings();
             }
         }
 
