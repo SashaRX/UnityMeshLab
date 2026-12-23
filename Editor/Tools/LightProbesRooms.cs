@@ -27,7 +27,6 @@ namespace SashaRX.UnityMeshLab
         // A row of the list: the indent of a level of the tree, the eye, the tick, and the room's numbers at the right.
         const float RoomEdge = 4f, RoomIndent = 14f, EyeColumn = 18f, TickColumn = 18f, BadgeColumn = 92f;
         const float TickShownWidth = 70f;
-        const string SceneRulesPage = "Project/Mesh Lab";
 
         static readonly GUIContent[] ClickLabels =
         {
@@ -139,7 +138,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (UiEmptyState.Draw("No rooms in the open scene", $"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix "
                         + "and the rest of the scene layout are set in Scene Rules.", "Scene Rules", "Project Settings: how this project's scenes are laid out"))
-                    SettingsService.OpenProjectSettings(SceneRulesPage);
+                    MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
                 return;
             }
             float width = UiColumns.ResultWidth;

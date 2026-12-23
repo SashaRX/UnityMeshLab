@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp))
                 SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
-                SettingsService.OpenProjectSettings("Project/Mesh Lab");
+                MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
         }
 
         // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
