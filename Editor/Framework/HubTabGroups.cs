@@ -77,7 +77,7 @@ namespace SashaRX.UnityMeshLab
                     "Checks the selected models against your project's recipe and makes them ready: repairs in the FBX, import settings, materials, LODs, a lightmap UV, collision, colliders and a prefab.")),
             new HubTabGroup("surface", "Surface", "What a model's surface carries: baked shading, new textures, normals, packed maps.",
                 new HubTabInfo("vertex_color_baking", "Bake shading into vertex colours or a texture",
-                    "Bakes ambient occlusion and gradients into a mesh's vertex colours, or occlusion into a texture."),
+                    "Bakes soft shadows, the scene's light or layers of colour into a mesh's vertices or a texture, and saves colour variants of a model."),
                 new HubTabInfo("remesh_bake", "Rebuild a mesh and bake its textures anew",
                     "Makes one clean mesh of a complex model, unwraps it and bakes the old textures onto it."),
                 new HubTabInfo("foliage_normals", "Soften the shading of foliage",
