@@ -249,6 +249,7 @@ namespace SashaRX.UnityMeshLab
             analysis.FloodReachable(settings, cancel);
             analysis.ReachAir(settings, cancel);
             analysis.OpenClosedRooms(cancel);
+            analysis.FaceOpeningsToThePlayer(cancel);
             analysis.Lap("Reachable volume", watch);
             analysis.FindPortals(settings, cancel);
             analysis.CountZones();
@@ -697,6 +698,119 @@ namespace SashaRX.UnityMeshLab
                 }
             }
         }
+
+        // An opening looks into the room from the side the player gets to. ClassifyOpening takes the first side with a zone's
+        // enclosed air, before the player's reach is known; where both sides hold such air (the wall's far side stands over the
+        // same zone's floor) that was the side the cells' principal axis happened to point to: of the lights of one window some
+        // looked into the room and some out of it, their room probes outside and no outer ones. With the reach known, an
+        // opening on whose side the player does not stand, while standing on the other, is turned round. Glass is left: a pane
+        // with a room on both sides is no opening (ClassifyOpening).
+        private void FaceOpeningsToThePlayer(CancellationToken cancel)
+        {
+            var decided = new List<ProbeSpaceLeak>();
+            var open = new List<ProbeSpaceLeak>();
+            foreach (var leak in Leaks)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!leak.opening)
+                    continue;
+                bool own = Reached(leak, leak.inward), other = Reached(leak, -leak.inward);
+                if (own == other)
+                {
+                    // On both sides (a door to a gallery) the opening stays as it was read; on neither it is its window's to say.
+                    if (!own)
+                        open.Add(leak);
+                    continue;
+                }
+                if (other)
+                    Turn(leak);
+                decided.Add(leak);
+            }
+            // A light before which the player stands on neither side (a table under it, a sash too narrow to stand before)
+            // looks the way the light beside it in the same wall does: the lights of one window look one way.
+            foreach (var leak in open)
+            {
+                var beside = decided.Where(other => Beside(leak, other)).OrderBy(other => (other.center - leak.center).sqrMagnitude)
+                    .ThenBy(other => other.center.x).ThenBy(other => other.center.y).ThenBy(other => other.center.z).FirstOrDefault();
+                // Its room and floor are that light's too: nothing was found before this one to read them from.
+                if (beside != null && Vector3.Dot(beside.inward, leak.inward) < 0f)
+                {
+                    leak.inward = -leak.inward;
+                    leak.roomZone = beside.roomZone;
+                    leak.floor = beside.floor;
+                    leak.window = leak.bottom - leak.floor > WindowSill;
+                }
+            }
+        }
+
+        // Two openings of one wall with no more than a bar of a frame between them: one plane (the walls' faces parallel, the
+        // planes within WindowGap in depth), and within WindowGap of each other along the wall and in height.
+        private const float WindowGap = .25f;
+
+        private static bool Beside(ProbeSpaceLeak leak, ProbeSpaceLeak other)
+        {
+            if (Mathf.Abs(Vector3.Dot(leak.inward, other.inward)) < .95f)
+                return false;
+            var offset = other.center - leak.center;
+            if (Mathf.Abs(Vector3.Dot(offset, leak.inward)) > WindowGap)
+                return false;
+            float along = Mathf.Abs(Vector3.Dot(offset, leak.along)) - (leak.width + other.width) * .5f;
+            float over = Mathf.Max(leak.bottom, other.bottom) - Mathf.Min(leak.top, other.top);
+            return along <= WindowGap && over <= WindowGap;
+        }
+
+        // The opening turned to its other side: the room, its floor and whether it is a window read there.
+        private void Turn(ProbeSpaceLeak leak)
+        {
+            var grid = Grid;
+            for (int k = 2; k <= 12; k++)
+            {
+                var point = leak.center - leak.inward * (k * grid.CellSize);
+                if (!grid.TryCell(point, out int cell))
+                    return;
+                if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
+                    continue;
+                if (!grid.TryCell(point - leak.inward * .5f, out int inside))
+                    return;
+                leak.inward = -leak.inward;
+                leak.roomZone = ZoneBelow[cell];
+                leak.floor = FloorBelow(inside);
+                leak.window = leak.bottom - leak.floor > WindowSill;
+                return;
+            }
+        }
+
+        // Whether the player stands in front of the opening on that side: within StandReach of its plane, a
+        // place the player gets to under the opening's middle, no lower than a tall sill under its bottom and with nothing
+        // between. Not the air the player's reach is carried up through: over an open gallery that air stands in front of
+        // every storey's windows up to the sky.
+        private bool Reached(ProbeSpaceLeak leak, Vector3 side)
+        {
+            var grid = Grid;
+            float depth = leak.center.y - leak.bottom + SillBelow;
+            for (int k = 2; k * grid.CellSize <= StandReach; k++)
+            {
+                var point = leak.center + side * (k * grid.CellSize);
+                // A wall across the way at the opening's own height ends the look: what stands past it is another room's.
+                if (!grid.TryCell(point, out int level) || (grid.Solid[level] & (byte)ProbeGeometryClass.Architecture) != 0)
+                    return false;
+                for (float down = 0f; down <= depth; down += grid.CellSize)
+                {
+                    if (!grid.TryCell(point + Vector3.down * down, out int cell) || Blocked(cell))
+                        break;
+                    if (Has(cell, ProbeCellStates.ReachableStanding))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // How far under an opening's bottom the floor the player stands on is looked for: a transom light over a window or
+        // a door, under a storey's height (the floor in front of the storey below is not this opening's).
+        private const float SillBelow = 2.5f;
+        // How far from the opening's plane the player is looked for: the player's middle stands a pose's radius off the wall,
+        // past the reveal and what is put under a window (on a real level 0.7 to 1 m from the plane, further by a safe).
+        private const float StandReach = 1.6f;
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
         {

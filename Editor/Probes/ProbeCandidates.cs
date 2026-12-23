@@ -1192,6 +1192,7 @@ namespace SashaRX.UnityMeshLab
         private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
             List<ProbeCandidate> candidates, ProbeGroupSpans spans)
         {
+            var open = new List<ProbeSpaceLeak>();
             foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
             {
                 // Glass that never opens or breaks is a wall, as a door's leaf that never opens: no probes at it.
@@ -1201,6 +1202,10 @@ namespace SashaRX.UnityMeshLab
                 // Door_08_Static entrances got 4 to 8 probes each, on both faces), as a portal between rooms is.
                 if (!leak.glazed && LeafCloses(leak, geometry, sources, spans))
                     continue;
+                open.Add(leak);
+            }
+            foreach (var leak in WholeOpenings(open))
+            {
                 var heights = new[]
                 {
                     (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
@@ -1235,6 +1240,106 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        // A window's bar, between two of its lights: how far apart two lights of one window stand.
+        internal const float WindowBar = .25f;
+        // How far the edges of two lights of one window may be out of line: under a cell of the grid they are read on. The
+        // sashes of a window share their sill and lintel; windows in a row, each its own height, do not.
+        internal const float InLine = .04f;
+
+        // The openings as the light passes them: the lights of one window (its sashes beside a mullion, the transom light over
+        // them, the frame read once more as a whole) are one opening over them all, with one set of jamb probes, not a set per
+        // light (a real level's two-sash window with a transom light held 16 probes in a box 0.7 × 1.3 × 1.4 m). Two lights
+        // are of one window when they are in one room's wall, in one plane, both with glass or both without, and together
+        // make a rectangle: side by side across a bar with their sills and lintels in line, one over the other across a bar
+        // with their jambs in line, or one within the other. What they make is a light in its turn, so two sashes and then
+        // the transom over both join; windows of different heights in a row, a pier's width apart, stay each its own opening
+        // (joined by nearness alone, a real level's row of four basement windows became one opening 5.4 m wide with probes at
+        // one end only; with lintels 0.08 m out of line allowed, three of them still one of 4.1 m). The joined opening is a window only when every light is.
+        internal static List<ProbeSpaceLeak> WholeOpenings(IReadOnlyList<ProbeSpaceLeak> openings)
+        {
+            var whole = openings.Select(opening => (box: opening, parts: new List<ProbeSpaceLeak> { opening })).ToList();
+            for (bool joined = true; joined;)
+            {
+                joined = false;
+                for (int a = 0; a < whole.Count && !joined; a++)
+                    for (int b = a + 1; b < whole.Count && !joined; b++)
+                    {
+                        // Every light of the one in the plane of every light of the other, by either's own depth: steps of
+                        // a bar from light to light do not add up to another plane, whichever light is met first.
+                        var others = whole[b].parts;
+                        if (!OneWindow(whole[a].box, whole[b].box)
+                            || whole[a].parts.Any(part => others.Any(other => Mathf.Abs(Vector3.Dot(other.center - part.center, part.inward)) > WindowBar
+                                || Mathf.Abs(Vector3.Dot(other.center - part.center, other.inward)) > WindowBar)))
+                            continue;
+                        var parts = whole[a].parts;
+                        parts.AddRange(whole[b].parts);
+                        whole[a] = (Over(parts), parts);
+                        whole.RemoveAt(b);
+                        joined = true;
+                    }
+            }
+            return whole.Select(opening => opening.box).ToList();
+        }
+
+        // The opening over the lights of one window, in the frame of the largest of them: the others lie in its plane.
+        private static ProbeSpaceLeak Over(List<ProbeSpaceLeak> parts)
+        {
+            var main = parts[0];
+            foreach (var part in parts)
+                if (part.width * (part.top - part.bottom) > main.width * (main.top - main.bottom))
+                    main = part;
+            float from = float.MaxValue, to = float.MinValue;
+            var bounds = main.bounds;
+            foreach (var part in parts)
+            {
+                float at = Vector3.Dot(part.center - main.center, main.along);
+                from = Mathf.Min(from, at - part.width * .5f);
+                to = Mathf.Max(to, at + part.width * .5f);
+                bounds.Encapsulate(part.bounds);
+            }
+            float bottom = parts.Min(part => part.bottom), top = parts.Max(part => part.top);
+            var center = main.center + main.along * ((from + to) * .5f);
+            center.y = (bottom + top) * .5f;
+            return new ProbeSpaceLeak
+            {
+                bounds = bounds, cells = parts.Sum(part => part.cells), zone = main.zone, opening = main.opening,
+                window = parts.All(part => part.window), glazed = main.glazed,
+                inward = main.inward, roomZone = main.roomZone, floor = main.floor, center = center, along = main.along,
+                width = to - from, bottom = bottom, top = top,
+            };
+        }
+
+        // The same for both orders of the two: each is measured in the other's frame as well as its own.
+        internal static bool OneWindow(ProbeSpaceLeak a, ProbeSpaceLeak b)
+        {
+            // A light with glass and one without are not joined: the light passes them differently, and the outer face's probe
+            // of the open one must not be looked for through the other's pane.
+            if (a.roomZone != b.roomZone || a.glazed != b.glazed || Vector3.Dot(a.inward, b.inward) < .95f)
+                return false;
+            return Rectangle(a, b) && Rectangle(b, a);
+        }
+
+        // In the frame of `one`: `other` beside it, over or under it, or one within the other, their edges in line by a bar.
+        private static bool Rectangle(ProbeSpaceLeak one, ProbeSpaceLeak other)
+        {
+            var between = other.center - one.center;
+            if (Mathf.Abs(Vector3.Dot(between, one.inward)) > WindowBar)
+                return false;
+            float at = Vector3.Dot(between, one.along);
+            float left = at - other.width * .5f + one.width * .5f, right = at + other.width * .5f - one.width * .5f;
+            float under = other.bottom - one.bottom, above = other.top - one.top;
+            bool jambs = Mathf.Abs(left) <= InLine && Mathf.Abs(right) <= InLine;
+            bool heights = Mathf.Abs(under) <= InLine && Mathf.Abs(above) <= InLine;
+            float apart = Mathf.Abs(at) - (one.width + other.width) * .5f;
+            float over = Mathf.Max(one.bottom, other.bottom) - Mathf.Min(one.top, other.top);
+            if (heights && apart <= WindowBar || jambs && over <= WindowBar)
+                return true;
+            // One within the other: the frame read as a whole round its lights.
+            bool within = left >= -WindowBar && right <= WindowBar && under >= -WindowBar && above <= WindowBar;
+            bool round = left <= WindowBar && right >= -WindowBar && under <= WindowBar && above >= -WindowBar;
+            return within || round;
         }
 
         // A window is no corner of the room and no piece of furniture: the corners of its reveal (the sill and the lintel between
