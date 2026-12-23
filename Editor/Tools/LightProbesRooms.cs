@@ -488,16 +488,20 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        const string CalculateOneRoom = "Calculate Only This Room";
+
         GenericMenu RoomMenu(string path, ProbeRoomEntry room)
         {
             var menu = new GenericMenu();
             string zone = room.Key;
-            bool canRun = run == null && ProbeRun.Blocked() == null;
+            // Also while a calculation waits between its two parts: a run asked for then would not start. A menu's item has no
+            // tooltip: off, it says why behind its name.
+            string blocked = Calculating ? RunningReason : ProbeRun.Blocked();
             // A run finds a room by its key: of two rooms of one name, the one clicked.
-            if (canRun)
-                menu.AddItem(new GUIContent("Calculate Only This Room"), false, () => Later(() => StartRun(new[] { zone })));
+            if (blocked == null)
+                menu.AddItem(new GUIContent(CalculateOneRoom), false, () => Later(() => StartRun(new[] { zone })));
             else
-                menu.AddDisabledItem(new GUIContent("Calculate Only This Room"));
+                menu.AddDisabledItem(new GUIContent($"{CalculateOneRoom}  ({blocked.TrimEnd('.')})"));
             if (room.Room != null)
                 menu.AddItem(new GUIContent("Select in Hierarchy"), false, () =>
                 {
