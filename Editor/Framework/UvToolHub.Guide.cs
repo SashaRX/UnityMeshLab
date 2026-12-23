@@ -6,6 +6,7 @@
 // words (UiLandmarks), so the pane can say what the one under the pointer does and a lesson
 // can put a frame round the one it is about. Nothing here repaints on its own: the window is
 // drawn ten times a second as it is (OnInspectorUpdate), which is what a lesson watches by.
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -26,7 +27,7 @@ namespace SashaRX.UnityMeshLab
         UiLandmark? underPointer;
         // What the lesson points at: the control found, and since when.
         string pointedKey;
-        bool pointedReached;
+        bool pointedReached, pointedClosed;
         GuideStep pointedStep;
         double pointedAt;
         bool revealed;
@@ -91,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                     LookAtLesson();
                 }
             }
-            UiLandmarks.Begin(guideOpen, new Rect(0, 0, position.width, position.height));
+            UiLandmarks.Begin(guideOpen, new Rect(0, 0, position.width, TabRowHeight * 2f));
             UiLandmarks.PressedNow -= OnControlPressed;
             if (guideOpen) UiLandmarks.PressedNow += OnControlPressed;
         }
@@ -114,14 +115,16 @@ namespace SashaRX.UnityMeshLab
         {
             var run = guide.Run;
             if (run == null) return;
-            bool found = UiLandmarks.Find(UiLandmarks.Shown, run.Step.Target, out _, out bool reached);
+            bool found = UiLandmarks.Find(UiLandmarks.Shown, run.Step.Target, out var mark, out bool reached);
+            bool here = run.Step.Tab == null || run.Step.Tab == ActiveTool?.ToolId;
             bool moved = run.Look(new GuideSight
             {
                 Tab = ActiveTool?.ToolId,
-                Model = ctx.MeshEntries != null && ctx.MeshEntries.Count > 0,
+                Model = ActiveTool is IUvToolOwnModel own ? own.Model != null : ctx.MeshEntries != null && ctx.MeshEntries.Count > 0,
                 Busy = UvProgress.IsActive || ToolBusy() || AnyToolWorking(),
                 CutShort = UvProgress.CutShort,
                 Target = found && reached,
+                Missing = here && run.Step.Target.Length > 0 && UiLandmarks.Shown.Count > 0 && !reached && !(found && mark.Closed),
                 Time = EditorApplication.timeSinceStartup,
             });
             if (moved) guide.BackToLesson();
@@ -168,7 +171,8 @@ namespace SashaRX.UnityMeshLab
             UiLandmarks.End();
             if (Event.current.type != EventType.Repaint) return;
             var run = guideOpen ? guide?.Run : null;
-            if (run == null) { pointedKey = null; pointedStep = null; return; }
+            // A press that was made asks for nothing more: pressed again, the button would do its work again.
+            if (run == null || run.StepDone && run.Step.AsksPress) { pointedKey = null; pointedStep = null; return; }
             var path = PathOf(run.Step, out bool elsewhere);
             int mark = UiLandmarks.Find(UiLandmarks.Shown, path, out bool reached);
             if (mark < 0) { pointedKey = null; return; }
@@ -182,22 +186,77 @@ namespace SashaRX.UnityMeshLab
                 pointedAt = now;
                 revealed = false;
             }
-            if (!target.OnScreen)
+            // Opened by the user just now, the title has a box to show.
+            else if (pointedClosed && !target.Closed) revealed = false;
+            pointedClosed = target.Closed;
+            // Scrolled in once for a step; after that the user may scroll it away. A title comes with the box under it: that
+            // is what the step tells to read.
+            if (!revealed && (!target.OnScreen || reached && target.CutOff))
             {
-                // Scrolled in once for a step; after that the user may scroll it away.
-                if (!revealed) UiLandmarks.Reveal(mark);
+                UiLandmarks.Reveal(mark);
                 revealed = true;
+                Repaint();
                 return;
             }
-            revealed = true;
-            GuidePointer.Draw(target.Rect, run.Step.Title, GuideWords.Of(PointerWords(run.Step, elsewhere || !reached)),
-                new Rect(0, 0, BodyWidth, position.height), Event.current.mousePosition, now - pointedAt);
+            // A tab just opened may still be laying itself out: a control in view for a moment has not had its scroll yet.
+            if (now - pointedAt > SettleSeconds) revealed = true;
+            if (!target.OnScreen) return;
+            float strips = position.height - ProgressStripsHeight;
+            var body = new Rect(0, HubToolbarHeight, BodyWidth, Mathf.Max(0f, strips - HubToolbarHeight));
+            Rect view = CanvasView();
+            // Beside a control of the canvas itself (the switch UV | 3D) the words stay over the picture, off its bars.
+            Rect bounds = view.Contains(target.Rect.center) ? view : new Rect(0, 0, BodyWidth, strips);
+            GuidePointer.Draw(UiLandmarks.Shown, mark, run.Step.Title, GuideWords.Of(PointerWords(run.Step, target, reached, elsewhere, run.Working)),
+                ShadedParts(position.size, BodyWidth, TabRowHeight * 2f, strips), bounds, RoomsFor(target.Rect, target.Column, body, view),
+                Event.current.mousePosition, now - pointedAt);
         }
 
-        static string PointerWords(GuideStep step, bool onTheWay)
+        const double SettleSeconds = .5;
+
+        /// <summary>The few words beside the control the lesson points at.</summary>
+        internal static string PointerWords(GuideStep step, UiLandmark target, bool reached, bool elsewhere, bool working)
         {
-            if (onTheWay) return "Open this first";
-            return step.Done == GuideStepDone.Press || step.Done == GuideStepDone.Finish ? "Press this" : "Look here";
+            // A title the step asks to press is pressed; any other closed one keeps what the step is about.
+            if (elsewhere || target.Closed && !(reached && step.AsksPress)) return "Open this first";
+            if (reached && working) return "Wait: the work is running";
+            if (!target.Enabled) return "It is off now: point at it to read why";
+            return reached && step.AsksPress ? "Press this" : "Look here";
+        }
+
+        /// <summary>
+        /// What the shade falls on: everything but the guide's pane. The rows of tabs and the strips are as wide as the
+        /// window, what stands between them as wide as the tab.
+        /// </summary>
+        internal static Rect[] ShadedParts(Vector2 window, float body, float rows, float strips) => new[]
+        {
+            new Rect(0, 0, window.x, rows),
+            new Rect(0, rows, body, Mathf.Max(0f, strips - rows)),
+            new Rect(0, strips, window.x, Mathf.Max(0f, window.y - strips)),
+        };
+
+        /// <summary>
+        /// Where the lesson's words stand clear of a control's neighbours, the best first: for a tab's button the body under
+        /// the rows and then the canvas, for a control of a column the canvas beside it, or in a full-window tab what the
+        /// column leaves of the body. <paramref name="canvas"/> is empty where the tab has none.
+        /// </summary>
+        internal static Rect[] RoomsFor(Rect target, Rect column, Rect body, Rect canvas)
+        {
+            bool hasCanvas = canvas.width > 0f && canvas.height > 0f;
+            if (target.center.y <= body.yMin || target.center.y >= body.yMax)
+                return hasCanvas ? new[] { body, canvas } : new[] { body };
+            if (hasCanvas) return canvas.Contains(target.center) ? Array.Empty<Rect>() : new[] { canvas };
+            return column.xMax < body.xMax - UiTheme.SplitWidth
+                ? new[] { Rect.MinMaxRect(column.xMax, body.yMin, body.xMax, body.yMax) }
+                : Array.Empty<Rect>();
+        }
+
+        // The part of the window the model or its UVs are drawn in, between the canvas's bars; none in a full-window tab.
+        Rect CanvasView()
+        {
+            if (ActiveTool is IUvToolFullWindow) return default;
+            bool right = ActiveTool is IUvToolRightSidebar;
+            float left = ResolveColumnWidths(BodyWidth, sideW, rightSideW, right).x + SplitterWidth(BodyWidth, right);
+            return new Rect(left + canvasArea.x, HubToolbarHeight + columnTop + canvasArea.y, canvasArea.width, canvasArea.height);
         }
 
         // The way to a step's control: while another tab is shown, that is the step's group and tab.

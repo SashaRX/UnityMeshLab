@@ -31,7 +31,7 @@ page.
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
 | `UiEditTarget` | The levels of the selected object (the scene object, each prefab variant, the base prefab, the model) as the fold **Target** over a sidebar tab, drawn by the hub; `Operation` is the row by a button that says which of them it writes to |
 | `UiDialogs` | Every dialog and file panel (`Ask`, `Choose`, `SaveFile`, `SaveFileInProject`, `OpenFile`, `OpenFolder`) and a window of ours shown modal (`ShowModal`). The time a user takes to answer is theirs and is left out of what the log counts as a hold. Never `EditorUtility.DisplayDialog` or a file panel elsewhere |
-| `UiToolbar` | The controls of a toolbar over or under a view (the hub's canvas bars): `Button`, `Toggle`, `Pick` (one of several), `Popup`, `Bar` (a value dragged along a bar); each takes its tooltip and is found by the guide |
+| `UiToolbar` | The controls of a toolbar over or under a view (the hub's canvas bars): `Button`, `Toggle`, `Pick` (one of several), `Popup`, `Bar` (a value dragged along a bar); each takes its tooltip and is found by the guide. A toolbar of several parts is laid out by `UiToolbarRows` (`Begin` with the width, `Next` before each further part, `End`), which starts a further row where a part has no room |
 | `UiLandmarks` | Where each control stands in the window now, by the words on it: what the guide points at and explains. The helpers of the layer mark what they draw; a tab calls `Mark` / `MarkLast` only for a control it draws by hand, and `Ends` after what stands inside a title it draws by hand |
 | `UiLater` | Work put off until the current event is over, run at the editor's next update (`Run`, `RunOnce`, `Cancel`). Never `EditorApplication.delayCall` for work a user waits for: Unity holds it back while its window is not in focus |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
@@ -235,10 +235,27 @@ tab adds its id there; a test fails until it does.
 - A tab's page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in both)
   is shown beside it: what it is for, the whole job in steps, a table of its controls
   whose first column is the label in bold. Beside a tab with no page yet the guide says in
-  a line what the tab is for and shows the page about the window. A lesson (`lessons/`)
-  walks through a job and points at the controls. A label renamed, added or removed in
-  code is changed on the page in both languages in the same pull request;
+  a line what the tab is for and shows the page about the window. A label renamed, added
+  or removed in code is changed on the page in both languages in the same pull request;
   `Tools~/check_guide.py` (CI) holds the labels, the links and the two languages together.
+- A lesson (`lessons/`) walks through a job and points at the controls. Each `##` heading
+  is a step, and the comment under it says what the step points at and what makes it done
+  (`Editor/Guide/GuideLesson.cs` lists every mark). What stands before the first heading
+  is shown over step 1: what model to take, and what is safe to press.
+  - A step that asks for a press says so: `done=press`, or `done=finish` where the press
+    starts work. The pointer then reads "Press this", and is gone once it was pressed.
+  - A done step goes on by itself after its tick. Where something is still to be read or
+    looked at then (a result, a comparison, the way back) it takes `stay=yes` and waits
+    for Next.
+  - The target is the control the text is about, not the title over it:
+    `target="Mesh Data > False seams"`. A closed title on the way is pointed at with
+    "Open this first". A title as the target is scrolled in with its box.
+  - A user can press Next without doing the step. A step whose control a step before makes
+    therefore names it as its target: the pane then says that it is not in the window.
+- What a lesson can point at, the interface layer marks (`UiLandmarks`). A control a tab
+  draws by hand is marked by its words right after it is drawn, inside its
+  `DisabledScope`, so that the pointer knows when it is off. A tab that works on a model
+  of its own choice says so (`IUvToolOwnModel`): a step that waits for a model asks it.
 - Steps that follow each other show their state (`UiState`) and what the next one is
   (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
   … going on, · not made, ⏭ optional and left out).
