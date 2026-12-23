@@ -598,7 +598,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current == null) ReadStale();
             SyncParts();
             previewData.canvasShowsUv = rightShowsUvHint;
-            previewData.showIn3D = Context.ShowModelIn3D;
+            previewData.showIn3D = Context?.ShowModelIn3D;
             previewData.meshes[(int)RemeshPreview.Stage.Source] = pipeline.SourceMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Remesh] = pipeline.VoxelMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Simplified] = pipeline.SimplifiedMesh;
