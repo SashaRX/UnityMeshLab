@@ -22,6 +22,11 @@ namespace SashaRX.UnityMeshLab
         // while another tab is shown (its workflow reads another model's settings into the same context).
         UvTransferPipelineSettings ownSettings;
         bool ownSettingsRead, ownSettingsChanged, wasAway;
+        // The settings were due while a sweep had the context for its own: read once it is over.
+        bool settingsDue;
+
+        // A run, or a sweep of the Diagnostics tab with settings of its own, reads the settings and the ticks as it goes.
+        bool SettingsHeld => _pipelineInFlight || ctx != null && ctx.SettingsLent;
 
         // The settings are the shown tab's to keep: a workflow no window shows (Prepare, Diagnostics) starts from the defaults.
         bool KeepsOwnSettings => this is IUvTool;
@@ -86,6 +91,21 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The settings the tab starts with: read now, or once the sweep that has them is over.
+        void ReadSettings()
+        {
+            settingsDue = ctx.SettingsLent;
+            if (settingsDue) return;
+            ReadOwnSettings();
+            TryLoadSettingsFromSidecar();
+            wasAway = false;
+        }
+
+        void ReadDueSettings()
+        {
+            if (settingsDue && !ctx.SettingsLent && Event.current.type == EventType.Layout) ReadSettings();
+        }
+
         // The person's settings of the last session, once: the tab has a context only when it is shown.
         void ReadOwnSettings()
         {
@@ -104,7 +124,8 @@ namespace SashaRX.UnityMeshLab
         // The tab is left: what the person works with is kept, on disk when it changed and here until the tab is back.
         void LeaveOwnSettings()
         {
-            if (!KeepsOwnSettings || ctx == null) return;
+            // What the context holds are the sweep's, or what it put back: the person's were kept when the tab was left before.
+            if (!KeepsOwnSettings || ctx == null || settingsDue) return;
             SaveOwnSettings();
             if (!settingsFromModel) ownSettings = CurrentSettings();
             wasAway = true;
@@ -112,6 +133,7 @@ namespace SashaRX.UnityMeshLab
 
         void TryLoadSettingsFromSidecar()
         {
+            if (ctx.SettingsLent) { settingsDue = true; return; }
             UnityEngine.Object model = ctx.LodGroup;
             if (!model) model = ctx.StandaloneRoot;
             if (!model && ctx.MeshEntries.Count > 0) model = ctx.MeshEntries[0].renderer;

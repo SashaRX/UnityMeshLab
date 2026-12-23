@@ -440,6 +440,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public GameObject WorkRoot => pipeline.CapturedRoot ? pipeline.CapturedRoot : root;
 
+        public bool OutlivesRoot => false;
+
         // In a new FBX, or on the scene object where no FBX can take it.
         bool ResultKept => ReferenceEquals(keptResult, pipeline.TransferDiagnostics) ||
             (saveProblem != null || !FoliageFbxExport.Available) && Applied;

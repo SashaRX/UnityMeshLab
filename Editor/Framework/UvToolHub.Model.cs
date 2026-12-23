@@ -104,6 +104,26 @@ namespace SashaRX.UnityMeshLab
             return words;
         }
 
+        /// <summary>
+        /// The work of <see cref="HeldWords(IReadOnlyList{IUvTool})"/> that may go when the shown model is read again: not
+        /// that of a tab that works on another object, nor work that outlives what it was made from.
+        /// </summary>
+        internal static string HeldOnModel(IReadOnlyList<IUvTool> tools, GameObject shown)
+        {
+            string words = null;
+            for (int i = 0; i < (tools?.Count ?? 0); i++)
+                if (HeldBy(tools[i]) is string held && !StaysWithoutModel(tools[i], shown)) words = Named(words, held, tools[i]);
+            return words;
+        }
+
+        static bool StaysWithoutModel(IUvTool tool, GameObject shown)
+        {
+            if (!(tool is IUvToolWorkRoot worker)) return false;
+            if (worker.OutlivesRoot) return true;
+            var root = worker.WorkRoot;
+            return root != null && shown != null && !root.transform.IsChildOf(shown.transform) && !shown.transform.IsChildOf(root.transform);
+        }
+
         // One tab's work that is not saved; null for none.
         static string HeldBy(IUvTool tool) => tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) ? holder.Unsaved : null;
 
@@ -175,7 +195,7 @@ namespace SashaRX.UnityMeshLab
         string WhyModelIsKept()
         {
             if (ToolBusy()) return "Work on this model is in flight: wait for it or cancel it.";
-            string words = HeldWords(tools);
+            string words = HeldOnModel(tools, ShownModel);
             return words == null ? null : $"Not saved yet: {words}. Save it, or drop it in its tab: this reads the model again, and it would be lost.";
         }
 

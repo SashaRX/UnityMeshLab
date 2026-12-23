@@ -262,6 +262,9 @@ namespace SashaRX.UnityMeshLab
     {
         /// <summary>The object the unsaved work is on; null where it is the shown model. A look at a field.</summary>
         UnityEngine.GameObject WorkRoot { get; }
+
+        /// <summary>The work no longer reads that object (a remeshed model is a mesh of its own): it stays when the object is read again.</summary>
+        bool OutlivesRoot { get; }
     }
 
     /// <summary>

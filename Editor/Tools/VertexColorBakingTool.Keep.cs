@@ -180,6 +180,8 @@ namespace SashaRX.UnityMeshLab
         // In Hierarchy Mode the work is on the listed root, whatever part of it is selected.
         public GameObject WorkRoot => hierarchyMode ? hierarchyRoot : null;
 
+        public bool OutlivesRoot => false;
+
         public string SaveNote
         {
             get

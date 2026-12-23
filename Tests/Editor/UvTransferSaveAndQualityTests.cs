@@ -387,6 +387,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(now.Json(), UvTransferPipelineSettings.Defaults().WithShownFrom(now).Json());
         }
 
+        // A sweep of the Diagnostics tab runs in the window's context with settings of its own, also behind this tab.
+        [Test]
+        public void TheTabNeitherTakesNorGivesSettingsWhileASweepHasThem()
+        {
+            var crate = new GameObject("Crate");
+            try
+            {
+                var context = new UvToolContext();
+                var tab = new LightmapTransferTool();
+                tab.OnActivate(context, new UvCanvasView());
+                context.LightmapDensity = 35f;
+                tab.OnDeactivate();
+
+                context.SettingsLent = true;
+                context.LightmapDensity = 3f;
+                context.LodGroup = crate.AddComponent<LODGroup>();
+                tab.OnActivate(context, new UvCanvasView());
+                Assert.AreEqual(3f, context.LightmapDensity, "the sweep's stay");
+                tab.OnDeactivate();
+
+                context.SettingsLent = false;
+                tab.OnActivate(context, new UvCanvasView());
+                Assert.AreEqual(35f, context.LightmapDensity, "the person's come back with the next model, not the sweep's");
+                tab.OnDeactivate();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(crate); }
+        }
+
         [Test]
         public void TheTabSaysWhereItsSettingsAreKept()
         {

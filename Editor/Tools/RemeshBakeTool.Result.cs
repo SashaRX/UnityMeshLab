@@ -47,6 +47,8 @@ namespace SashaRX.UnityMeshLab
         // LODGroup is no model the window can show at all.
         GameObject IUvToolWorkRoot.WorkRoot => pipeline.Unsaved ? pipeline.CapturedSource : null;
 
+        bool IUvToolWorkRoot.OutlivesRoot => true;
+
         void IUvToolUnsaved.DropUnsaved()
         {
             if (Busy || pipeline.IsRunning) return;

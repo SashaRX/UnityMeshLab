@@ -23,8 +23,11 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Check & Save", "See whether the new lightmap UVs are good for a bake, save them, try them on the model or go back."),
         };
 
+        const string SweepHasSettings = "A sweep of the Diagnostics tab has the settings here for its runs. Yours come back when it is over.";
+
         public void OnDrawSidebar() => WatchSettings(() =>
         {
+            ReadDueSettings();
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
@@ -42,6 +45,8 @@ namespace SashaRX.UnityMeshLab
         void DrawSetup()
         {
             DrawModelField();
+            if (ctx.SettingsLent)
+                UiStatus.Line(UiState.Running, SweepHasSettings);
             if (ctx.LodGroup == null)
             {
                 if (!ctx.StandaloneMesh) { DrawMissingLodGroupSetup(); return; }
@@ -72,8 +77,8 @@ namespace SashaRX.UnityMeshLab
                 changed = EditorGUI.EndChangeCheck();
             }
             if (!changed || !MayDropResult(group ? group.gameObject : null)) return;
-            ctx.LodGroup = group;
-            ctx.Refresh(ctx.LodGroup);
+            // The context takes the group itself: until then what the window does to the old one is on the old one.
+            ctx.Refresh(group);
             OnRefresh();
         }
 
@@ -84,7 +89,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             // A run in flight reads it mesh by mesh: it holds still until the run is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
             double area = GetSourceAreaPreview();
             string surface = area.ToString("0.##", CultureInfo.InvariantCulture) + " m² of surface" + (SourceIsScaled ? " (at scale 1)" : "");
             if (ctx.RepackResolutionMode == ResolutionMode.Manual)
@@ -118,7 +123,7 @@ namespace SashaRX.UnityMeshLab
         {
             EditorGUILayout.Space(UiTheme.RowGap);
             // A run in flight reads the choice: it holds still until the run is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
             int shared = UiSetting.Segments(null, "Lightmap of each LOD",
                 ctx.LodsShareLod0Lightmap
                     ? "All LODs show LOD0's lightmap: for Bakery, or a script that gives them LOD0's. Saves lightmap memory."
@@ -147,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             if (_pipelineInFlight)
             {
                 // Off without a line of its own: the line under it says what runs, and the column keeps its height.
-                using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, PipelineBusy);
+                using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, Busy);
                 if (Event.current.type == EventType.Repaint)
                     UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
                 return;

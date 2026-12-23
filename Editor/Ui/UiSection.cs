@@ -141,10 +141,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Always there, off while nothing differs: a control that came and went would move the keyboard's field while a value is typed.
-        static void DefaultsButton(bool isDefault, Action reset)
+        static void DefaultsButton(bool isDefault, Action reset, string blockedBy = null)
         {
-            string help = isDefault ? "Every value of this section is at its default." : DefaultsHelp;
-            using (new EditorGUI.DisabledScope(isDefault))
+            string help = isDefault ? "Every value of this section is at its default." : blockedBy ?? DefaultsHelp;
+            using (new EditorGUI.DisabledScope(isDefault || blockedBy != null))
             {
                 bool pressed = GUILayout.Button(new GUIContent(DefaultsLabel, help), EditorStyles.miniButton, GUILayout.Width(UiTheme.DefaultsWidth));
                 UiLandmarks.MarkLast(DefaultsLabel, help);
@@ -164,7 +164,7 @@ namespace SashaRX.UnityMeshLab
         /// The fold for what rarely changes. Its header says "(changed)" while a value
         /// differs from the defaults, and Defaults puts them back.
         /// </summary>
-        internal static bool Tuning(ref bool open, bool isDefault, Action reset)
+        internal static bool Tuning(ref bool open, bool isDefault, Action reset, string blockedBy = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -172,16 +172,16 @@ namespace SashaRX.UnityMeshLab
                 int title = UiLandmarks.MarkLast(TuningTitle, TuningHelp);
                 if (!open) UiLandmarks.Ends(title);
                 GUILayout.FlexibleSpace();
-                DefaultsButton(isDefault, reset);
+                DefaultsButton(isDefault, reset, blockedBy);
             }
             return open;
         }
 
-        /// <summary><see cref="Tuning(ref bool, bool, Action)"/> kept between sessions under <paramref name="key"/>.</summary>
-        internal static bool Tuning(string key, bool isDefault, Action reset)
+        /// <summary><see cref="Tuning(ref bool, bool, Action, string)"/> kept between sessions under <paramref name="key"/>.</summary>
+        internal static bool Tuning(string key, bool isDefault, Action reset, string blockedBy = null)
         {
             bool open = UiFolds.Get(key, false);
-            bool now = Tuning(ref open, isDefault, reset);
+            bool now = Tuning(ref open, isDefault, reset, blockedBy);
             UiFolds.Set(key, now);
             return now;
         }

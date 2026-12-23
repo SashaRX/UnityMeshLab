@@ -32,6 +32,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public override int ToolOrder => 1001;
             public string Unsaved { get; set; }
             public GameObject WorkRoot { get; set; }
+            public bool OutlivesRoot { get; set; }
             public void DropUnsaved() => Unsaved = null;
         }
 
@@ -295,6 +296,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));
             Assert.AreEqual("a bake (Holder), the hulls (Holder)",
                 UvToolHub.HeldWords(new IUvTool[] { new Holder { Unsaved = "a bake" }, new Holder(), new Holder { Unsaved = "the hulls" } }));
+        }
+
+        // Add LODGroup is off only for work that reading the model again would lose.
+        [Test]
+        public void WorkThatStaysWithoutTheModelKeepsNoButtonOff()
+        {
+            var plant = new RootHolder { Unsaved = "the normals", WorkRoot = crate };
+            Assert.AreEqual("the normals (Root Holder)", UvToolHub.HeldOnModel(new IUvTool[] { plant }, crate));
+            Assert.IsNull(UvToolHub.HeldOnModel(new IUvTool[] { plant }, barrel), "on another object");
+            var remeshed = new RootHolder { Unsaved = "a model", WorkRoot = crate, OutlivesRoot = true };
+            Assert.AreEqual("a bake (Holder)", UvToolHub.HeldOnModel(new IUvTool[] { remeshed, new Holder { Unsaved = "a bake" } }, crate));
         }
     }
 }

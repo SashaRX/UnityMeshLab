@@ -199,15 +199,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Why an action that changes the model or writes its UV2 is off: the pipeline runs, or any other job does (a
         /// sweep of the Diagnostics tab runs a pipeline of its own on the same meshes, also behind this tab).
+        /// The tab's own run first: it shows its own progress, which would be named as other work.
         /// </summary>
-        string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
-
-        /// <summary>
-        /// Why nothing that remakes, writes or drops the model's UV2 can start now: the run of this tab, or other work in
-        /// flight. A save reads over many frames the very meshes a run replaces, and there is one job at a time. The run
-        /// first: it shows its own progress, which would be named as other work.
-        /// </summary>
-        string Busy => PipelineBusy ?? UiJob.BusyReason;
+        string Busy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
@@ -358,7 +352,6 @@ namespace SashaRX.UnityMeshLab
         // Three mutually-exclusive preview modes. Only one should be active at a time.
         // lightmapBackups stores original renderer materials for restoration when
         // lightmap preview is active.
-        bool checkerEnabled, shellColorPreviewEnabled;
         Material lightmapPreviewMat;
         bool lightmapPreviewActive;
         readonly Dictionary<Renderer, Material[]> lightmapBackups = new Dictionary<Renderer, Material[]>();
@@ -394,10 +387,8 @@ namespace SashaRX.UnityMeshLab
             this.canvas = canvas;
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
             importChangesRead = false;
-            ReadOwnSettings();
             UpdateSelectedSidecar();
-            TryLoadSettingsFromSidecar();
-            wasAway = false;
+            ReadSettings();
             // What another tab did with the result meanwhile, a save or a drop, is not told apart here.
             heldWhenDrawn = false;
             ReadUv2Place();
@@ -2621,18 +2612,14 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         void RestoreAllPreviews()
         {
-            // Restore checker (may be activated from tool or from UvToolHub)
-            if (checkerEnabled || canvas.CheckerEnabled || CheckerTexturePreview.IsActive)
+            // On the scene's objects, whichever window put them there: a workflow with a canvas of its own (a benchmark
+            // behind the tabs) leaves the window's.
+            if (canvas.CheckerEnabled || canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Checker)
             {
                 CheckerTexturePreview.Restore();
-                checkerEnabled = false;
                 canvas.CheckerEnabled = false;
             }
-            if (shellColorPreviewEnabled || ShellColorModelPreview.IsActive)
-            {
-                ShellColorModelPreview.Restore();
-                shellColorPreviewEnabled = false;
-            }
+            if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D) ShellColorModelPreview.Restore();
             if (lightmapPreviewActive) RestoreLightmapPreview();
             canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
         }
