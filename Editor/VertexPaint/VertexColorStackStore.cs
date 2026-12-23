@@ -54,6 +54,17 @@ namespace SashaRX.UnityMeshLab
             return id.identifierType == 0 || id.assetGUID.Empty() ? null : Hash128.Compute(id.ToString()).ToString();
         }
 
+        /// <summary>
+        /// The object stands in its scene's file, so its GlobalObjectId lasts: one made since the last save has no id there yet,
+        /// and one of a prefab put into the scene since then names no prefab instance.
+        /// </summary>
+        internal static bool IsSaved(UnityEngine.Object target)
+        {
+            var id = GlobalObjectId.GetGlobalObjectIdSlow(target);
+            return id.identifierType != 0 && !id.assetGUID.Empty() && id.targetObjectId != 0 &&
+                   (id.targetPrefabId != 0 || PrefabUtility.GetCorrespondingObjectFromSource(target) == null);
+        }
+
         static string GuidOf(string path)
         {
             if (string.IsNullOrEmpty(path)) return null;
