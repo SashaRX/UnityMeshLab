@@ -818,13 +818,13 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("Time by stage, the rooms", note);
             Assert.Less(note.IndexOf("reading the room's geometry", System.StringComparison.Ordinal), note.IndexOf("round # of #: pairs", System.StringComparison.Ordinal));
             Assert.Less(note.IndexOf("round # of #: pairs", System.StringComparison.Ordinal), note.IndexOf("thinning", System.StringComparison.Ordinal));
-            StringAssert.Contains($"thinning {2.04:0.0} s", note);
+            StringAssert.Contains("thinning 2.0 s", note);
             StringAssert.DoesNotContain("the other", note);
 
             // A long run names its longest stages and sums the rest.
             var many = Enumerable.Range(0, ProbeRun.StagesNamed + 3).ToDictionary(i => "stage " + (char)('a' + i), i => (double)(100 - i));
             string longNote = ProbeRun.StageNote("the open space", many);
-            StringAssert.Contains($"the other 3 stages {84 + 83 + 82:0.0} s", longNote);
+            StringAssert.Contains("the other 3 stages 249.0 s", longNote);
             StringAssert.DoesNotContain("stage " + (char)('a' + ProbeRun.StagesNamed) + " ", longNote);
         }
 

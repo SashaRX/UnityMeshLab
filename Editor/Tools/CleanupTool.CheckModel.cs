@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
             var state = errors > 0 ? UiState.Error : observations > 0 ? UiState.Warning : hierarchyOnly ? UiState.Skipped : UiState.Ok;
             if (hierarchyOnly) found += " The other checks had no mesh to read.";
             if (unread == 0) return (state, found);
-            string meshes = unread == 1 ? " 1 mesh could not be read and is not checked: see Mesh Data." : $" {unread:N0} meshes could not be read and are not checked: see Mesh Data.";
+            string meshes = unread == 1 ? " 1 mesh could not be read and is not checked: see Mesh Data." : $" {UiNumber.Count(unread)} meshes could not be read and are not checked: see Mesh Data.";
             return (errors > 0 ? UiState.Error : UiState.Warning, (errors + observations > 0 ? found : "Nothing wrong found in the rest.") + meshes);
         }
 

@@ -137,7 +137,7 @@ namespace SashaRX.UnityMeshLab
                 : $"Writes {Joined(files)}: no Undo. Changes {scene}: only that has Undo.";
         }
 
-        /// <summary>What is written beside the FBX files, for the question before them ("the import settings of 2 models and 3 prefabs"); null for nothing.</summary>
+        /// <summary>What is written beside the FBX files, for the question before them ("3 prefabs and the import settings of 2 models"); null for nothing.</summary>
         internal string BesideTheFbx()
         {
             var files = FileCounts(withFbx: false);
@@ -148,9 +148,10 @@ namespace SashaRX.UnityMeshLab
         {
             var parts = new List<string>();
             if (withFbx && fbx.Count > 0) parts.Add(MeshValidation.Plural(fbx.Count, "FBX file", "FBX files"));
-            if (settings.Count > 0) parts.Add($"the import settings of {MeshValidation.Plural(settings.Count, "model", "models")}");
             if (sidecars.Count > 0) parts.Add(MeshValidation.Plural(sidecars.Count, "lightmap UV", "lightmap UVs"));
             if (prefabs.Count > 0) parts.Add(MeshValidation.Plural(prefabs.Count, "prefab", "prefabs"));
+            // Last: whatever stood after "of 1 model" would read as that model's too.
+            if (settings.Count > 0) parts.Add($"the import settings of {MeshValidation.Plural(settings.Count, "model", "models")}");
             return parts;
         }
 

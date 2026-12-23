@@ -622,6 +622,78 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AToolbarGoesOnInAFurtherRowWhereOneHasNoRoom()
+        {
+            var starts = new List<bool>();
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 500f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, false }, starts, "all of them fit");
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 400f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, true }, starts);
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 180f, starts);
+            CollectionAssert.AreEqual(new[] { false, true, true }, starts, "never an empty row before the first part");
+            UiToolbarRows.Settle(new[] { 200f, 0f, 150f }, 300f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, true }, starts, "a part that draws nothing takes no row");
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 0f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, false }, starts, "a place of unknown width keeps one row");
+        }
+
+        [Test]
+        public void ASliderTooNarrowForItsBarIsANumber()
+        {
+            Assert.IsTrue(UiFields.SliderHasBar(UiTheme.FieldWidth));
+            Assert.IsFalse(UiFields.SliderHasBar(UiTheme.NumberWidth));
+        }
+
+        [TestCase(0, true)]
+        [TestCase(2, true)]
+        [TestCase(0, false)]
+        public void AClickOnTheWordsOfATickTurnsItAsTheBoxDoes(int indent, bool enabled)
+        {
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            bool value = false;
+            int changes = 0;
+            Rect row = default;
+            Vector2 heard = default;
+            window.HandleEvent = () =>
+            {
+                EditorGUI.indentLevel = indent;
+                using (new EditorGUI.DisabledScope(!enabled))
+                using (var change = new EditorGUI.ChangeCheckScope())
+                {
+                    value = UiFields.Check("Cast from Both Sides", "What it does.", value);
+                    if (change.changed) changes++;
+                }
+                if (Event.current.type == EventType.MouseMove)
+                {
+                    row = GUILayoutUtility.GetLastRect();
+                    heard = Event.current.mousePosition;
+                }
+                EditorGUI.indentLevel = 0;
+            };
+            try
+            {
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                void Send(EventType type, Vector2 at)
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = at, button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
+                    Assert.IsNull(window.Failure);
+                }
+
+                // Where the words are, and how far the window's own frame moves a position on its way to them.
+                var sent = new Vector2(100f, 100f);
+                Send(EventType.MouseMove, sent);
+                Assert.Greater(row.width, 0f, "the row was drawn");
+                var words = new Vector2(row.x + 20f, row.center.y) + sent - heard;
+                Send(EventType.MouseDown, words);
+                Send(EventType.MouseUp, words);
+                Assert.AreEqual(enabled, value);
+                Assert.AreEqual(enabled ? 1 : 0, changes, "the caller hears of the change once, as from the box itself");
+            }
+            finally { window.Close(); }
+        }
+
+        [Test]
         public void WhatAListIsOrderedByIsKeptWithATabsPreferences()
         {
             var kept = JsonUtility.FromJson<SortHolder>(JsonUtility.ToJson(new SortHolder { sort = new UiSort { by = "Tris", descending = true } }));

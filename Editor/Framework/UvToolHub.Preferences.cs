@@ -14,6 +14,8 @@ namespace SashaRX.UnityMeshLab
             // The tab last used in each group of the first row (HubTabGroups): what a press on the group opens.
             public string[] groupTabs = Array.Empty<string>();
             public float leftWidth = UiTheme.SidebarWidth, rightWidth = 360;
+            // What the canvas keeps beside the right column: less than its rest width only where the user dragged it so.
+            public float canvasLeast = UiTheme.CanvasMinWidth;
             public Vector2 leftScroll, rightScroll, tabsScroll, inspectScroll;
             public bool canvas3D;
             // The tabs whose canvas the user turned, by the way it was left.
@@ -54,6 +56,7 @@ namespace SashaRX.UnityMeshLab
             SelectToolById(string.IsNullOrEmpty(pendingToolId) ? state.toolId : pendingToolId);
             sideW = SidebarWidthOf(state.leftWidth);
             rightSideW = MeshLabWindowPreferences.Clamp(state.rightWidth, 220, 700, 360);
+            canvasLeast = MeshLabWindowPreferences.Clamp(state.canvasLeast, DraggedCanvasLeast, UiTheme.CanvasMinWidth, UiTheme.CanvasMinWidth);
             sideScroll = state.leftScroll; rightSideScroll = state.rightScroll;
             toolTabsScroll = state.tabsScroll; inspectionScroll = state.inspectScroll;
             // The tab the window was closed on comes back as it stood; another one opens its own way.
@@ -89,7 +92,7 @@ namespace SashaRX.UnityMeshLab
             if (ctx == null || canvas == null || viewport == null) return;
             MeshLabWindowPreferences.Save("Hub", new WindowSettings {
                 toolId = ActiveTool?.ToolId, groupTabs = lastInGroup.Values.ToArray(),
-                leftWidth = sideW, rightWidth = rightSideW,
+                leftWidth = sideW, rightWidth = rightSideW, canvasLeast = canvasLeast,
                 leftScroll = sideScroll, rightScroll = rightSideScroll,
                 tabsScroll = toolTabsScroll, inspectScroll = inspectionScroll,
                 canvas3D = canvas3D, tabsIn3D = TabsLeftIn(true), tabsInUv = TabsLeftIn(false), inspect = inspectMesh, projection = planarProjection,

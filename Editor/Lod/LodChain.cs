@@ -110,7 +110,8 @@ namespace SashaRX.UnityMeshLab
         public bool shapeEdgesFreed;
         /// <summary>
         /// For a level above its ceiling: about how many triangles it would have without what
-        /// holds it (<see cref="limit"/>), at the same error; zero when nothing let go makes it lighter.
+        /// holds it (<see cref="limit"/>), at the same error; zero when nothing let go makes it
+        /// lighter by enough (<see cref="LodChain.Holds"/>).
         /// </summary>
         public int trianglesWithoutHold;
         /// <summary>Where seams of more kinds meet and hold the level only together: the kinds besides <see cref="limit"/>; else null.</summary>
@@ -239,6 +240,18 @@ namespace SashaRX.UnityMeshLab
         const int LevelRuns = 6;
         /// <summary>Runs for a level again without its shape edges at most.</summary>
         const int FreedRuns = 3;
+        /// <summary>One in so many of a level's triangles must go with a kind of edge for the edges to be what holds the level.</summary>
+        const int HoldShare = 10;
+
+        /// <summary>
+        /// Whether what was let go holds a level of <paramref name="triangles"/> above its ceiling
+        /// that would have <paramref name="without"/> without it: it does when the level then reaches
+        /// its <paramref name="ceiling"/>, or a good part of its triangles goes. A level of 2,006
+        /// that would have 1,958 without its hard edges, far above a ceiling of 1,000, is not held by
+        /// them: named as what holds it, they send the user to a setting that changes next to nothing.
+        /// </summary>
+        internal static bool Holds(int triangles, int without, int ceiling) =>
+            without < triangles && (without <= ceiling || triangles - without >= triangles / HoldShare);
 
         /// <summary>
         /// The runs of a chain. meshoptimizer's error is an estimate (it runs short along a
@@ -347,10 +360,11 @@ namespace SashaRX.UnityMeshLab
             /// <summary>
             /// What holds a level above its ceiling, found by trying: one run at the level's error
             /// for each kind of protected vertex let go (corners go with shape edges), then for each
-            /// pair, then for all of them, until one is lighter: where seams of two kinds meet, a
-            /// vertex is locked by either, so one let go alone may take nothing away. The lightest
-            /// release holds the level, and the level says how light it would be without it. The
-            /// level itself is unchanged.
+            /// pair, then for all of them, until one is lighter by enough (<see cref="Holds"/>): where
+            /// seams of two kinds meet, a vertex is locked by either, so one let go alone may take
+            /// nothing away. The lightest release holds the level, and the level says how light it
+            /// would be without it. When all of them together take only a few triangles away, the
+            /// surface itself holds the level. The level itself is unchanged.
             /// </summary>
             void Explain(LodReducer.Pass pass, LodLevel level)
             {
@@ -379,6 +393,7 @@ namespace SashaRX.UnityMeshLab
                     for (int k = 0; k < all.Length; k++) all[k] = k;
                     stages[2].Add(all);
                 }
+                bool littleGained = false;
                 foreach (var stage in stages)
                 {
                     int best = level.triangles;
@@ -392,12 +407,14 @@ namespace SashaRX.UnityMeshLab
                         if (triangles < best) { best = triangles; holder = set; }
                     }
                     if (holder == null) continue;
+                    if (!Holds(level.triangles, best, level.ceiling)) { littleGained = true; continue; }
                     level.limit = kinds[holder[0]].limit;
                     level.alsoHeldBy = holder.Length > 1 ? new LodLimit[holder.Length - 1] : null;
                     for (int k = 1; k < holder.Length; k++) level.alsoHeldBy[k - 1] = kinds[holder[k]].limit;
                     level.trianglesWithoutHold = best;
                     return;
                 }
+                if (littleGained) level.limit = LodLimit.Tolerance;
             }
 
             LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, LodFeatures.Holds released, int budget)

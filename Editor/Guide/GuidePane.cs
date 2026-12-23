@@ -18,7 +18,8 @@ namespace SashaRX.UnityMeshLab
 
         readonly Action<string> openTab;
         readonly Action close;
-        readonly GuidePageView view = new GuidePageView();
+        // The introduction of a lesson has a view of its own: over the first step both are laid out at once.
+        readonly GuidePageView view = new GuidePageView(), introduction = new GuidePageView();
         Vector2 scroll, pointerScroll;
         // The page the user went to by a link or the contents; null: the page of the tab shown.
         string page;
@@ -263,8 +264,15 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.DrawRect(HubTabBar.ProgressFill(bar, (Run.Index + 1f) / count), UiTheme.TabProgress);
             }
             UiSection.Gap();
+            string link = null;
+            // What to take and what is safe to press is said before the first step.
+            if (Run.Index == 0 && Run.Lesson.Blocks.Count > 0)
+            {
+                link = introduction.Draw(Run.Lesson.Blocks, TextWidth(width), Seen());
+                UiSection.Gap();
+            }
             GUILayout.Label(step.Title, GuidePageView.Term, GUILayout.Width(TextWidth(width)));
-            string link = view.Draw(step.Blocks, TextWidth(width), Seen());
+            link = view.Draw(step.Blocks, TextWidth(width), Seen()) ?? link;
             if (step.Tab != null && step.Tab != tab)
             {
                 UiStatus.Line(UiState.Warning, GuideWords.Of("This step is in the tab {0}.", tabName(step.Tab)));
@@ -272,11 +280,20 @@ namespace SashaRX.UnityMeshLab
             }
             if (Run.StepDone) UiStatus.Line(UiState.Ok, GuideWords.Of("Done"));
             else if (Run.WorkCutShort) UiStatus.Line(UiState.Warning, GuideWords.Of("The work was cancelled or stopped by an error, so there is no result yet. Press the button again, or go on without it."));
+            else if (Run.Missing) UiStatus.Line(UiState.Warning, GuideWords.Of(MissingWords));
             UiSection.Gap();
             StepButtons();
             EndScroll();
             if (link != null) Follow(link);
         }
+
+        // The reasons it can be so: which one it is, the window cannot tell.
+        internal const string MissingWords =
+            "What this step is about is not in the window now. No model is shown, a step before was left out, or your model does not need this step.";
+
+        // Next draws the eye only where nothing else is to be done first.
+        internal static UiRole NextRole(GuideStep step, bool done) =>
+            done ? UiRole.Apply : step.Done == GuideStepDone.Next ? UiRole.Primary : UiRole.Neutral;
 
         void StepButtons()
         {
@@ -288,9 +305,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (UiActions.Button(GuideWords.Of("Finish"), null, UiRole.Apply)) { StopLesson(); return; }
                 }
-                else if (UiActions.Button(GuideWords.Of("Next"), GuideWords.Of("Go to the next step."), Run.StepDone ? UiRole.Apply : UiRole.Primary)) MoveTo(Run.Index + 1);
+                else if (UiActions.Button(GuideWords.Of("Next"), GuideWords.Of("Go to the next step."), NextRole(Run.Step, Run.StepDone))) MoveTo(Run.Index + 1);
             }
-            if (UiActions.Button(GuideWords.Of("Stop the lesson"), null)) StopLesson();
+            // On the last step Finish does the same.
+            if (!Run.Last && UiActions.Button(GuideWords.Of("Stop the lesson"), null)) StopLesson();
         }
 
         void MoveTo(int step)

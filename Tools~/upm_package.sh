@@ -9,9 +9,9 @@
 # Unity installs a git URL by a shallow clone of one commit and copies its whole
 # tree into Library/PackageCache. Folders ending in ~ are not imported, but they
 # are still downloaded and copied, and Tests/ comes along whether or not the
-# project lists the package in "testables". On main that is ~40 MB of
-# documentation images and research data, the native sources, the tools and the
-# tests round the ~11 MB a project uses.
+# project lists the package in "testables". On main that is the documentation,
+# research data, the native sources, the tools and the tests round what a
+# project uses; the summary on stderr gives both sizes.
 #
 # Every top-level entry of the repository is either shipped or kept on main; a
 # new one is refused until it is put in one of the two lists, so nothing a
@@ -27,10 +27,9 @@ SHIP=(
   Shaders
   package.json
   README.md
+  README.ru.md
   CHANGELOG.md
   LICENSE
-  LICENSE.md
-  "Third Party Notices.md"
   THIRD-PARTY-NOTICES.md
 )
 
@@ -41,7 +40,7 @@ SHIP_INSIDE=(
 )
 
 # Kept on main only: development, research and the tests. The tests install
-# from main (the git URL without #upm), see README "Running the tests".
+# from main (the git URL without #upm), see Documentation~/Dev/DEVELOPMENT.md.
 KEEP=(
   Documentation~
   Tools~

@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var (_, b, distance) in ProbeAssembly.Duplicates(positions))
             {
                 if (!issues.ContainsKey(b))
-                    issues.Add(b, Issue(ProbeDraftIssueKind.Duplicate, $"a duplicate, {distance * 100f:0.#} cm from another probe"));
+                    issues.Add(b, Issue(ProbeDraftIssueKind.Duplicate, $"a duplicate, {UiNumber.Of(distance * 100f, "0.#")} cm from another probe"));
             }
             if (space == null || geometry == null)
                 return issues;
@@ -57,7 +57,7 @@ namespace SashaRX.UnityMeshLab
                 if (ProbeCandidateGenerator.InsideSolid(geometry, position, grid.Rotation))
                     issues.Add(i, Issue(ProbeDraftIssueKind.InsideModel, "inside a model"));
                 else if (geometry.Nearest(position, clearance, out var hit))
-                    issues.Add(i, Issue(ProbeDraftIssueKind.TooClose, $"too close to a surface ({hit.distance * 100f:0.#} cm)"));
+                    issues.Add(i, Issue(ProbeDraftIssueKind.TooClose, $"too close to a surface ({UiNumber.Of(hit.distance * 100f, "0.#")} cm)"));
                 // The calculation's own rule: the cell or a face neighbour seen from the point, so a probe on the volume's edge is in.
                 else if ((purposes == null || !ProbeCandidateGenerator.IsOutside(purposes[i])) && !ProbeCandidateGenerator.ReachableNear(space, geometry, position, out _))
                     issues.Add(i, Issue(ProbeDraftIssueKind.Unreachable, "outside the volume the player can be in"));

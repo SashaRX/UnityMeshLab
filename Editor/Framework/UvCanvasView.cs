@@ -97,6 +97,16 @@ namespace SashaRX.UnityMeshLab
             return new Vector2(uv.x * so.x + so.z, uv.y * so.y + so.w);
         }
 
+        /// <summary>
+        /// What an empty canvas says, flat or 3D: no model is chosen, or the model has no mesh at the level chosen.
+        /// </summary>
+        internal static string EmptyWords(UvToolContext ctx) => NoModel(ctx)
+            ? "No model is shown. Select one in the Hierarchy."
+            : "No meshes for this LOD.";
+
+        /// <summary>The window shows no model: none is selected, or the selected object has no mesh of its own.</summary>
+        internal static bool NoModel(UvToolContext ctx) => ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0;
+
         /// <summary>The entries the canvas currently shows.</summary>
         public List<MeshEntry> Entries(UvToolContext ctx) => EntriesOverride ?? ctx.ForLod(ctx.PreviewLod);
         internal bool HasPreviewChannel(UvToolContext ctx, int channel) =>
@@ -349,7 +359,7 @@ namespace SashaRX.UnityMeshLab
             LastCanvasRect = canvasRect;
 
             var ee = Entries(ctx);
-            if (ee.Count == 0) { EditorGUI.HelpBox(canvasRect, "No meshes for this LOD.", MessageType.Info); HoveredShellDebug = null; return; }
+            if (ee.Count == 0) { EditorGUI.HelpBox(canvasRect, EmptyWords(ctx), MessageType.Info); HoveredShellDebug = null; return; }
 
             List<string> canvasGroupKeys = null;
             if (EntriesOverride == null && ctx.IsolatedMeshGroup >= 0)
@@ -1620,13 +1630,13 @@ namespace SashaRX.UnityMeshLab
             bool pinned = SelectedShellDebug != null;
             lines.Add(pinned ? "[Pinned]" : "[Hover]");
             lines.Add($"UV island {hit.shellId}, channel UV{hit.uvChannel}");
-            lines.Add($"UV: ({hit.hoverUv.x:F4}, {hit.hoverUv.y:F4})");
+            lines.Add($"UV: ({UiNumber.Of(hit.hoverUv.x, "F4")}, {UiNumber.Of(hit.hoverUv.y, "F4")})");
             lines.Add($"Tile: ({hit.tileU}, {hit.tileV})");
-            lines.Add($"Local: ({hit.localUv.x:F4}, {hit.localUv.y:F4})");
+            lines.Add($"Local: ({UiNumber.Of(hit.localUv.x, "F4")}, {UiNumber.Of(hit.localUv.y, "F4")})");
             if (hit.shell != null)
             {
-                lines.Add($"Triangles: {hit.shell.faceIndices.Count}");
-                lines.Add($"Vertices: {hit.shell.vertexIndices.Count}");
+                lines.Add("Triangles: " + UiNumber.Count(hit.shell.faceIndices.Count));
+                lines.Add("Vertices: " + UiNumber.Count(hit.shell.vertexIndices.Count));
             }
             if (hit.mesh != null) lines.Add($"Mesh: {hit.mesh.name}");
             if (hit.entry?.renderer != null) lines.Add($"Object: {hit.entry.renderer.name}");

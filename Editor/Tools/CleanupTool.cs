@@ -463,6 +463,9 @@ namespace SashaRX.UnityMeshLab
         // Section 4: Mesh
         // ═══════════════════════════════════════════════════════════════
 
+        // A difference with its sign: +1,204, -96, 0.
+        const string SignedCount = "+#,##0;-#,##0;0";
+
         void DrawMeshSection()
         {
             DrawWeldMode();
@@ -473,17 +476,17 @@ namespace SashaRX.UnityMeshLab
             // Per-LOD summary
             var first = meshReport.lods[0];
             if (!UiSection.Fold(FoldKey + "MeshSummary", "Vertices and triangles", false,
-                    $"LOD{first.lodIndex}: {first.totalVerts:N0} v, {first.totalTris:N0} t")) return;
+                    $"LOD{first.lodIndex}: {UiNumber.Count(first.totalVerts)} v, {UiNumber.Count(first.totalTris)} t")) return;
             foreach (var lod in meshReport.lods)
             {
                 string delta = lod.lodIndex > 0 && meshReport.lods.Count > 1
-                    ? $" (Δ {lod.deltaVerts:+#,##0;-#,##0;0} v, {lod.deltaTris:+#,##0;-#,##0;0} t)"
+                    ? $" (Δ {UiNumber.Of(lod.deltaVerts, SignedCount)} v, {UiNumber.Of(lod.deltaTris, SignedCount)} t)"
                     : "";
                 EditorGUILayout.LabelField(
-                    $"LOD{lod.lodIndex}: {lod.totalVerts:N0} verts, {lod.totalTris:N0} tris{delta}");
+                    $"LOD{lod.lodIndex}: {UiNumber.Count(lod.totalVerts)} verts, {UiNumber.Count(lod.totalTris)} tris{delta}");
                 EditorGUI.indentLevel++;
                 foreach (var m in lod.meshes)
-                    EditorGUILayout.LabelField($"{m.name}: {m.verts:N0} v, {m.tris:N0} t", EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField($"{m.name}: {UiNumber.Count(m.verts)} v, {UiNumber.Count(m.tris)} t", EditorStyles.miniLabel);
                 EditorGUI.indentLevel--;
             }
         }
@@ -1132,12 +1135,12 @@ namespace SashaRX.UnityMeshLab
                     var mesh = e.originalMesh ?? e.fbxMesh;
                     int verts = mesh != null ? mesh.vertexCount : 0;
                     totalVerts += verts;
-                    removed.Add($"{e.renderer.name} ({verts:N0} v)");
+                    removed.Add($"{e.renderer.name} ({UiNumber.Count(verts)} v)");
                 }
                 // The kept object's name, as MeshSplitMerge.MergeSameMaterial gives it.
                 string firstName = g.entries[0].renderer != null ? g.entries[0].renderer.name : "merged";
                 string mergedName = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(firstName), g.lodIndex) : firstName;
-                UiStatus.Note($"Removes {string.Join(", ", removed)}; creates {mergedName} ({totalVerts:N0} v).");
+                UiStatus.Note($"Removes {string.Join(", ", removed)}; creates {mergedName} ({UiNumber.Count(totalVerts)} v).");
             }
 
             // Up / Down move the focused group, Space ticks it.
@@ -1299,7 +1302,7 @@ namespace SashaRX.UnityMeshLab
         internal static string ImportQuestion(IReadOnlyCollection<string> paths)
         {
             string files = string.Join("\n", paths.Take(ImportFilesNamed).Select(System.IO.Path.GetFileName));
-            if (paths.Count > ImportFilesNamed) files += $"\nand {paths.Count - ImportFilesNamed:N0} more";
+            if (paths.Count > ImportFilesNamed) files += $"\nand {UiNumber.Count(paths.Count - ImportFilesNamed)} more";
             return $"{ImportSettingNames} are turned off in the import settings, and Unity imports again:\n\n{files}\n\n" +
                 "Every scene and prefab that uses these files takes the new import. Undo does not bring the settings back: " +
                 "turn them on again in the Inspector of the file.";

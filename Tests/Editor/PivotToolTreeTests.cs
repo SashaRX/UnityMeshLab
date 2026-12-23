@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -94,7 +95,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Show(tool, Model(ModelA));
             Pick(tool, 1);
             Call(tool, "DeletePicked", false);
-            StringAssert.Contains("'Holder' and 1 node(s) below leave the FBX", Get<string>(tool, "resultLine"));
+            StringAssert.Contains("'Holder' and 1 node below leave the FBX", Get<string>(tool, "resultLine"));
+            Assert.AreEqual(UiState.NotRun, Get<UiState>(tool, "resultState"), "an edit done as asked is no warning");
+        }
+
+        [Test]
+        public void AButtonThatPlacesThePivotWhereItStands_SaysSo()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            Call(tool, "PressPlace", Vector3.zero);
+            Assert.AreEqual("The pivot stands there already.", Get<string>(tool, "resultLine"));
+            Assert.AreEqual(UiState.NotRun, Get<UiState>(tool, "resultState"));
+            Call(tool, "PressPlace", new Vector3(0, 2, 0));
+            Assert.IsNull(Get<string>(tool, "resultLine"), "a pivot that moved needs no word: the mark shows it");
         }
 
         [Test]
@@ -149,6 +163,51 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(Get<bool>(tool, "nameRefused"));
             }
             finally { UiFolds.Set(fold, open); }
+        }
+
+        [Test]
+        public void AClickThatEndsARenameReachesTheButtonItIsOn()
+        {
+            const string fold = "reStruct.Model";
+            bool open = UiFolds.Get(fold, true);
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            try
+            {
+                var tool = new PivotTool();
+                Show(tool, Model(ModelA));
+                int pressed = 0;
+                window.HandleEvent = () =>
+                {
+                    if (Get<int>(tool, "renaming") == 3) Call(tool, "DrawRenameField", new Rect(0, 0, 300, 20));
+                    if (GUI.Button(new Rect(0, 60, 300, 200), "Revert")) pressed++;
+                    EditorGUI.TextField(new Rect(0, 300, 300, 20), "another field of the tab");
+                };
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                void Send(EventType type)
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = new Vector2(100, 160), button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
+                    Assert.IsNull(window.Failure);
+                }
+
+                // The field comes into a window that was drawn without it, as Rename and Create Empty open it.
+                Send(EventType.MouseMove);
+                Call(tool, "StartRenaming", 3);
+                Set(tool, "renameText", "Crate");
+                Send(EventType.MouseMove);
+                Send(EventType.MouseDown);
+                Assert.AreEqual(3, Get<int>(tool, "renaming"), "the field stands while the button is held: without it the controls after it are numbered anew");
+                UiLater.Tick();
+                Assert.AreEqual("Crate", Draft(tool).Items[3].name, "the name is taken before the button does its work");
+                Send(EventType.MouseUp);
+                Assert.AreEqual(1, pressed);
+                Assert.AreEqual(-1, Get<int>(tool, "renaming"), "and goes once it is up");
+            }
+            finally
+            {
+                window.Close();
+                UiFolds.Set(fold, open);
+            }
         }
 
         [Test]

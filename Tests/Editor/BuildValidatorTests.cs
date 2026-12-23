@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             CollectionAssert.IsEmpty(Of(BuildValidator.IssueGroup.NullRefs));
             CollectionAssert.AreEqual(new[] { "material slot 0 is empty" }, Of(BuildValidator.IssueGroup.Materials));
-            CollectionAssert.AreEqual(new[] { "no lightmap UVs (UV1)" }, Of(BuildValidator.IssueGroup.Uv2Readable));
+            CollectionAssert.AreEqual(new[] { "no lightmap UVs" }, Of(BuildValidator.IssueGroup.Uv2Readable));
             CollectionAssert.AreEqual(new[] { "1 degenerate tri", "1 unused vertex" }, Of(BuildValidator.IssueGroup.Topology));
             Assert.IsTrue(issues.All(i => i.meshName == "Crate_LOD0" && i.target == model), "Each names its object, for Ping");
         }

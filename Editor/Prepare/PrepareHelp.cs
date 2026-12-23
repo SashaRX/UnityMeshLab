@@ -4,6 +4,7 @@
 // nothing to add to its message.
 
 using System.Collections.Generic;
+using System.Linq;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -69,6 +70,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The hint of a report line's check; false when there is none.</summary>
         internal static bool TryGet(string check, out PrepareHint hint) => Hints.TryGetValue(check ?? "", out hint);
+
+        /// <summary>
+        /// A report's lines as they are read, the worst level first. Warnings and errors of one check stand together, in the
+        /// order they were found: what a check means is said once, under the <c>last</c> of its lines, not under each LOD's.
+        /// </summary>
+        internal static IEnumerable<(PrepareLine line, bool last)> ByCheck(IEnumerable<PrepareLine> lines)
+            => lines.GroupBy(line => line.level).OrderByDescending(level => level.Key).SelectMany(level => level.Key < PrepareLevel.Warning
+                ? level.Select(line => (line, true))
+                : level.GroupBy(line => line.check).SelectMany(check => check.Select((line, i) => (line, i == check.Count() - 1))));
 
         /// <summary>
         /// The node a line's subject names, as a path below the root: the text in its first

@@ -215,8 +215,8 @@ namespace SashaRX.UnityMeshLab
                 if (worst == null || UiStatus.Rank(madeState) > UiStatus.Rank(state)) worst = made;
                 state = UiStatus.Worst(state, madeState);
             }
-            string error = worstPixels > 0 ? $", error {worstPixels:0.##} px" : "";
-            UiStatus.Line(state, $"→ {triangles:N0} tris{error}", worst != null ? LodReport.Note(worst) : null);
+            string error = worstPixels > 0 ? $", error {UiNumber.Of(worstPixels, "0.##")} px" : "";
+            UiStatus.Line(state, $"→ {UiNumber.Count(triangles)} tris{error}", worst != null ? LodReport.Note(worst) : null);
             // The reason of a warning where the slider is: a limit that looks ignored is held by something.
             if (worst != null && state != UiState.Ok) UiStatus.Note(LodReport.Short(worst));
         }

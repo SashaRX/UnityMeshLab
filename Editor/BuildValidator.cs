@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab
             if (mesh == null) return;
             // Asked of the mesh's layout, which Unity gives with Read/Write off too.
             if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
-                issues.Add(new Issue { group = IssueGroup.Uv2Readable, meshName = label, detail = "no lightmap UVs (UV1)", target = target });
+                issues.Add(new Issue { group = IssueGroup.Uv2Readable, meshName = label, detail = "no lightmap UVs", target = target });
         }
 
         static void CheckTopology(MeshEntry e, string label, GameObject target, List<Issue> issues)
@@ -153,7 +153,7 @@ namespace SashaRX.UnityMeshLab
             void Add(int count, string one, string many)
             {
                 if (count > 0)
-                    issues.Add(new Issue { group = IssueGroup.Topology, meshName = label, target = target, detail = count == 1 ? "1 " + one : $"{count:N0} {many}" });
+                    issues.Add(new Issue { group = IssueGroup.Topology, meshName = label, target = target, detail = count == 1 ? "1 " + one : $"{UiNumber.Count(count)} {many}" });
             }
             Add(MeshHygieneUtility.CountDegenerateTriangles(mesh), "degenerate tri", "degenerate tris");
             Add(MeshHygieneUtility.CountUnusedVertices(mesh), "unused vertex", "unused vertices");

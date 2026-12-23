@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab
                     cancel.Dispose();
                 var (kept, made) = VisibilityWalkingMemo.Take();
                 if (kept + made > 0)
-                    UvtLog.Info($"[Visibility] Reading where the player walks: {kept:N0} tests taken from earlier reads (nothing near them changed), {made:N0} made.");
+                    UvtLog.Info($"[Visibility] Reading where the player walks: {UiNumber.Count(kept)} tests taken from earlier reads (nothing near them changed), {UiNumber.Count(made)} made.");
                 if (inSteps || Timings.Total > 1000)
                     UvtLog.Info(Timings.Report("[Visibility] Reading where the player walks" + (Error != null ? " (" + Error + ")" : Walking == null && Vertices == null ? " (given up)" : "")));
             }
@@ -510,12 +510,12 @@ namespace SashaRX.UnityMeshLab
                                     while (join.MoveNext()) yield return progress;
                                     if (opened > 0f)
                                         scene.notes.Add($"Rooms in {each.name} its NavMesh marks unwalkable but an open door leads into (its graph " +
-                                            $"scanned with the doors shut) are walked: {opened:0} m².");
+                                            $"scanned with the doors shut) are walked: {UiNumber.Of(opened, "0")} m².");
                                     if (joined.Count > 0)
                                     {
                                         triangles.AddRange(joined);
                                         reach.AddRange(joined);
-                                        scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {Area(joined):0} m².");
+                                        scene.notes.Add($"Places in {each.name} added past its NavMesh's edge (rooms behind doors), walked from the colliders: {UiNumber.Of(Area(joined), "0")} m².");
                                     }
                                 }
                             }
@@ -543,15 +543,15 @@ namespace SashaRX.UnityMeshLab
                         if (climbed.Count > 0)
                         {
                             triangles.AddRange(climbed);
-                            scene.notes.Add($"Places added where parkour gets the player (climbing up to {settings.climbHeight:0.##} m, " +
-                                $"jumping {settings.jumpGap:0.##} m, dropping {settings.dropHeight:0.##} m): {Area(climbed):0} m².");
+                            scene.notes.Add($"Places added where parkour gets the player (climbing up to {UiNumber.Of(settings.climbHeight, "0.##")} m, " +
+                                $"jumping {UiNumber.Of(settings.jumpGap, "0.##")} m, dropping {UiNumber.Of(settings.dropHeight, "0.##")} m): {UiNumber.Of(Area(climbed), "0")} m².");
                         }
                     }
                     progress = .95f;
                     if (triangles.Count == 0 && !ProbeNavMeshCapture.Available)
                     {
-                        Fail("The open scenes have no A* Pathfinding navmesh graph, and Unity's AI module (com.unity.modules.ai) is off in this project, " +
-                            "so there is no Unity NavMesh to read or build: the tab needs one to know where the player can stand.");
+                        Fail("The tab cannot tell where the player can stand: Unity's AI module (com.unity.modules.ai) is off in this project, and the open " +
+                            "scenes have no A* Pathfinding graph. Turn on AI among the built-in packages in the Package Manager, then press Calculate.");
                         yield break;
                     }
                     if (triangles.Count == 0)

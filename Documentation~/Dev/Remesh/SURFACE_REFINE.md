@@ -4,8 +4,8 @@
 
 Native voxelizer уже выполняет source fitting: проблема остаётся в диагоналях
 и распределении треугольников сетки. Добавлена локальная коррекция в Simplify,
-когда включён **Fit to source surface**, выбран LOD0 и выключен Two-sided shell.
-Bounding box/hull и режим без Simplify идут прежним путём. Serialized settings,
+когда включён **Fit to original** (`solve`), выбрана форма Model surface и выключен Two-sided shell.
+Box per part, Rough hull и режим без Simplify идут прежним путём. Serialized settings,
 native ABI и Plugins не изменены.
 
 ## Что выполняется
@@ -117,7 +117,7 @@ python Tools~/render_surface_refine.py PROJECT/surface-refine --out OUTPUT
 ```
 
 Для пользовательской проверки заново выполнить **Simplify → Unwrap** с Fit to
-source surface. Raw voxel preview не изменяется этим проходом.
+original. Raw voxel preview не изменяется этим проходом.
 
 Цена: standalone pre-fit на 51616-face бюсте около 9 s на этой машине; runtime
 также вычисляет контрольный Simplify и проверяет candidate. Редкая упаковка

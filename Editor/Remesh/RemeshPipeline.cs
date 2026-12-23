@@ -109,7 +109,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        internal static string Count(long count, string one, string many = null) => count == 1 ? "1 " + one : $"{count:N0} {many ?? one + "s"}";
+        internal static string Count(long count, string one, string many = null) => count == 1 ? "1 " + one : $"{UiNumber.Count(count)} {many ?? one + "s"}";
 
         // The previews of one part: the weld itself, or the part of a hierarchy that is looked at (the largest until
         // another is picked, ShowPart). The shapes of the other parts stand on their nodes.
@@ -122,7 +122,8 @@ namespace SashaRX.UnityMeshLab
         public bool IsRunning => Volatile.Read(ref running) != 0;
         public Stage? RunningStage { get; private set; }
         public bool CanCancel => cancellation != null && !cancellation.IsCancellationRequested;
-        public string Status { get; private set; } = "Select a model in the Hierarchy.";
+        /// <summary>What the last run made, or where the one at work is; empty before the first: what a run needs stands at its button.</summary>
+        public string Status { get; private set; } = "";
         public string ResultName { get; private set; }
         /// <summary>The source root's world scale at capture time; the save carries it.</summary>
         public Vector3 RootScale { get; private set; } = Vector3.one;
@@ -215,13 +216,13 @@ namespace SashaRX.UnityMeshLab
                 case Stage.Prepare: return ClosureSummary;
                 case Stage.Remesh:
                     foreach (var n in nodes) { total += n.voxel.TriangleCount; }
-                    return $"{total:N0} tris";
+                    return $"{UiNumber.Count(total)} tris";
                 case Stage.Simplify:
                     foreach (var n in nodes) { total += n.simplified.TriangleCount; }
-                    return $"{total:N0} tris";
+                    return $"{UiNumber.Count(total)} tris";
                 case Stage.Unwrap:
                     foreach (var n in nodes) { total += n.geometry.chartCount; }
-                    return $"{total:N0} islands";
+                    return $"{UiNumber.Count(total)} islands";
                 default: return MissedShare > 0 ? Percent(MissedShare) + " of the texture missed" : "done";
             }
         }
@@ -570,7 +571,7 @@ namespace SashaRX.UnityMeshLab
                                     throw new InvalidOperationException($"{node.name} still has open holes: {remaining.boundary.Count} open edges, " +
                                         $"{node.support.closedLoops} of {node.support.loops} holes closed. With 'Close holes' on, every hole has to be closed. " +
                                         (node.support.selectionWarning != null ? "Correct 'Hole numbers': the Holes view lists them." :
-                                        node.support.loopFailures.Count > 0 ? "The Holes view shows the ones not closed in red, with the reason; try another 'Method'." :
+                                        node.support.loopFailures.Count > 0 ? "The Holes view shows the ones not closed in red, with the reason; try another 'Method', or turn 'Close holes' off." :
                                             "Tick 'All holes', or turn 'Close holes' off."));
                                 }
                             }
@@ -633,10 +634,10 @@ namespace SashaRX.UnityMeshLab
             this.previewNode = Primary;
             BuildSourcePreview(); BuildClosurePreview();
             BuildTrimPreview();
-            Status = $"Remesh: {PartWords()}{sourceTriangles:N0} → {resultTriangles:N0} triangles" +
+            Status = $"Remesh: {PartWords()}{UiNumber.Count(sourceTriangles)} → {UiNumber.Count(resultTriangles)} triangles" +
                 (shape == RemeshShape.BoundingBox ? " (" + Count(resultTriangles / 12, "box", "boxes") + ")" : shape == RemeshShape.Hull ? " (rough hull)" : "") +
-                (trimmedFaces > 0 ? $"; {trimmedFaces:N0} with no original surface behind them removed" : "") +
-                (flippedFaces > 0 ? $"; {flippedFaces:N0} turned to face one way" : "") +
+                (trimmedFaces > 0 ? $"; {UiNumber.Count(trimmedFaces)} with no original surface behind them removed" : "") +
+                (flippedFaces > 0 ? $"; {UiNumber.Count(flippedFaces)} turned to face one way" : "") +
                 (twoSidedFaces > 0 ? "; the original is two-sided, so the result shows both sides" : "") + "." + NoteWords();
             UvtLog.Info(LogPrefix + Status);
         }
@@ -704,7 +705,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!looked) return "Holes were not checked.";
             if (holes == 0) return "No holes.";
-            return Count(holes, "hole") + ": " + (closed == holes ? "all closed." : $"{closed:N0} closed, {holes - closed:N0} still open (see the Holes view).");
+            return Count(holes, "hole") + ": " + (closed == holes ? "all closed." : $"{UiNumber.Count(closed)} closed, {UiNumber.Count(holes - closed)} still open (see the Holes view).");
         }
 
         void BuildClosurePreview()
@@ -861,7 +862,7 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             RebuildSyntheticPreview();
-            Status = $"Simplify: {PartWords()}{before:N0} → {after:N0} triangles.";
+            Status = $"Simplify: {PartWords()}{UiNumber.Count(before)} → {UiNumber.Count(after)} triangles.";
         }
 
         public float SimplifyError => Primary?.simplifyError ?? 0f;
@@ -959,9 +960,9 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             Status = "Unwrap: " + PartWords() +
-                (charts < originalCharts ? $"{originalCharts:N0} → {charts:N0} UV islands" : $"{charts:N0} UV islands") +
-                (smallCharts < originalSmallCharts ? $", tiny ones (8 triangles or fewer) {originalSmallCharts:N0} → {smallCharts:N0}" : $", {smallCharts:N0} of them tiny (8 triangles or fewer)") +
-                $", {vertices:N0} vertices.";
+                (charts < originalCharts ? $"{UiNumber.Count(originalCharts)} → {UiNumber.Count(charts)} UV islands" : $"{UiNumber.Count(charts)} UV islands") +
+                (smallCharts < originalSmallCharts ? $", tiny ones (8 triangles or fewer) {UiNumber.Count(originalSmallCharts)} → {UiNumber.Count(smallCharts)}" : $", {UiNumber.Count(smallCharts)} of them tiny (8 triangles or fewer)") +
+                $", {UiNumber.Count(vertices)} vertices.";
         }
 
         // The worker's result, or, once Cancel was pressed, OperationCanceledException: a worker that has not
@@ -1030,7 +1031,7 @@ namespace SashaRX.UnityMeshLab
             }
             token.ThrowIfCancellationRequested();
             baseColorPreview = BaseColorOf(Primary);
-            Status = $"Bake: {PartWords()}{sourceTriangles:N0} → {targetTriangles:N0} triangles in {clock.Elapsed.TotalSeconds:F1} s. " +
+            Status = $"Bake: {PartWords()}{UiNumber.Count(sourceTriangles)} → {UiNumber.Count(targetTriangles)} triangles in {UiNumber.Of(clock.Elapsed.TotalSeconds, "0.0")} s. " +
                 FoundWords(covered, misses, partialMisses, empty) + NoteWords();
             UvtLog.Info(LogPrefix + Status + (Primary.maps.gpu ? " Rays on the GPU." : " Rays on the CPU."));
         }
@@ -1041,7 +1042,7 @@ namespace SashaRX.UnityMeshLab
             string words = misses > 0 ? $"{Percent(misses / (double)Math.Max(1, covered))} of the texture found no original (magenta)." :
                 empty > 0 ? $"{Percent(empty / (double)Math.Max(1, covered))} of the texture has nothing of the original behind it and takes the colour beside it." :
                 "The whole texture found its original.";
-            return partialMisses > 0 ? words + $" {partialMisses:N0} pixels at edges found it in part." : words;
+            return partialMisses > 0 ? words + $" {UiNumber.Count(partialMisses)} pixels at edges found it in part." : words;
         }
 
         // Bake health (RemeshDiag log category): BakeHealth judges the counters the bake

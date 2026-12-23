@@ -7,7 +7,6 @@
 // session (PivotDraftStore) and can be taken back (Undo Edit).
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -40,7 +39,7 @@ namespace SashaRX.UnityMeshLab
             history.Clear();
             history.AddRange(PivotDraftStore.Before(target.fbxPath));
             if (dropped > 0)
-                Say(Place.Tree, UiState.Warning, $"'{System.IO.Path.GetFileName(target.fbxPath)}' changed since its tree was edited here: {dropped} edit(s) no longer fit and are gone");
+                Say(Place.Tree, UiState.Warning, $"'{System.IO.Path.GetFileName(target.fbxPath)}' changed since its tree was edited here: {Edits(dropped)} no longer {(dropped == 1 ? "fits and is" : "fit and are")} gone");
         }
 
         // Another tree: nothing picked in the old one has a place in it.
@@ -98,7 +97,8 @@ namespace SashaRX.UnityMeshLab
             }
             Remember(before);
             KeepDraft();
-            Say(Place.Tree, UiState.Stale, said());
+            // An edit done as asked is no warning, though it waits for its write.
+            Say(Place.Tree, UiState.NotRun, said());
             return true;
         }
 
@@ -154,7 +154,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     string file = System.IO.Path.GetFileName(kept.path);
-                    UiStatus.Line(UiState.Stale, $"{kept.changes} edit(s) of the tree of '{file}' are not written yet", kept.path);
+                    UiStatus.Line(UiState.Stale, $"{Edits(kept.changes)} of the tree of '{file}' {(kept.changes == 1 ? "is" : "are")} not written yet", kept.path);
                     if (UiActions.Row("Select It", "Selects the object whose tree you were editing, with the edits as you left them. They stay kept until Unity is closed.", UiTheme.RowWideButtonWidth))
                     {
                         var back = kept;
@@ -569,7 +569,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int below = draft.DeletedCount - before - leaving.Count;
                 string left = named == null ? null
-                    : $"{named}{(below > 0 ? $" and {below} node(s) below" : keepChildren ? " (its children kept)" : "")} " +
+                    : $"{named}{(below > 0 ? $" and {MeshValidation.Plural(below, "node", "nodes")} below" : keepChildren ? " (its children kept)" : "")} " +
                       $"{(leaving.Count == 1 && below == 0 ? "leaves" : "leave")} the FBX with Apply Names & Hierarchy";
                 string taken = namedGone == null ? null
                     : namedGone + (heldNodes ? $"; the model's nodes in {(gone.Count == 1 ? "it" : "them")} went back up" : "");
@@ -594,9 +594,10 @@ namespace SashaRX.UnityMeshLab
             renameFocus = true;
             Repaint();
             // Its name is being typed already: what is typed stays.
-            if (renaming == id) return;
+            if (renaming == id && !renameTaken) return;
             if (renaming >= 0) EndRenaming(true);
             renaming = id;
+            renameTaken = false;
             renameText = draft.Items[id].name;
         }
 
@@ -618,14 +619,30 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.FocusTextInControl(control);
                 renameFocus = false;
             }
-            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) EndRenaming(true);
+            else if (renameTaken)
+            {
+                // No button is held any more: the field may go.
+                if (e.rawType == EventType.MouseUp || e.rawType == EventType.MouseMove) EndRenaming(true);
+            }
+            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) TakeName(true);
         }
 
         void EndRenaming(bool keep)
         {
+            if (!renameTaken) TakeName(keep);
+            renaming = -1;
+            renameTaken = false;
+            Repaint();
+        }
+
+        // The name leaves the field, which a click away keeps on screen until the mouse button is up: Unity numbers the
+        // controls as they are drawn, and with the field gone between the two halves of a click the button pressed
+        // (Revert, Apply) would have another number and never hear that it was let go.
+        void TakeName(bool keep)
+        {
             bool typed = keep && NameTyped;
             int id = renaming;
-            renaming = -1;
+            renameTaken = true;
             // None outside an event of the window (the row's menu starts another rename): the new field takes the keyboard then.
             if (Event.current != null) GUI.FocusControl(null);
             if (typed)
@@ -644,7 +661,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Another name than the node's stands in the open field.
-        bool NameTyped => renaming > 0 && InTree(renaming) && draft.Items[renaming].name != renameText;
+        bool NameTyped => renaming > 0 && !renameTaken && InTree(renaming) && draft.Items[renaming].name != renameText;
 
         // A press anywhere in the window: the name it ends may be refused (EndRenaming), and one whose field is not drawn now,
         // its row scrolled away or the tree's box closed, is ended here as the field itself would end it.
@@ -717,13 +734,13 @@ namespace SashaRX.UnityMeshLab
         {
             if (!changed) return "No edit to take back";
             return nodes > PivotDraftStore.KeptNodes
-                ? $"A model of more than {PivotDraftStore.KeptNodes.ToString("N0", CultureInfo.InvariantCulture)} nodes keeps no steps "
+                ? $"A model of more than {UiNumber.Count(PivotDraftStore.KeptNodes)} nodes keeps no steps "
                     + "after another model was shown, the window was closed or scripts compiled: Revert drops all the edits"
                 : "The edits left are too far back to be taken back one by one: Revert drops them all";
         }
 
         const string DeleteTooltip =
-            "Takes the picked node(s) and everything below them out of the tree (Delete key). They leave the FBX with Apply Names & Hierarchy, together with " +
+            "Takes the picked nodes and everything below them out of the tree (Delete key). They leave the FBX with Apply Names & Hierarchy, together with " +
             "what scenes and prefabs added to them or set on them; the result names those files. A new empty node is simply gone, and the model's nodes in it " +
             "go back up. The row's menu (right click) can keep the children.";
 
@@ -732,7 +749,7 @@ namespace SashaRX.UnityMeshLab
         {
             var deleted = draft.Deleted();
             if (deleted.Count == 0) return;
-            UiStatus.Line(UiState.Warning, $"{draft.DeletedCount} node(s) leave the FBX with Apply Names & Hierarchy. What scenes and prefabs added to them or set on them goes too.");
+            UiStatus.Line(UiState.Warning, $"{(draft.DeletedCount == 1 ? "1 node leaves" : draft.DeletedCount + " nodes leave")} the FBX with Apply Names & Hierarchy. What scenes and prefabs added to them or set on them goes too.");
             foreach (var (gone, count) in deleted.Take(DeletedListed))
                 using (UiList.Row())
                 {
@@ -885,7 +902,7 @@ namespace SashaRX.UnityMeshLab
                 CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
-                $"Applying {steps.Count} hierarchy step(s) in {file}",
+                $"Applying {MeshValidation.Plural(steps.Count, "hierarchy step", "hierarchy steps")} in {file}",
                 // What scenes and prefabs set on the removed nodes is taken out of them with the write (named in the
                 // result), never a reason to write nothing.
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true), took => outcome = took);
@@ -904,7 +921,7 @@ namespace SashaRX.UnityMeshLab
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         // What a write came to beside its own change: the scenes and prefabs changed to fit, and what it warns of.
-        static string Updated(FbxNodeRename.Outcome outcome) => outcome.rebound.Count > 0 ? $"; {outcome.rebound.Count} scene(s) and prefab(s) updated to fit" : "";
+        static string Updated(FbxNodeRename.Outcome outcome) => outcome.rebound.Count > 0 ? $"; {MeshValidation.Plural(outcome.rebound.Count, "scene or prefab", "scenes and prefabs")} updated to fit" : "";
         static string Warned(FbxNodeRename.Outcome outcome) => outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "";
 
         // The hierarchy write's end: its result in words; refused for unsaved scenes alone, those saved and the write run again.
@@ -944,7 +961,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 Say(Place.Tree, outcome.warnings.Count > 0 || savedScenes != null ? UiState.Warning : UiState.Ok,
-                    $"The tree of '{System.IO.Path.GetFileName(modelPath)}' is written ({outcome.renamed} change(s))" + Updated(outcome)
+                    $"The tree of '{System.IO.Path.GetFileName(modelPath)}' is written ({MeshValidation.Plural(outcome.renamed, "change", "changes")})" + Updated(outcome)
                     + (savedScenes != null ? $"; saved with their unsaved changes first: {string.Join(", ", savedScenes)} (their files before that save are kept)" : "")
                     + Warned(outcome), true);
             }

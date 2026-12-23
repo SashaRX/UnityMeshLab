@@ -102,7 +102,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 | Control | What it does |
 |---|---|
 | **Create LODGroup** | Adds the component and sorts the objects into levels by their names. LODGroups below the selected object are replaced by the new one. Their meshes count as parts with the levels they have there, and the switch below decides about a part that has fewer than the others. **Add LODGroup** in LOD Setup leaves such LODGroups as they are. The model is hidden only below 1 % of the screen. Undo takes it back. |
-| **Repeat the last LOD of parts that have fewer** | For a model of several parts, some with fewer levels. On: such a part shows its last level in the levels it misses. Off (at first): it stays out of the LODGroup, its first level is drawn at any distance and its other levels are switched off. |
+| **Repeat the last LOD of parts that have fewer** | For a model of several parts, some with fewer levels: the switch is there only when the object has more than one mesh. On: such a part shows its last level in the levels it misses. Off (at first): it stays out of the LODGroup, its first level is drawn at any distance and its other levels are switched off. |
 
 ### Levels
 

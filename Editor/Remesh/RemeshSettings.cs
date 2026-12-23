@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         public bool reduceUvFragmentation = true;
         // Merge adjacent islands after the unwrap when their seam aligns within bounded
         // stretch and texel density, then re-pack the atlas. Deterministic; off while
-        // the chart-merge experiment runs (Documentation~/EXPERIMENTS.md).
+        // the chart-merge experiment runs (Documentation~/Dev/EXPERIMENTS.md).
         public bool mergeCharts;
         // Regenerated after the UV cut, weighted per this mode (Blender Weighted
         // Normal analog); smooth inside every split group, hard across every split.
@@ -241,6 +241,10 @@ namespace SashaRX.UnityMeshLab
         // regardless of the source's own TRS. Off: the saved transform carries the
         // source's rotation and scale instead.
         public bool normalizeSize = true;
+
+        /// <summary>Every value is the one the tab starts with.</summary>
+        internal bool IsDefault => UnityEngine.JsonUtility.ToJson(this) == (defaultJson ??= UnityEngine.JsonUtility.ToJson(new RemeshSettings()));
+        static string defaultJson;
 
         /// <summary>Apply the measured xatlas preset without resetting the mesh,
         /// shading, atlas resolution/padding, optimizer toggles or bake settings.</summary>

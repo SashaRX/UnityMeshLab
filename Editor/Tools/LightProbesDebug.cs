@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                 + "the places not enclosed and every candidate.", debugScene);
             using (new EditorGUI.DisabledScope(!debugScene))
             {
-                sliceLayer = UiFields.IntSlider($"Layer (y {ProbeDebugView.LayerHeight(grid, sliceLayer):0.00} m)",
+                sliceLayer = UiFields.IntSlider($"Layer (y {UiNumber.Of(ProbeDebugView.LayerHeight(grid, sliceLayer), "0.00")} m)",
                     "The height of the slice, in cells from the bottom of the grid", sliceLayer, 0, grid.SizeY - 1);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -112,7 +112,7 @@ namespace SashaRX.UnityMeshLab
                 + "The layers follow the floors; the cells round the view's pivot are drawn.", debugAir);
             using (new EditorGUI.DisabledScope(!debugAir))
             {
-                airLayer = UiFields.IntSlider($"Layer ({air.LayerHeight(airLayer):0.00} m over the floor)",
+                airLayer = UiFields.IntSlider($"Layer ({UiNumber.Of(air.LayerHeight(airLayer), "0.00")} m over the floor)",
                     "The height of the slice over the floors, in layers", airLayer, 0, Mathf.Max(0, air.Layers.Length - 1));
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -149,8 +149,8 @@ namespace SashaRX.UnityMeshLab
             if (DebugHasSpace)
             {
                 foreach (var leak in result.Analysis.Leaks.Take(12))
-                    StepRow("debug/leak/" + leak.bounds.center, $"Not enclosed, {leak.zone}: {leak.cells:N0} cells, "
-                        + $"{leak.bounds.size.x:0.00}×{leak.bounds.size.y:0.00}×{leak.bounds.size.z:0.00} m", new[] { leak.bounds.center });
+                    StepRow("debug/leak/" + leak.bounds.center, $"Not enclosed, {leak.zone}: {UiNumber.Count(leak.cells)} cells, "
+                        + $"{UiNumber.Of(leak.bounds.size.x, "0.00")}×{UiNumber.Of(leak.bounds.size.y, "0.00")}×{UiNumber.Of(leak.bounds.size.z, "0.00")} m", new[] { leak.bounds.center });
             }
             if (selected >= 0 && selected < result.Candidates.Count)
                 UiSection.Draw(null, () => UiStatus.Note(ProbeDebugView.Describe(result.Candidates[selected], selected)));

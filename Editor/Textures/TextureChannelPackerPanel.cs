@@ -82,6 +82,8 @@ namespace SashaRX.UnityMeshLab
         [SerializeField] private bool square = true;
         private readonly Dictionary<string, LoadedSource> loaded = new Dictionary<string, LoadedSource>();
         private readonly Dictionary<Output, Texture2D> previews = new Dictionary<Output, Texture2D>();
+        // The texture whose preview was just made: scrolled into view once, when it is drawn.
+        private Output previewMade;
         private readonly HashSet<string> pendingSources = new HashSet<string>();
         private readonly Dictionary<string, TexturePackingLoad> activeLoads = new Dictionary<string, TexturePackingLoad>();
         private readonly Dictionary<string, Unread> unread = new Dictionary<string, Unread>();
@@ -379,6 +381,11 @@ namespace SashaRX.UnityMeshLab
 
         private string Title(Output output) => output == albedo ? "Albedo" : output == mrca ? "Mask (MRCA)" : "Normal";
 
+        private string TitleHelp(Output output) =>
+            output == albedo ? "The colour texture, with opacity in A if you need it." :
+            output == mrca ? "Grey maps, one in each channel: your shader decides which goes where. MRCA in the name is only the ending of the file, and Suffix changes it: it does not say what goes where." :
+            "The normal map, from a whole image.";
+
         private string NoImage(Output output) => Title(output) + " has no image: drop one or untick Included.";
 
         private void DrawImages()
@@ -416,7 +423,8 @@ namespace SashaRX.UnityMeshLab
             if (EditorGUI.EndChangeCheck() && typed != textureName) TypeName(typed);
             prefix = UiFields.Check("T_ prefix", "Puts T_ in front of the base name unless it is there already.", prefix);
             EditorGUI.BeginChangeCheck();
-            string folder = UiFields.Text("Folder", "Where the TGA files are written. Inside Assets they are imported with the right settings for their kind.", outputFolder);
+            string folder = UiFields.Text("Folder", "Where the TGA files are written. Inside Assets they are imported with the right settings for their kind.\n\nNow: " + outputFolder,
+                FolderWords(outputFolder, ProjectFolder));
             if (EditorGUI.EndChangeCheck()) ChooseFolder(folder);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -442,10 +450,32 @@ namespace SashaRX.UnityMeshLab
 
         private void ChooseFolder(string folder)
         {
-            if (string.IsNullOrEmpty(folder) || folder == outputFolder) return;
+            if (string.IsNullOrEmpty(folder)) return;
+            folder = FullFolder(folder, ProjectFolder);
+            if (folder == outputFolder) return;
             outputFolder = folder;
             followFbx = false;
         }
+
+        private static string ProjectFolder => Path.GetDirectoryName(Application.dataPath);
+
+        // A folder of the project as the user knows it, "Assets/Props": the whole path is cut in the field before it
+        // comes to the folder itself. Any other folder, and the project's own, by its whole path.
+        internal static string FolderWords(string folder, string project)
+        {
+            string whole = Slashes(folder), root = Slashes(project).TrimEnd('/') + "/";
+            return whole.Length > root.Length && whole.StartsWith(root, StringComparison.Ordinal) ? whole.Substring(root.Length) : folder;
+        }
+
+        // The whole path of a folder typed or chosen: one written from the project on is in the project.
+        internal static string FullFolder(string folder, string project)
+        {
+            try { return Path.GetFullPath(Path.Combine(project, folder)); }
+            // Letters no path may have: the save says that there is no such folder.
+            catch (Exception exception) when (exception is ArgumentException || exception is NotSupportedException || exception is IOException) { return folder; }
+        }
+
+        private static string Slashes(string path) => (path ?? "").Replace(Path.DirectorySeparatorChar, '/');
 
         // The right pane: the three textures, side by side in as many columns as the pane holds.
         // Stacked under the settings the whole tab scrolls; beside them the pane scrolls on its own, up and down
@@ -508,9 +538,20 @@ namespace SashaRX.UnityMeshLab
                 {
                     Rect rect = GUILayoutUtility.GetRect(UiTheme.PreviewSize, UiTheme.PreviewSize, GUILayout.ExpandWidth(true));
                     EditorGUI.DrawTextureTransparent(rect, preview, ScaleMode.ScaleToFit);
+                    ShowMadePreview(output, rect);
                 }
-            });
+            }, TitleHelp(output));
             UiSection.Gap();
+        }
+
+        // The picture comes under the button, most often past the pane's edge. The scroll view takes the new place when the
+        // window is drawn next.
+        private void ShowMadePreview(Output output, Rect rect)
+        {
+            if (previewMade != output || Event.current.type != EventType.Repaint) return;
+            previewMade = null;
+            GUI.ScrollTo(rect);
+            Repaint();
         }
 
         // A slot, its whole row the drop target: what it feeds, the image's thumbnail, its name and size, and for a
@@ -518,12 +559,14 @@ namespace SashaRX.UnityMeshLab
         // keeps the user's word for what the channel means.
         private void DrawSlot(Output output, Slot slot, string label, string tooltip, bool scalar, bool named)
         {
+            int mark;
             using (var row = new EditorGUILayout.HorizontalScope())
             {
                 if (GUI.enabled && DragAndDrop.paths.Length > 0 && row.rect.Contains(Event.current.mousePosition))
                     EditorGUI.DrawRect(row.rect, UiTheme.DropZoneHover);
                 HandleDrop(row.rect, output, slot);
-                UiFields.Label(label, tooltip, UiTheme.SmallLabelWidth);
+                GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(UiTheme.SmallLabelWidth));
+                mark = UiLandmarks.MarkLast(label, tooltip);
                 Rect rect = GUILayoutUtility.GetRect(UiTheme.ThumbnailSize, UiTheme.ThumbnailSize,
                     GUILayout.Width(UiTheme.ThumbnailSize), GUILayout.Height(UiTheme.ThumbnailSize));
                 bool has = !string.IsNullOrEmpty(slot.path);
@@ -548,6 +591,8 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Row("×", "Empty the slot.", UiTheme.RowIconButtonWidth, UiRole.Neutral, has ? null : "The slot is empty."))
                     EmptySlot(output, slot);
             }
+            // The guide points at all of the row, since all of it takes the image; what stands on it is this row's own.
+            UiLandmarks.EndsRow(mark);
         }
 
         private void DrawChannel(Output output, Slot slot, bool has, bool named)
@@ -943,6 +988,7 @@ namespace SashaRX.UnityMeshLab
             var next = MakeTexture(image, output != albedo);
             if (previews.TryGetValue(output, out var previous)) DestroyImmediate(previous);
             previews[output] = next;
+            previewMade = output;
         }
 
         private static Texture2D MakeTexture(TexturePackingImage image, bool linear = true)
@@ -962,6 +1008,7 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var texture in previews.Values) DestroyImmediate(texture);
             previews.Clear();
+            previewMade = null;
         }
 
         private string FileName(Output output)

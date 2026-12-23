@@ -73,7 +73,7 @@ No results yet: the levels are only on the game project's machine.
 
 ## Where it helps, and where not
 
-The query itself is only part of a tool's time. The earlier experiment (`../../REVERSE_QUERY_BACKEND.md`, 2026-10) found Embree
+The query itself is only part of a tool's time. The earlier experiment (`../Transfer/REVERSE_QUERY_BACKEND.md`, 2026-10) found Embree
 discovery fast in isolation and no faster for Reverse UV as a whole: packing dominates there. Each tool moves to
 `TriangleRays` in its own change, measured on its own run.
 

@@ -61,7 +61,7 @@ The result is as good as the places it looks from. Turn on **Show places**: each
 - **A room has no lines.** For the tab the player never enters it, so everything inside counts as never seen. Give its floor a collider. See that **Walk into rooms** is on. If a door is in the way, its name must hold one of the **Door words**, like Door_01.
 - **Lines on a roof the player cannot reach.** Then too little counts as hidden. Turn off **Parkour**, or lower **Reach, m** under it.
 - **Lines where a wall should stop the player.** The wall has no collider.
-- **No lines at all.** The red text under the tick says why.
+- **No lines at all.** The line with a red sign under the tick says why.
 
 After you mend a floor or a wall, the line under the tick begins with "The scene changed:". Press **Read Again**, and the lines follow.
 
@@ -168,7 +168,7 @@ What you turned off earlier is not looked at again, and it hides nothing. After 
 | Control | What it does |
 |---|---|
 | **The player** | What the player can do: only walk, also crouch and jump, or also climb and drop (at first). Fills in the numbers below; the camera height stays. More freedom means more places and fewer hidden objects. It reads Own values when you typed other numbers. |
-| **Eye height, m** | Stand: the camera over the floor, 1.7 at first. Crouch: the camera of a crouching player, 1; finds what is seen under tables. Jump: how far a jump lifts it, 0.8; finds what is seen over fences. 0 in Crouch or Jump: the player cannot. Each height adds time. |
+| **Eye height, m** | Stand: the camera over the floor, 1.7 at first. Crouch: the camera of a crouching player, 1; finds what is seen under tables. + Jump: how much a jump adds to it, 0.8; finds what is seen over fences. 0 in Crouch or + Jump: the player cannot. Each height adds time. |
 | **Parkour** | On at first. The player also gets onto boxes, ledges and roofs. Off: only where one can walk. |
 | **Reach, m** | There while **Parkour** is on. Climb: the highest ledge, 2.1 at first. Jump: the widest gap, 4. Drop: the greatest height it drops from, 4. 0 takes that move away. Set the numbers of your own game. |
 | **Player radius, m** | Half the player's width, 0.45 at first. A passage narrower than twice this is closed. Counts only where the level's own NavMesh does not reach. |
@@ -284,6 +284,7 @@ Each row begins with a word: Off, On again (it leaves the list when you save the
 ## If something is off
 
 - **"The tab does not know where the player can stand"**: there is no NavMesh and no floor with a collider. Bake a NavMesh, add colliders, or check the Player Layer in **Scene Rules…**.
+- **"The tab cannot tell where the player can stand: Unity's AI module (com.unity.modules.ai) is off in this project"**: open the Package Manager, choose the built-in packages and turn on AI. Then press **Calculate**.
 - **"Nothing to judge: the open scenes have no object with a mesh, turned on, on the chosen Layers."** Set **Layers** to Everything.
 - **"Nothing to judge: Static only is on"**: nothing is marked Static. Turn **Static only** off.
 - **"The level is too large for the Place limit"**: the places stand further apart than you asked. Raise **Place limit** if you need more care.

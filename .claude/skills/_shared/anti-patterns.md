@@ -1,6 +1,6 @@
-# Anti-patterns (canonical)
+# Anti-patterns
 
-Every entry is a symptom, a root cause, and a fix. This file is referenced as Level-3 material by every skill in this directory. Keep entries short; deep-dive explanations belong in the relevant SKILL.md.
+Every entry is a symptom, a root cause and a fix. The skills refer to entries by number: a new one goes to the end, a removed one leaves its number unused. Keep entries short; explanations belong in the SKILL.md.
 
 ## Undo and prefab pitfalls
 
@@ -14,11 +14,11 @@ Fix: use `Undo.AddComponent<T>(gameObject)`; it records the creation atomically.
 
 **3. Prefab instance override changes are not serialized.**
 Root cause: `RecordObject` alone marks the object dirty but does not mark the override on the prefab instance.
-Fix: call `Undo.RecordObject(obj, name)` first, mutate, then `PrefabUtility.RecordPrefabInstancePropertyModifications(obj)` — both calls, in that order, for every instance edit.
+Fix: call `Undo.RecordObject(obj, name)` first, mutate, then `PrefabUtility.RecordPrefabInstancePropertyModifications(obj)`. Both calls, in that order, for every instance edit.
 
 **4. `DestroyImmediate` inside a batch is unundoable.**
 Root cause: `Object.DestroyImmediate` bypasses the undo system.
-Fix: use `Undo.DestroyObjectImmediate(obj)` inside the editor; reserve raw `DestroyImmediate` for EditorWindow teardown or asset cleanup where undo does not apply.
+Fix: use `Undo.DestroyObjectImmediate(obj)` for scene objects; raw `DestroyImmediate` is for temporary objects and for a prefab's loaded contents, where undo does not apply.
 
 **5. `RegisterCreatedObjectUndo` called after subsequent `RecordObject` entries loses the prior state.**
 Root cause: the create-undo entry is inserted at the current group head; later `RecordObject` entries are orphaned across the group boundary.
@@ -32,19 +32,19 @@ Fix: always use `AssetDatabase.MoveAsset`, `AssetDatabase.RenameAsset`, `AssetDa
 
 **7. `StartAssetEditing` without paired `StopAssetEditing` locks the editor.**
 Root cause: the counter is reference-counted; unreleased increments prevent the asset pipeline from draining.
-Fix: wrap every `StartAssetEditing` in `try/finally`; on Unity 6 prefer `using (new AssetDatabase.AssetEditingScope())`.
+Fix: `using (new AssetDatabase.AssetEditingScope())`; a manual `StartAssetEditing` only with its `StopAssetEditing` in a `finally`.
 
 **8. Querying `AssetDatabase.LoadAssetAtPath` between Start/Stop returns stale or null.**
 Root cause: imports are deferred until `StopAssetEditing`; query APIs see pre-batch state.
 Fix: do all queries before entering the batch, or split the batch around the query.
 
-**9. `AssetDatabase.Refresh()` inside a loop.**
-Root cause: `Refresh` triggers a full import scan; nesting multiplies the cost quadratically.
-Fix: call `Refresh` once after the loop, or wrap the loop in `StartAssetEditing`/`StopAssetEditing`.
+**9. `AssetDatabase.Refresh()` after writing a file.**
+Root cause: `Refresh` scans the project and imports whatever changed in it, with the editor held meanwhile; in a loop it does so every time.
+Fix: import the written paths, several in one `AssetEditingScope`. CI refuses a new `Refresh`.
 
-**10. `AssetPostprocessor` without a recursion guard.**
-Root cause: the postprocessor can cause re-imports that re-enter itself.
-Fix: use a static `HashSet<string>` keyed on asset path, populated in `try`, cleared in `finally`.
+**10. A static field that tells the postprocessor something.**
+Root cause: with Parallel Import on, a model is imported in another process, where the field is empty.
+Fix: a mark in a file under `Library/` (`ImportMarks`), taken away by the import or by its owner.
 
 ## Serialization pitfalls
 
@@ -62,11 +62,11 @@ Fix: always edit via `serializedObject.FindProperty(...)` and `ApplyModifiedProp
 
 **14. `MeshFilter.mesh` in edit mode leaks a cloned mesh every access.**
 Root cause: `mesh` auto-clones the shared asset for the caller; the clone is never destroyed.
-Fix: use `sharedMesh` in editor code; if you must clone, capture the result, use it, then `Object.DestroyImmediate(clone)` when done.
+Fix: use `sharedMesh` in editor code; a copy is made with `Object.Instantiate` and destroyed by whoever made it.
 
 **15. Editing `sharedMesh` mutates the asset for all instances.**
 Root cause: `sharedMesh` is the authored asset; modifications persist across the project.
-Fix: `var clone = Object.Instantiate(filter.sharedMesh); clone.name = "…_Edit"; // edit clone`.
+Fix: change a copy and assign it with Undo (`MeshHygieneUtility.PrepareWritable` for a mesh of the shown model).
 
 ## Packaging pitfalls
 
@@ -75,20 +75,20 @@ Root cause: folders without `~` suffix are imported by AssetDatabase into the co
 Fix: rename to `Samples~` and declare entries in the `samples` array of `package.json`.
 
 **17. Asmdef with both `includePlatforms` and `excludePlatforms` populated.**
-Root cause: Unity requires exactly one of the two to be non-empty; the other must be `[]`.
+Root cause: Unity accepts one of the two lists; the other must be `[]`. Both empty means every platform.
 Fix: pick one and clear the other.
 
-**18. Editor asmdef referenced from a Runtime asmdef.**
-Root cause: Runtime code compiled for standalone player cannot resolve Editor symbols.
-Fix: move the shared code to a third Runtime asmdef that both reference, or gate Editor-only members with `#if UNITY_EDITOR` inside a Runtime-safe file.
+**18. A library that names a type of the assembly above it.**
+Root cause: assembly references go one way. Runtime cannot see Editor; here Core, Probes and Visibility cannot see the main editor assembly.
+Fix: move the shared code down, or let the upper assembly set a hook in the lower one on load (`ProbeSceneRules.ProjectSource`).
 
-**19. `"unity": "2022.3"` bump without updating CI matrix.**
-Root cause: CI still validates against an unreachable minimum.
-Fix: update the GameCI matrix and regenerate license activation for the new minimum in the same PR.
+**19. An API newer than the package's minimum Unity version, without a gate.**
+Root cause: CI runs a newer Unity than the minimum, so it compiles there and fails for a user.
+Fix: `_shared/version-gates.md`.
 
 **20. Missing `.meta` files in git.**
 Root cause: `.gitignore` excludes `.meta` patterns inadvertently.
-Fix: always commit every `.meta` file next to its asset; audit `.gitignore` for broad patterns like `*.meta`.
+Fix: commit every `.meta` file next to its asset; `meta-check.yml` names a missing one.
 
 ## Skill-authoring pitfalls
 
@@ -110,26 +110,29 @@ Fix: split overflow content into `references/` files and link from SKILL.md one 
 
 **25. Windows backslash paths in skill text.**
 Root cause: breaks path resolution on Linux/macOS CI and in `raw.githubusercontent.com` URLs.
-Fix: always use forward slashes; add a CI check that greps for `\\[A-Za-z]` patterns inside `.claude/skills/**`.
+Fix: always use forward slashes.
 
 **26. Prettier reflows single-line YAML descriptions into folded scalars.**
 Root cause: Prettier wraps long YAML string values; the parser then reads a truncated prefix.
-Fix: add `.claude/skills/**/SKILL.md` to `.prettierignore` or pin each description with `# prettier-ignore`.
+Fix: keep `.claude/skills/**/SKILL.md` in `.prettierignore`, and leave each description on one line. A colon followed by a space inside it also breaks the YAML.
 
 **27. Time-sensitive language (`Before August 2025 use old API`).**
 Root cause: the statement goes stale; Claude keeps citing outdated guidance.
-Fix: move version-scoped text into collapsible `<details>` blocks keyed by Unity version or package version.
+Fix: say what holds now; what was before is in the changelog and in git.
 
 **28. Descriptions too long for the listing.**
 Root cause: a description is limited to 1,024 characters, and `description` + `when_to_use` is cut at 1,536 in the skill listing; past the listing's whole budget (`SLASH_COMMAND_TOOL_CHAR_BUDGET`) the descriptions of the least used skills are dropped and only their names stay.
-Fix: 200–300 characters per description, the trigger words first.
+Fix: the trigger words first, and about 500 characters at most.
 
 **29. "ALWAYS invoke this skill" on every skill.**
 Root cause: the directive form triggers more reliably than "Use when …", until every skill has it and none stands out.
 Fix: keep it for the three or four skills whose rules are broken most often.
 
+**30. A skill that repeats a document.**
+Root cause: two copies drift apart, and the skill keeps teaching the old one.
+Fix: the skill says what to do and names the document or the script that holds the rule.
+
 ## Further reading
 
-- `_shared/naming-conventions.md`
-- `_shared/version-gates.md`
+- `_shared/naming-conventions.md`, `_shared/version-gates.md`
 - `_checklists/undo-safety.md`, `_checklists/prefab-safety.md`, `_checklists/batch-safety.md`, `_checklists/package-release.md`

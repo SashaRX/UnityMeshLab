@@ -469,7 +469,7 @@ namespace SashaRX.UnityMeshLab
             string text = $"Baked {(textures == 1 ? "1 texture" : textures + " textures")} ({device}).";
             if (cpuInstead) text += " The GPU could not trace the rays: the CPU did.";
             if (!string.IsNullOrEmpty(shadowsFrom)) text += " Shadows also from " + shadowsFrom + ".";
-            if (misses > 0) text += $" {misses:N0} {(misses == 1 ? "texel" : "texels")} found no source: raise Projection under Fine-tuning.";
+            if (misses > 0) text += $" {UiNumber.Count(misses)} {(misses == 1 ? "texel" : "texels")} found no source: raise Projection under Fine-tuning.";
             return (misses > 0 ? UiState.Warning : UiState.Ok, text);
         }
 

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -247,6 +248,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LodReport.Note(levels[1]), Does.Contain("texture (UV0) seams"));
         }
 
+        [Test]
+        public void EdgesThatTakeNextToNothingAwayAreNotWhatHoldsALevel()
+        {
+            Assert.That(LodChain.Holds(2006, 1958, 1000), Is.False, "48 of 2,006 triangles");
+            Assert.That(LodChain.Holds(2600, 1400, 1300), Is.True);
+            Assert.That(LodChain.Holds(1050, 1000, 1000), Is.True, "without them the level reaches its limit");
+            Assert.That(LodChain.Holds(12, 12, 4), Is.False);
+
+            // All its edges and seams let go take 2 of the cylinder's 124 triangles: its round side holds it.
+            var surface = LodTestShapes.Cylinder();
+            var settings = LodChainSettings.Default(2);
+            settings.ratios[0] = 1f / 4;
+            settings.ratios[1] = 1f / 16;
+            var held = LodChain.Run(surface, settings)[1];
+            Assert.That(held.triangles, Is.GreaterThan(held.ceiling));
+            Assert.That(held.limit, Is.EqualTo(LodLimit.Tolerance));
+            Assert.That(held.trianglesWithoutHold, Is.EqualTo(0));
+            Assert.That(LodReport.Short(held), Does.StartWith("Held by the surface"));
+
+            settings.pixelError = 2;
+            Assert.That(LodChain.Run(surface, settings)[1].triangles, Is.LessThan(held.triangles), "a larger pixel error lets it go lighter, as the tab says");
+        }
+
         /// <summary>LOD1 of the sphere with small loose pieces at a ratio of 1/30: the pieces hold it far above until pruned.</summary>
         static LodLevel SmallPiecesLod1(bool reach)
         {
@@ -283,6 +307,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(note, Does.StartWith("4"));
             Assert.That(note, Does.Contain("its limit of"));
             Assert.That(note, Does.Not.Contain(" of 263 tris"));
+        }
+
+        [Test]
+        public void ReportWritesItsNumbersTheSameOnEveryComputer()
+        {
+            var level = new LodLevel
+            {
+                triangles = 4362, ceiling = 263, error = .00858f, tolerance = .0194f, pixel = .00374f,
+                limit = LodLimit.ShapeEdge, trianglesWithoutHold = 1400
+            };
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");   // a decimal comma, and a space between the thousands
+                Assert.That(LodReport.Note(level), Does.StartWith("4,362 tris, 16.6× its limit of 263, error 8.58 mm (2.29 px, allowed 5.19 px)."));
+                Assert.That(LodReport.Short(level), Does.EndWith("(without them about 1,400)."));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

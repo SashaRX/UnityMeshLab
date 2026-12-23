@@ -162,6 +162,45 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
+        // The kind of object the model's row is by its body and its method alone, or null: whose fine-tuning a change is
+        // measured against.
+        static Preset KindOf(CollisionPlan.Model plan)
+        {
+            var method = CollisionPlan.Resolve(plan, "").method;
+            foreach (var preset in All)
+                if (preset.OfPlan && preset.target == plan.target && preset.row.method == method) return preset;
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the model's row has the corners and the triangles its kind of object sets, of those its method reads
+        /// (<paramref name="uses"/>); for a row of no kind, whether it has the ones a plan starts with.
+        /// </summary>
+        internal static bool IsTunedAsKind(CollisionPlan.Model plan, CollisionPlan.Sets uses)
+        {
+            var row = CollisionPlan.Resolve(plan, "");
+            var usual = CollisionPlan.Defaults;
+            var kind = KindOf(plan);
+            if (kind != null)
+            {
+                var alone = new CollisionPlan.Model();
+                Apply(kind, alone);
+                usual = CollisionPlan.Resolve(alone, "");
+            }
+            return ((uses & CollisionPlan.Sets.MaxVertices) == 0 || row.maxVertices == usual.maxVertices)
+                && ((uses & CollisionPlan.Sets.MaxTriangles) == 0 || row.maxTriangles == usual.maxTriangles);
+        }
+
+        /// <summary>The model's row takes the corners and the triangles of its kind of object again; of no kind, it sets none of its own.</summary>
+        internal static void TuneAsKind(CollisionPlan.Model plan)
+        {
+            var own = CollisionPlan.Find(plan, "");
+            if (own == null) return;
+            var kind = KindOf(plan);
+            own.maxVertices = kind != null ? kind.row.maxVertices : -1;
+            own.maxTriangles = kind != null ? kind.row.maxTriangles : -1;
+        }
+
         /// <summary>The preset the Simplified mode's settings are (Surface), or -1.</summary>
         internal static int Matching(CollisionSimplifier.Settings simplified)
         {

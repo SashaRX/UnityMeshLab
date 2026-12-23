@@ -22,6 +22,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeClass.Moving, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.MovingCentre));
         }
 
+        // The line on the whole set names what was found and nothing else: a row of zeros reads as a list of faults.
+        [Test]
+        public void TheLineOnTheWholeSetNamesOnlyWhatWasFound()
+        {
+            var report = new ProbeQualityReport { Probes = 2480, Players = 698, PlayersOutside = 9, Objects = 40, ClosePairs = 1 };
+            Assert.AreEqual("The whole set as Unity will blend it, 2,480 probes: of 698 places of the player 9 outside the probes; "
+                + "1 pair of probes closer than 0.6 m.", ProbeResultSummary.Quality(report));
+
+            report = new ProbeQualityReport { Probes = 8, Players = 698, PlayersOutside = 9, PlayersLeaking = 2, Objects = 40, ObjectsLeaking = 1, ProbesInColliders = 1 };
+            Assert.AreEqual("The whole set as Unity will blend it, 8 probes: of 698 places of the player 9 outside the probes and 2 with light from "
+                + "behind a wall; of 40 objects lit by the probes 1 with light from behind a wall; 1 probe in colliders.", ProbeResultSummary.Quality(report));
+
+            Assert.AreEqual("The draft as Unity will blend it, 8 probes: nothing to mend at 698 places of the player and 40 objects lit by the probes.",
+                ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, Players = 698, Objects = 40 }, ProbeResultSummary.DraftSet));
+        }
+
         // The mark beside a change of a set: the same number of receivers with a problem is not the same problems.
         [Test]
         public void AChangeThatTradesOneKindOfProblemForAnotherIsNotCalledNoWorse()

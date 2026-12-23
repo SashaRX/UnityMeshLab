@@ -104,6 +104,13 @@ namespace SashaRX.UnityMeshLab
         internal static bool Raised(Node node) =>
             node.built == Built.Proxy && node.tolerance > 0 && node.raisedTo > node.tolerance * 1.001f;
 
+        // A proxy and a wrap are made within a tolerance, and the fit measures every corner of the collider, also one deep
+        // inside the model: a largest distance past the tolerance says little about the surface a thing collides with. A
+        // compound does close hollows, so its largest distance can be a real one, and its own remark says so.
+        static bool InnerFit(Node node) =>
+            (node.built == Built.Proxy || node.built == Built.Wrap) && node.fit.Measured && node.tolerance > 0 &&
+            node.fit.max > System.Math.Max(node.tolerance, node.raisedTo) * 1.001f;
+
         /// <summary>A compound's elements were joined beyond the tolerance to fit Max Shapes.</summary>
         internal static bool Joined(Node node) =>
             node.built == Built.Compound && node.tolerance > 0 && node.joinedAt > node.tolerance * 1.001f;
@@ -155,6 +162,9 @@ namespace SashaRX.UnityMeshLab
                 lines.Add($"Fit: at most {Length(node, node.fit.max)}" + Invariant($" ({node.fit.MaxOfDiagonal:0.##%} of the size)") + $", {Length(node, node.fit.mean)} on average" +
                           (node.built == Built.Simplified ? $"; asked for {Length(node, node.requestedError)}"
                               : node.built == Built.Proxy || node.built == Built.Wrap || node.built == Built.Compound ? $"; tolerance {Length(node, node.tolerance)}" : ""));
+            if (InnerFit(node))
+                lines.Add("The largest distance can lie " + (node.leftOutParts > 0 ? "at a piece left out, or inside the model" : "inside the model") +
+                          ", where nothing touches the collider: go by the average and by the lines on the model");
             if (node.built == Built.Wrap)
                 lines.Add($"Cells of {Length(node, node.cell)}: a gap narrower than a cell is closed, what is thinner than one is thickened or lost" +
                           (node.leftOutParts > 0 ? $"; {Pieces(node.leftOutParts)} smaller than the detail left out" : ""));

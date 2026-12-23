@@ -115,10 +115,14 @@ namespace SashaRX.UnityMeshLab
                 float width = CheckLabelWidthIn(column, text);
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
                 UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
-                value = Box(value);
+                // The words turn the box as the box itself does: a press on them is what a reader of "tick it" does first.
+                bool words = GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none);
+                bool now = Box(value);
+                if (words) now = !value;
                 GUILayout.FlexibleSpace();
+                if (now != value) UiLandmarks.Pressed(label);
+                return now;
             }
-            return value;
         }
 
         /// <summary>
@@ -224,13 +228,26 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                float slider = Mathf.Max(UiTheme.NumberWidth, FieldWidth - UiTheme.RowButtonWidth - EditorGUIUtility.standardVerticalSpacing);
-                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(slider));
-                pressed = UiActions.Row(action, actionTooltip, UiTheme.RowButtonWidth);
+                float button = UiActions.RowWidth(action, UiTheme.RowButtonWidth);
+                float left = Mathf.Max(UiTheme.NumberWidth, FieldWidth - button - EditorGUIUtility.standardVerticalSpacing);
+                // Too narrow for a bar, a slider leaves its place empty and shows the number at the far end of it.
+                if (SliderHasBar(left)) value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(left));
+                else
+                {
+                    float typed = EditorGUILayout.FloatField(value, GUILayout.Width(left));
+                    if (typed != value) value = Mathf.Clamp(typed, min, max);
+                }
+                pressed = UiActions.Row(action, actionTooltip, button);
                 GUILayout.FlexibleSpace();
             }
             return value;
         }
+
+        // What Unity's slider keeps for its bar at least, and the gap before the number: less room, and it draws no bar.
+        const float SliderBarWidth = 60f, SliderGap = 5f;
+
+        /// <summary>A slider this wide draws its bar beside its number.</summary>
+        internal static bool SliderHasBar(float width) => width >= SliderBarWidth + SliderGap + EditorGUIUtility.fieldWidth;
 
         internal static int IntSlider(string label, string tooltip, int value, int min, int max)
         {

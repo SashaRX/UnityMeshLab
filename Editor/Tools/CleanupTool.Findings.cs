@@ -16,8 +16,8 @@ namespace SashaRX.UnityMeshLab
         // ── Not saved yet ──
 
         string IUvToolSave.SaveNote =>
-            "Saves what is on this model's meshes into its FBX. A result another tab still holds is saved from that tab. " +
-            "A mesh fixed here is kept only that way: saving the scene does not keep it.";
+            "Saves what is on this model's meshes into its FBX. Only this keeps a mesh fixed here: saving the scene does not. " +
+            "A result another tab still holds is saved from that tab.";
 
         // This tab has no export of its own: the hub offers the save whenever the model has an FBX.
         string IUvToolSave.SaveBlockedBy => null;
@@ -224,7 +224,7 @@ namespace SashaRX.UnityMeshLab
 
         static string Faces(DegenerateEntry d) => Counted(d.count, "face", "faces") + (d.keepsFaces ? ", kept: the mesh is skinned or has blend shapes" : "");
 
-        static string Counted(int n, string one, string many) => $"{n:N0} {(n == 1 ? one : many)}";
+        static string Counted(int n, string one, string many) => $"{UiNumber.Count(n)} {(n == 1 ? one : many)}";
 
         // The rows that count an error and an observation apart (RowLevel) do so mesh by mesh too.
         static UiState DefectLevel(MeshCheck check, DefectEntry d, UiState row)
@@ -240,17 +240,17 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Winding: return Counted(d.count, "face", "faces");
                 case MeshCheck.EmptySubmeshes: return Counted(d.count, "empty submesh", "empty submeshes");
                 case MeshCheck.Edges:
-                    if (d.count > 0) parts.Add($"{d.count:N0} non-manifold");
-                    if (d.extra > 0) parts.Add($"{d.extra:N0} open");
+                    if (d.count > 0) parts.Add($"{UiNumber.Count(d.count)} non-manifold");
+                    if (d.extra > 0) parts.Add($"{UiNumber.Count(d.extra)} open");
                     break;
                 case MeshCheck.UvArea:
                     if (d.count > 0) parts.Add(Counted(d.count, "face", "faces") + " in the lightmap UV");
-                    if (d.extra > 0) parts.Add($"{d.extra:N0} in UV0 alone");
+                    if (d.extra > 0) parts.Add($"{UiNumber.Count(d.extra)} in UV0 alone");
                     break;
                 case MeshCheck.BoneWeights:
                     if (d.detail == NotRead) return "not read (Read/Write is off)";
-                    if (d.count > 0) parts.Add($"{d.count:N0} not summing to 1");
-                    if (d.extra > 0) parts.Add($"{d.extra:N0} over 4 bones");
+                    if (d.count > 0) parts.Add($"{UiNumber.Count(d.count)} not summing to 1");
+                    if (d.extra > 0) parts.Add($"{UiNumber.Count(d.extra)} over 4 bones");
                     break;
                 default: return d.detail;
             }

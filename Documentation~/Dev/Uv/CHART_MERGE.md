@@ -3,7 +3,7 @@
 Status: living reference. "What the code does now" was read from `Editor/Geometry/UvChartMerge.cs` on 2026-12-23; the sections after it are
 the measurements of 2026-10-04 it came from, the last two in Russian.
 
-**Merge charts** (off by default) joins neighbouring islands of the Remesh & Bake atlas and packs it again. It makes fewer islands. It does not
+**Merge islands** (`mergeCharts`, off by default) joins neighbouring islands of the Remesh & Bake atlas and packs it again. It makes fewer islands. It does not
 put the seams where an artist would: see the [seam research](SEAM_RESEARCH.md).
 
 ## What the code does now
@@ -17,7 +17,7 @@ put the seams where an artist would: see the [seam research](SEAM_RESEARCH.md).
   max(4, 1.1 × the reference), the reference being the baseline for the narrow candidate and the narrow result for the broad one; at least 95%
   of the baseline's filled area; a density CV of at most max(0.02, 1.1 × the baseline).
 - A refused atlas is tried again from the baseline with fewer joins. With fast packing up to 512 px there are at most six attempts: three
-  quarters of the refused number, then halfway between the last that passed and the lowest that was refused. With brute-force packing or a
+  quarters of the refused number, then halfway between the last that passed and the lowest that was refused. With *Best packing (slow)* or a
   larger texture the number is halved until the first that passes.
 - Cancelling gives the baseline back. An attempt that fails after another has passed leaves the one that passed.
 
@@ -28,7 +28,7 @@ put the seams where an artist would: see the [seam research](SEAM_RESEARCH.md).
 
 Status: in the package since 2026-10-04; the ground for running it after the merge and for 50 iterations.
 
-Continuation of the [chart-merge experiment](../../EXPERIMENTS.md). A guarded,
+Continuation of the [chart-merge experiment](../EXPERIMENTS.md). A guarded,
 free-boundary conformal relax now runs **after a successful merge and before
 repack**, over all resulting charts. Merge remains opt-in. The original xatlas
 charting settings, merge-pair fit/limits and unmerged pipeline are unchanged.

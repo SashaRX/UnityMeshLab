@@ -1,7 +1,7 @@
 // PrefabBuilderTool.WithoutLodGroup.cs — LOD Setup with no LODGroup to work on: what to select, or the
 // LODGroup added to the selected model in one click, its meshes at the levels their names say. And what
 // the two save buttons under the tab write.
-// Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
+// Drawn through the shared layer (Editor/Ui, Documentation~/Dev/UI_GUIDELINES.md).
 
 using UnityEditor;
 using UnityEngine;
@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
             if (UiEmptyState.Draw($"'{selected.name}' has no LODGroup",
                     "This tab arranges the levels of a LODGroup. Add one: " +
                     (meshes == 1 ? "its mesh becomes LOD0, and LODs of it that are switched off go to their levels. "
-                        : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N, their switched-off LODs with them; without such names all go to LOD0. ") +
+                        : $"of its {UiNumber.Count(meshes)} meshes those named _LOD{{N}} go to LOD N, their switched-off LODs with them; without such names all go to LOD0. ") +
                     "Then add levels here, or make lighter meshes for them in LOD Gen.",
                     $"Add LODGroup to '{selected.name}'", AddLodGroupOptions.AddTooltip, ctx.ModelKeptBy))
                 AfterThisEvent(() => AddLodGroup(selected));

@@ -76,7 +76,7 @@ Drop a whole image on **RGB** of Albedo, Normal or, with **RGB input** at Whole 
 | **Follow selected model** | Takes the name and the folder from the FBX you select, or from the one FBX a selected prefab or scene object is made from. A leading SM_ is left out. Typing a name or choosing a folder turns it off. |
 | **Base name** | The files are named after it: T_ in front, the suffix behind. |
 | **T_ prefix** | Puts T_ in front of the name, unless it is there already. |
-| **Folder** | Where the files go. In Assets they get the right import settings. The folder must exist. |
+| **Folder** | Where the files go. A folder of the project is written from Assets on: Assets/Props. In Assets they get the right import settings. The folder must exist. |
 | **Browse…** | Chooses the folder in a window. |
 | **Width** | Width of all three textures in pixels. 1024 at first. |
 | **Square** | The height is the same as the width. |
@@ -88,7 +88,7 @@ Drop a whole image on **RGB** of Albedo, Normal or, with **RGB input** at Whole 
 | Control | What it does |
 |---|---|
 | **Albedo** | The colour texture, with opacity in A if you need it. Imported as colour. |
-| **Mask (MRCA)** | Grey maps, one in each channel. Imported without colour correction, so the shader gets the numbers as they are. |
+| **Mask (MRCA)** | Grey maps, one in each channel. MRCA in the name is only the ending of the file, and **Suffix** changes it: it does not say what goes where. Imported without colour correction, so the shader gets the numbers as they are. |
 | **Normal** | The normal map. It takes a whole image and is imported as a normal map. |
 
 ### In each texture

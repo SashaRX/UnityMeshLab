@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab
             if (animations > 0) gone.Add(RemeshPipeline.Count(animations, "animation"));
             if (savedUv2) gone.Add("saved UV2");
             return "This replaces the whole model with the " + (newMeshes == 1 ? "one remeshed mesh" : newMeshes + " remeshed meshes") +
-                (meshes > newMeshes ? $", in place of its {meshes:N0} meshes." : ".") +
+                (meshes > newMeshes ? $", in place of its {UiNumber.Count(meshes)} meshes." : ".") +
                 (gone.Count > 0 ? " Removed from the file: " + string.Join(", ", gone) + "." : "") +
                 " There is no Undo.";
         }

@@ -2,7 +2,7 @@
 //
 // A tab never writes a colour literal, a button height or a field width: it names
 // a role (UiRole) or a state (UiState) and the theme answers. The rules behind the
-// numbers are in Documentation~/UI_GUIDELINES.md.
+// numbers are in Documentation~/Dev/UI_GUIDELINES.md.
 using UnityEditor;
 using UnityEngine;
 
@@ -94,6 +94,11 @@ namespace SashaRX.UnityMeshLab
         /// ("Ambient Occlusion") with its arrow.
         /// </summary>
         internal const float SidebarWidth = 330f;
+        /// <summary>
+        /// The canvas keeps this much beside a tab's right column, which gives way down to its least first: less is left to
+        /// the canvas only by a divider the user drags.
+        /// </summary>
+        internal const float CanvasMinWidth = 420f;
 
         // ── The settings column of a full-window tab ──
         // A label and a field (150 + 180), a section's box and margins around them, and
