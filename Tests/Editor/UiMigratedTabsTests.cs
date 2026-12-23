@@ -87,6 +87,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Uv/SavedUv2Removal.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
+            "Editor/Tools/CleanupTool.CheckModel.cs",
             "Editor/Tools/CleanupTool.FbxFile.cs",
             "Editor/Tools/CleanupTool.Findings.cs",
             "Editor/Tools/CleanupTool.Levels.cs",

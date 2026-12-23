@@ -111,7 +111,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Less(all.IndexOf("Overwrite FBX"), all.IndexOf("Remove Saved UV2"), "the file takes the UV2 before it is removed here");
                 string unused = SidecarStore.KeptFor(data, null, false);
                 StringAssert.Contains("Sidecar UV2 Mode is off", unused, "why it can go");
-                StringAssert.Contains("Remove Saved UV2", unused);
+                StringAssert.Contains("Remove Saved UV2 in the bar over the canvas", unused);
                 StringAssert.Contains("turn the mode on", unused);
                 Assert.Less(unused.IndexOf("turn the mode on"), unused.IndexOf("Overwrite FBX"), "a save takes no UV2 the import did not put on the model");
                 StringAssert.Contains("UV2 of 'Door'", SidecarStore.KeptFor(data, new[] { "Door" }));

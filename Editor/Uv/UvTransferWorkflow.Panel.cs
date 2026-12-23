@@ -228,7 +228,8 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (go, lodIndex, rendererCount, triangleCount) in cachedSetupDetectedLods)
                     UiStatus.Line(UiState.NotRun,
                         $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)");
-                if (!UiActions.Button("Create LODGroup", "Create a LODGroup from these LOD objects, to continue. With Undo.",
+                if (!UiActions.Button("Create LODGroup",
+                        "Create a LODGroup from these LOD objects, to continue. " + AddLodGroupOptions.SwitchedOffTooltip + "With Undo.",
                         UiRole.Apply, CreateLodGroupBlockedBy)) return;
                 var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                 ctx.Refresh(lodGroup);
@@ -269,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiActions.Button("Create LODGroup",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest of a chain to LOD0, a mesh with fewer LODs than the group stays out of it or fills the levels it misses (the switch); LODGroups below are " +
-                    "replaced by the new one, their meshes parts with the LODs they have there. With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
+                    "replaced by the new one, their meshes parts with the LODs they have there. " + AddLodGroupOptions.SwitchedOffTooltip + "With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
             AddLodGroupByName(selected);
             GUIUtility.ExitGUI();
         }
@@ -312,7 +313,8 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Message(UiState.Warning, "LOD objects found next to it. Create a LODGroup, so that they take the lightmap UV too.");
                 if (UiActions.Button("Create LODGroup",
-                        "Create a LODGroup from the LOD objects found next to the selection; they then take the new lightmap UV too. With Undo.",
+                        "Create a LODGroup from the LOD objects found next to the selection; they then take the new lightmap UV too. " +
+                        AddLodGroupOptions.SwitchedOffTooltip + "With Undo.",
                         UiRole.Apply, CreateLodGroupBlockedBy))
                 {
                     var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);

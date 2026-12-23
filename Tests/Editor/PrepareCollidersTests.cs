@@ -530,6 +530,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACollisionNodeTheRootsColliderIsTakenFor_IsNamedInTheReport_UnlessItCollides()
+        {
+            var root = Root("Column");
+            root.AddComponent<MeshCollider>().sharedMesh = Box("Column_COL", 1);
+            var col = Node(root, "Column_COL", Box("Column_COL", 2));
+
+            foreach (var result in new[] { PrepareRunner.Preview(PrepareTarget.ForSceneObject(root), new[] { new ColliderStep() }), Apply(root, new ColliderStep()) })
+            {
+                var line = result.Steps.Single().Report.Lines.Single(l => l.subject == "'Column_COL'");
+                Assert.AreEqual(PrepareLevel.Warning, line.level, result.ToString());
+                StringAssert.Contains("no collider made", line.message);
+            }
+            Assert.IsNull(col.GetComponent<Collider>());
+
+            col.AddComponent<BoxCollider>();
+            Assert.IsFalse(Apply(root, new ColliderStep()).Steps.Single().Report.Lines.Any(l => l.subject == "'Column_COL'"), "it collides");
+            Object.DestroyImmediate(col.GetComponent<BoxCollider>());
+            root.GetComponent<MeshCollider>().sharedMesh = col.GetComponent<MeshFilter>().sharedMesh;
+            Assert.IsFalse(Apply(root, new ColliderStep()).Steps.Single().Report.Lines.Any(l => l.subject == "'Column_COL'"), "the root collides by its mesh");
+        }
+
+        [Test]
         public void Apply_WithoutCollisionNodesCollidesWithTheCoarsestLodAndKeepsItsRenderers()
         {
             var root = Root("Crate");

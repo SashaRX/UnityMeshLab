@@ -50,6 +50,7 @@ namespace SashaRX.UnityMeshLab
 
         // What a new LODGroup takes by the names, on both buttons that make one: they differ in the LODGroups further down.
         const string ByNameTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. ";
+        internal const string SwitchedOffTooltip = "Meshes that are switched off go in too and are switched on. ";
         const string LevelsTooltip = "A part with fewer LODs than the others follows the switch \"" + Label + "\". Without such names all the " +
             "meshes are one level. The model is hidden only when it is lower than 1 % of the screen. Collision meshes stay as they are. ";
 
@@ -58,7 +59,7 @@ namespace SashaRX.UnityMeshLab
             "A LODGroup further down stays with its meshes; Create LODGroup in LOD Gen takes them into the new one. One Undo step.";
 
         /// <summary>Create LODGroup of LOD Gen (<see cref="LodHierarchy.CreateByName(GameObject, bool, out int, out int, out int)"/>).</summary>
-        internal const string CreateTooltip = ByNameTooltip + "Meshes that are switched off go in too and are switched on. " + LevelsTooltip +
+        internal const string CreateTooltip = ByNameTooltip + SwitchedOffTooltip + LevelsTooltip +
             "A LODGroup further down is replaced by the new one: its meshes are parts with the LODs they have there. Add LODGroup in LOD Setup leaves it as it is. One Undo step.";
 
         /// <summary>What Create LODGroup does to the LODGroups below the selected object, said over the button: "" for none.</summary>

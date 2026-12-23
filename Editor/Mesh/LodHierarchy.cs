@@ -509,20 +509,34 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Adds a LODGroup to the parent of detected LOD siblings (<c>Foo_LOD0</c>,
         /// <c>Foo_LOD2</c> …), one slot per sibling in list order (gaps close up), the
-        /// distances of <see cref="Transition"/>, each sibling's renderers in its slot.
+        /// distances of <see cref="Transition"/>, each sibling's renderers in its slot
+        /// (<see cref="SiblingRenderers"/>), those switched off switched on. One Undo step.
         /// </summary>
         internal static LODGroup CreateFromSiblings(List<(GameObject go, int lodIndex)> siblings)
         {
             if (siblings == null || siblings.Count == 0 || siblings[0].go == null || siblings[0].go.transform.parent == null) return null;
             var lodRoot = siblings[0].go.transform.parent.gameObject;
-            var lodGroup = GroupOn(lodRoot);
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(CreateByNameUndo);
             var lods = new LOD[siblings.Count];
             for (int i = 0; i < siblings.Count; i++)
-                lods[i] = new LOD(Transition(i, siblings.Count), siblings[i].go.GetComponentsInChildren<Renderer>());
+            {
+                lods[i] = new LOD(Transition(i, siblings.Count), SiblingRenderers(siblings[i].go));
+                foreach (var r in lods[i].renderers) Show(r, lodRoot.transform, CreateByNameUndo);
+            }
+            var lodGroup = GroupOn(lodRoot);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
+            Undo.CollapseUndoOperations(undoGroup);
             return lodGroup;
         }
+
+        /// <summary>
+        /// What <see cref="CreateFromSiblings"/> puts into the level of <paramref name="sibling"/>: its renderers, switched
+        /// off or not, collision meshes left out.
+        /// </summary>
+        internal static Renderer[] SiblingRenderers(GameObject sibling) => sibling.GetComponentsInChildren<Renderer>(true)
+            .Where(r => !UvToolContext.UnderCollisionNode(r.transform, sibling.transform)).ToArray();
 
         // One LODGroup per GameObject: AddComponent on a root that already has one returns
         // null (and logs), so the existing component is recorded for Undo and reused.

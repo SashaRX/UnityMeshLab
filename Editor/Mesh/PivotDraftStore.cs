@@ -87,8 +87,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every edit writes the record anew, and each step holds the whole tree: of a model of thousands of nodes only the
-        // last steps are kept.
-        const int KeptNodes = 20000;
+        // last steps are kept, and none when the tree alone has more nodes than this.
+        internal const int KeptNodes = 20000;
 
         static List<PivotHierarchyDraft.Saved> Newest(IReadOnlyList<PivotHierarchyDraft.Saved> before)
         {
