@@ -2,6 +2,7 @@
 // names of the tab's own fields and buttons: what the calculation throws names its variables.
 // The labels such a sentence sends the user to stand here too, so that both change together.
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 
 namespace SashaRX.UnityMeshLab
@@ -131,6 +132,18 @@ namespace SashaRX.UnityMeshLab
             start += from.Length;
             int end = text.IndexOf(to, start, StringComparison.Ordinal);
             return end < 0 ? text.Substring(start) : text.Substring(start, end - start);
+        }
+
+        /// <summary>
+        /// Why a save into the models' FBX files stopped at <paramref name="file"/>, and what it left: nothing, or the new
+        /// normals in the files of <paramref name="left"/>, which could not be put back.
+        /// </summary>
+        internal static string OverwriteStopped(string file, IReadOnlyCollection<string> left)
+        {
+            string stopped = $"{file} could not be written or imported (the Console says why), ";
+            if (left.Count == 0) return stopped + "so nothing is saved: every file is as it was before.";
+            string they = left.Count == 1 ? "It holds" : "They hold", them = left.Count == 1 ? "it" : "them";
+            return stopped + $"and the save could not be taken back from {string.Join(", ", left)}. {they} the new normals: reimport {them} once the cause is fixed.";
         }
 
         /// <summary>"3 LODs", or "1 mesh" for a plant without levels.</summary>

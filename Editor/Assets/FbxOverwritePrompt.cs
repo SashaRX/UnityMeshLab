@@ -2,7 +2,7 @@
 //
 // A save that overwrites files asks once, with every file it would write in one list:
 // Cancel writes none, Save All writes every one, and the boxes pick the files Save
-// Selected writes. Each row says, in a few words, what the save changes in the file
+// Selected writes (of one file alone there is nothing to pick). Each row says, in a few words, what the save changes in the file
 // ("UV2, colours · LOD1–2 added", FbxSaveChanges), how many of its meshes, and how many
 // objects in the open scenes show the model: a model placed several times changes
 // everywhere it stands, and the row says so before the write.
@@ -43,6 +43,8 @@ namespace SashaRX.UnityMeshLab
         internal readonly List<FbxOverwriteRow> rows;
         /// <summary>The save can write some of the files: the ticks and Save Selected are offered. Off for a save that is written whole.</summary>
         internal bool Partial = true;
+        /// <summary>Whether there is a pick to make: one file alone is saved or not, by the save's own button.</summary>
+        internal bool Picks => Partial && rows.Count > 1;
         /// <summary>The save writes each file anew (a rebuild): its structure, names and placements may change, not only what is named.</summary>
         internal bool Rewrites;
         /// <summary>What of the files' content is gone after the save, in a sentence or two; null when nothing is.</summary>
@@ -251,8 +253,8 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Message(UiState.Warning, choice.Loses);
             EditorGUILayout.Space(UiTheme.RowGap);
 
-            if (choice.Partial) DrawPickAll();
-            else UiStatus.Note("These files are saved together: all of them or none.");
+            if (choice.Picks) DrawPickAll();
+            else if (choice.rows.Count > 1) UiStatus.Note("These files are saved together: all of them or none.");
             UiList.Header((null, CheckColumn), ("FBX", FileColumn), ("Changes", 0f), ("Meshes", MeshesColumn), ("In scenes", PlacedColumn), (null, PingColumn));
             UiList.Rows(ref scroll, ref viewHeight, choice.rows, DrawRow);
             RowKeys();
@@ -260,10 +262,10 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.Space(UiTheme.SectionGap);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button("Cancel", "Save nothing. The edits stay in the scene, unsaved.", UiRole.Neutral, null, GUILayout.Width(ButtonWidth)))
+                if (UiActions.Button("Cancel", "Save nothing. The files stay as they are, and what was not saved stays unsaved.", UiRole.Neutral, null, GUILayout.Width(ButtonWidth)))
                     Finish(null);
                 GUILayout.FlexibleSpace();
-                if (choice.Partial && UiActions.Button($"Save Selected ({choice.Picked})", "Overwrite only the ticked files; the others keep their edits unsaved.",
+                if (choice.Picks && UiActions.Button($"Save Selected ({choice.Picked})", "Overwrite only the ticked files. The others stay as they are, and what is not saved into them stays unsaved.",
                         UiRole.Overwrite, choice.SelectedBlockedBy, GUILayout.Width(ButtonWidth)))
                     Finish(choice.Selected());
                 if (UiActions.Button($"Save All ({choice.rows.Count})", "Overwrite every file in the list.", UiRole.Overwrite, null,
@@ -305,7 +307,7 @@ namespace SashaRX.UnityMeshLab
             if (UiKeys.Moves(key)) { focus = at; Repaint(); return; }
             if (at < 0 || at >= choice.rows.Count) return;
             var row = choice.rows[at];
-            if (key == UiKey.Toggle && choice.Partial) row.save = !row.save;
+            if (key == UiKey.Toggle && choice.Picks) row.save = !row.save;
             else if (key == UiKey.Enter) Ping(row);
             else return;
             UiKeys.Use(ListKeys);
@@ -324,8 +326,8 @@ namespace SashaRX.UnityMeshLab
             using (var scope = UiList.Row(index == focus, focusedWindow == this))
             {
                 if (UiList.Pressed(ListKeys, scope.rect)) focus = index;
-                using (new EditorGUI.DisabledScope(!choice.Partial))
-                    row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
+                if (choice.Picks) row.save = EditorGUILayout.Toggle(row.save, GUILayout.Width(CheckColumn));
+                else GUILayout.Label(GUIContent.none, GUILayout.Width(CheckColumn));
                 GUILayout.Label(new GUIContent(row.FileName, row.path), GUILayout.Width(FileColumn));
                 // The words take what the row leaves them and are cut there; the tooltip holds them whole.
                 var changes = GUILayoutUtility.GetRect(GUIContent.none, EditorStyles.label, GUILayout.ExpandWidth(true));

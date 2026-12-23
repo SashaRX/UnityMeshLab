@@ -426,7 +426,10 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                if (mode != CollisionMode.Parts) return "These settings are kept on this computer, the same for every model of this project.";
+                // The way is one of the settings, which are the project's: the next model opens in it, and has to say so.
+                if (mode != CollisionMode.Parts)
+                    return $"{ModeOptions[Array.IndexOf(ModeOrder, mode)].text} and its settings are kept for the whole project, on this computer, not with the model: " +
+                        "every model you pick opens this way until you press another kind of object above.";
                 if (!CollisionPlan.SetsAnything(plan)) return null;
                 if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
                 return planHasSidecar || PostprocessorDefineManager.IsEnabled()
@@ -695,7 +698,7 @@ namespace SashaRX.UnityMeshLab
             convexVolumeError = UiFields.Slider("Volume Error (%)", "How much a hull's volume may differ from what it covers. Larger: cutting stops earlier, with fewer hulls and more detail closed.", convexVolumeError, .1f, 100f);
             convexResolution = Mathf.Clamp(UiFields.Int("Voxels", "Small cubes the whole mesh is filled with, 10,000 to 1,000,000. More: more exact, and slower.", convexResolution), 10000, 1000000);
             convexFillMode = UiFields.Popup("Inside Is", "How the inside of a mesh is told from the outside. Flood Fill: for closed meshes. Surface Only: the mesh is a hollow shell. Raycast Fill: for meshes with holes.", convexFillMode, FillModeNames);
-            convexMaxRecursionDepth = UiFields.IntSlider("Cuts in a Row", "How many times a piece may be cut again. More: finer, slower, and more memory.", convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
+            convexMaxRecursionDepth = UiFields.IntSlider("Cuts in a Row", "How many times a piece may be cut again. It starts at the most there is. Fewer: quicker, less memory, and coarser hulls.", convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
             convexMinEdgeLength = UiFields.IntSlider("Smallest Cut (voxels)", "A piece narrower than this many voxels is not cut again. Smaller: more detail.", convexMinEdgeLength, 1, 8);
             convexShrinkWrap = UiFields.Check("Shrink to the Surface", "Move the hulls' corners from the voxels back onto the model's surface. A closer fit; turn it off only if hulls come out spiky.", convexShrinkWrap);
             convexFindBestPlane = UiFields.Check("Search for the Best Cut", "Try more places for each cut than the middle. Slower, sometimes a better fit.", convexFindBestPlane);
@@ -803,7 +806,8 @@ namespace SashaRX.UnityMeshLab
         void StartGenerate()
         {
             var job = GenerateJob();
-            if (job != null) Run(job);
+            // Nothing to make collision from: a lesson that waits for the meshes does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
         }
 
         /// <summary>
@@ -1180,7 +1184,7 @@ namespace SashaRX.UnityMeshLab
         {
             string name = source.path ?? source.mesh.name;
             if (result.elementReports != null && result.elementReports.Count > 0)
-                UvtLog.Info($"Collision elements for {source.mesh.name}: {ElementSummary(result.elementReports)}");
+                UvtLog.Info($"Collision pieces for {source.mesh.name}: {ElementSummary(result.elementReports)}");
             if (result.closedOpening > 0)
                 UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
@@ -1220,7 +1224,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string ElementSummary(List<CollisionMeshBuilder.ElementReport> reports) =>
-            $"{reports.Count} elements: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
+            $"{reports.Count} pieces: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.RemeshDecimate)} remesh, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Decimate)} decimate, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Source)} original; " +

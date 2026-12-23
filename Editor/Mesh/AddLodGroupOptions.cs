@@ -48,10 +48,27 @@ namespace SashaRX.UnityMeshLab
                 : "A part with fewer LODs stays out of the LODGroup: always drawn, never switched.");
         }
 
-        internal const string AddTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. Their LODs that are " +
-            "switched off go in too and are switched on. A part with fewer LODs than " +
-            "the others follows the switch \"" + Label + "\". Without such names all the meshes are one level, hidden only when the model is lower than 1 % of the screen. " +
-            "Collision meshes and the meshes of a LODGroup further down stay as they are. One Undo step.";
+        // What a new LODGroup takes by the names, on both buttons that make one: they differ in the LODGroups further down.
+        const string ByNameTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. ";
+        const string LevelsTooltip = "A part with fewer LODs than the others follows the switch \"" + Label + "\". Without such names all the " +
+            "meshes are one level. The model is hidden only when it is lower than 1 % of the screen. Collision meshes stay as they are. ";
+
+        /// <summary>Add LODGroup of LOD Setup and Cleanup (<see cref="AddTo"/>).</summary>
+        internal const string AddTooltip = ByNameTooltip + "Their LODs that are switched off go in too and are switched on. " + LevelsTooltip +
+            "A LODGroup further down stays with its meshes; Create LODGroup in LOD Gen takes them into the new one. One Undo step.";
+
+        /// <summary>Create LODGroup of LOD Gen (<see cref="LodHierarchy.CreateByName(GameObject, bool, out int, out int, out int)"/>).</summary>
+        internal const string CreateTooltip = ByNameTooltip + "Meshes that are switched off go in too and are switched on. " + LevelsTooltip +
+            "A LODGroup further down is replaced by the new one: its meshes are parts with the LODs they have there. Add LODGroup in LOD Setup leaves it as it is. One Undo step.";
+
+        /// <summary>What Create LODGroup does to the LODGroups below the selected object, said over the button: "" for none.</summary>
+        internal static string ReplacedWords(int groupsBelow)
+        {
+            if (groupsBelow == 0) return "";
+            return groupsBelow == 1
+                ? " The LODGroup below it is replaced by the new one, which takes its meshes as parts. Add LODGroup in LOD Setup leaves it as it is."
+                : $" The {groupsBelow:N0} LODGroups below it are replaced by the new one, which takes their meshes as parts. Add LODGroup in LOD Setup leaves them as they are.";
+        }
 
         /// <summary>
         /// Add LODGroup: a LODGroup on <paramref name="model"/> of the meshes a model without one is counted by

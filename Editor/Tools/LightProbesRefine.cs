@@ -33,12 +33,25 @@ namespace SashaRX.UnityMeshLab
                 Later(RefineFromBake);
             UiStatus.Note("Moves or removes the dark probes of the draft, takes out the unneeded ones and adds the missing ones. The scene changes when you write the "
                 + "draft (step 3).");
+            // Read on Layout: the pane beside may drop a room no longer listed between two events of a frame.
+            if (Event.current.type == EventType.Layout)
+                refinesRoom = gapRoom?.label;
+            if (refinesRoom != null)
+                UiStatus.Line(UiState.Warning, RefinesOneRoomWords(refinesRoom));
             UiStatus.Note(refined);
             if (refinedBefore != null && refinedAfter != null)
                 UiStatus.Line(ProbeResultSummary.QualityNotWorse(refinedBefore, refinedAfter) ? UiState.Ok : UiState.Warning,
                     ProbeResultSummary.QualityChange(refinedBefore, refinedAfter),
                     "The draft against the places of the player, the objects and the walls of the last Calculate, with the probes joined as Unity will.");
         }
+
+        // The room the refinement is limited to, in words; null: the whole draft.
+        string refinesRoom;
+
+        // The room chosen for the list limits the refinement too: said where its button is, or a whole draft seems refined.
+        internal static string RefinesOneRoomWords(string room) =>
+            (room == BakedProbeCheck.Room.Outside.label ? "Only the probes in no room are refined. They are" : $"Only this room is refined: {room}. It is")
+            + " chosen under Room, over the list of missing probes; choose Every room there to refine the whole draft.";
 
         string RefineBlockedBy
         {
@@ -159,14 +172,14 @@ namespace SashaRX.UnityMeshLab
             StartBakeCheck(job, "The refinement could not start.");
         }
 
-        // The bake's findings stand, but the draft the job was for was put away: the tab was left (DeactivateDraft), and what is
-        // shown now is a fresh read of its file. What was changed before that is in it; a change that did not come is said.
+        // The bake's findings stand, but the draft the job was for was put away: its scene was closed or saved over another one's
+        // draft. What was changed before that is in its file; a change that did not come is said.
         void SayDraftPutAway(UiJobOutcome outcome, ProbeBakedRefine.Outcome? done)
         {
             if (done.HasValue)
                 refined = done.Value.Summary();
             else if (outcome != UiJobOutcome.Cancelled)
-                bakedError = "The tab was left before the draft was refined: nothing was changed. Refine it again and stay on the tab until it is done.";
+                bakedError = "The draft was put away before it was refined, so nothing was changed: its scene was closed or saved over another one. Refine it again.";
             Repaint();
         }
 

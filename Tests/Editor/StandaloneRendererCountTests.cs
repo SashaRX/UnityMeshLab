@@ -50,6 +50,35 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UvToolContext.StandaloneRenderers(root).Count, StandaloneRendererCount.Of(root, null));
             Assert.AreEqual(40, StandaloneRendererCount.Of(root, null));
             Assert.AreEqual(0, StandaloneRendererCount.Of(null, null));
+            Assert.AreEqual(0, StandaloneRendererCount.SkinnedOf(root));
+        }
+
+        GameObject Skinned(string name, Transform parent)
+        {
+            var go = Part(name, parent);
+            var mesh = go.GetComponent<MeshFilter>().sharedMesh;
+            Object.DestroyImmediate(go.GetComponent<MeshRenderer>());
+            Object.DestroyImmediate(go.GetComponent<MeshFilter>());
+            go.AddComponent<SkinnedMeshRenderer>().sharedMesh = mesh;
+            return go;
+        }
+
+        [Test]
+        public void ACharactersSkinnedMeshesAreCountedApart()
+        {
+            var root = Part("Soldier", null, false);
+            Skinned("Body", root.transform);
+            Skinned("Head", root.transform);
+            Skinned("Hidden", root.transform).GetComponent<SkinnedMeshRenderer>().enabled = false;
+            var lods = Part("WithLods", root.transform, false);
+            lods.AddComponent<LODGroup>();
+            Skinned("InLodGroup", lods.transform);
+
+            Assert.AreEqual(0, StandaloneRendererCount.SkinnedOf(root), "Not counted yet");
+            StandaloneRendererCount.Of(root, null);
+            StandaloneRendererCount.RunToEnd();
+            Assert.AreEqual(0, StandaloneRendererCount.Of(root, null), "No mesh a model without a LODGroup takes");
+            Assert.AreEqual(2, StandaloneRendererCount.SkinnedOf(root));
         }
     }
 }

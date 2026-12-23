@@ -72,33 +72,36 @@ namespace SashaRX.UnityMeshLab
             try {
                 int native = meshLabRemeshVersion();
                 if (native != AbiVersion)
-                    throw new InvalidOperationException("Unsupported remesh native ABI: expected " + AbiVersion + ", the loaded plugin reports " + native +
-                        ". Update this package to the commit whose Build Native Libraries run finished, then restart Unity.");
+                    throw new InvalidOperationException(NativeLibraryWords.OtherVersion("remesh", native, AbiVersion));
                 requiredExports();
             }
             catch (Exception e) when (e is DllNotFoundException || e is EntryPointNotFoundException || e is BadImageFormatException) {
-                throw new InvalidOperationException("Remesh requires rebuilt native plugins. Install the binaries from Build Native Libraries for this commit, then restart Unity.", e);
+                throw new InvalidOperationException(NativeLibraryWords.Missing, e);
             }
         }
 
+        /// <summary>resolutionField: the field of the caller's tab that sets the resolution, as a message names it.</summary>
+        internal static IndexedMesh Voxelize(Vector3[] positions, int[] indices, RemeshSettings settings, CancellationToken token, string resolutionField)
+            => VoxelizeCaptured(positions, indices, settings, token, "", resolutionField: resolutionField);
+
         public static IndexedMesh Voxelize(Vector3[] positions, int[] indices, RemeshSettings settings, CancellationToken token)
-            => VoxelizeCaptured(positions, indices, settings, token, "");
+            => Voxelize(positions, indices, settings, token, AnyResolution);
 
         internal static IndexedMesh VoxelizeCaptured(Vector3[] positions, int[] indices, RemeshSettings settings,
             CancellationToken token, string node, Vector3[] donorPositions = null, int[] donorIndices = null,
-            RemeshPlanarCap.Support support = null)
+            RemeshPlanarCap.Support support = null, string resolutionField = AnyResolution)
         {
             settings.Validate();
             token.ThrowIfCancellationRequested();
             uint flags = (settings.solve ? 1u : 0u) | (settings.shell ? 2u : 0u);
             int resolution = settings.voxelResolution;
-            var result = VoxelizeRaw(positions, indices, resolution, flags, token);
+            var result = VoxelizeRaw(positions, indices, resolution, flags, token, resolutionField);
             return GuardVoxelSolid(result, flags, resolution, token,
-                retryFlags => VoxelizeRaw(positions, indices, resolution, retryFlags, token),
+                retryFlags => VoxelizeRaw(positions, indices, resolution, retryFlags, token, resolutionField),
                 (first, rejected, rejectedFlags, reason) => RemeshGeometryDiagnostics.CaptureFailure(
                     donorPositions ?? positions, donorIndices ?? indices, first, rejected, settings, "Voxel solid preflight", node, reason,
                     resolution, flags, rejectedFlags, support),
-                () => VoxelizeRaw(positions, indices, resolution, 0, token, manifold: true)).PrepareChannels(token);
+                () => VoxelizeRaw(positions, indices, resolution, 0, token, resolutionField, manifold: true)).PrepareChannels(token);
         }
 
         // A raw solid voxel result must be closed BEFORE source trimming. Otherwise
@@ -177,7 +180,8 @@ namespace SashaRX.UnityMeshLab
             return candidate.PrepareChannels(token);
         }
 
-        static IndexedMesh VoxelizeRaw(Vector3[] positions, int[] indices, int resolution, uint flags, CancellationToken token, bool manifold = false)
+        static IndexedMesh VoxelizeRaw(Vector3[] positions, int[] indices, int resolution, uint flags, CancellationToken token,
+            string resolutionField, bool manifold = false)
         {
             IntPtr handle = IntPtr.Zero;
             try {
@@ -188,11 +192,11 @@ namespace SashaRX.UnityMeshLab
                     meshLabVoxelRemesh(packed, (uint)positions.Length, indices, (uint)indices.Length,
                     resolution, flags, out handle, out vertexCount, out indexCount);
                 token.ThrowIfCancellationRequested();
-                if (code != 0) throw new InvalidOperationException("Voxel remesh failed: " + Error(code));
+                if (code != 0) throw new InvalidOperationException(VoxelError(code, resolutionField));
                 return CopyMesh(handle, vertexCount, indexCount);
             }
             catch (EntryPointNotFoundException e) when (manifold) {
-                throw new InvalidOperationException("Solid voxel recovery requires the rebuilt native plugin. Update Mesh Lab after Build Native Libraries finishes and restart Unity.", e);
+                throw new InvalidOperationException(NativeLibraryWords.Missing, e);
             }
             finally { if (handle != IntPtr.Zero) MeshSimplifier.meshLabMeshDestroy(handle); }
         }
@@ -313,7 +317,7 @@ namespace SashaRX.UnityMeshLab
                     Mathf.PI, 0f,
                     options, (uint)options.Length, out handle, out uint vertexCount, out uint indexCount, out uint charts);
                 token.ThrowIfCancellationRequested();
-                if (code != 0) throw new InvalidOperationException("UV unwrap failed: " + Error(code));
+                if (code != 0) throw new InvalidOperationException(UnwrapError(code));
                 // Vertex layout is sixteen float32: position, normal, UV0, tangent.
                 var data = new float[checked((int)vertexCount * 16)];
                 var result = new Geometry { positions = new Vector3[vertexCount], normals = new Vector3[vertexCount],
@@ -512,17 +516,34 @@ namespace SashaRX.UnityMeshLab
             return new IndexedMesh { positions = result.positions, indices = result.indices };
         }
 
-        static string Error(int code)
+        // A caller with no field of its own for the resolution.
+        const string AnyResolution = "the voxel resolution";
+
+        // The codes of Native~/src/remesh.cpp.
+        const int BadInput = 1, TooManyTriangles = 2, NothingLeft = 3, UnwrapRefused = 4, SeveralAtlases = 5, NoAtlas = 7, PointsWithoutUv = 8;
+
+        /// <summary>Why no surface was made of a model, and the field to change.</summary>
+        internal static string VoxelError(int code, string resolutionField)
         {
             switch (code) {
-                case 1: return "invalid geometry or settings";
-                case 2: return "intermediate mesh exceeds five million triangles; reduce voxel resolution";
-                case 3: return "empty output; increase voxel resolution or reduce simplification";
-                case 4: return "UV unwrap rejected the remeshed geometry";
-                case 5: return "UV unwrap needs multiple atlases; reduce padding or increase texture resolution";
-                case 7: return "UV unwrap produced no usable atlas";
-                case 8: return "UV unwrap returned invalid or unmapped vertices";
-                default: return "native allocation or processing error";
+                case BadInput: return "The new surface could not be made: the mesh it is made from has no size, points that are no numbers, or more than five million triangles.";
+                case TooManyTriangles: return $"The new surface needs more than five million triangles. Lower {resolutionField}.";
+                case NothingLeft: return $"The new surface came out empty. Raise {resolutionField}.";
+                default: return "The new surface could not be made: the memory ran out, or Mesh Lab's library stopped on an error.";
+            }
+        }
+
+        /// <summary>Why the new mesh got no UVs, and the fields of Remesh &amp; Bake to change.</summary>
+        internal static string UnwrapError(int code)
+        {
+            switch (code) {
+                case BadInput: return "The unwrap stopped: the mesh has no size, points that are no numbers, or more than five million triangles.";
+                case NothingLeft: return "The mesh has no faces left to unwrap. Lower 'Maximum error' in Simplify.";
+                case UnwrapRefused: return "The unwrap does not take this mesh. Change the settings of Remesh or Simplify, and run again.";
+                case SeveralAtlases: return "The islands do not fit into one texture. Lower 'Space between islands' in Normals & UV, or take a larger 'Texture size'.";
+                case NoAtlas: return "The unwrap gave no UVs that can be used. Change the settings of Normals & UV, and run again.";
+                case PointsWithoutUv: return "The unwrap left a part of the mesh without UVs. Change the settings of Normals & UV, and run again.";
+                default: return "The unwrap stopped: the memory ran out, or Mesh Lab's library stopped on an error.";
             }
         }
     }

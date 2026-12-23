@@ -527,7 +527,9 @@ namespace SashaRX.UnityMeshLab
             // A group inside a prefab instance keeps the probes as an override only when told so.
             if (PrefabUtility.IsPartOfPrefabInstance(target))
                 PrefabUtility.RecordPrefabInstancePropertyModifications(target);
-            EditorSceneManager.MarkSceneDirty(target.gameObject.scene);
+            // The group, not its scene: told only that the scene changed, the tab could not tell that the walls did not
+            // (ProbeSceneChanges), and the result would be out of date by its own write.
+            EditorUtility.SetDirty(target);
 
             var back = target.probePositions.Select(local => target.transform.TransformPoint(local)).ToArray();
             if (back.Length != probes.Count)

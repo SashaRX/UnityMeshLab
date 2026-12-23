@@ -1,7 +1,7 @@
-// PivotTool.Elements.cs — reStruct's Elements: the picked mesh's elements coloured in the 3D view, matched
-// across its LODs (PivotElements, the paint library's keys), picked by clicks (one key = that element on
-// every LOD). Reading the meshes is one short main-thread step; the elements, their matching and the ray
-// trees are worked out on a worker.
+// PivotTool.Elements.cs — reStruct's Take pieces out: the picked mesh's pieces (elements in the code: a stretch of its
+// surface that touches no other) coloured in the 3D view, matched across its LODs (PivotElements, the paint library's
+// keys), picked by clicks (one key = that element on every LOD). Reading the meshes is one short main-thread step; the
+// elements, their matching and the ray trees are worked out on a worker.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
@@ -25,8 +25,8 @@ namespace SashaRX.UnityMeshLab
         readonly HashSet<Transform> elementModels = new HashSet<Transform>();
 
         const string ElementsTooltip =
-            "Gives each element of the picked mesh (a piece whose polygons touch no other piece's) its own colour in the 3D view, the same colour " +
-            "on every LOD. Click an element in the 3D view to pick it, again to drop it; it is picked on every LOD at once.";
+            "Gives each piece of the picked mesh (a stretch of its surface that touches no other) its own colour in the 3D view, the same colour " +
+            "on every LOD. Click a piece in the 3D view to pick it, again to drop it; it is picked on every LOD at once.";
 
         bool ElementsShown => showElements && part == Part.Meshes && elements != null && elements.Ready && elementOverlays != null
             && ReferenceEquals(elements.target, target) && elements.node == edited;
@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
             bool hasMesh = Node.hasMesh;
             if (showElements && hasMesh && elements == null && !elementsWorking && elementsProblem == null && JobBlockedBy == null) Later(StartElements);
 
-            UiSection.Draw("Take elements out", () =>
+            UiSection.Draw("Take pieces out", () =>
             {
                 if (!hasMesh)
                 {
@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (UiActions.Chip(ref showElements, "Show Elements", ElementsTooltip))
+                    if (UiActions.Chip(ref showElements, "Show Pieces", ElementsTooltip))
                     {
                         elementsProblem = null;
                         Repaint();
@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
                     if (ElementsShown && elements.lods.Count > 1)
                     {
                         var names = elements.lods.Select(l => new GUIContent(l.lodIndex >= 0 ? "LOD" + l.lodIndex : l.name,
-                            $"Show the elements of '{l.name}' in the 3D view")).ToArray();
+                            $"Show the pieces of '{l.name}' in the 3D view")).ToArray();
                         int chosen = UiActions.Segments(elementsLod, names);
                         if (chosen != elementsLod) { elementsLod = chosen; Repaint(); }
                     }
@@ -64,44 +64,44 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (!showElements)
                 {
-                    UiStatus.Note("Colours the elements (separate pieces) of the mesh in the 3D view, to pick those that become a part of their own.");
+                    UiStatus.Note("Colours the pieces of the mesh in the 3D view (stretches of its surface that touch no other), to pick those that become a part of their own.");
                     return;
                 }
                 if (elementsProblem != null) { UiStatus.Line(UiState.Error, elementsProblem); return; }
                 if (!ElementsShown)
                 {
-                    UiStatus.Line(UiState.Running, elementsWorking ? "Finding the elements and matching them across the LODs…"
+                    UiStatus.Line(UiState.Running, elementsWorking ? "Finding the pieces and matching them across the LODs…"
                         : JobBlockedBy ?? "Starting…");
                     return;
                 }
-                if (canvasInUv) DrawShow3D("The view shows the UV layout: the elements to click are on the model.");
-                UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {l.elements} element(s)")),
-                    "How many elements each LOD has. An element of a lower LOD takes the colour of the nearest one of the first.");
+                if (canvasInUv) DrawShow3D("The view shows the UV layout: the pieces to click are on the model.");
+                UiStatus.Line(UiState.Ok, string.Join(" · ", elements.lods.Select(l => $"{l.name}: {l.elements} piece(s)")),
+                    "How many pieces each LOD has. A piece of a lower LOD takes the colour of the nearest one of the first.");
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    string picked = pickedElements.Count == 0 ? "Nothing picked: click an element in the 3D view"
+                    string picked = pickedElements.Count == 0 ? "Nothing picked: click a piece in the 3D view"
                         : "Picked: " + string.Join(", ", elements.lods.Select((l, i) => $"{(l.lodIndex >= 0 ? "LOD" + l.lodIndex : l.name)} {elements.Count(i, pickedElements)}"));
                     UiStatus.Line(pickedElements.Count == 0 ? UiState.NotRun : UiState.Ok, picked,
-                        "Elements picked on each LOD. A click picks or drops the element under the cursor on every LOD at once.");
+                        "Pieces picked on each LOD. A click picks or drops the piece under the cursor on every LOD at once.");
                     GUILayout.FlexibleSpace();
-                    if (UiActions.Row("Clear", "Drops every picked element.", UiTheme.DefaultsWidth, blockedBy: pickedElements.Count == 0 ? "Nothing is picked" : null))
+                    if (UiActions.Row("Clear", "Drops every picked piece.", UiTheme.DefaultsWidth, blockedBy: pickedElements.Count == 0 ? "Nothing is picked" : null))
                     {
                         pickedElements.Clear();
                         Recolour();
                     }
                 }
-                DrawWrite("Take Out Picked", DetachTooltip, "The picked elements become a part of their own, on every LOD.", DetachProblem(), DetachBlockedBy(), StartDetach);
+                DrawWrite("Take Out Picked", DetachTooltip, "The picked pieces become a part of their own, on every LOD.", DetachProblem(), DetachBlockedBy(), StartDetach);
                 if (elements.lods.Exists(l => l.node == 0)) DrawRootMeshWay();
             }, ElementsTooltip, "reStruct.Elements");
         }
 
         const string DetachTooltip =
-            "Takes the picked elements out of the mesh into a new node {name}_Part{N} beside it, on every LOD where they are: with LODs, the new part gets the same " +
-            "levels and a LODGroup of its own. The elements stay where they are, with their materials, UVs, normals and colours; the rest stays in the mesh.\n\n" +
+            "Takes the picked pieces out of the mesh into a new node {name}_Part{N} beside it, on every LOD where they are: with LODs, the new part gets the same " +
+            "levels and a LODGroup of its own. The pieces stay where they are, with their materials, UVs, normals and colours; the rest stays in the mesh.\n\n" +
             "Undo does not take the file back (Show Backup).";
 
         string DetachProblem()
-            => pickedElements.Count == 0 ? "Click the elements to take out in the 3D view."
+            => pickedElements.Count == 0 ? "Click the pieces to take out in the 3D view."
                 : elements.lods.Exists(l => l.node == 0) ? RootMeshProblem : null;
 
         string DetachBlockedBy() => WriteNowBlockedBy(elements.lods.Select(l => l.node).ToArray());
@@ -126,8 +126,8 @@ namespace SashaRX.UnityMeshLab
                 });
             }
             string what = string.Join(", ", picks.Select(p => $"'{CollisionHierarchyAnalyzer.NodeName(p.path)}'"));
-            RunMeshWrite(Place.Elements, $"Taking the picked elements out of {what}", () => FbxNodeRename.DetachElements(modelPath, picks),
-                "The elements were not taken out", _ => $"The picked elements of {what} are a part of their own now", $"elements taken out of {what}");
+            RunMeshWrite(Place.Elements, $"Taking the picked pieces out of {what}", () => FbxNodeRename.DetachElements(modelPath, picks),
+                "The pieces were not taken out", _ => $"The picked pieces of {what} are a part of their own now", $"pieces taken out of {what}");
 #endif
         }
 
@@ -140,7 +140,7 @@ namespace SashaRX.UnityMeshLab
             elementsWorking = true;
             Run(new UiJob("reStruct")
                 .InSlices($"Reading the meshes of '{Node.name}' and its LODs", () => PivotElements.Reading(source, node, read => found = read))
-                .OnWorker("Finding the elements and matching them across the LODs", worker => found?.Work(worker.Token))
+                .OnWorker("Finding the pieces and matching them across the LODs", worker => found?.Work(worker.Token))
                 .Then((outcome, error) =>
                 {
                     elementsWorking = false;
@@ -149,7 +149,7 @@ namespace SashaRX.UnityMeshLab
                     problemNode = node;
                     if (error != null)
                     {
-                        elementsProblem = "The elements were not found: " + error.Message;
+                        elementsProblem = "The pieces were not found: " + error.Message;
                         UvtLog.Error("[reStruct] " + error);
                     }
                     else if (outcome == UiJobOutcome.Done && found != null && found.Ready)

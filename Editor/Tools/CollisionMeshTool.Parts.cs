@@ -160,13 +160,25 @@ namespace SashaRX.UnityMeshLab
         // In the order of CollisionConvex.Want after Hull.
         static readonly string[] PrimitiveOptions = { "Closest", "Box", "Capsule", "Sphere" };
 
+        const string OneShapeMethods = "Hull: one convex shape on a few corners, a box where a box follows. Primitive: a box, a capsule or a sphere. ";
+
+        // What a piece's row offers (ElementMethods), and no method it does not.
+        const string PieceMethodTooltip =
+            "With Its Mesh: the piece goes into its mesh's part. As Its Mesh, where the mesh's row makes each piece on its own: by that row's method. " +
+            "Any other method makes the piece a part of its own.\n\n" +
+            "Auto: by what the piece is (a small one gets none, one a convex shape follows is that shape, any other a proxy, or a convex shape on a model that moves). " +
+            "Proxy: a box or a convex shape where one follows the piece, a simplified surface where none does. " +
+            "Wrap: a shell wrapped around the piece. " +
+            OneShapeMethods +
+            "None: no collider, and the piece is left out of its mesh's.";
+
         const string MethodTooltip =
             "How the part's collider is made. Auto: by what the part is (a collision mesh already in the model is kept, a small part gets none, " +
             "a part one convex shape follows is that shape, any other a proxy, or a compound on a model that moves). " +
             "Proxy: one mesh of the part's own pieces, none cut: boxes and convex shapes where they follow, simplified surfaces where not. " +
             "Wrap: a shell wrapped around the part, for geometry with no clean pieces: rubble, a ruin, pieces that pass through each other. " +
             "Compound: a few convex shapes of the part's own pieces, none cut: for what moves and is more than one lump. " +
-            "Hull: one convex shape on a few corners, a box where a box follows. Primitive: a box, a capsule or a sphere. " +
+            OneShapeMethods +
             "LOD: one of the part's LOD meshes as it is. Keep Existing: the collision mesh that is in the model stays. None: no collider. " +
             "Join: the part goes into the collider of the row above.";
 
@@ -1077,9 +1089,7 @@ namespace SashaRX.UnityMeshLab
                     method == CollisionPlan.Method.Inherit ? meshApart ? $"As Its Mesh ({CollisionReport.Method(mesh.method)})" : "With Its Mesh"
                     : method == CollisionPlan.Method.Join ? "With Its Mesh" : CollisionReport.Method(method));
                 EditorGUI.BeginChangeCheck();
-                int chosen = UiFields.Popup("Method",
-                    "With Its Mesh: the piece goes into its mesh's part. A method: the piece is a part of its own, made by it " +
-                    "(None: it gets no collider, and is left out of its mesh's). " + MethodTooltip, Mathf.Max(0, Array.IndexOf(methods, current)), names);
+                int chosen = UiFields.Popup("Method", PieceMethodTooltip, Mathf.Max(0, Array.IndexOf(methods, current)), names);
                 if (EditorGUI.EndChangeCheck())
                 {
                     var method = methods[chosen];
@@ -2028,7 +2038,7 @@ namespace SashaRX.UnityMeshLab
                     node.resultTriangles = result.triangles;
                     foreach (var shape in result.shapes)
                         pieces.Add(new Piece { part = part, positions = shape.positions, indices = shape.indices, convex = true });
-                    if (!quiet) UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} elements; " +
+                    if (!quiet) UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} pieces; " +
                                 $"{result.absorbed} inside another, {result.leftOut} small ones left out.");
                     return;
                 }
@@ -2052,7 +2062,7 @@ namespace SashaRX.UnityMeshLab
                     piece.positions = result.positions;
                     piece.indices = result.indices;
                     if (!quiet) UvtLog.Info($"Collision proxy for {part.path}: {result.boxes} boxes, {result.hulls} hulls, {result.surfaces} surfaces " +
-                                $"from {result.elements} elements; {result.absorbed} inside another, {result.leftOut} small parts left out.");
+                                $"from {result.elements} pieces; {result.absorbed} inside another, {result.leftOut} small ones left out.");
                     break;
                 }
                 case CollisionPlan.Method.Wrap:

@@ -229,6 +229,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public IEnumerator FailedSourceImportRetainsFbxAndInvalidatesTheOldCapture()
         {
             string source = Source(false, true);
+            var bytes = File.ReadAllBytes(source);
             var root = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(source));
             using var pipeline = new FoliageNormalsPipeline();
             try
@@ -240,6 +241,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Throws<InvalidOperationException>(() => pipeline.OverwriteFbx(_ => true,
                     (path, options) => throw new InvalidOperationException("Injected source import failure")));
                 Assert.IsTrue(File.Exists(source)); Assert.IsTrue(File.Exists(source + ".meta"));
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(source), "A save that stopped leaves the file as it was.");
                 Assert.IsFalse(pipeline.Has(FoliageNormalsPipeline.Stage.Capture)); Assert.IsEmpty(pipeline.Targets);
                 AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
                 Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(source));
@@ -324,6 +326,42 @@ namespace SashaRX.UnityMeshLab.Tests
                     CollectionAssert.AreEqual(meta[i], File.ReadAllBytes(path + ".meta"), path);
                 }
                 foreach (var target in targets) Assert.IsTrue(target.working, "The preview remains available after preflight refusal.");
+            }
+            finally {
+                foreach (var target in targets) target.Dispose();
+                Object.DestroyImmediate(a); Object.DestroyImmediate(b);
+            }
+        }
+
+        [Test]
+        public void MultipleSourceOverwritePutsTheEarlierFilesBackWhenALaterOneFails()
+        {
+            string first = Source(false, true, filename: "first.fbx");
+            string later = Source(false, true, filename: "later.fbx");
+            var before = new[] { first, first + ".meta", later, later + ".meta" }.ToDictionary(path => path, File.ReadAllBytes);
+            var a = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(first));
+            var b = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(later));
+            var targets = new List<FoliageTargetSnapshot>();
+            try {
+                targets.Add(ShadingTarget(a.GetComponentInChildren<MeshRenderer>(), a.transform));
+                targets.Add(ShadingTarget(b.GetComponentInChildren<MeshRenderer>(), b.transform));
+                bool failed = false, firstWritten = false;
+                LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex(".*overwrite did not complete: Injected source import failure.*"));
+                var error = Assert.Throws<InvalidOperationException>(() => FoliageFbxExport.Overwrite(targets, _ => true, (path, options) => {
+                    if (path == later && !failed) {
+                        failed = true;
+                        firstWritten = !before[first].SequenceEqual(File.ReadAllBytes(first));
+                        throw new InvalidOperationException("Injected source import failure");
+                    }
+                    AssetDatabase.ImportAsset(path, options);
+                }));
+                Assert.IsTrue(firstWritten, "The first file is written before the later one fails.");
+                foreach (var (path, content) in before.Select(file => (file.Key, file.Value)))
+                    CollectionAssert.AreEqual(content, File.ReadAllBytes(path), path);
+                StringAssert.StartsWith("later.fbx could not be written", error.Message);
+                StringAssert.Contains("nothing is saved", error.Message);
+                foreach (var filter in a.GetComponentsInChildren<MeshFilter>())
+                    Assert.AreEqual(first, AssetDatabase.GetAssetPath(filter.sharedMesh), "The scene shows the file's mesh again.");
             }
             finally {
                 foreach (var target in targets) target.Dispose();

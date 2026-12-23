@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 RemeshNative.CheckAvailable(() => { });
-                voxels = RemeshNative.Voxelize(positions, indices, new RemeshSettings { voxelResolution = settings.resolution }, cancel);
+                voxels = RemeshNative.Voxelize(positions, indices, new RemeshSettings { voxelResolution = settings.resolution }, cancel, "Wrap Cells");
             }
             catch (Exception e) when (e is InvalidOperationException || e is ArgumentException)
             {

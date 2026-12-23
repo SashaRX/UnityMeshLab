@@ -473,6 +473,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Apply_ReplacesARootsMeshColliderWhoseMeshIsGone()
+        {
+            var root = Root("Cart");
+            var old = Box("Cart_COL", 2);
+            root.AddComponent<MeshCollider>().sharedMesh = old;
+            Object.DestroyImmediate(old);
+            Node(root, "Cart_COL_Hull0", Tetrahedron("Cart_COL_Hull0"));
+            var wheel = Node(root, "Cart_COL_Hull1", Box("Cart_COL_Hull1", .1f), Vector3.right);
+
+            var preview = PrepareRunner.Preview(PrepareTarget.ForSceneObject(root), new[] { new ColliderStep() });
+            var result = Apply(root, new ColliderStep());
+
+            StringAssert.Contains("without a mesh removed", preview.ToString());
+            Assert.AreEqual("Cart_COL_Hull0", root.GetComponents<MeshCollider>().Single().sharedMesh.name, "the largest one is the root's, and the empty one is gone: " + result);
+            Assert.IsNotNull(wheel.GetComponent<Collider>(), "the others stay on their nodes");
+            Assert.IsFalse(Apply(root, new ColliderStep()).Changes, "a second run changes nothing");
+        }
+
+        [Test]
+        public void Apply_RemovesAnEmptyMeshColliderBesideTheRootsOwnBox()
+        {
+            var root = Root("Crate");
+            root.AddComponent<BoxCollider>();
+            root.AddComponent<MeshCollider>();
+
+            var result = Apply(root, new ColliderStep());
+
+            Assert.IsNull(root.GetComponent<MeshCollider>(), result.ToString());
+            Assert.IsNotNull(root.GetComponent<BoxCollider>());
+            StringAssert.Contains("the root already has a BoxCollider", result.ToString());
+        }
+
+        [Test]
         public void Apply_GivesARootThatHasItsMeshColliderItsSurface()
         {
             var concrete = ScriptableObject.CreateInstance<PrepareTestSurfaceData>();

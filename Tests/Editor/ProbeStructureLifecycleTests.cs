@@ -155,11 +155,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var read = fixture.StartRead();
             read.Advance();
             Assert.IsTrue(read.IsRunning);
+            var draft = ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft");
             fixture.Tool.OnDeactivate();
             ProbeStructureIntegrationFixture.CompleteRead(read);
 
             Assert.IsNotNull(fixture.Running, "The calculation goes on when the tab is left, as every tab's work does.");
-            Assert.IsNull(ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft"), "The draft read for the start is let go again.");
+            Assert.AreSame(draft, ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft"), "The draft is held behind another tab: its Undo steps are of it.");
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.FinishRun(), room.name);
             CollectionAssert.Contains(fixture.Selected, room.name);
             Assert.IsFalse(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending);

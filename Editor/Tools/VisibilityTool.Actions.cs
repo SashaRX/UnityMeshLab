@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
         string TurnOffBlockedBy()
         {
             if (Running) return "A calculation is running.";
-            return stale && !useStale ? "The scene changed since this result: press Calculate, or Use It Anyway over the list." : null;
+            return stale && !useStale ? "This result may be out of date: press Calculate, or Use It Anyway over the list." : null;
         }
 
         // Over the list, while the result does not describe the scene for sure: what changed, and the way to use it all the same.
@@ -111,7 +111,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                if (UiActions.Row("Use It Anyway", "Lets this result be used though the scene changed: for a change that opens no view, a moved crate or a new lamp. " +
+                if (UiActions.Row("Use It Anyway", "Lets this result be used all the same: for a change that opens no view, a moved crate, a new lamp or a file this level does not use. " +
                         "Do not use it when a wall, a door or the way the player walks changed.", UiTheme.LabelWidth))
                 {
                     useStale = true;
@@ -121,10 +121,15 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // What changed since the result, as a sentence.
-        string ChangeWords() => string.IsNullOrEmpty(staleWhy)
-            ? "Whether the scene changed since this result is not known: it was kept from an earlier session, or the scene was opened anew."
-            : $"The scene changed since this result: {staleWhy}.";
+        string ChangeWords() => ChangeWords(staleWhy);
+
+        // What changed since the result, as a sentence. A file imported or deleted is not said to have changed the scene.
+        internal static string ChangeWords(string what)
+        {
+            if (string.IsNullOrEmpty(what))
+                return "Whether the scene changed since this result is not known: it was kept from an earlier session, or the scene was opened anew.";
+            return $"{(VisibilitySceneChanges.IsOfAFile(what) ? "A file" : "The scene")} changed since this result: {what}.";
+        }
 
         // The listed never seen objects (and, asked for, the mostly hidden) turned off, after a question that says what goes.
         void TurnOffNeverSeen()

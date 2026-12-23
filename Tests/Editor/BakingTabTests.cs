@@ -396,6 +396,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.3f, field.edge, "An edge the user set stays");
         }
 
+        [Test]
+        public void AMasksTitleNamesItsFieldAsTheFieldsPopupDoes()
+        {
+            foreach (VertexColorFieldKind kind in Enum.GetValues(typeof(VertexColorFieldKind)))
+            {
+                var named = typeof(VertexColorFieldKind).GetField(kind.ToString()).GetCustomAttribute<InspectorNameAttribute>();
+                Assert.AreEqual(named?.displayName ?? kind.ToString(), VertexColorBakingTool.KindName(kind));
+            }
+            Assert.AreEqual("Piece", VertexColorBakingTool.KindName(VertexColorFieldKind.Element), "the word reStruct and Collision have for it");
+        }
+
         // The colours of a mesh: what they were, and what a stack that changes R alone made of them.
         static readonly Color[] Before = { new Color(.2f, .4f, .6f, 1f), new Color(.8f, .8f, .8f, 1f) };
         static readonly Color[] After = { new Color(.1f, .4f, .6f, 1f), new Color(.4f, .8f, .8f, 1f) };
@@ -744,13 +755,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (string name in new[] { "Red", "Blue" })
                     variants.Add(new VariantExportPipeline.Variant { suffix = name, stack = VertexColorStack.Solid(Color.white) });
 
+                Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.Layers);
+                StringAssert.StartsWith("Saves the colours of the stack", tool.SaveNote);
                 Call(tool, "OpenVariant", 1);
+                StringAssert.StartsWith("The variant \"Blue\" is open", tool.SaveNote, "A save would write it into the model's own file");
                 Assert.AreSame(variants[1].stack, Get<VertexColorStack>(tool, "layerStack"), "The variant's own stack, not a copy");
                 Assert.IsTrue(Get<bool>(tool, "layerInUse"), "It is shown on the model");
                 Call(tool, "RemoveVariant", 0);
                 Assert.AreEqual(0, Get<int>(tool, "editedVariant"), "Blue is open and first now");
 
                 Call(tool, "OpenVariant", -1);
+                StringAssert.StartsWith("Saves the colours of the stack", tool.SaveNote);
                 Assert.AreSame(model, Get<VertexColorStack>(tool, "layerStack"));
                 Assert.IsFalse(Get<bool>(tool, "layerInUse"), "The model's stack was not in use before");
             }

@@ -242,7 +242,11 @@ namespace SashaRX.UnityMeshLab
             read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
                 .Then((outcome, error) => Calculate(reading, outcome, error));
             if (Run(read)) SetStatus("Reading the open scenes…", false);
-            else SetStatus(JobBlockedBy ?? "The read could not start.", true);
+            else
+            {
+                SetStatus(JobBlockedBy ?? "The read could not start.", true);
+                OwnWorkCutShort();
+            }
         }
 
         // The read is over, one way or another: the calculation starts over the scene it gave.
@@ -259,6 +263,7 @@ namespace SashaRX.UnityMeshLab
             {
                 SetStatus(outcome == UiJobOutcome.Failed ? error.Message : reading.Error, true);
                 needsRules = reading.NoWalking;
+                OwnWorkCutShort();
                 return;
             }
 
@@ -350,9 +355,9 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            // A result out of date is watched on while the user takes it as it is, and while only other scenes put it out of
-            // date: what changes next was not part of that.
-            bool result = Running || results != null && (!stale || useStale || othersOnly);
+            // A result out of date is watched on while the user takes it as it is, and while only other scenes or a file, which
+            // the level may not use, put it out of date: what changes next was not part of that.
+            bool result = Running || results != null && (!stale || useStale || othersOnly || VisibilitySceneChanges.IsOfAFile(staleWhy));
             bool watched = result || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched) return;
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
@@ -374,7 +379,7 @@ namespace SashaRX.UnityMeshLab
         void OutOfDate(string what)
         {
             if (results != null) MarkStale(what);
-            if (Running) runStaleWhy ??= what;
+            if (Running && (runStaleWhy == null || VisibilitySceneChanges.Outranks(what, runStaleWhy))) runStaleWhy = what;
             Repaint();
         }
 
@@ -392,10 +397,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The first change is the one named: the result was good until it. One the user took all the same (useStale) was taken
-        // as it was then: the next change is named, and asked about again. So is one made beside other scenes (othersOnly).
+        // as it was then: the next change is named, and asked about again. So is one made beside other scenes (othersOnly), and
+        // one of the scene after a file's, which may be of no matter to it.
         void MarkStale(string what)
         {
-            if (stale && !useStale && !othersOnly) return;
+            bool afterFile = what != OtherScenes && VisibilitySceneChanges.Outranks(what, staleWhy);
+            if (stale && !useStale && !othersOnly && !afterFile) return;
             stale = true;
             useStale = othersOnly = false;
             staleWhy = what;
@@ -446,6 +453,7 @@ namespace SashaRX.UnityMeshLab
             int byRender = progress.byRender, trustedHidden = progress.trustedHidden;
             string timing = Timing(progress);
             EndRun();
+            if (finished.IsCanceled || finished.IsFaulted) OwnWorkCutShort();
             if (finished.IsCanceled) { SetStatus("Cancelled.", false); return; }
             if (finished.IsFaulted)
             {
@@ -462,6 +470,7 @@ namespace SashaRX.UnityMeshLab
             if (Gone())
             {
                 Drop();
+                OwnWorkCutShort();
                 SetStatus("The scenes this was calculated in were closed before it was over: no result. Press Calculate for those open now.", true);
                 // The result kept for the scenes open now, when there is one.
                 Later(ScenesChanged);
