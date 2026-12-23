@@ -448,9 +448,10 @@ namespace SashaRX.UnityMeshLab
             if (sliced) yield return 0.6f;
             if (regenerate.Count > 0)
             {
-                cornersWritten += WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, out int regeneratedSplits);
+                using (var unwrap = WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, sliced,
+                    (corners, splits) => { cornersWritten += corners; splitPolygons += splits; }))
+                    while (unwrap.MoveNext()) if (sliced) yield return unwrap.Current;
                 meshesWritten += regenerate.Count;
-                splitPolygons += regeneratedSplits;
             }
 
             // After the channels: new nodes take the UV sets their source has by now, the ones
@@ -798,18 +799,25 @@ namespace SashaRX.UnityMeshLab
         /// imported lightmap UVs could not be paired with the file's corners. Their corners
         /// come from an uncompressed tagged import, welded by position, UV0 and normal as
         /// Unity's import welds them, so the unwrap sees the import's connectivity; a polygon
-        /// a chart seam runs through is split along the import's triangles. Returns the
-        /// corners written; <paramref name="splitPolygons"/> counts the polygons split.
+        /// a chart seam runs through is split along the import's triangles. <paramref name="done"/> gets
+        /// the corners written and the polygons split. In steps when <paramref name="sliced"/>: the import, one mesh's
+        /// unwrap a step (Unity's, main thread only), then the file's polygons split in one pass and the values written on a worker.
         /// </summary>
-        static int WriteRegeneratedUv1(FbxSourceDocument document, string sourceFbxPath, bool swapUv,
-            Dictionary<string, string> reasons, HashSet<string> channelsWritten, out int splitPolygons)
+        static IEnumerator<float> WriteRegeneratedUv1(FbxSourceDocument document, string sourceFbxPath, bool swapUv,
+            Dictionary<string, string> reasons, HashSet<string> channelsWritten, bool sliced, Action<int, int> done)
         {
-            splitPolygons = 0;
-            var tagged = ImportTagged(sourceFbxPath, swapUv, out _, uncompressed: true);
-            var settings = LightmapUnwrapSettings(AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter);
-            int written = 0;
+            var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
+            // Without Mesh Compression this is the import this save's tags came from, which the cache still holds.
+            bool uncompressed = importer != null && importer.meshCompression != ModelImporterMeshCompression.Off;
+            Dictionary<string, Tagged> tagged = null;
+            using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, sliced, (t, _) => tagged = t))
+                while (tagging.MoveNext()) if (sliced) yield return 0.6f;
+            var settings = LightmapUnwrapSettings(importer);
+            var plans = new Dictionary<int, FbxPolygonSplit>();
+            var unwrapped = new List<(string name, Tagged tag, FbxPolygonSplit plan, int[] triangles, Vector2[] uvs, Vector2?[] first)>();
             foreach (var pair in reasons)
             {
+                if (sliced) yield return 0.61f;
                 if (!tagged.TryGetValue(pair.Key, out var tag) || tag.ambiguous)
                     throw new InvalidOperationException(
                         $"'{pair.Key}': its lightmap UVs could not be carried into the file ({pair.Value}), and its corners cannot be told apart to unwrap it again; nothing was written.");
@@ -826,20 +834,38 @@ namespace SashaRX.UnityMeshLab
                     else if (first[c].Value != triangleUvs[i]) conflicts[c] = true;
                 }
                 var plan = FbxPolygonSplit.Plan(topology.polygonSizes, conflicts, triangles);
-                if (plan.splitCount > 0)
-                {
-                    document.SplitPolygons(new Dictionary<int, FbxPolygonSplit> { [tag.ordinal] = plan });
-                    splitPolygons += plan.splitCount;
-                }
-                var mesh = document.Meshes[tag.ordinal];
-                topology = new FbxLayerChannels.Topology(mesh);
-                var values = SplitCornerUvs(plan, triangles, triangleUvs, first, topology);
-                written += FbxLayerChannels.WriteUv(mesh, FbxUvSet(1, swapUv), topology, values, Enumerable.Repeat(true, topology.CornerCount).ToArray());
-                channelsWritten.Add("UV1");
-                UvtLog.Warn($"[FBX Export] '{pair.Key}' (not loaded here): its imported lightmap UVs could not be carried into the file ({pair.Value}); " +
-                    "Unity's lightmap unwrap of the file's own corners, with this model's unwrap settings, was written instead. Rebake its lightmap if it was baked.");
+                if (plan.splitCount > 0 && !plans.TryAdd(tag.ordinal, plan))
+                    throw new InvalidOperationException($"FBX mesh '{document.Meshes[tag.ordinal].GetName()}' is instanced by several Unity meshes; it cannot take the lightmap UVs of more than one.");
+                unwrapped.Add((pair.Key, tag, plan, triangles, triangleUvs, first));
             }
-            return written;
+
+            int written = 0;
+            void WriteUnwrapped()
+            {
+                if (plans.Count > 0) SplitKeepingOrder(document, plans);
+                foreach (var (name, tag, plan, triangles, uvs, first) in unwrapped)
+                {
+                    var mesh = document.Meshes[tag.ordinal];
+                    var topology = new FbxLayerChannels.Topology(mesh);
+                    var values = SplitCornerUvs(plan, triangles, uvs, first, topology);
+                    written += FbxLayerChannels.WriteUv(mesh, FbxUvSet(1, swapUv), topology, values, Enumerable.Repeat(true, topology.CornerCount).ToArray());
+                    channelsWritten.Add("UV1");
+                    UvtLog.Warn($"[FBX Export] '{name}' (not loaded here): its imported lightmap UVs could not be carried into the file ({reasons[name]}); " +
+                        "Unity's lightmap unwrap of the file's own corners, with this model's unwrap settings, was written instead. Rebake its lightmap if it was baked.");
+                }
+            }
+            using (var writing = document.Work("Writing the lightmap UVs of " + Path.GetFileName(sourceFbxPath), WriteUnwrapped, 0.63f, sliced))
+                while (writing.MoveNext()) yield return writing.Current;
+            done(written, plans.Values.Sum(p => p.splitCount));
+        }
+
+        // One export and import of the document for every mesh to split; the meshes keep their ordinals.
+        static void SplitKeepingOrder(FbxSourceDocument document, Dictionary<int, FbxPolygonSplit> plans)
+        {
+            var names = document.Meshes.Select(m => m.GetName()).ToArray();
+            document.SplitPolygons(plans);
+            if (!names.SequenceEqual(document.Meshes.Select(m => m.GetName())))
+                throw new InvalidOperationException("FBX mesh order changed during the seam split; nothing was written.");
         }
 
         // The unwrap settings Unity's importer uses for this model's generated lightmap UVs.
@@ -2367,10 +2393,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < matches.Length; i++)
                 if (matched[i].donor.shadingSubmeshes == null && !plans.ContainsKey(matched[i].tag.ordinal)) matched[i].donor.match = matches[i];
             if (plans.Count == 0) return 0;
-            var names = document.Meshes.Select(m => m.GetName()).ToArray();
-            document.SplitPolygons(plans);
-            if (!names.SequenceEqual(document.Meshes.Select(m => m.GetName())))
-                throw new InvalidOperationException("FBX mesh order changed during the seam split; nothing was written.");
+            SplitKeepingOrder(document, plans);
             foreach (var item in expanded) ExpandTag(item.tag, item.plan, item.cornerCount);
             return plans.Values.Sum(p => p.splitCount);
         }

@@ -1736,9 +1736,6 @@ namespace SashaRX.UnityMeshLab.Tests
         // A quad for a seam of UV1 to run through, and two triangles that repeat the points of their shared edge.
         static void WriteSplitAndWeld(string path)
         {
-            using var manager = FbxManager.Create();
-            var io = FbxIOSettings.Create(manager, Globals.IOSROOT); manager.SetIOSettings(io);
-            var scene = FbxScene.Create(manager, "SplitAndWeld");
             var split = new FbxMeshData {
                 controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
                 polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 }
@@ -1748,7 +1745,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,0,0, 100,100,0, 0,100,0 },
                 polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5 }
             };
-            foreach (var (name, data) in new[] { ("Split", split), ("Weld", weld) })
+            WriteMeshes(path, ("Split", split), ("Weld", weld));
+        }
+
+        static void WriteMeshes(string path, params (string name, FbxMeshData data)[] meshes)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT); manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "Meshes");
+            foreach (var (name, data) in meshes)
             {
                 var node = FbxNode.Create(scene, name);
                 node.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, name, data));
@@ -2671,6 +2676,67 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     Vector2 a = lightmap[triangles[t]], b = lightmap[triangles[t + 1]], c = lightmap[triangles[t + 2]];
                     Assert.Greater(Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)), 1e-8f, $"triangle {t / 3} has lightmap area");
+                }
+            }
+            finally
+            {
+                if (working) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // Several unloaded meshes unwrapped again: the polygons their charts cut are split in one pass over the file, and each
+        // mesh takes the values of its own unwrap.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_BakingGeneratedUv1SplitsEveryUnloadedMeshUnwrappedAgain(bool sliced)
+        {
+            string assetFolder = "Assets/MeshLabGeneratedUv1Several_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7));
+            string path = assetFolder + "/source.fbx";
+            FbxMeshData Quad(params double[] points)
+            {
+                var data = new FbxMeshData { controlPoints = points, polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 } };
+                data.uvNames.Add("map1"); data.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+                return data;
+            }
+            Mesh working = null;
+            try
+            {
+                // Folded further than the unwrap's hard angle, along whichever diagonal: a chart for each triangle of the quad.
+                string[] folded = { "FoldA", "FoldB" };
+                WriteMeshes(path, ("FoldA", Quad(0,0,0, 100,0,0, 0,0,100, 0,100,0)), ("Loaded", Quad(0,0,0, 100,0,0, 100,100,0, 0,100,0)),
+                    ("FoldB", Quad(0,0,0, 200,0,0, 0,0,200, 0,200,0)));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true; importer.keepQuads = false; importer.generateSecondaryUV = true; importer.SaveAndReimport();
+                var loaded = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Loaded");
+                working = UnityEngine.Object.Instantiate(loaded);
+                working.uv2 = working.uv.Select(uv => uv * .5f).ToArray();
+                var entry = new MeshEntry { fbxMesh = loaded, originalMesh = working };
+
+                var run = new FbxChannelWrite.WriteRun();
+                FbxChannelWrite.PairUnloadedUv1 = false;
+                try
+                {
+                    using var write = FbxChannelWrite.WriteSteps(path, new[] { entry }, FbxExportIntent.UV1, path, null, null, null, false, null, run, sliced);
+                    while (write.MoveNext()) { /* the test is the job: each step is run right after the last */ }
+                }
+                finally { FbxChannelWrite.PairUnloadedUv1 = true; }
+
+                Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToDictionary(m => m.name);
+                using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+                foreach (var mesh in saved.Meshes)
+                {
+                    string name = mesh.GetName();
+                    CollectionAssert.AreEqual(folded.Contains(name) ? new[] { 3, 3 } : new[] { 4 }, new FbxLayerChannels.Topology(mesh).polygonSizes, name);
+                    Assert.AreEqual(2, FbxLayerChannels.UvElements(mesh).Count, name);
+                    var lightmap = meshes[name].uv2; var triangles = meshes[name].triangles;
+                    for (int t = 0; t < triangles.Length; t += 3)
+                    {
+                        Vector2 a = lightmap[triangles[t]], b = lightmap[triangles[t + 1]], c = lightmap[triangles[t + 2]];
+                        Assert.Greater(Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)), 1e-6f, $"{name}: triangle {t / 3} has lightmap area");
+                    }
                 }
             }
             finally
