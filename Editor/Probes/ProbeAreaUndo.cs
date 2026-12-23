@@ -1,6 +1,8 @@
 // ProbeAreaUndo.cs — a scene's areas as Unity's Undo sees them. The areas are plain data in a file under Library/, which Undo
 // knows nothing of: this object holds them as text, each edit is recorded on it, and after an Undo or a Redo the areas are
-// read back from it. Only the areas: what the set remembers for the calculation (its flags) is no edit of the user's.
+// read back from it. With them goes whether the area that reads the rooms from the hierarchy was put in once: an Undo that
+// takes that area away leaves it to be put in again, or its rooms would be left out of every calculation from then on. The
+// other flags are the calculation's own.
 
 using System;
 using System.Collections.Generic;
@@ -16,6 +18,7 @@ namespace SashaRX.UnityMeshLab
         private sealed class Saved
         {
             public List<ProbeArea> areas = new List<ProbeArea>();
+            public bool structureByDefault;
         }
 
         [SerializeField] private string json;
@@ -30,7 +33,10 @@ namespace SashaRX.UnityMeshLab
             return undo;
         }
 
-        private static string Text(ProbeAreaSet set) => JsonUtility.ToJson(new Saved { areas = set.areas });
+        private static string Text(ProbeAreaSet set) => Text(set.areas, set.structureByDefault);
+
+        private static string Text(List<ProbeArea> areas, bool structureByDefault) =>
+            JsonUtility.ToJson(new Saved { areas = areas, structureByDefault = structureByDefault });
 
         // An edit already made to the set becomes an Undo step; nothing changed: none.
         public void Record(ProbeAreaSet set, string label)
@@ -38,6 +44,13 @@ namespace SashaRX.UnityMeshLab
             string now = Text(set);
             if (now == json)
                 return;
+            // The flag alone changed (the hierarchy's area was there already when a calculation asked for it): kept for the next
+            // step, but a step of its own would undo nothing the user can see.
+            if (Text(set.areas, !set.structureByDefault) == json)
+            {
+                json = _known = now;
+                return;
+            }
             Undo.RecordObject(this, label);
             json = _known = now;
             Undo.FlushUndoRecordObjects();
@@ -54,7 +67,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var item in set.areas.SelectMany(area => area.objects))
                 if (!string.IsNullOrEmpty(item.id) && item.found != null)
                     found[item.id] = item.found;
-            set.areas = JsonUtility.FromJson<Saved>(json).areas;
+            var saved = JsonUtility.FromJson<Saved>(json);
+            set.areas = saved.areas;
+            set.structureByDefault = saved.structureByDefault;
             foreach (var item in set.areas.SelectMany(area => area.objects))
                 if (!string.IsNullOrEmpty(item.id) && found.TryGetValue(item.id, out var transform))
                     item.found = transform;

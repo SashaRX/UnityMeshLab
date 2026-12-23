@@ -102,8 +102,9 @@ namespace SashaRX.UnityMeshLab
         // The name of the Rooms area that reads the rooms from the structure.
         public const string StructureAreaName = "Rooms from the hierarchy";
         // The note of the area a calculation, or the tab's switch for these rooms, put in.
-        public const string AddedByCalculation = "Added by the first calculation (Rooms from the hierarchy, step 2): it reads which objects of the Hierarchy are "
-            + "rooms, by how they are nested and what they hold. Switch it off or delete it to leave those rooms out; it is not added again.";
+        public const string AddedByCalculation = "Reads which objects of the Hierarchy are rooms, by how they are nested and what they hold. Added once, by the "
+            + "first calculation or by the switch Rooms from the hierarchy in step 2. Switch it off or delete it to leave those rooms to the open ground: "
+            + "a calculation does not add it again.";
         // Changed on every edit, for whoever caches what the areas resolve to.
         [NonSerialized] public int version;
         // The file could not be read (held by another program): the first save sets it aside instead of overwriting it.
