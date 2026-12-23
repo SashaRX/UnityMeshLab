@@ -441,21 +441,28 @@ namespace SashaRX.UnityMeshLab
             var levels = LevelNames();
             if (levels.Length < 2) return;
             int now;
-            using (new EditorGUI.DisabledScope(Busy))
-                now = UiFields.Popup("Made From",
+            string blocked = LevelBlockedBy;
+            using (new EditorGUI.DisabledScope(blocked != null))
+                now = UiFields.Popup("Made From", UiActions.Tooltip(
                     "The level of the model the collision is made of, with its triangles. LOD0 follows the model closest; a lighter level is quicker and often enough. " +
-                    "It is the same choice as Source LOD in UV2 Transfer. Methods set on single parts belong to the level they were set on.",
+                    "It is the same choice as Source LOD in UV2 Transfer. Methods set on single parts belong to the level they were set on.", blocked),
                     Mathf.Clamp(ctx.SourceLodIndex, 0, levels.Length - 1), levels);
-            if (now != ctx.SourceLodIndex && now < levels.Length)
-                Later(() =>
-                {
-                    ctx.SourceLodIndex = now;
-                    ctx.PreviewLod = now;
-                    partRowsStale = true;
-                    LookAtResult();
-                    Repaint();
-                    SceneView.RepaintAll();
-                });
+            if (blocked == null && now != ctx.SourceLodIndex && now < levels.Length) Later(() => MakeFrom(now));
+        }
+
+        // The level is the window's, not this tab's: a run of UV2 Transfer behind the tab reads it for every level it makes.
+        string LevelBlockedBy => JobBlockedBy ?? (ctx?.Assets?.Saving == true ? "Wait for the save to finish." : null);
+
+        internal void MakeFrom(int level)
+        {
+            // A run may have begun since the click.
+            if (LevelBlockedBy != null) return;
+            ctx.SourceLodIndex = level;
+            ctx.PreviewLod = level;
+            partRowsStale = true;
+            LookAtResult();
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         string[] levelNames = Array.Empty<string>();

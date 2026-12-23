@@ -226,6 +226,18 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Unsaved);
         }
 
+        [Test]
+        public void TheLevelItIsMadeFrom_HoldsStillWhileAnyRunIsInFlight()
+        {
+            Model(1);
+            UvProgress.Begin("A run of another tab");
+            try { tool.MakeFrom(1); }
+            finally { UvProgress.End(); }
+            Assert.AreEqual(0, ctx.SourceLodIndex, "the run reads the level again for every level it makes");
+            tool.MakeFrom(1);
+            Assert.AreEqual(1, ctx.SourceLodIndex);
+        }
+
         // ── Remove from FBX ──
 
         [Test]
