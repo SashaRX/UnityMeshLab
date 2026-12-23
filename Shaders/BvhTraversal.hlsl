@@ -208,10 +208,12 @@ float3 BvhClosestPointOnTriangle(float3 p, float3 a, float3 b, float3 c, out flo
     return closest;
 }
 
-// Closest hit along the ray within maxDist. facingFilter rejects faces whose
-// normal points along the ray (the surfaces the ray cannot "see"), except
-// either-side faces. Children are visited nearer first, so a hit prunes the rest.
-BvhRayHit BvhRaycast(float3 origin, float3 dir, float maxDist, bool facingFilter)
+// Closest hit along the ray farther than minDist and within maxDist (TriangleBvh's
+// minDist: the ray goes on past what it meets before it, so a face beside its start
+// hides nothing). facingFilter rejects faces whose normal points along the ray (the
+// surfaces the ray cannot "see"), except either-side faces. Children are visited
+// nearer first, so a hit prunes the rest.
+BvhRayHit BvhRaycastBeyond(float3 origin, float3 dir, float minDist, float maxDist, bool facingFilter)
 {
     BvhRayHit best;
     best.tri = -1; best.t = maxDist; best.u = 0; best.v = 0;
@@ -245,7 +247,8 @@ BvhRayHit BvhRaycast(float3 origin, float3 dir, float maxDist, bool facingFilter
                     float3 b = _TriVerts[_Tris[f * 3 + 1]];
                     float3 c = _TriVerts[_Tris[f * 3 + 2]];
                     float t; float3 bary;
-                    if (BvhWatertight(frame, origin, a, b, c, best.t, t, bary))
+                    bool met = BvhWatertight(frame, origin, a, b, c, best.t, t, bary);
+                    if (met && t > minDist)
                     {
                         best.t = t; best.tri = f; best.u = bary.y; best.v = bary.z;
                     }
@@ -275,6 +278,12 @@ BvhRayHit BvhRaycast(float3 origin, float3 dir, float maxDist, bool facingFilter
         }
     }
     return best;
+}
+
+// The same from the ray's start on: a hit at 0 counts.
+BvhRayHit BvhRaycast(float3 origin, float3 dir, float maxDist, bool facingFilter)
+{
+    return BvhRaycastBeyond(origin, dir, -1.0, maxDist, facingFilter);
 }
 
 // Lower bound for a closest-to-target query: distance from preferredT to the

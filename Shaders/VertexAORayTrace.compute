@@ -37,11 +37,13 @@ float _BackfaceCulling;
 float _GroundPlane;
 float _GroundY;
 
-// Closest hit distance (maxDist when nothing is hit) and the hit face's unit normal.
+// Distance of the closest hit (maxDist when nothing is hit) and the hit face's unit normal. A hit nearer than
+// _MinHitDist is a face beside the vertex, an edge or a corner: the ray goes on past it, as on the CPU, so it
+// neither stops there nor hides what stands behind.
 float BVHRaycast(float3 origin, float3 dir, float maxDist, out float3 hitFaceNorm)
 {
     hitFaceNorm = float3(0, 0, 0);
-    BvhRayHit hit = BvhRaycast(origin, dir, maxDist, false);
+    BvhRayHit hit = BvhRaycastBeyond(origin, dir, _MinHitDist, maxDist, false);
     float distance = maxDist;
     if (hit.tri >= 0)
     {
