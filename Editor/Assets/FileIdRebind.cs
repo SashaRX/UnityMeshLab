@@ -36,18 +36,11 @@ namespace SashaRX.UnityMeshLab
         /// Rewrites, in the text assets under Assets/, every reference to an object of the asset
         /// <paramref name="guid"/> whose ID <paramref name="moved"/> holds, and the IDs an instance of it
         /// gives those objects in a prefab or scene, following prefabs built on such a prefab. Answers
-        /// the project paths of the files written; each is written whole or not at all.
-        /// </summary>
-        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved) => Apply(guid, moved, null);
-
-        /// <summary>As above; a file that could not be written goes to <paramref name="failed"/> with the reason, and the others are still written.</summary>
-        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed)
-            => Apply(guid, moved, failed, null, null);
-
-        /// <summary>
-        /// As above, and first, with the files' old IDs: what the files set on the objects <paramref name="dropped"/> (which
-        /// left the asset) taken out of them by <see cref="Drop"/>, through the prefabs built on an instance of it;
-        /// <paramref name="droppedWords"/> takes a line per file of what it lost. Each file is written once, whole or not at all.
+        /// the project paths of the files written; each is written once, whole or not at all. A file that could not be
+        /// written goes to <paramref name="failed"/> with the reason, and the others are still written. First, with the
+        /// files' old IDs: what the files set on the objects <paramref name="dropped"/> (which left the asset) taken out
+        /// of them by <see cref="Drop"/>, through the prefabs built on an instance of it; <paramref name="droppedWords"/>
+        /// takes a line per file of what it lost.
         /// </summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
             ICollection<long> dropped, List<string> droppedWords)
@@ -380,12 +373,6 @@ namespace SashaRX.UnityMeshLab
                 if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
         }
 
-        /// <summary>
-        /// The text assets under Assets/ that override the local scale of one of <paramref name="ids"/> (objects
-        /// of the asset <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
-        /// </summary>
-        internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Scale);
-
         static readonly Regex ScaleValue = new Regex(
             @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
             RegexOptions.Compiled, Timeout);
@@ -534,12 +521,10 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> AddedAtPoint(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.AddedAtPoint);
 
-        /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
-        internal static List<string> DirectUsers(string path) => DirectUsers(path, AssetDatabase.AssetPathToGUID(path));
-
         /// <summary>
-        /// <see cref="DirectUsers(string)"/> of the asset with GUID <paramref name="guid"/>. Touches no Unity object where
-        /// the project read in use covers the asset (a worker's check of a staged change).
+        /// The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/>, with GUID <paramref name="guid"/>,
+        /// themselves, not through another asset. Touches no Unity object where the project read in use covers the asset
+        /// (a worker's check of a staged change).
         /// </summary>
         internal static List<string> DirectUsers(string path, string guid)
         {

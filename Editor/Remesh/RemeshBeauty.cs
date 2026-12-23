@@ -207,9 +207,6 @@ namespace SashaRX.UnityMeshLab
 
         Vector3 WorldNormal(Vector3 n) => worldToLocal.transpose.MultiplyVector(n).normalized;
 
-        /// <summary>Direct realtime/mixed light at a source point (capture space). Thread-safe.</summary>
-        internal Color Direct(Vector3 p, Vector3 n) => Direct(p, n, 0);
-
         /// <summary>Direct light at a source point on a renderer of the given GameObject
         /// layer: lights whose culling mask excludes the layer neither light nor shadow it,
         /// and a lightmapped receiver skips the Subtractive mixed lights its lightmap

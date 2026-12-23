@@ -149,6 +149,7 @@ namespace SashaRX.UnityMeshLab
         /// Transfer finds nearest source vertex in (t_along, t_across) space,
         /// filtered by face normal to avoid matching front↔back on thin belts.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Dictionary<int, Vector2> Transfer(
             UvShell targetShell, UvShell sourceShell,
             Vector3[] tgtVertices, Vector3[] srcVertices,

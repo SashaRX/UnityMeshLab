@@ -970,7 +970,7 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), firstGeneratedLod = startLod, core = core,
+            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
@@ -992,7 +992,6 @@ namespace SashaRX.UnityMeshLab
         internal static List<(GameObject go, int lodIndex)> FindLodSiblings(GameObject go) => LodGroupUtility.FindLodSiblings(go);
         internal static LODGroup CreateLodGroupStatic(List<(GameObject go, int lodIndex)> siblings) => LodGroupUtility.CreateLodGroupStatic(siblings);
         internal static void NormalizeSingleLodTransitionForGeneration(List<LOD> lods, int startLod) => LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
-        internal static LODGroup CreateLodGroupFromRenderers(GameObject root) => LodGroupUtility.CreateLodGroupFromRenderers(root);
 
         static int GetTriangleCount(Mesh mesh)
         {

@@ -1701,13 +1701,5 @@ namespace SashaRX.UnityMeshLab
             foreach (string key in entry.replacedMeshGroupKeys)
                 if (!string.IsNullOrEmpty(key)) keys.Add(key);
         }
-
-        /// <summary>
-        /// The saved collision meshes for FBX export, one list per entry (meshName,
-        /// meshes, isConvex). Forwards to <see cref="SidecarStore.CollisionMeshes"/>; the
-        /// caller owns and destroys the meshes.
-        /// </summary>
-        public static List<(string meshName, List<Mesh> meshes, bool isConvex)> GetCollisionMeshesFromSidecar(string fbxPath)
-            => SidecarStore.CollisionMeshes(fbxPath);
     }
 }

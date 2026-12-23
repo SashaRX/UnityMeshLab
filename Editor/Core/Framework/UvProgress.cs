@@ -318,6 +318,7 @@ namespace SashaRX.UnityMeshLab
         /// Force a notify regardless of throttle. Useful between phases or
         /// before yielding to give the inline UI a chance to repaint.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static void Flush() => Notify(force: true);
 
         // ────────────────────────────────────────────────────────────

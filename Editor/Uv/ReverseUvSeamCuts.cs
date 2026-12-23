@@ -28,9 +28,6 @@ namespace SashaRX.UnityMeshLab
 
         static readonly CutPoint[] WholeTriangle = { new CutPoint(0, 0), new CutPoint(1, 0), new CutPoint(0, 1) };
 
-        /// <summary>Cut rejected target faces in their own plane, using local donor
-        /// rims/seams. Edge subdivisions propagate to every incident target face.
-        /// No source position is moved and no donor seam is welded away.</summary>
         /// <summary>Everything seam refinement derives from the donor alone: its
         /// seam links, their edge BVH and its pixel density. Read-only once built,
         /// so passes over one donor can share it.</summary>
@@ -54,6 +51,9 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Cut rejected target faces in their own plane, using local donor
+        /// rims/seams. Edge subdivisions propagate to every incident target face.
+        /// No source position is moved and no donor seam is welded away.</summary>
         static void RefineAtDonorSeams(Surface[] donor, Surface[] targets, Options options, CancellationToken token,
             DonorSeamIndex index = null)
         {

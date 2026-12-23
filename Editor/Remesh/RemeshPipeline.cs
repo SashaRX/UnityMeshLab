@@ -117,8 +117,6 @@ namespace SashaRX.UnityMeshLab
         Matrix4x4 closureSpace = Matrix4x4.identity;
         Texture2D baseColorPreview;
 
-        /// <summary>Settings snapshots for the four existing native/bake stages; preparation has its own key.</summary>
-        public IReadOnlyList<string> Keys => keys;
         public IReadOnlyList<Node> Nodes => nodes;
         public bool IsHierarchy => hierarchy;
         public bool IsRunning => Volatile.Read(ref running) != 0;
