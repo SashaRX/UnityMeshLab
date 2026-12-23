@@ -57,7 +57,7 @@ Every level is made from LOD0, never from the level before it.
 2. The number does not go down any more: the line says what holds the level. Raise its pixel error, to 2 for a start, or see "Read the result" below.
 3. The level looks too rough: lower its pixel error.
 
-Judge a level at its own distance. The note under it says "from 50 % of the screen": zoom out until the model is about half as tall as the view. Seen close, every level looks rough, and nobody will see it close.
+Judge a level at its own distance. The note under it says "from 50 % of the screen": zoom out until the model is about half as tall as the canvas. Seen close, every level looks rough, and nobody will see it close.
 
 ## Make a level again
 

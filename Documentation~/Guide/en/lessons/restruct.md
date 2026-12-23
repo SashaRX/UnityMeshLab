@@ -39,7 +39,7 @@ Press **Bottom Centre** and watch the model: a blue cross goes to that place.
 ## Look at it on the model
 <!-- step tab=pivot target="3D" done=next -->
 
-The view must show the model, not the UV layout: press **3D** under it. The blue cross is the new pivot, the white one is the pivot as it is now.
+The canvas must show the model, not the UV layout: press **3D** under it. The blue cross is the new pivot, the white one is the pivot as it is now.
 
 You see no blue cross? Then the pivot is at the bottom already. Press **Box Centre**.
 

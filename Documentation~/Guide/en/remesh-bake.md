@@ -37,7 +37,7 @@ With nothing selected the tab says "No model selected", and its buttons are off:
 2. Read the line in the box **Original model**: "14 meshes, 120,000 triangles, 8.2 m across." Too few meshes? You selected a part.
 3. Leave the settings as they are for the first run. Only read the line under **Voxel resolution**: "1 voxel = 6.4 cm: smaller details and gaps are lost."
 4. Press **Run All Stages**. It takes from seconds to minutes. You can use other tabs meanwhile. **Cancel** stands in the strip at the bottom of the window and keeps the stages that were finished.
-5. In the right column click the tile **Source**, then **Result**, and compare them in the view. **Textures** shows the new textures.
+5. In the right column click the tile **Source**, then **Result**, and compare them in the canvas. **Textures** shows the new textures.
 6. Press **Save as New Model**. The line under the button names the folder: a new one in `remesh` beside the original.
 7. Press **Place in Scene**, or go on with **LOD Gen**, **UV2 Transfer** or **Collision**. The result has no LODs, no lightmap UVs and no collider yet.
 
@@ -79,7 +79,7 @@ Light, shadows and reflections are now in one texture, and the material is unlit
 Use it when walls have no thickness or the bottom is open, and the new surface comes out torn or hollow.
 
 1. Open **1 Remesh**, tick **Close holes** and set **Method** to **Automatic**.
-2. Press **Read Model**. It reads the model, puts the lids on and stops. The view turns to **Holes**.
+2. Press **Read Model**. It reads the model, puts the lids on and stops. The canvas turns to **Holes**.
 3. Orange and purple are lids, cyan is the edge of a hole, red is a hole that could not be closed. Pick a red one in the list **Hole** to read why.
 4. While a hole is open, **Remesh** stops with an error. Try another **Method**, or turn **Close holes** off.
 5. Press **Bake** to run the rest.
@@ -208,7 +208,7 @@ The rows from **Normal weighting** to **Best packing (slow)** stand in **Fine-tu
 | **Rotate islands** | On (default): islands are turned to fill the texture better. Turn it off when the direction of a pattern matters. |
 | **Align to 4×4 blocks** | Starts islands on blocks of 4×4 pixels, so compressed textures bleed less at the borders. It packs a little looser. |
 | **Best packing (slow)** | Tries every place for every island: a fuller texture for a much longer wait. For the last run. |
-| **Unwrap** | Makes the UVs and the normals. Until then the view says Temporary UVs: a flat projection, only for looking. |
+| **Unwrap** | Makes the UVs and the normals. Until then the canvas says Temporary UVs: a flat projection, only for looking. |
 
 ### 4 Bake
 
@@ -245,7 +245,7 @@ The rows from **Adapt search distance** to **Use the GPU** stand in **Fine-tunin
 
 | Control | What it does |
 |---|---|
-| **Stages** | Shows the five tiles. A click on a tile shows that stage in the view. Green is ready, amber is out of date, blue is being made. Grey is not made yet and cannot be clicked. |
+| **Stages** | Shows the five tiles. A click on a tile shows that stage in the canvas. Green is ready, amber is out of date, blue is being made. Grey is not made yet and cannot be clicked. |
 | **Source** | The original, as the tab reads it. |
 | **Holes** | The holes of the original and the lids that close them. |
 | **Remeshed** | The new surface, before its triangles are reduced. |
@@ -254,7 +254,7 @@ The rows from **Adapt search distance** to **Use the GPU** stand in **Fine-tunin
 | **Textures** | Shows the baked textures in place of the tiles. |
 | **Texture** | Which one: Base color, Normal, Metallic and smoothness, Occlusion (AO) or Emission. |
 | **Part** | With Keep hierarchy: the part whose textures, UVs and numbers are shown. |
-| **Show 3D** | Turns the view from the UVs to the model. |
+| **Show 3D** | Turns the canvas from the UVs to the model. |
 | **Baked colour** | Off shows the plain shape, to judge the mesh itself. |
 | **Baked normal map** | Off shows only what the triangles give. |
 | **Show search distance** | On the tile Result, with Shape at Model surface: orange is where the bake starts to look, blue is where it stops. The original has to lie between the two. |
@@ -263,7 +263,7 @@ The rows from **Adapt search distance** to **Use the GPU** stand in **Fine-tunin
 | **Faces shown** | On the tile Holes: everything, the original only, or the lids only. |
 | **Find hole** | Lists only the holes with these letters: a mesh's name or a hole's number. |
 | **Only holes not closed** | Lists only the holes no lid could be made for. |
-| **Hole** | The hole to mark in the view. The two arrow buttons under it go to the hole before and the next one. |
+| **Hole** | The hole to mark in the canvas. The two arrow buttons under it go to the hole before and the next one. |
 | **Show lids** | On the tile Simplified, after Close holes: purple is a lid, orange is part lid and part original, yellow is picked. |
 | **Largest lid (m²)** | The area up to which Pick Lids by Area takes lids. At 0 it takes none. |
 | **Pick Lids by Area** | Picks every lid up to that area. One lid: Shift-click it in the 3D view. |

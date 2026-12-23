@@ -127,7 +127,7 @@ The export does not change the model's own FBX.
 2. **Bake Into**: the LOD that gets the texture, or All LODs for a texture each. The choice is there only for a model with several levels.
 3. **Target UV**: the set your material reads the texture with. For most materials that is UV0.
 4. **Bake From**: leave it empty to shade the model by itself. Or drag in a more detailed model that stands in the same place in the scene.
-5. Press **Bake Texture AO**. The view in the window shows the texture on the model.
+5. Press **Bake Texture AO**. The canvas shows the texture on the model.
 6. Press **Save AO TGA** and choose a place in the project.
 7. Put the file into the Occlusion slot of the material. **Show in Project** finds it. The tab changes no material.
 
@@ -332,7 +332,7 @@ The fields:
 
 | Control | What it does |
 |---|---|
-| **Bake Into** | The LOD that gets a texture, or All LODs. The LOD buttons over the view are the same choice. |
+| **Bake Into** | The LOD that gets a texture, or All LODs. The LOD buttons over the canvas are the same choice. |
 | **Target UV** | The UVs the texture is laid out in: the ones the material reads it with. |
 | **Texture Size** | Width and height in pixels. 512 at first. |
 | **Bake From** | The model whose shading or lit look is taken. It must be visible in the scene and stand in the same place. Empty: the selected model, all of its LODGroup or prefab. For a mesh in neither of them, and in Hierarchy Mode: everything under its top object. |

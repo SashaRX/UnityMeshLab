@@ -34,7 +34,7 @@ A small prop takes seconds to a few minutes. The strip at the bottom of the wind
 ## Compare it with the original
 <!-- step tab=remesh_bake target="Stages > Source" done=next -->
 
-In the right column click the tile **Source**, then **Result**. The view in the middle shows one, then the other. Turn the model with the left mouse button.
+In the right column click the tile **Source**, then **Result**. The canvas in the middle shows one, then the other. Turn the model with the left mouse button.
 
 If you see a flat map and no model, press **Show 3D** under the tiles.
 

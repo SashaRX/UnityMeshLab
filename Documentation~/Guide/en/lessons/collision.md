@@ -71,7 +71,7 @@ A few centimetres are fine for a cabinet. If a part is too rough, pick its row i
 
 The 3D view shows the model with the lines of its collision on it. You can also look at the new meshes by themselves.
 
-Press **Collision Only** over the view: these surfaces are what the game will collide with. **Model + Collision** brings the model back. If the buttons are grey, a setting changed after **Generate**: press it again. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
+Press **Collision Only** over the canvas: these surfaces are what the game will collide with. **Model + Collision** brings the model back. If the buttons are grey, a setting changed after **Generate**: press it again. If the two buttons are not there, the view shows the UV layout: press **3D** at its bottom.
 
 ## Save it if you want to keep it
 <!-- step tab=collision_mesh target="Overwrite FBX" done=next -->

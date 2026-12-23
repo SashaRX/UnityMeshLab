@@ -55,7 +55,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Spot** | Lights the UV island under the pointer. A click picks it: it stays lit when you turn between UV and 3D. In UV2 Transfer the Scene view shows the place too. |
 | **Lock** | Keeps the picked island while the pointer moves on. |
 | **Clear** | Lets go of what is picked. |
-| **Zoom** | Zoom of the UV view. The mouse wheel does the same. |
+| **Zoom** | Zoom of the UV layout. The mouse wheel does the same. |
 | **Fit** | Brings the whole UV layout into view. |
 | **Lit** | Lights the model, or shows its colours flat. |
 | **Floor**, **Grid** | Shows or hides the reference grid. |
@@ -109,7 +109,7 @@ In most tabs the buttons stand there only while a model is shown. If you selecte
 
 Remesh & Bake, Prepare, Texture Packer and the tabs of the group **Level** save in a way of their own. There the button stands beside the result, not at the bottom.
 
-> Keep the project in version control before you overwrite files. No tab can bring back an FBX that was written.
+> Keep the project in version control before you overwrite files: Undo does not bring back an FBX that was written. Only [reStruct](restruct.md) keeps copies of the files it changes.
 
 ## Work in flight
 

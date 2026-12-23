@@ -172,7 +172,7 @@ The keys, after a click in the tree: Up and Down move, Left and Right close and 
 
 | Control | What it does |
 |---|---|
-| **Show 3D** | There only while the view shows the UV layout. Turns it to the model, where the points to click are. |
+| **Show 3D** | There only while the canvas shows the UV layout. Turns it to the model, where the points to click are. |
 | **Place by** | What a click or a drag on the model takes, in the 3D view and in the Scene view. A line under it says what to click. |
 | **Free** | You drag the blue point anywhere. For an exact place, type numbers into Move by (m). |
 | **BBox** | You click one of 27 points of the box around the node: corners, middles of edges and faces, the centre. This is the default. |
@@ -275,7 +275,7 @@ When a button is off, hold the pointer over it: the reason comes first.
 - "Writing into an FBX needs the package FBX Exporter": install it in Unity's Package Manager.
 - "'X' is skinned: its points follow its bones, not its node": a model with bones cannot be changed here. Change it in the 3D editor.
 - "'X' has changes from another tab that are not in the FBX yet": press **Overwrite FBX** at the bottom of the window, then try again. If there is no such button, click a row that has a mesh.
-- "Mesh Lab keeps UV2 of … beside the FBX": that UV2 was made for the mesh as it is now. Press **Overwrite FBX** first, then **Remove Saved UV2** in the bar over the view. Keep this order: a UV2 that is not in the file yet would be lost. When the message says that the model does not use that UV2, Sidecar UV2 Mode is off: remove the UV2, or do as the message says to keep it.
+- "Mesh Lab keeps UV2 of … beside the FBX": that UV2 was made for the mesh as it is now. Press **Overwrite FBX** first, then **Remove Saved UV2** in the bar over the canvas. Keep this order: a UV2 that is not in the file yet would be lost. When the message says that the model does not use that UV2, Sidecar UV2 Mode is off: remove the UV2, or do as the message says to keep it.
 - "Mesh Lab keeps collision of … beside the FBX": take it out with **Remove from FBX…** in the tab [Collision](collision.md). If that button is off, press **Overwrite FBX** first. Make the collision again after your change.
 - "'X' shows a copy of its mesh kept in the scene, not the FBX's mesh": press **Use the Model's Meshes** over the tree.
 - "the scene 'X' holds the model and has unsaved changes; save it first": press Ctrl+S.
@@ -289,7 +289,7 @@ When a button is off, hold the pointer over it: the reason comes first.
 
 What has no message:
 
-- A click on the model picks no point. The view may show the UV layout: press **3D** under it. The points are there only while **Pivot** is pressed at the top.
+- A click on the model picks no point. The canvas may show the UV layout: press **3D** under it. The points are there only while **Pivot** is pressed at the top.
 - The pivot moved, but the arrows in the Scene view stand in the old place. Unity has its own switch there: set it from Center to Pivot.
 - In one scene the model stands off. That scene was not open when the pivot moved, or was closed without saving. Move its copies by hand.
 - Baked light looks wrong after a change of the meshes. Bake it again.

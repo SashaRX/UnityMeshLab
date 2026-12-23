@@ -49,7 +49,7 @@ Go to Unity's **Scene** view, point at the model and turn the wheel to move away
 
 Do you see the moment of the change? Then lower the number of that level, and the lighter mesh comes later. You do not see it? You can try a larger number: the scene gets faster.
 
-The model does not change at all? A button **LOD0** or **LOD1** over Mesh Lab's view may hold it on one level. Press **Auto** beside them.
+The model does not change at all? A button **LOD0** or **LOD1** over Mesh Lab's canvas may hold it on one level. Press **Auto** beside them.
 
 ## See the edges of the model
 <!-- step tab=prefab_builder target="Show on Model" done=next -->

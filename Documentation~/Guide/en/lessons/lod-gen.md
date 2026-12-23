@@ -37,7 +37,7 @@ The levels are already being made in the background. Under each level's sliders 
 
 **Show** chooses the level the 3D view draws. Press LOD1, then LOD2, then LOD0 again.
 
-Seen close, LOD2 looks rough. Now zoom out until the model is about a quarter of the view high. That is the size at which LOD2 takes over in the game, and there it should look like LOD0.
+Seen close, LOD2 looks rough. Now zoom out until the model is about a quarter of the canvas high. That is the size at which LOD2 takes over in the game, and there it should look like LOD0.
 
 ## Make it lighter
 <!-- step tab=lod_generation target="New levels > Lighter per level" done=next -->

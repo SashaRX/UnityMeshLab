@@ -154,7 +154,7 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 | **Check** | Reads the model for this row only. Changes nothing. |
 | **Fix** | Repairs what the row found, then checks it again. Of lines with a tick it takes only the ticked ones. One Undo step, except when it writes into a prefab or a file. |
 | **Check All** | In **Hierarchy** it checks **Scene** and **Colliders**, in **Mesh Data** every row, **Split / Merge** included. Changes nothing. **Materials** and **Import Settings** have one row each and its own **Check**. |
-| **Show** | Draws the faults in the 3D and UV views of this window. In a row: of all its meshes. Beside a mesh: of that one, and points at it in the **Hierarchy**. Press it again in the row to hide them. |
+| **Show** | Draws the faults in the canvas, on the model and in its UVs. In a row: of all its meshes. Beside a mesh: of that one, and points at it in the **Hierarchy**. Press it again in the row to hide them. |
 | **Ping** | Points at the object in the **Hierarchy**, where a fault has no place to draw. |
 | **Show All N Meshes** | A row lists its first five meshes. This lists all of them. |
 | **Show Fewer** | Back to the first five. |

@@ -103,7 +103,7 @@ The methods:
 A piece is what touches the rest of the mesh nowhere: a chair's seat, each leg, each bolt.
 
 1. Pick the mesh's row and press **Find Pieces**. "The mesh is one piece." means that there is nothing to take apart.
-2. The pieces now stand under the row as Piece 1, Piece 2 and so on. The picked one has a box round it in both views.
+2. The pieces now stand under the row as Piece 1, Piece 2 and so on. The picked one has a box round it in the canvas and in the Scene view.
 3. Give a piece its own **Method**: None leaves it out of the collision, Hull makes it one shape.
 4. Press **Generate** and save.
 
@@ -285,7 +285,7 @@ Shown only when the model has collision meshes.
 
 | Control | What it does |
 |---|---|
-| **Model + Collision** | Shows the model with the edges of its collision: whether the collision follows it. The view starts with this. |
+| **Model + Collision** | Shows the model with the edges of its collision: whether the collision follows it. The canvas starts with this. |
 | **Collision Only** | Shows the collision meshes alone, as surfaces: what the game will collide with. Off until there is a result, and while the live preview is on the model. |
 
 ## What is saved and where
