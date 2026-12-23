@@ -12,6 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using Autodesk.Fbx;
 
 namespace SashaRX.UnityMeshLab
@@ -119,7 +120,29 @@ namespace SashaRX.UnityMeshLab
             => SaveWithSettings(path, settings, false);
 
         internal void SaveAtomic(string path, MediaOwnership ownership = null)
-            => SaveWithOwnership(path, FbxWriteSettings.FromProject(), true, null, null, ownership);
+            => Drain(SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, false));
+
+        /// <summary>
+        /// <see cref="SaveAtomic"/> in the steps of a job (<paramref name="sliced"/>): what only reads the document and the FBX
+        /// SDK's export are on a worker, the maps taken out of the file, their import and the swap of the file on the main
+        /// thread, the swap in the last step. A save that stops before it leaves the file on disk as it was, no temporary file
+        /// beside it and none of the maps made for it. The progress yielded goes from 0 to 1.
+        /// </summary>
+        internal IEnumerator<float> SaveAtomicSteps(string path, MediaOwnership ownership, bool sliced)
+            => SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, sliced);
+
+        /// <summary>
+        /// <see cref="Save(string, FbxWriteSettings)"/> in the steps of a job, for a file only this save uses (one still to be
+        /// swapped in): stopped while it is written, the file goes.
+        /// </summary>
+        internal IEnumerator<float> SaveSteps(string path, FbxWriteSettings settings, bool sliced)
+            => SaveSteps(path, settings, false, null, null, null, sliced);
+
+        static void Drain(IEnumerator<float> steps)
+        {
+            using (steps)
+                while (steps.MoveNext()) { }
+        }
 
         // A caller discarding a successfully committed variant must remove only
         // the resources that save created, never reused or authored external maps.
@@ -138,55 +161,127 @@ namespace SashaRX.UnityMeshLab
             => SaveWithSettings(path, new FbxWriteSettings(Binary, EmbedsMedia), false, importMedia, requireMedia: false);
 
         void SaveWithSettings(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia = null, bool? requireMedia = null)
-            => SaveWithOwnership(path, settings, atomic, importMedia, requireMedia, null);
+            => Drain(SaveSteps(path, settings, atomic, importMedia, requireMedia, null, false));
 
-        void SaveWithOwnership(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia, bool? requireMedia, MediaOwnership ownership)
+        IEnumerator<float> SaveSteps(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia, bool? requireMedia,
+            MediaOwnership ownership, bool sliced)
         {
-            var io = Manager.GetIOSettings();
+            var made = new MediaOwnership();
+            bool committed = false, failed = false;
+            void Committed()
+            {
+                committed = true;
+                ownership?.files.AddRange(made.files);
+                ownership?.folders.AddRange(made.folders);
+            }
+            using var steps = WriteOutSteps(path, settings, new SaveCalls(atomic, importMedia ?? FbxExternalMedia.ImportMedia, Committed),
+                requireMedia ?? settings.EmbedTextures, made, sliced);
+            try
+            {
+                while (true)
+                {
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    // A post-rename error must not delete files referenced by the new FBX.
+                    catch (Exception original) when (!committed)
+                    {
+                        failed = true;
+                        var cleanup = made.Rollback();
+                        if (cleanup.Count > 0)
+                        {
+                            cleanup.Insert(0, original);
+                            throw new AggregateException(original.Message + " Media rollback was incomplete.", cleanup);
+                        }
+                        throw;
+                    }
+                    if (!more) yield break;
+                    yield return steps.Current;
+                }
+            }
+            finally
+            {
+                // Stopped before the file was replaced: what was made for it goes, as when the save fails.
+                if (!committed && !failed)
+                {
+                    steps.Dispose();
+                    foreach (var error in made.Rollback())
+                        UvtLog.Warn($"[FBX Export] A map made for the stopped save of '{path}' could not be removed: {error.Message}");
+                }
+            }
+        }
+
+        // What a save does besides the document's own work: the swap or a plain write, the import of the maps, the note that the file is written.
+        readonly struct SaveCalls
+        {
+            internal readonly bool atomic;
+            internal readonly Action<IEnumerable<string>> importMedia;
+            internal readonly Action committed;
+
+            internal SaveCalls(bool atomic, Action<IEnumerable<string>> importMedia, Action committed)
+            {
+                this.atomic = atomic;
+                this.importMedia = importMedia;
+                this.committed = committed;
+            }
+        }
+
+        IEnumerator<float> WriteOutSteps(string path, FbxWriteSettings settings, SaveCalls calls, bool requireMedia, MediaOwnership made, bool sliced)
+        {
+            string file = Path.GetFileName(path);
+            while (sliced && FbxExport.StillWritten(path))
+            {
+                UiJob.RestOfFrame();
+                yield return 0f;
+            }
             int format = settings.WriterFormat(Manager);
-            var createdMedia = new List<string>();
-            var createdFolders = new List<string>();
             var referencedMedia = new List<string>();
-            bool committed = false;
             FbxScene prepared = null;
             try
             {
+                List<FbxExternalMedia.EmbeddedMap> maps = null;
+                if (EmbedsMedia && !settings.EmbedTextures)
+                {
+                    using (var read = Work("Reading the maps inside " + file, () => maps = FbxExternalMedia.EmbeddedMaps(scratch, path), 0f, sliced))
+                        while (read.MoveNext()) yield return read.Current;
+                    foreach (var map in maps)
+                    {
+                        FbxExternalMedia.Externalize(map, made.files, made.folders);
+                        if (sliced) yield return 0.1f;
+                    }
+                }
                 // The wrapper cannot downcast an imported FbxObject to FbxFileTexture.
                 // Use a temporary SDK Binary document to relocate only media filenames,
                 // then let the SDK write the selected output container. Geometry stays
                 // in SDK scenes throughout; the temporary format is never a user output.
-                prepared = EmbedsMedia && !settings.EmbedTextures
-                    ? FbxExternalMedia.Prepare(this, scratch, path, createdMedia, createdFolders, referencedMedia)
-                    : FbxExternalMedia.ResolveExternal(this, scratch, path, requireMedia ?? settings.EmbedTextures, referencedMedia);
+                void PrepareMedia() => prepared = maps != null
+                    ? FbxExternalMedia.Prepare(this, scratch, path, maps, referencedMedia)
+                    : FbxExternalMedia.ResolveExternal(this, scratch, path, requireMedia, referencedMedia);
+                using (var stage = Work("Setting the map paths of " + file, PrepareMedia, 0.1f, sliced))
+                    while (stage.MoveNext()) yield return stage.Current;
                 // Drain the media import batch before writing the FBX. A texture
                 // postprocessor failure then leaves the old document untouched,
                 // and newly externalized assets remain eligible for rollback.
-                (importMedia ?? FbxExternalMedia.ImportMedia)(referencedMedia);
-                io.SetBoolProp(Globals.EXP_FBX_EMBEDDED, settings.EmbedTextures);
-                if (atomic) FbxExport.ReplaceAtomically(path, temp => ExportScene(prepared, Path.GetFullPath(temp), format, io), MarkCommitted);
-                else { ExportScene(prepared, path, format, io); MarkCommitted(); }
-            }
-            catch (Exception original)
-            {
-                // A post-rename error must not delete files referenced by the new FBX.
-                if (committed) throw;
-                var cleanup = RollbackMedia(createdMedia, createdFolders);
-                if (cleanup.Count > 0)
+                calls.importMedia(referencedMedia);
+                if (sliced) yield return 0.4f;
+                void Export(string output)
                 {
-                    cleanup.Insert(0, original);
-                    throw new AggregateException(original.Message + " Media rollback was incomplete.", cleanup);
+                    var io = Manager.GetIOSettings();
+                    io.SetBoolProp(Globals.EXP_FBX_EMBEDDED, settings.EmbedTextures);
+                    ExportScene(prepared, output, format, io);
                 }
-                throw;
+                IEnumerator<float> ExportSteps(string output)
+                {
+                    string full = Path.GetFullPath(output);
+                    return Work("Writing " + file, stopped => FbxExport.WriteTemporary(full, Export, stopped), 0.5f, sliced);
+                }
+                using (var write = calls.atomic ? FbxExport.ReplaceAtomicallySteps(path, ExportSteps, calls.committed) : ExportSteps(path))
+                    while (write.MoveNext()) yield return write.Current;
+                if (!calls.atomic) calls.committed();
             }
             finally
             {
-                if (prepared != null && prepared != Scene) prepared.Destroy();
-            }
-            void MarkCommitted()
-            {
-                committed = true;
-                ownership?.files.AddRange(createdMedia);
-                ownership?.folders.AddRange(createdFolders);
+                // A worker still at it (the steps were stopped) leaves it to the document's release.
+                if (prepared != null && prepared != Scene && !AtWork()) prepared.Destroy();
             }
         }
 
@@ -471,25 +566,29 @@ namespace SashaRX.UnityMeshLab
         /// before the work ends disposes the document as ever: the work goes on with it, and releases it at its end.
         /// </summary>
         internal IEnumerator<float> Work(string phase, Action work, float progress, bool sliced)
+            => Work(phase, _ => work(), progress, sliced);
+
+        /// <summary>As <see cref="Work(string, Action, float, bool)"/>, the work told when its job has stopped meanwhile.</summary>
+        IEnumerator<float> Work(string phase, Action<CancellationToken> work, float progress, bool sliced)
         {
             if (!sliced)
             {
-                work();
+                work(CancellationToken.None);
                 yield break;
             }
-            using var wait = UiJob.Wait(phase, _ => Working(work), _ => { }, progress);
+            using var wait = UiJob.Wait(phase, stopped => Working(work, stopped), _ => { }, progress);
             while (wait.MoveNext()) yield return wait.Current;
         }
 
-        // False when the document was already let go: the work must not touch it.
-        bool Working(Action work)
+        // False when the job stopped before the work began: what it works on may be gone.
+        bool Working(Action<CancellationToken> work, CancellationToken stopped)
         {
             lock (gate)
             {
-                if (disposed) return false;
+                if (disposed || stopped.IsCancellationRequested) return false;
                 working = true;
             }
-            try { work(); }
+            try { work(stopped); }
             finally
             {
                 bool last;
@@ -501,6 +600,11 @@ namespace SashaRX.UnityMeshLab
                 if (last) Release();
             }
             return true;
+        }
+
+        bool AtWork()
+        {
+            lock (gate) return working;
         }
 
         public void Dispose()

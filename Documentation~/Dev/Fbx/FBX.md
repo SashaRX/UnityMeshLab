@@ -204,14 +204,16 @@ Read this before changing any code that writes an FBX.
    an intent that also names `Materials`, `Collision`, `Hierarchy` or `LodGroup` is refused in the log.
 3. The file is replaced whole or not at all: written to `<file>.tmp`, its header checked, swapped in. The `.meta`
    survives byte for byte, and with it the GUID. A failure after the swap is a `PostCommitException` that says what is
-   left to do by hand; it is never reported as "not written".
+   left to do by hand; it is never reported as "not written". A save stopped before the swap leaves the old file, no
+   `.tmp` and none of the maps it made.
 4. The answer is an `FbxWriteOutcome`. A caller that keeps records of the file (the sidecar) follows
    `WrittenUnconfigured` as it follows `Written`.
 
 **The document.**
 
-5. The SDK loads on a worker, a copy and never the original. Unity's import and the exporter's call are the steps that
-   cannot be split (`Tools~/main_thread_holds.txt`).
+5. The SDK loads on a worker, a copy and never the original, and edits and writes the document there
+   (`FbxSourceDocument.Work`, `SaveAtomicSteps`); the swap is on the main thread. Unity's import and the exporter's call
+   are the steps that cannot be split (`Tools~/main_thread_holds.txt`).
 6. The FBX version of the source is kept; older than 7.1 becomes 7.1, the oldest the SDK writes. The format is the
    project's (Project Settings ▸ Mesh Lab ▸ Saving ▸ **FBX Format**; Binary by default).
 7. Only a corner whose value changed is written. Others keep their stored doubles bit for bit, and a set stays per

@@ -25,12 +25,26 @@ namespace SashaRX.UnityMeshLab
             ".avi", ".mov", ".mp4", ".mpeg", ".mpg", ".ogv", ".webm"
         };
 
-        internal static FbxScene Prepare(FbxSourceDocument document, string scratch, string targetPath, List<string> created, List<string> createdFolders, List<string> referenced)
+        /// <summary>A map the FBX SDK took out of the document's file, and where it stands in the folder of maps beside the saved one.</summary>
+        internal readonly struct EmbeddedMap
+        {
+            internal readonly string file, folder, output;
+
+            internal EmbeddedMap(string file, string folder, string output)
+            {
+                this.file = file;
+                this.folder = folder;
+                this.output = output;
+            }
+        }
+
+        /// <summary>The maps inside the document's file with the place of each beside <paramref name="targetPath"/>; reads only, on any thread.</summary>
+        internal static List<EmbeddedMap> EmbeddedMaps(string scratch, string targetPath)
         {
             string media = Path.Combine(scratch, "input.fbm");
             string target = Path.GetFullPath(targetPath);
             string destination = Path.Combine(Path.GetDirectoryName(target), Path.GetFileNameWithoutExtension(target) + ".fbm");
-            var paths = new Dictionary<string, string>(PathComparer);
+            var maps = new List<EmbeddedMap>();
             foreach (string file in Directory.GetFiles(media, "*", SearchOption.AllDirectories))
             {
                 if (!PassiveMediaExtensions.Contains(Path.GetExtension(file)))
@@ -40,28 +54,38 @@ namespace SashaRX.UnityMeshLab
                 // A 128-bit prefix bounds path overhead; reuse still verifies the full hash.
                 string hash = Hash(file);
                 string output = MediaOutputPath(destination, hash, Path.GetFileName(file));
-                if (File.Exists(output))
-                {
-                    if (Hash(output) != hash) throw new IOException("An external FBX media file has changed: " + output);
-                }
-                else
-                {
-                    CreateFolder(destination, createdFolders);
-                    CreateFolder(Path.GetDirectoryName(output), createdFolders);
-                    using (var input = File.OpenRead(file))
-                    using (var saved = new FileStream(output, FileMode.CreateNew, FileAccess.Write))
-                    {
-                        created.Add(output);
-                        input.CopyTo(saved);
-                    }
-                }
-                output = CanonicalPath(output);
-                referenced.Add(output);
-                paths[CanonicalPath(file)] = output;
+                if (File.Exists(output) && Hash(output) != hash) throw new IOException("An external FBX media file has changed: " + output);
+                maps.Add(new EmbeddedMap(file, destination, output));
             }
+            return maps;
+        }
 
+        /// <summary>Puts <paramref name="map"/> beside the saved file unless it is there; what is made goes into the lists, for a rollback.</summary>
+        internal static void Externalize(EmbeddedMap map, List<string> created, List<string> createdFolders)
+        {
+            if (File.Exists(map.output)) return;
+            CreateFolder(map.folder, createdFolders);
+            CreateFolder(Path.GetDirectoryName(map.output), createdFolders);
+            using (var input = File.OpenRead(map.file))
+            using (var saved = new FileStream(map.output, FileMode.CreateNew, FileAccess.Write))
+            {
+                created.Add(map.output);
+                input.CopyTo(saved);
+            }
+        }
+
+        /// <summary>The document's scene with the paths of its maps set to where <see cref="Externalize"/> put them.</summary>
+        internal static FbxScene Prepare(FbxSourceDocument document, string scratch, string targetPath, IReadOnlyList<EmbeddedMap> maps, List<string> referenced)
+        {
+            var paths = new Dictionary<string, string>(PathComparer);
+            foreach (var map in maps)
+            {
+                string output = CanonicalPath(map.output);
+                referenced.Add(output);
+                paths[CanonicalPath(map.file)] = output;
+            }
             string staged = Path.Combine(scratch, "external.fbx");
-            return RewriteAndImport(document, staged, scratch, target, paths, false, referenced);
+            return RewriteAndImport(document, staged, scratch, Path.GetFullPath(targetPath), paths, false, referenced);
         }
 
         internal static FbxScene ResolveExternal(FbxSourceDocument document, string scratch, string target, bool requireMedia, List<string> referenced)

@@ -1849,9 +1849,10 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        // A job stopped between two steps (Cancel) leaves the file as it was.
-        [Test]
-        public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile()
+        // A job stopped between two steps (Cancel) leaves the file as it was, also while the new one is written beside it.
+        [TestCase(0f)]
+        [TestCase(.83f)]
+        public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile(float at)
         {
             using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
@@ -1863,9 +1864,16 @@ namespace SashaRX.UnityMeshLab.Tests
             var run = new FbxChannelWrite.WriteRun();
             using (var write = FbxChannelWrite.WriteSteps(asset.Path, new[] { entry }, FbxExportIntent.VertexColors, asset.Path, null,
                 null, null, false, null, run, sliced: true))
-                Assert.IsTrue(write.MoveNext(), "The write has steps before its save.");
+            {
+                bool reached = false;
+                while (!reached && write.MoveNext()) reached = write.Current >= at;
+                Assert.IsTrue(reached, "The write has steps before its save.");
+            }
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !FbxExport.StillWritten(asset.Path), 10000));
 
             Assert.IsFalse(run.over);
+            Assert.IsFalse(run.written);
+            Assert.IsFalse(File.Exists(asset.Path + ".tmp"));
             CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "A write stopped before its save leaves the file as it was.");
             Assert.IsFalse(Uv2AssetPostprocessor.fbxOverwritePaths.Contains(asset.Path));
         }

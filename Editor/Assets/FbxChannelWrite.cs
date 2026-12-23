@@ -231,8 +231,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// <see cref="WriteOutcome"/> in the steps of a job's sliced stage (<paramref name="sliced"/>): the meshes read, the FBX
         /// loaded on a worker while the editor draws, the tagged copy imported, the document edited, the trial imports, each a
-        /// step of its own, and the save with the import that follows it the last step, which never stops half way. A job that
-        /// stops before that last step (Cancel) leaves the file as it was. The progress yielded goes from 0 to 1 over the file.
+        /// step of its own, the document written beside the file on a worker, and the swap of the file with the import that
+        /// follows it the last step, which never stops half way. A job that stops before that last step (Cancel) leaves the
+        /// file as it was. The progress yielded goes from 0 to 1 over the file.
         /// Not <paramref name="sliced"/>: the FBX is loaded on the caller's thread (a drain such as <see cref="WriteOutcome"/>).
         /// </summary>
         internal static IEnumerator<float> WriteSteps(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent,
@@ -557,17 +558,28 @@ namespace SashaRX.UnityMeshLab
             // them are written; it is kept first, so a stop before that import puts it back. A variant, a file outside
             // the project or a foliage export imports on its own.
             var kept = batch != null && !batch.Imported && !isVariant && inProject && shadingSelection == null ? batch.Keep(targetFbxPath) : null;
-            if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
-
-            // A write that did not happen takes its marker back; a written file whose steps after the
-            // replacement failed keeps it, so the import that follows skips the stale sidecar.
+            // The marker is set in the step that replaces the file, so that no other import takes it: a write that does not
+            // happen leaves none, and a written file whose steps after the replacement failed has it, so the import that
+            // follows skips the stale sidecar.
+            void Replaced()
+            {
+                run.written = true;
+                if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
+                FbxSavePhases.Written();
+            }
             FbxSavePhases.Mark("edit");
-            try { document.SaveAtomic(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership); }
-            catch (FbxExport.PostCommitException) { run.written = true; FbxSavePhases.Written(); throw; }
-            catch (Exception) { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); throw; }
-            finally { FbxSavePhases.Mark("write FBX"); }
-            run.written = true;
-            FbxSavePhases.Written();
+            using (var save = document.SaveAtomicSteps(Path.GetFullPath(targetFbxPath), shadingSelection?.mediaOwnership, sliced))
+            {
+                bool saving = true;
+                while (saving)
+                {
+                    try { saving = save.MoveNext(); }
+                    catch (FbxExport.PostCommitException) { Replaced(); throw; }
+                    finally { FbxSavePhases.Mark("write FBX"); }
+                    if (saving) yield return 0.82f + 0.03f * save.Current;
+                }
+            }
+            Replaced();
             // The file is written: what follows (its import, the scene relinked to it) is no longer stopped by a Cancel,
             // which waits for the file's last step. Each is a step of its own, so the editor draws between them.
             // In a batch the file can still be put back until the batch's import: Cancel is held from there (by the batch's owner).

@@ -719,6 +719,82 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { locked?.Dispose(); }
         }
 
+        // In a job the same save is made in steps, the SDK's part of it on a worker.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SaveInStepsWritesWhatTheOneCallWrites(bool embedded)
+        {
+            string source = Source(true, embedded, external: !embedded);
+            string once = SavedTo("once", source, sliced: false), stepped = SavedTo("stepped", source, sliced: true);
+
+            Assert.AreEqual(embedded, Directory.Exists(Path.Combine(Path.GetDirectoryName(once), "output.fbm")));
+            CollectionAssert.AreEqual(FilesUnder(Path.GetDirectoryName(once)), FilesUnder(Path.GetDirectoryName(stepped)), "the file, its maps and nothing else");
+            CollectionAssert.AreEqual(FbxUvSetNames.ReadMediaReferences(once).Select(r => r.relative), FbxUvSetNames.ReadMediaReferences(stepped).Select(r => r.relative));
+            using var a = FbxSourceDocument.Load(once);
+            using var b = FbxSourceDocument.Load(stepped);
+            Assert.AreEqual((a.Major, a.Minor, a.Binary, a.EmbedsMedia), (b.Major, b.Minor, b.Binary, b.EmbedsMedia));
+            Assert.AreEqual(4, b.Meshes.Single().GetPolygonSize(0));
+            Assert.AreEqual(a.Meshes.Single().GetControlPointAt(0).X, b.Meshes.Single().GetControlPointAt(0).X);
+        }
+
+        string SavedTo(string name, string source, bool sliced)
+        {
+            string target = Path.Combine(folder, name, "output.fbx");
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            using var document = FbxSourceDocument.Load(source);
+            using var steps = document.SaveAtomicSteps(target, null, sliced);
+            while (steps.MoveNext()) Assert.IsFalse(File.Exists(target), "the file is put in place in the last step");
+            return target;
+        }
+
+        static string[] FilesUnder(string path) => Directory.GetFiles(path, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(path, file)).OrderBy(file => file, StringComparer.Ordinal).ToArray();
+
+        // Cancel at any moment before the file is replaced: while the maps are taken out, once they are imported, and while
+        // a worker still writes the new file. That worker takes its temporary file away, and never that of the next save.
+        [TestCase(.1f)]
+        [TestCase(.4f)]
+        [TestCase(.5f)]
+        public void SaveStoppedBeforeTheFileIsReplacedLeavesItAndNothingBesideIt(float at)
+        {
+            string source = Source(true, embedded: true), target = Path.Combine(folder, "target", "output.fbx");
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            byte[] before = File.ReadAllBytes(source);
+            File.WriteAllBytes(target, before);
+
+            using (var document = FbxSourceDocument.Load(source))
+            {
+                using var steps = document.SaveAtomicSteps(target, null, sliced: true);
+                bool reached = false;
+                while (!reached && steps.MoveNext()) reached = steps.Current >= at;
+                Assert.IsTrue(reached, "the save has a step there");
+            }
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !FbxExport.StillWritten(target), 10000), "the worker ends on its own");
+
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(target));
+            CollectionAssert.AreEqual(new[] { "output.fbx" }, FilesUnder(Path.GetDirectoryName(target)));
+            Assert.IsFalse(Directory.Exists(Path.Combine(folder, "target", "output.fbm")));
+
+            using (var document = FbxSourceDocument.Load(source)) document.SaveAtomic(target);
+            Assert.AreEqual(2, FilesUnder(Path.GetDirectoryName(target)).Length, "the next save writes the file and its map");
+        }
+
+        [Test]
+        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            using var stop = new System.Threading.CancellationTokenSource();
+            FbxExport.WriteTemporary(temporary, path =>
+            {
+                File.WriteAllText(path, "half written");
+                Assert.IsTrue(FbxExport.StillWritten(target));
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
+                stop.Cancel();
+            }, stop.Token);
+            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
         [Test]
         public void ExternalizedMapsAreImportedBeforeTheSavedModel()
         {

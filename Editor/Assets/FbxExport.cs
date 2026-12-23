@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -44,6 +45,8 @@ namespace SashaRX.UnityMeshLab
     internal static class FbxExport
     {
         const string MetaExtension = ".meta";
+        // Unity imports no file of this extension.
+        const string TemporaryExtension = ".tmp";
         const string RelinkUndoLabel = "Relink Mesh";
 
         /// <summary>Explicit shading edits on selected submeshes of an FBX document.</summary>
@@ -699,8 +702,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The export to path in one main-thread step, then the passes over the written file: the seams kept apart (the
-        // document read and edited as pure work, its save on the main thread, which resolves and imports the file's
-        // media through the AssetDatabase), then the units converted and its polygons counted as pure file work.
+        // document read, edited and written as pure work, its media imported through the AssetDatabase in between), then
+        // the units converted and its polygons counted as pure file work.
         static IEnumerator<float> WrittenSteps(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms,
             bool countAfter, Action<Dictionary<string, (int quads, int ngons)>> counted, bool sliced)
         {
@@ -714,10 +717,8 @@ namespace SashaRX.UnityMeshLab
                            abandoned => abandoned?.Dispose()))
                     while (edit.MoveNext()) yield return edit.Current;
                 if (seams != null)
-                {
-                    seams.Save(full, settings);
-                    yield return .65f;
-                }
+                    using (var save = seams.SaveSteps(full, settings, sliced))
+                        while (save.MoveNext()) yield return .6f + .1f * save.Current;
             }
             finally { seams?.Dispose(); }
             using var passes = Piece(sliced, "Converting the written file", () =>
@@ -853,8 +854,10 @@ namespace SashaRX.UnityMeshLab
         {
             string fullPath = Path.GetFullPath(targetFbxPath);
             string metaPath = fullPath + MetaExtension;
-            string tmpRelPath = targetFbxPath + ".tmp";
+            string tmpRelPath = targetFbxPath + TemporaryExtension;
             string tmpAbsPath = Path.GetFullPath(tmpRelPath);
+            if (StillWritten(targetFbxPath))
+                throw new IOException($"A save of '{Path.GetFileName(targetFbxPath)}' that was stopped is still ending. Save it again in a moment.");
             if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); // leftover from a crashed run
             // A copy of its own for every write, so one left behind never stands in the way of the next save.
             string metaBak = File.Exists(metaPath)
@@ -958,6 +961,32 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (cause != null) throw new PostCommitException($"'{targetFbxPath}' was written, but {string.Join("; ", failures)}.", cause);
+        }
+
+        // The temporary files workers write now. One whose save was stopped is written on to its end and goes then: until it
+        // has, another save of its target would write the same file.
+        static readonly HashSet<string> Temporaries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Whether a save of <paramref name="targetFbxPath"/> that was stopped still writes its temporary file, on a worker.</summary>
+        internal static bool StillWritten(string targetFbxPath)
+        {
+            string temporary = Path.GetFullPath(targetFbxPath + TemporaryExtension);
+            lock (Temporaries) return Temporaries.Contains(temporary);
+        }
+
+        /// <summary>
+        /// Writes the temporary file at <paramref name="fullPath"/> with <paramref name="write"/>, on any thread. A save
+        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written.
+        /// </summary>
+        internal static void WriteTemporary(string fullPath, Action<string> write, CancellationToken stopped)
+        {
+            lock (Temporaries) Temporaries.Add(fullPath);
+            try { write(fullPath); }
+            finally
+            {
+                if (stopped.IsCancellationRequested) DropLeftover(fullPath);
+                lock (Temporaries) Temporaries.Remove(fullPath);
+            }
         }
 
         // Best effort, for a write that failed or was stopped: its own error is what the caller must hear.
