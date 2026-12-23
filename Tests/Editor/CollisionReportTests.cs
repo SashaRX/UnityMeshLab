@@ -134,6 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(surface, 0);
             var preset = CollisionPresets.All[surface];
             Assert.AreEqual("Surface", preset.name);
+            Assert.AreEqual("Ground / Shell", preset.Shown, "the window has a group of tabs called Surface");
             Assert.AreEqual(CollisionSimplifier.DefaultTriangles, preset.simplified.targetTriangles);
             Assert.AreEqual(CollisionSimplifier.BudgetMaxError, preset.simplified.maxError);
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);

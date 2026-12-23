@@ -372,7 +372,7 @@ namespace SashaRX.UnityMeshLab
             if (name.Length == 0)
                 return new GUIContent(AutomaticName, AutomaticSays + " A collision mesh the model already has is kept. What the tab starts with; press it to go back to it.");
             var preset = Array.Find(CollisionPresets.All, p => p.name == name);
-            return new GUIContent(name, preset.tooltip + " Replaces a collision mesh already in the model.");
+            return new GUIContent(preset.Shown, preset.tooltip + " Replaces a collision mesh already in the model.");
         }
 
         void DrawKind() => UiSection.Draw("What Is It?", () =>
@@ -416,7 +416,8 @@ namespace SashaRX.UnityMeshLab
             // The plan of the model shown now: one picked while another mode was drawn has not been read yet.
             if (ctx?.LodGroup != null) LoadPlan(SourceMeshes());
             var preset = name.Length > 0 ? Array.Find(CollisionPresets.All, p => p.name == name) : null;
-            string step = "Collision: " + (preset != null ? preset.name : AutomaticName);
+            // The Edit menu shows the step's name, and a slash in a menu can open a submenu.
+            string step = "Collision: " + (preset != null ? preset.Shown.Replace(" / ", " or ") : AutomaticName);
             if (preset != null && !preset.OfPlan)
             {
                 EditSettings(step, () =>
