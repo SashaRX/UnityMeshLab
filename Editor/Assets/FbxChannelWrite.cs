@@ -30,7 +30,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Presets;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -2713,7 +2712,7 @@ namespace SashaRX.UnityMeshLab
             var variant = AssetImporter.GetAtPath(variantFbxPath) as ModelImporter;
             if (source == null || variant == null) return;
             RequireWritableSettings(variantFbxPath);
-            new Preset(source).ApplyTo(variant);
+            FbxTempImport.CopySettings(source, variant);
             // The materials the save wrote into the variant map to their assets like the source's do.
             foreach (var kv in remaps) variant.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), kv.Key), kv.Value);
             // The variant's UV1 is the one just written (or removed): Unity must not regenerate it.
