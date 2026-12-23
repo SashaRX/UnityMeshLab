@@ -187,6 +187,10 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 if (OnTextures) return "A baked texture is a file of its own: nothing goes into the FBX here.";
+                string variant = VariantOpen;
+                if (bakeKind == BakeKind.Layers && variant != null)
+                    return $"The variant \"{variant}\" is open: a save puts its colours, not those of the model's own stack, into the model's FBX. Close it under Variants to save the model's own stack; "
+                        + "Export Variants writes the variant into a file of its own.";
                 if (bakeKind == BakeKind.Layers) return "Saves the colours of the stack, as the preview shows them, into the vertex colours of the model's FBX.";
                 return $"Saves the baked values, as the preview shows them, into {TargetChannelName} of the model's FBX. The rest of the file stays.";
             }
