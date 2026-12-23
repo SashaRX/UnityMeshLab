@@ -237,6 +237,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether the words are of a file that was imported or deleted: the scenes themselves did not change.</summary>
         internal static bool IsOfAFile(string what) => what != null && what.EndsWith(NotChecked, StringComparison.Ordinal);
 
+        /// <summary>
+        /// Whether a change is to be named in place of the one named before it: a change of the scene in place of a file, which
+        /// the level may not use. Left unnamed, it would be taken along when the user takes the file as harmless.
+        /// </summary>
+        internal static bool Outranks(string what, string named) => IsOfAFile(named) && !IsOfAFile(what);
+
         // The files a level's meshes and objects come from. Unity tells of an import as of no change in the scenes that use it.
         static readonly HashSet<string> GeometryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {

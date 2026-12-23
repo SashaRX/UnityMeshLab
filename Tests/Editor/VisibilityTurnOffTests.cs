@@ -162,6 +162,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("'Wall' was turned off", Get<string>("staleWhy"), "Until it is taken as it is, the first change stays named.");
         }
 
+        // An imported file may be none of the level's, and says so. A wall changed after it is another matter: named in its place,
+        // or the user would take both as harmless.
+        [Test]
+        public void AChangeOfTheSceneIsNamedInPlaceOfAFileThatChangedBefore()
+        {
+            void OutOfDate(string what) => typeof(VisibilityTool).GetMethod("OutOfDate", Private).Invoke(tool, new object[] { what });
+            string file = VisibilitySceneChanges.Imported(new[] { "Assets/Models/Crate.fbx" }, new string[0], path => null);
+            root.name = "Wall";
+            Set("results", new List<VisibilityResult> { result });
+            OutOfDate(file);
+            Assert.AreEqual(file, Get<string>("staleWhy"));
+
+            SceneChanged(collider);
+            StringAssert.Contains("'Wall'", Get<string>("staleWhy"));
+            Assert.IsTrue(Get<bool>("stale"));
+
+            OutOfDate(file);
+            StringAssert.Contains("'Wall'", Get<string>("staleWhy"), "A file after it does not hide it.");
+        }
+
         void LookAtTheScenes() => typeof(VisibilityTool).GetMethod("MarkOtherScenes", Private).Invoke(tool, null);
 
         // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again. It is made
