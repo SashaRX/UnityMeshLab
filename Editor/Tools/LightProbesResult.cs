@@ -128,8 +128,8 @@ namespace SashaRX.UnityMeshLab
         // What follows a calculation: its probes into the draft, or the whole of it into a file.
         void DrawResultActions()
         {
-            if (UiActions.Button("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
-                    + "LightProbeGroup. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
+            if (UiActions.Button("Take Result", "The calculated probes go into the draft, where they are edited and written to a Light Probe Group, and the Draft "
+                    + "step opens. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
                 Later(TakeResultIntoDraft);
             if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
                     + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
         // What the Scene view draws over the result's probes.
         void DrawResultLayers()
         {
-            bool changed = UiActions.Chip(ref state.showLinks, "Links", "Yellow lines: the probes Unity blends light between, as a LightProbeGroup shows them");
+            bool changed = UiActions.Chip(ref state.showLinks, "Links", "Yellow lines: the probes Unity blends light between, as a Light Probe Group shows them");
             var reference = result.Reference;
             using (new EditorGUI.DisabledScope(reference.InScope == 0))
                 changed |= UiActions.Chip(ref state.compareReference,

@@ -515,14 +515,14 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException("The draft has no probes: nothing to write.");
             Undo.IncrementCurrentGroup();
             int undo = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Write probes to a LightProbeGroup");
+            Undo.SetCurrentGroupName("Write probes to a Light Probe Group");
             if (target == null)
             {
                 var gameObject = new GameObject(newName);
-                Undo.RegisterCreatedObjectUndo(gameObject, "Create a LightProbeGroup");
+                Undo.RegisterCreatedObjectUndo(gameObject, "Create a Light Probe Group");
                 target = Undo.AddComponent<LightProbeGroup>(gameObject);
             }
-            Undo.RecordObject(target, "Write probes to a LightProbeGroup");
+            Undo.RecordObject(target, "Write probes to a Light Probe Group");
             target.probePositions = probes.Select(probe => target.transform.InverseTransformPoint(probe.position)).ToArray();
             // A group inside a prefab instance keeps the probes as an override only when told so.
             if (PrefabUtility.IsPartOfPrefabInstance(target))

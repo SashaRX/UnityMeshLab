@@ -134,9 +134,9 @@ namespace SashaRX.UnityMeshLab
             {
                 case Step.Areas: return "Optional: what of the scene is a street, a group of rooms, or left out";
                 case Step.Calculate: return "Probes in the rooms, then on the open ground outside them";
-                case Step.Draft: return "Take a result, edit it in the Scene view, write it to a LightProbeGroup";
+                case Step.Draft: return "Take a result, edit it in the Scene view, write it to a Light Probe Group";
                 case Step.Bake: return "After a bake: which probes came out dark, which are not needed, where one is missing";
-                default: return "Every LightProbeGroup of the scene";
+                default: return "Every Light Probe Group of the scene";
             }
         }
 
@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                 words += finds ? $"Calculates the rooms found, then the open ground: {ground}. For the open ground alone turn off "
                     + (fromHierarchy && fromGeometry ? "both switches under Rooms." : fromHierarchy ? "Rooms from the hierarchy." : "Rooms from the geometry.")
                     : $"No room is ticked: calculates the open ground alone: {ground}.";
-            return words + " One result; Take Result into the Draft brings all of it in. " + SceneNotChanged;
+            return words + " One result; Take Result brings all of it into the draft. " + SceneNotChanged;
         }
 
         // The words on the button: a calculation that finds rooms by itself is never named by the open ground alone.
@@ -405,8 +405,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Rooms: 1 Read the room", () => UiDiagram.Group("LightProbes.Read",
                 "First the air the player can reach is found, and the walls around it.", ReadPicture, () =>
                 {
-                    state.cellSize = UiSetting.Slider(CellKey, "Voxel size, m", "Smaller: finds narrow gaps, but half the size is about eight times slower.",
-                        "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, CellRange);
+                    state.cellSize = UiSetting.Slider(CellKey, "Cell size, m", "Smaller: finds narrow gaps, but half the size is about eight times slower.",
+                        "The air of a room is read in cells of this size: the player is not found in a gap about as narrow as one. Half the size is about eight times slower.", state.cellSize, CellRange);
                     state.margin = UiSetting.Slider(MarginKey, "Look around rooms, m", "How far past the walls to read, so light leaking through them is noticed.",
                         "How much of the neighbouring rooms is taken in, to check that light does not leak through walls", state.margin, MarginRange);
                     state.proxyMaxSize = UiSetting.Slider(ProxyKey, "Small objects as boxes, m", "Objects up to this size count as a solid box. 0: every object by its real shape.",
@@ -433,11 +433,12 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Rooms: 3 Take out the extra", () => UiDiagram.Group("LightProbes.Thin", "Fewer probes with the same light.", ThinPicture, () =>
                 {
                     state.minSpacing = UiSetting.Slider(SpacingKey, "Min probe distance, m", "Two probes closer than this and in sight of each other: one goes.",
-                        "Probes of one room in line of sight closer than this are redundant", state.minSpacing, SpacingRange);
-                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Redundancy tolerance", "Higher: more probes are taken out. 0: none is.",
-                        "A probe goes when the others predict its openness this well and neither coverage nor isolation gets worse. 0: none goes",
+                        "Of two probes of one room in line of sight and closer than this one is unneeded", state.minSpacing, SpacingRange);
+                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Unneeded: off by less", "Higher: more probes are taken out. 0: none is.",
+                        "A probe is unneeded when the others tell how open its place is to within this, no place of the player gets outside the probes without it and none "
+                        + "gets more light from behind a wall. 0: none goes",
                         state.redundancyError, ToleranceRange);
-                }), "Which probes are taken out as redundant", "LightProbes.Tuning.Thin");
+                }), "Which probes are unneeded and taken out", "LightProbes.Tuning.Thin");
         }
 
         // The old ways of placing the probes are the author's, to compare with (Show Debug UI). A setting saved with one of them on

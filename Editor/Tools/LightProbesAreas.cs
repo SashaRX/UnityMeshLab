@@ -670,7 +670,7 @@ namespace SashaRX.UnityMeshLab
             if (room != null)
             {
                 row.state = UiState.Warning;
-                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
+                row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, roofs one walks on). "
                     + "Its room's box still keeps the open ground's probes out.";
             }
             return row;

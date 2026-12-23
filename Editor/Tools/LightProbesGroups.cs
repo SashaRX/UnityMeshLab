@@ -224,7 +224,7 @@ namespace SashaRX.UnityMeshLab
         void DrawGroupsPane(bool running, float width)
         {
             var groups = Groups(EditorApplication.timeSinceStartup);
-            UiStatus.Note("Every LightProbeGroup of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
+            UiStatus.Note("Every Light Probe Group of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
                 + "list; Edit opens it in the draft, where Write puts the probes back into it. While this step is shown the Scene view draws every active group in "
                 + "its own colour.");
             if (groups.Count == 0)
@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
                         RefreshGroups();
                     return;
                 }
-                if (UiEmptyState.Draw("No LightProbeGroup in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
+                if (UiEmptyState.Draw("No Light Probe Group in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
                     RefreshGroups();
                 return;
             }

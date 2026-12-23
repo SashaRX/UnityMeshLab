@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
         void DrawInspectToggle()
         {
             if (!UiActions.Chip(ref inspecting, inspecting ? "Inspecting: click a place (Esc ends)" : "Inspect a point",
-                    "Click where the player stands: the tetrahedron that lights it, its probes' weights, and which of them are behind a wall",
+                    "Click where the player stands: the four probes Unity takes the light there from, how much each of them gives, and which are behind a wall",
                     width: OverlayRow))
                 return;
             if (!inspecting)
@@ -65,7 +65,7 @@ namespace SashaRX.UnityMeshLab
             if (probes.Count < 4)
             {
                 inspected = null;
-                inspectedLines = new List<string> { $"{inspectedOf}: fewer than 4 probes, no tetrahedron" };
+                inspectedLines = new List<string> { $"{inspectedOf}: fewer than 4 probes, no light is blended between them" };
                 SceneView.RepaintAll();
                 return;
             }

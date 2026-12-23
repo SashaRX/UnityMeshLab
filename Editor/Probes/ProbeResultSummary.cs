@@ -188,7 +188,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var exit in space.Exits)
                     notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center:F1} into floor filed under no room: probes on this side only; "
-                        + "give the part behind it a zone (or an area) to calculate it"));
+                        + "take the part behind it as a room (its name in Scene Rules, or a Rooms area) to calculate it"));
                 foreach (var zone in space.Zones.Where(zone => zone.selected))
                 {
                     if (result.Accepted.Count(candidate => candidate.zone == zone.name) >= FewProbes)

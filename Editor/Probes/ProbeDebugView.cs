@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab
             if (layout != null && outdoor == null)
             {
                 lines.Add($"Layout: merged {layout.Merged}, added for coverage {layout.AddedCoverage}, for isolation {layout.AddedIsolation} ({layout.Iterations} iterations), "
-                    + $"redundant removed {layout.Thinned}, from rows and clusters {layout.Optimized}");
+                    + $"unneeded removed {layout.Thinned}, from rows and clusters {layout.Optimized}");
                 lines.Add($"Places the player can be at: {layout.Points.Count}; outside the probes {layout.Outside}; light from behind a wall {layout.Leaking} "
                     + $"(max {layout.MaxLeak:0.00}, mean {layout.MeanLeak:0.000})");
                 lines.Add($"Tetrahedra {layout.Tetrahedra}, stretched {layout.Stretched}, edges through walls {layout.EdgesThroughWalls}");

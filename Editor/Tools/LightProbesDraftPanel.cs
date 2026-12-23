@@ -29,17 +29,17 @@ namespace SashaRX.UnityMeshLab
 
         void DrawDraftSettings(bool running)
         {
-            UiStatus.Note("The probes between a calculation and a LightProbeGroup. Take a result or load a group, edit the probes in the Scene view, "
+            UiStatus.Note("The probes between a calculation and a Light Probe Group. Take a result or load a group, edit the probes in the Scene view, "
                 + "then write them to a group in one Undo step.");
             if (draft == null)
                 return;
             UiSection.Draw("Probes from", () => DrawDraftSources(running), "Where the draft's probes come from");
             if (draft.probes.Count == 0)
                 return;
-            UiSection.Draw("Write to", DrawWriteTarget, "The LightProbeGroup the draft's probes go to");
+            UiSection.Draw("Write to", DrawWriteTarget, "The Light Probe Group the draft's probes go to");
             UiSection.Gap();
             var target = draft.writeTarget;
-            if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a LightProbeGroup and Write",
+            if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a Light Probe Group and Write",
                     "The draft's probes replace the group's (one Undo step); they are read back and compared. Save the scene after it (Ctrl+S), then bake: "
                     + "the probes hold no light until a bake.",
                     running ? RunningReason : TargetError(target)))
@@ -56,8 +56,8 @@ namespace SashaRX.UnityMeshLab
                         + "a probe from stays empty.", UiRole.Neutral, running ? RunningReason : TakeBlockedBy()))
                     Later(TakeResultIntoDraft);
                 if (UiActions.Button(selectedGroup != null ? $"Load {selectedGroup.name}" : "Load Group",
-                        "Replace the draft with the probes of the LightProbeGroup selected in the Hierarchy, to edit them here and write them back to it.",
-                        UiRole.Neutral, selectedGroup == null ? "Select a LightProbeGroup in the Hierarchy first." : TargetError(selectedGroup)))
+                        "Replace the draft with the probes of the Light Probe Group selected in the Hierarchy, to edit them here and write them back to it.",
+                        UiRole.Neutral, selectedGroup == null ? "Select a Light Probe Group in the Hierarchy first." : TargetError(selectedGroup)))
                     Later(() => LoadGroupAsked(selectedGroup, UiDialogs.Ask));
             }
             using (new EditorGUILayout.HorizontalScope())
@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
         // The group the draft is written to, or the name of a new one; the other groups standing in the same place.
         void DrawWriteTarget()
         {
-            var writeTarget = UiFields.Object("Group", "The LightProbeGroup whose probes the draft replaces (one Undo step). Empty: a new group at the root "
+            var writeTarget = UiFields.Object("Group", "The Light Probe Group whose probes the draft replaces (one Undo step). Empty: a new group at the root "
                 + "of the scene.", draft.writeTarget);
             if (writeTarget != draft.writeTarget)
             {
@@ -150,14 +150,14 @@ namespace SashaRX.UnityMeshLab
             return "LightProbes_" + (AreaScopeReady ? roomKeys?.NameOf(state.zones[0]) ?? "Interior" : "Interior");
         }
 
-        // Other groups in the same place are named and left alone.
+        // Other groups in the same place are named and left alone: the Groups step switches them off.
         void DrawOverlapping()
         {
             var others = overlapping.Where(group => group != null).ToList();
             if (others.Count == 0)
                 return;
-            UiStatus.Message(UiState.Warning, $"There {(others.Count == 1 ? "is another probe group" : $"are {others.Count} other probe groups")} here. They stay "
-                + "and are blended with the new one: switch them off or delete them yourself when they are not needed. The tab does not touch them.");
+            UiStatus.Message(UiState.Warning, (others.Count == 1 ? "There is another probe group here. It stays and is" : $"There are {others.Count} other probe groups here. They stay and are")
+                + " blended with the new one. Untick a group you do not need in the Groups step: a bake then leaves it out. A write never changes other groups.");
             foreach (var group in others.Take(6))
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -180,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (draft.probes.Count == 0 && !editDraft)
             {
-                UiEmptyState.Draw("The draft is empty", "Take Result brings the calculated probes here; Load brings the probes of the LightProbeGroup selected in "
+                UiEmptyState.Draw("The draft is empty", "Take Result brings the calculated probes here; Load Group brings the probes of the Light Probe Group selected in "
                     + "the Hierarchy, to edit them here and write them back.");
                 DrawDraftMessage();
                 return;

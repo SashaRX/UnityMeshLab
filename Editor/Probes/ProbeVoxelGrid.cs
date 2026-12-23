@@ -47,7 +47,8 @@ namespace SashaRX.UnityMeshLab
             SizeZ = Math.Max(1, Mathf.CeilToInt(bounds.size.z / cellSize));
             long cells = (long)SizeX * SizeY * SizeZ;
             if (cells > maxCells)
-                throw new ProbeGridTooLargeException($"Voxel grid {SizeX}×{SizeY}×{SizeZ} = {cells} cells exceeds the limit of {maxCells}. Select fewer zones or a larger cell.", cells, maxCells);
+                throw new ProbeGridTooLargeException($"The rooms are too large to read at once: {SizeX}×{SizeY}×{SizeZ} cells of {cellSize:0.##} m, {cells} in all, and {maxCells} at most. Tick fewer rooms or make the "
+                    + "Cell size larger (Fine-tuning).", cells, maxCells);
 
             Solid = new byte[cells];
             Area = new short[cells];

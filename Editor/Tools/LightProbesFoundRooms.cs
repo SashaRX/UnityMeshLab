@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
                     && UiActions.Button("Save as Rooms Area", SaveFoundHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
                     Later(SaveFoundRoomsArea);
                 GUILayout.FlexibleSpace();
-                if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the rooms' boxes in the Scene view"))
+                if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the outline of each room's floor in the Scene view, with its name and area"))
                     SceneView.RepaintAll();
             }
             if (rooms == null)
@@ -201,6 +201,9 @@ namespace SashaRX.UnityMeshLab
             return match.zones > 1 && match.share < .9f ? $"{match.zone} +{match.zones - 1}" : match.zone;
         }
 
+        // The names Scene Rules give the rooms, in brackets after the words; nothing while no Room Name Prefix is set.
+        internal static string ByPrefix(string prefix) => string.IsNullOrEmpty(prefix) ? "" : $" ({prefix}*)";
+
         // How the found rooms stand to the scene's own (zones): how many lie in one, how many in none, which hold no room found.
         void DrawZoneSummary(List<ProbeFoundRoom> rooms)
         {
@@ -208,13 +211,13 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (namedRooms.Count == 0)
             {
-                UiStatus.Line(UiState.Warning, $"The scene has no named room ({ProjectRules.zonePrefix}*): every room here is new.");
+                UiStatus.Line(UiState.Warning, $"The scene has no named room{ByPrefix(ProjectRules.zonePrefix)}: every room here is new.");
                 return;
             }
             var held = new HashSet<string>(foundRoomZones.Where(match => match.keys != null).SelectMany(match => match.keys));
             int inZones = foundRoomZones.Count(match => match.zone != null), over = foundRoomZones.Count(match => match.zone != null && match.zones > 1 && match.share < .9f);
             int fresh = rooms.Count - inZones;
-            UiStatus.Line(UiState.Ok, $"In named rooms ({ProjectRules.zonePrefix}*): {inZones} found in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)}"
+            UiStatus.Line(UiState.Ok, $"In named rooms{ByPrefix(ProjectRules.zonePrefix)}: {inZones} found in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)}"
                 + (over > 0 ? $", {over} of them over several." : "."),
                 "Found over several named rooms: no wall stands between those (an open doorway, a stair between floors), or one's box reaches over another's");
             if (fresh > 0)
@@ -259,7 +262,7 @@ namespace SashaRX.UnityMeshLab
             if (spaceChangedInRead && !(error == null && cancelled))
             {
                 ForgetSpaceRead();
-                SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Find the rooms again."), false);
+                SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Look for the rooms again."), false);
             }
             else if (error == null && cancelled)
                 SetStatus("Cancelled.", false);

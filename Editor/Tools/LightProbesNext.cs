@@ -24,7 +24,7 @@ namespace SashaRX.UnityMeshLab
             // The draft changed since it was last written or loaded, as far as this session saw.
             public bool unwritten;
             // A group was written with no bake since; the baked probes of the scene; the two checks of the bake, each made or
-            // not; what they found that a refinement acts on: dark probes, gaps, redundant probes that can go.
+            // not; what they found that a refinement acts on: dark probes, gaps, unneeded probes that can go.
             public bool writtenAfterBake;
             public int baked;
             public bool darkLooked, interpolationMeasured;
@@ -59,8 +59,8 @@ namespace SashaRX.UnityMeshLab
                 case Kind.Calculate:
                     return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
-                case Kind.Take: return "Next: take the result into the draft. Until then it is not kept: it goes when the window closes or scripts compile.";
-                case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3). Until then the scene has none of it.";
+                case Kind.Take: return "Next: Take Result puts the calculated probes into the draft. Until then they are not kept: they go when the window closes or scripts compile.";
+                case Kind.Write: return "Next: write the draft to a Light Probe Group (step 3). Until then the scene has none of it.";
                 case Kind.Bake: return "Next: save the scene (Ctrl+S) and bake the lighting (Window > Rendering > Lighting), then check it in After a Bake.";
                 case Kind.Check:
                     return "Next: Refine the Draft from the Bake (step 4) checks the bake and mends the draft in one step. To look first: " + Checks(facts) + ".";
@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.NotRun, nextWords);
                 if (next == LightProbesNext.Kind.Take)
                 {
-                    if (UiActions.Row("Take", "Take Result: the calculated probes go into the draft and the Draft step opens.", UiTheme.RowButtonWidth))
+                    if (UiActions.Row("Take Result", "The calculated probes go into the draft and the Draft step opens.", UiTheme.RowLabelWidth))
                         Later(TakeResultIntoDraft);
                 }
                 else if (StepOf(next) != (Step)state.step

@@ -519,7 +519,7 @@ namespace SashaRX.UnityMeshLab
             if (spaceRead != null && ProbeSceneChanges.Affects(ref stream, spaceReadScene))
             {
                 ForgetSpaceRead();
-                SetStatus("The scene changed: the rooms found in it before are dropped. Find them again.", false);
+                SetStatus("The scene changed: the rooms found in it before are dropped. Look for them again.", false);
                 RequestRepaint?.Invoke();
                 SceneView.RepaintAll();
             }
@@ -2059,7 +2059,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!CanTakeResult)
                 return;
-            Undo.RecordObject(draft, "Take the result into the draft");
+            Undo.RecordObject(draft, "Take Result");
             if (result.Outdoor == null)
                 Zones();
             // Rooms and the open space after them: each half replaces its own probes, both halves' old ones gone before either's new ones come in.
@@ -2121,7 +2121,7 @@ namespace SashaRX.UnityMeshLab
             var preparing = DraftQualityPreparing(probes, inside, openings, check, scene);
             ProbeQualityReport quality = null;
             var job = new UiJob(ToolName)
-                .InSlices("The draft by the common measure: Unity's tetrahedra", preparing.Steps)
+                .InSlices("The draft by the common measure: Unity joins the probes", preparing.Steps)
                 .OnWorker("The draft by the common measure: the places and the objects",
                     worker => quality = ProbeQuality.Evaluate(preparing.Finish(), check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
             job.Then((outcome, error) =>

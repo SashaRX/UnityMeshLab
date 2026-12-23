@@ -175,7 +175,7 @@ namespace SashaRX.UnityMeshLab
         static void AddDraftQualityPhases(UiJob job, string when, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
         {
             ProbeQuality.Preparing preparing = null;
-            job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
+            job.InSlices($"The draft {when} the refinement: Unity joins the probes", () =>
                 {
                     preparing = wanted() ? DraftQualityPreparing(of.probes.Select(probe => probe.position).Distinct().ToArray(),
                         of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene) : null;

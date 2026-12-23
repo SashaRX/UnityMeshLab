@@ -656,7 +656,7 @@ namespace SashaRX.UnityMeshLab.Tests
             bool edited = false;
             if (editStage >= 0)
             {
-                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity's tetrahedra";
+                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity joins the probes";
                 InsertBeforePhase(job, phase, () =>
                 {
                     edited = true;

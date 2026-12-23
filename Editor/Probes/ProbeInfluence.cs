@@ -109,10 +109,10 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>();
             if (!Inside)
             {
-                lines.Add($"{Point:F2}: outside every tetrahedron of the probes");
+                lines.Add($"{Point:F2}: outside the probes, no four of them stand around it");
                 return lines;
             }
-            lines.Add($"{Point:F2}: tetrahedron {Tetrahedron}, weight from behind a wall {BlockedWeight:0.000}, longest edge {LongestEdge:0.0} m");
+            lines.Add($"{Point:F2}: between four probes; weight from behind a wall {BlockedWeight:0.000}, the farthest two {LongestEdge:0.0} m apart");
             for (int k = 0; k < 4; k++)
             {
                 var corner = Corners[k];
@@ -120,7 +120,7 @@ namespace SashaRX.UnityMeshLab
                     + (corner.blocked ? $", behind {name?.Invoke(corner.barrier) ?? "a wall"} (hit at {corner.hit:F2})" : ", seen"));
             }
             foreach (var edge in Edges)
-                lines.Add($"edge {edge.from + 1}–{edge.to + 1}: {edge.length:0.0} m"
+                lines.Add($"between {edge.from + 1} and {edge.to + 1}: {edge.length:0.0} m"
                     + (edge.crosses ? $", crosses {name?.Invoke(edge.source) ?? "geometry"} at {edge.hit:F2}" : ""));
             return lines;
         }

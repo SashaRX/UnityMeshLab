@@ -108,6 +108,46 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Open ground: not calculated, reading the open ground", LightProbesTool.OnScreen("Open space: not calculated, reading the open space"));
         }
 
+        // A ground chosen that has nothing to take is not left out in silence: what is calculated in its place is said.
+        [Test]
+        public void SelectionWithNothingSelectedSaysWhatIsCalculatedInstead()
+        {
+            const int selection = (int)LightProbesTool.OutdoorScope.Selection, streets = (int)LightProbesTool.OutdoorScope.Streets,
+                outside = (int)LightProbesTool.OutdoorScope.OutsideRooms;
+            Assert.AreEqual(LightProbesTool.OutdoorScope.Selection, LightProbesTool.EffectiveScope(selection, streets: true, selected: 2));
+            Assert.IsNull(LightProbesTool.GroundFallback(selection, streets: true, selected: 2));
+            Assert.IsNull(LightProbesTool.GroundFallback(selection, streets: false, selected: 2), "the selection is calculated, not the whole ground");
+
+            Assert.AreEqual(LightProbesTool.OutdoorScope.Streets, LightProbesTool.EffectiveScope(selection, streets: true, selected: 0));
+            StringAssert.Contains("the Street areas of step 1 are calculated", LightProbesTool.GroundFallback(selection, streets: true, selected: 0));
+            Assert.AreEqual(LightProbesTool.OutdoorScope.OutsideRooms, LightProbesTool.EffectiveScope(selection, streets: false, selected: 0));
+            StringAssert.Contains("the whole open ground outside the rooms is calculated", LightProbesTool.GroundFallback(selection, streets: false, selected: 0));
+
+            Assert.AreEqual(LightProbesTool.OutdoorScope.OutsideRooms, LightProbesTool.EffectiveScope(streets, streets: false, selected: 0));
+            StringAssert.StartsWith("No Street area in step 1", LightProbesTool.GroundFallback(streets, streets: false, selected: 0));
+            Assert.AreEqual(LightProbesTool.OutdoorScope.Streets, LightProbesTool.EffectiveScope(-1, streets: true, selected: 0), "nothing chosen yet");
+            Assert.IsNull(LightProbesTool.GroundFallback(outside, streets: true, selected: 0));
+        }
+
+        [Test]
+        public void WithNoRoomNamePrefixNoNameIsShown()
+        {
+            Assert.AreEqual(" (Area_*)", LightProbesTool.ByPrefix("Area_"));
+            Assert.AreEqual("", LightProbesTool.ByPrefix(""));
+            Assert.AreEqual("", LightProbesTool.ByPrefix(null));
+            StringAssert.StartsWith("The objects named Area_* (Scene Rules), the rooms of your areas", LightProbesTool.RoomCountHelp("Area_"));
+            StringAssert.StartsWith("The rooms of your areas", LightProbesTool.RoomCountHelp(null));
+        }
+
+        [Test]
+        public void ADraftIsRefinedOnlyWhileItHoldsWhatWasBaked()
+        {
+            StringAssert.StartsWith("The draft is empty", LightProbesTool.DraftNotBakedWords(0, 0));
+            Assert.IsNull(LightProbesTool.DraftNotBakedWords(100, 100));
+            Assert.IsNull(LightProbesTool.DraftNotBakedWords(100, 50), "edited after the bake, still that group");
+            StringAssert.Contains("12 of its 100 probes stand where a baked one does", LightProbesTool.DraftNotBakedWords(100, 12));
+        }
+
         // The Universal pipeline's asset keeps the setting at its top, the High Definition one inside its settings.
         sealed class TopLevelPipeline : ScriptableObject
         {
