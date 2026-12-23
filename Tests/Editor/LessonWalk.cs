@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var lessons = GuideLibrary.Book.Lessons.Select(l => l.Id).ToList();
             Say("lessons: " + string.Join(", ", lessons));
             // The lessons of this run; none named: all of them.
-            string[] only = { "foliage-normals" };
+            string[] only = { "cleanup", "collision", "lod-gen", "light-probes", "prepare", "remesh-bake" };
             foreach (string id in lessons)
             {
                 if (only.Length > 0 && !only.Any(id.Contains)) continue;
