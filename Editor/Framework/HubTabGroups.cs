@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                 new HubTabInfo("prefab_builder", "Arrange a model's LOD levels",
                     "Sets the distance of each LOD level, moves objects between levels, renames them and checks the model before a save."),
                 new HubTabInfo("prepare", "Prepare many models at once",
-                    "Runs the project's whole chain of steps (checks, import settings, materials, LODs, colliders, prefab) over the models selected.")),
+                    "Checks the selected models against your project's recipe and makes them ready: repairs in the FBX, import settings, materials, LODs, a lightmap UV, collision, colliders and a prefab.")),
             new HubTabGroup("surface", "Surface", "What a model's surface carries: baked shading, new textures, normals, packed maps.",
                 new HubTabInfo("vertex_color_baking", "Bake shading into vertex colours or a texture",
                     "Bakes ambient occlusion and gradients into a mesh's vertex colours, or occlusion into a texture."),

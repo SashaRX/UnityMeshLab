@@ -6,7 +6,7 @@
 // once, however many nodes share it; an unreadable one through a readable copy that is
 // destroyed afterwards.
 //
-// Assets ▸ Mesh Lab ▸ Validate Models logs the report of each selected model.
+// Assets ▸ Mesh Lab ▸ Validate Models checks the selected models by their recipes' requirements (PrepareTool.Validate.cs).
 
 using System;
 using System.Collections.Generic;
@@ -18,10 +18,6 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class ModelValidation
     {
-        internal const string Tag = "Validate";
-        const string MenuPath = "Assets/Mesh Lab/Validate Models";
-        const string ToolsMenuPath = "Tools/Mesh Lab/Validate Models";
-
         /// <summary>The report of the model or prefab asset at <paramref name="assetPath"/>.</summary>
         internal static PrepareReport Validate(string assetPath, ModelRequirements requirements = null)
         {
@@ -154,28 +150,6 @@ namespace SashaRX.UnityMeshLab
         {
             string path = node == root ? root.name : AnimationUtility.CalculateTransformPath(node, root);
             return mesh.name == node.name ? $"'{path}'" : $"'{path}' (mesh '{mesh.name}')";
-        }
-
-        static IEnumerable<string> SelectedModels() => ModelSelection.Paths(path
-            => AssetImporter.GetAtPath(path) is ModelImporter || path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase), original: false);
-
-        [MenuItem(MenuPath, true)]
-        [MenuItem(ToolsMenuPath, true)]
-        static bool CanValidateSelection() => SelectedModels().Any();
-
-        [MenuItem(MenuPath, false, 2000)]
-        [MenuItem(ToolsMenuPath, false, 20)]
-        static void ValidateSelection()
-        {
-            var paths = SelectedModels().ToList();
-            int blocked = 0;
-            foreach (var path in paths)
-            {
-                var report = Validate(path);
-                report.Log(Tag);
-                if (report.BlocksApply) ++blocked;
-            }
-            UvtLog.Info($"[{Tag}] {MeshValidation.Plural(paths.Count, "model", "models")} checked, {blocked} with errors");
         }
     }
 }

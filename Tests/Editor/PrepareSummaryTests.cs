@@ -183,6 +183,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunOfTheChecksAlone_SaysWhatPassed()
+        {
+            var off = new ModelRequirements();
+            foreach (var row in ModelRequirements.Rows) row.Set(off, RequirementLevel.Off);
+            var passed = PrepareRunner.Preview(Target("SM_Bench"), PrepareTool.CheckOnly(new PrepareChain(new PrepareRecipe { requirements = off }, "given", new IPrepareStep[0])));
+
+            Assert.IsTrue(passed.OnlyChecks);
+            StringAssert.StartsWith("Validate: 1 scene object, 1 ", PrepareSummary.Headline("Validate", 1, UiJobOutcome.Done, new[] { passed }, true));
+            StringAssert.StartsWith("passed", passed.State());
+        }
+
+        [Test]
         public void Batch_ReadsTheTableArgument()
         {
             var options = PrepareBatch.Parse(new[] { "Unity", "-prepareReport", "out.txt", "-prepareTable", "table.csv" });
