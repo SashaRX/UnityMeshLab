@@ -2,8 +2,10 @@
 // it says it fixes and what its Scene Cleanup takes out, Preset what an import setting decides, UV2 a lightmap UV; an
 // error nothing cures stops Apply before the model is written. And which files an Apply writes, in words.
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -15,6 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void TearDown()
         {
+            FbxOverwritePrompt.Answer = null;
             foreach (var o in owned) if (o) Object.DestroyImmediate(o);
             owned.Clear();
         }
@@ -112,6 +115,55 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("1 prefab", writes.BesideTheFbx());
             Assert.AreEqual("repaired and cleaned up, LODs added", writes.FbxChanges("Assets/A.fbx"));
             Assert.AreEqual("Apply would write nothing: errors stop it.", new PrepareWrites { stopped = 1 }.Words());
+        }
+
+        [Test]
+        public void AnApplyThatReplacesNoFbx_AsksNothing()
+        {
+            var root = new GameObject("Bench");
+            owned.Add(root);
+            bool asked = false;
+            FbxOverwritePrompt.Answer = _ => { asked = true; return null; };
+            var targets = new[] { (PrepareTarget.ForSceneObject(root), new PrepareChain(null, "none", new IPrepareStep[0])) };
+
+            Assert.AreEqual(1, new PrepareWrites().Agreed(targets).Count);
+            Assert.IsFalse(asked);
+        }
+
+        [Test]
+        public void AnApply_GoesOnWithTheModelsWhoseFbxWasAgreedTo_AndWithNoneOnCancel()
+        {
+            string folder = "Assets/__MeshLabAgreed_" + System.Guid.NewGuid().ToString("N");
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
+                PrepareTarget Model(string name)
+                {
+                    string path = $"{folder}/{name}.obj";
+                    File.WriteAllText(path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+                    AssetDatabase.ImportAsset(path);
+                    return PrepareTarget.ForAsset(path);
+                }
+                var chain = new PrepareChain(null, "none", new IPrepareStep[0]);
+                var targets = new[] { (Model("A"), chain), (Model("B"), chain), (Model("C"), chain) };
+                var writes = new PrepareWrites();
+                writes.fbx[$"{folder}/A.obj"] = new List<string> { FixStep.StepName };
+                writes.fbx[$"{folder}/B.obj"] = new List<string> { LodStep.StepName };
+
+                List<string> offered = null;
+                FbxOverwritePrompt.Answer = choice =>
+                {
+                    offered = choice.rows.Select(row => row.changes).ToList();
+                    return new HashSet<string> { $"{folder}/B.obj" };
+                };
+                var agreed = writes.Agreed(targets);
+                CollectionAssert.AreEqual(new[] { "repaired and cleaned up", "LODs added" }, offered);
+                CollectionAssert.AreEqual(new[] { "B", "C" }, agreed.Select(t => t.target.Name), "the one agreed to, and the one whose file is not replaced");
+
+                FbxOverwritePrompt.Answer = _ => null;
+                Assert.IsEmpty(writes.Agreed(targets), "cancelled: none, the one whose file is not replaced neither");
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
         }
 
         [Test]

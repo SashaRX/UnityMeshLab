@@ -74,16 +74,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The run as a job of its own, not started: each result logged and kept, an error in one target's turn logged
         /// with the targets after it going on. <paramref name="over"/> hears how the job ended and the results of the
-        /// targets it reached, in their order.
+        /// targets it reached, in their order. A preview an Apply is asked for after is not logged
+        /// (<paramref name="log"/> false): the Apply logs what became of it.
         /// </summary>
         internal static UiJob Make(string title, IReadOnlyList<(PrepareTarget target, PrepareChain chain)> targets, bool apply,
-            Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over = null)
+            Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over = null, bool log = true)
         {
             var results = new List<PrepareResult>();
             void Each(PrepareResult result)
             {
                 results.Add(result);
-                result.Log();
+                if (log) result.Log();
             }
             return new UiJob(title)
                 .InSlices(apply ? "Applying the chain" : "Planning the chain", () => Targets(targets, apply, Each, Failed))
@@ -95,10 +96,10 @@ namespace SashaRX.UnityMeshLab
         /// no target): nothing has run then, <paramref name="over"/> is never called, and the reason is logged.
         /// </summary>
         internal static bool Start(string title, IReadOnlyList<(PrepareTarget target, PrepareChain chain)> targets, bool apply,
-            Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over = null)
+            Action<UiJobOutcome, IReadOnlyList<PrepareResult>> over = null, bool log = true)
         {
             if (targets.Count == 0) return false;
-            if (Make(title, targets, apply, over).Start()) return true;
+            if (Make(title, targets, apply, over, log).Start()) return true;
             UvtLog.Warn($"[{PrepareRunner.Tag}] {title} was not started: {UiJob.BusyReason ?? "another operation holds the editor"}");
             return false;
         }

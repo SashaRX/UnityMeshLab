@@ -1,7 +1,8 @@
 // PrepareWrites.cs — which files an Apply writes, worked out from its plan: the FBX (Fix, LOD, Collision), the
 // import settings beside it (Preset, Materials), its sidecar (UV2) and the prefab (Colliders, Prefab). None of
-// these has Undo, so the Prepare tab says the counts beside its buttons and asks once, with the FBX files in a
-// list, before the first of them is replaced. A scene object is the one thing a run changes with Undo.
+// these has Undo, so the Prepare tab says the counts beside its buttons, and it and the Apply menu item ask once
+// (Agreed), with the FBX files in a list, before the first of them is replaced. A scene object is the one thing a run
+// changes with Undo.
 //
 // Reads a target's model path (an asset look-up): made once a run is over, never while drawing.
 
@@ -109,6 +110,20 @@ namespace SashaRX.UnityMeshLab
                 default: return step;
             }
         }));
+
+        /// <summary>
+        /// Asks once for every FBX file these plans replace, and gives the targets of <paramref name="targets"/> an Apply may
+        /// go on with: all of them when no FBX is replaced, those whose file was agreed to, none when the user cancelled.
+        /// </summary>
+        internal List<(PrepareTarget target, PrepareChain chain)> Agreed(IReadOnlyList<(PrepareTarget target, PrepareChain chain)> targets)
+        {
+            if (fbx.Count == 0) return targets.ToList();
+            string beside = BesideTheFbx();
+            var picked = FbxOverwritePrompt.Ask("Apply: Overwrite FBX", "the changes in the list" + (beside == null ? "" : $"; beside the files, {beside}") + ". There is no Undo",
+                fbx.Keys.Select(path => (path, -1, FbxChanges(path))));
+            if (picked.Count == 0) return new List<(PrepareTarget target, PrepareChain chain)>();
+            return targets.Where(t => !(t.target.ModelPath is string model) || !fbx.ContainsKey(model) || picked.Contains(model)).ToList();
+        }
 
         /// <summary>The counts in a sentence for the tab: "Writes 3 FBX files and 3 prefabs. No Undo."</summary>
         internal string Words()
