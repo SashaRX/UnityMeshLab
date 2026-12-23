@@ -374,7 +374,7 @@ namespace SashaRX.UnityMeshLab
             ProbeSceneRules openSpaceRules, ProbeOutdoorSettings openSpace, IEnumerable<Transform> within, ProbeLayout.Tetrahedralizer tetrahedralize,
             IEnumerable<Vector3> keptRooms = null, IEnumerable<Vector3> keptOpenings = null, IReadOnlyList<(string room, ProbeTurnedBox box)> boxRooms = null,
             IEnumerable<Vector3> refused = null, IReadOnlyDictionary<string, List<(Vector3 position, bool opening)>> keptIfFailed = null,
-            IReadOnlyDictionary<string, List<Vector3>> neighbours = null, IEnumerable<string> undecided = null)
+            IReadOnlyDictionary<string, List<Vector3>> neighbours = null, IEnumerable<string> undecided = null, ProbeEnteredFloors entered = null)
         {
             var names = zones.ToArray();
             if (names.Length == 0)
@@ -393,6 +393,7 @@ namespace SashaRX.UnityMeshLab
                 _keptIfFailed = keptIfFailed,
                 _neighbours = neighbours,
                 _undecided = undecided != null ? new HashSet<string>(undecided) : new HashSet<string>(),
+                _entered = entered,
                 _phaseSpan = RoomsShare,
             };
         }
@@ -404,6 +405,9 @@ namespace SashaRX.UnityMeshLab
         // no room of the analysis from there on: unselected, as a neighbour is, before any probe is put or measured for it, so the
         // candidates, the layout, its measurements and the reference match never hold it.
         private HashSet<string> _undecided = new HashSet<string>();
+        // The floors the player gets to, from the read of the scene's player space made before this run (the tab's Rooms from
+        // the geometry): each room's walk starts only where he does. Null: no such read, a room's walk starts as it did.
+        private ProbeEnteredFloors _entered;
         private readonly Dictionary<string, bool> _standing = new Dictionary<string, bool>();
 
         private void NoteStanding(ProbeSpaceAnalysis analysis)
@@ -2066,7 +2070,7 @@ namespace SashaRX.UnityMeshLab
             {
                 try
                 {
-                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token, progress);
+                    var analysis = ProbeSpaceAnalysis.Run(triangles, scene.Snapshot.Sources, scene.Colliders.Triangles, scene.Selected, scene.Region, space, token, progress, _entered);
                     NoteStanding(analysis);
                     return analysis;
                 }

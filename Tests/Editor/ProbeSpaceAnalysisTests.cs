@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
@@ -282,6 +283,51 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(State(analysis, scene, new Vector3(6.6f, 1f, 1.5f), ProbeCellStates.Free), "And not in the next one: " + seen);
             Assert.IsTrue(State(analysis, scene, new Vector3(4.5f, .3f, 1.5f), ProbeCellStates.Reachable), "Walked on the strip under its air: " + seen);
             Assert.Greater(zone.reachableCells, 0, "The room is walked: " + seen);
+        }
+
+        // Level_Plan's FairStall with the player's space read first: stalls in a row read as one room, each closed off from the
+        // next, the player let into some. Each stall has the room's air; the walk starts in the stalls the player gets to and
+        // in no other, and one reached place by a shut door is no way in.
+        [TestCaseSource(nameof(Worlds))]
+        public void ARoomOfCompartmentsIsWalkedInThoseThePlayerGetsTo(Matrix4x4 world)
+        {
+            var scene = new ProbeTestGeometry(world);
+            int stalls = scene.Source("Area_Stalls", true, "ShellStalls", 12.4f, .2f);
+            scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(12.2f, 0f, 3.2f), stalls);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(12f, 0f, -.2f), new Vector3(12.2f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(12f, 2.7f, 0f), stalls);
+            scene.Box(new Vector3(0f, 0f, 3f), new Vector3(12f, 2.7f, 3.2f), stalls);
+            scene.Box(new Vector3(3.9f, 0f, 0f), new Vector3(4.1f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(7.9f, 0f, 0f), new Vector3(8.1f, 2.7f, 3f), stalls);
+            scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(12.2f, 2.9f, 3.2f), stalls);
+
+            // The player gets all over the first stall, to one place of the second, nowhere in the third.
+            var floors = new List<Vector3>();
+            for (float x = .5f; x < 3.9f; x += .5f)
+                for (float z = .5f; z < 3f; z += .5f)
+                    floors.Add(scene.At(new Vector3(x, 0f, z)));
+            floors.Add(scene.At(new Vector3(6f, 0f, 1.5f)));
+            var entered = new ProbeEnteredFloors { Floors = floors.ToArray(), Spacing = .5f };
+
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: entered);
+            var zone = analysis.Zones.First(room => room.name == "Area_Stalls");
+            string seen = $"free seed {zone.hasFreeSeed}, reach seed {zone.hasReachSeed}, free {zone.freeCells}, reachable {zone.reachableCells}, "
+                + $"standing {zone.standingCells}, closed {zone.closedToPlayer}";
+
+            foreach (float x in new[] { 2f, 6f, 10f })
+                Assert.IsTrue(State(analysis, scene, new Vector3(x, 1f, 1.5f), ProbeCellStates.Free), $"Each stall has the room's air, x {x}: " + seen);
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, .3f, 1.5f), ProbeCellStates.Reachable), "The stall the player gets to is walked: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(6f, .3f, 1.5f), ProbeCellStates.Reachable), "One reached place is no way in: " + seen);
+            Assert.IsFalse(State(analysis, scene, new Vector3(10f, .3f, 1.5f), ProbeCellStates.Reachable), "The locked stall is not walked: " + seen);
+
+            // The player gets nowhere in the room: no walk starts, and the room is taken by its enclosed air as a closed one.
+            var nowhere = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f });
+            var shut = nowhere.Zones.First(room => room.name == "Area_Stalls");
+            Assert.IsFalse(shut.hasReachSeed, "Nobody gets in: no start");
+            Assert.IsTrue(shut.closedToPlayer, "A closed room");
         }
 
         // Level_Plan's FairStall and the garage's Area_Service: closed rooms with nothing for the player to stand on inside. Their

@@ -726,7 +726,9 @@ namespace SashaRX.UnityMeshLab
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
                 kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
-                boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours, undecided: runUndecided);
+                boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours, undecided: runUndecided,
+                // With the player space just read for this calculation, a room is walked only where the player gets to.
+                entered: found != null && spaceRead != null && spaceReadScene == scene ? ProbeEnteredFloors.Of(spaceRead.Outdoor?.Surface) : null);
             Updates(Tick, true);
         }
 
