@@ -1,0 +1,101 @@
+name: Window Pictures
+
+# Pictures of the Mesh Lab window taken from Unity itself (Tests/Editor/WindowPictures.cs), on the runner that runs
+# the EditMode tests: of this branch, and of main as it was before it. Runs on a push to this branch only.
+on:
+  push:
+    branches: [claude/window-pictures]
+
+concurrency:
+  group: window-pictures
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pictures:
+    name: Pictures (${{ matrix.version }})
+    runs-on: ${{ vars.UNITY_TESTS_RUNNER || 'meshlab-unity' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - version: after
+            ref: ''
+          - version: before
+            ref: 50afbc34
+    env:
+      UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
+      TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
+      POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.WindowPictures\.'
+      MSYS2_ARG_CONV_EXCL: '*'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: The package as it was before
+        if: matrix.ref != ''
+        shell: bash
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/keep"
+          cp Tests/Editor/WindowPictures.cs Tests/Editor/WindowPictures.cs.meta Tools~/run-editmode-tests.ps1 "$RUNNER_TEMP/keep/"
+          git checkout --quiet --force --detach "$REF"
+          cp "$RUNNER_TEMP/keep/WindowPictures.cs" "$RUNNER_TEMP/keep/WindowPictures.cs.meta" Tests/Editor/
+          cp "$RUNNER_TEMP/keep/run-editmode-tests.ps1" Tools~/
+
+      - name: Take the pictures
+        shell: bash
+        run: |
+          set -euo pipefail
+          winpath() { if command -v wslpath >/dev/null 2>&1; then wslpath -w "$1"; else cygpath -w "$1"; fi; }
+          UNITY_PATH="${MESHLAB_UNITY_PATH:-$UNITY_PATH}"
+          TEMPLATE_PROJECT="${MESHLAB_TEMPLATE_PROJECT:-$TEMPLATE_PROJECT}"
+          POWERSHELL="${MESHLAB_POWERSHELL:-$POWERSHELL}"
+          rm -rf "$RUNNER_TEMP/window-pictures"
+          mkdir -p "$RUNNER_TEMP/window-pictures"
+          WORK_ROOT_ARGS=()
+          if [ -n "${MESHLAB_WORK_ROOT:-}" ]; then WORK_ROOT_ARGS=(-WorkRoot "$MESHLAB_WORK_ROOT"); fi
+          "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
+            -Root "$(winpath "$GITHUB_WORKSPACE")" \
+            -Output "$(winpath "$RUNNER_TEMP/window-pictures")" \
+            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" -TimeoutSeconds 2400 "${WORK_ROOT_ARGS[@]}" \
+            -TestFilter "$TEST_FILTER"
+
+      - name: What was taken
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/window-pictures/pictures" || exit 0
+          cat log.txt || true
+          ls -la
+
+      # Read from the job's log by whoever cannot reach the artifact's storage.
+      - name: The pictures as text
+        if: always()
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/window-pictures/pictures" || exit 0
+          for picture in *.png; do
+            echo "PICTURE-BEGIN $picture"
+            base64 -w 8000 "$picture"
+            echo "PICTURE-END $picture"
+          done
+
+      - name: Upload the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: window-pictures-${{ matrix.version }}
+          overwrite: true
+          path: ${{ runner.temp }}/window-pictures
+          if-no-files-found: warn
+          retention-days: 14

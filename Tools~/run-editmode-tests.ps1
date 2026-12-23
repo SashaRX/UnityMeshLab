@@ -246,6 +246,8 @@ try {
             $path = Join-Path $results $file
             if (Test-Path -LiteralPath $path) { Copy-Item -LiteralPath $path -Destination $Output }
         }
+        $pictures = Join-Path $results 'pictures'
+        if (Test-Path -LiteralPath $pictures) { Copy-Item -LiteralPath $pictures -Destination $Output -Recurse -Force }
     } finally {
         if ($runLock) { $runLock.Dispose() }
         # Delete only this generated project; never mutate the source or template.
