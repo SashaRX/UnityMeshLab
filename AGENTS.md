@@ -16,7 +16,7 @@ The canonical rule set lives in `.claude/skills/`. This file is the top-level po
 | Zone | Purpose | Sensitivity |
 |------|---------|-------------|
 | `Editor/` | Editor-only tools | High — asmdef, Undo, lifecycle |
-| `Plugins/` | Native binaries (xatlas, V-HACD, meshoptimizer) | Critical — must match `Native~/` source |
+| `Plugins/` | Native binaries: `xatlas-unity` (xatlas, meshoptimizer, V-HACD, CoACD), `meshlab-rays` (Embree), `meshlab_foil` | Critical — must match `Native~/` source |
 | `Native~/` | C/C++ source for native plugins | Critical — changes trigger CI rebuild |
 | `Shaders/` | Compute/render shaders for GPU tools | Medium — platform compatibility |
 | `package.json` | UPM manifest | High — version, dependencies |
@@ -29,9 +29,8 @@ The canonical rule set lives in `.claude/skills/`. This file is the top-level po
 - **LOD / collision naming**: `Name_LOD{N}` (e.g., `Chair_LOD0`), `Name_COL` or `Name_COL_Hull{N}`. Group key extracted via `UvToolContext.ExtractGroupKey()`.
 - **Sidecar assets**: `ModelName_uv2data.asset` — persists UV2/collision data alongside FBX.
 - **FBX exporter**: code gated by `#if LIGHTMAP_UV_TOOL_FBX_EXPORTER`.
-- **Regex in `LightmapTransferTool.cs`**: use fully-qualified `System.Text.RegularExpressions.Regex` — no top-level `using`.
 - **Logging**: `UvtLog.Info` / `UvtLog.Warn` / `UvtLog.Error` (prefix `[MeshLab]`).
-- **Sonar findings** (self-hosted SonarQube, `the Sonar runbook in SashaRX/Space (docs/sonar-autofix.md; here the tools live in Tools~/ and the config in ~/.config/meshlab/)`): fixed or left alone, never suppressed — no `NOSONAR`, `#pragma warning disable`, `SuppressMessage`, exclusions or issue status changes to get green. The rule policy itself (rules off, rules advisory) lives in the scanner's begin step of `.github/workflows/sonar-static-analysis.yml` and `ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`, decided per rule with a written reason.
+- **Sonar findings** (self-hosted SonarQube; the runbook is `docs/sonar-autofix.md` of SashaRX/Space, the tools are in `Tools~/`, their config in `~/.config/meshlab/`): fixed or left alone, never suppressed — no `NOSONAR`, `#pragma warning disable`, `SuppressMessage`, exclusions or issue status changes to get green. The rule policy itself (rules off, rules advisory) lives in the scanner's begin step of `.github/workflows/sonar-static-analysis.yml` and `ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`, decided per rule with a written reason.
 
 For mutation safety, package structure, serialization, CI, and release mechanics — consult the relevant skill in `.claude/skills/`, not this file.
 
