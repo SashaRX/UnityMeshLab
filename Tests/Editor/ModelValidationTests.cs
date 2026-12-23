@@ -88,10 +88,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var mesh = QuadMesh(new[] {Vector2.zero, new Vector2(1.05f, 0f), Vector2.one, Vector2.up}, tangents: false);
             var report = new PrepareReport("Bench.fbx");
             MeshValidation.Check(mesh, "'Seat'", false, ModelRequirements.Default, report);
-            CollectionAssert.AreEquivalent(new[] {"Channels", "Lightmap UV"}, report.Lines.Select(l => l.check));
+            CollectionAssert.AreEquivalent(new[] {"Channels", ModelRequirements.LightmapUvCheck}, report.Lines.Select(l => l.check));
             var channels = report.Lines.Single(l => l.check == "Channels");
             Assert.AreEqual(PrepareLevel.Error, channels.level); StringAssert.Contains("missing tangents", channels.message);
-            StringAssert.Contains("1 vertex of the lightmap UV lies outside [0,1]", report.Lines.Single(l => l.check == "Lightmap UV").message);
+            StringAssert.Contains("1 vertex of the lightmap UV lies outside [0,1]", report.Lines.Single(l => l.check == ModelRequirements.LightmapUvCheck).message);
             Assert.IsTrue(report.BlocksApply); Assert.AreEqual("2 errors", report.Summary());
         }
 
@@ -110,7 +110,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 MeshValidation.Check(mesh, "'Column'", false, requirements, report);
             }
             finally { CultureInfo.CurrentCulture = culture; }
-            StringAssert.Contains("(U -0.008..0.697, V 0.001..0.895)", report.Lines.Single(l => l.check == "Lightmap UV").message);
+            StringAssert.Contains("(U -0.008..0.697, V 0.001..0.895)", report.Lines.Single(l => l.check == ModelRequirements.LightmapUvCheck).message);
             StringAssert.Contains("at most 2.5E-08 m²", report.Lines.Single(l => l.check == "Tiny faces").message);
             StringAssert.Contains("at most 0.00015 m long", report.Lines.Single(l => l.check == "Short edges").message);
         }

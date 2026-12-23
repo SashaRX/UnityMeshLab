@@ -220,17 +220,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (var level in new[] { RequirementLevel.Error, RequirementLevel.Off, RequirementLevel.Warning })
                 {
                     row.Set(requirements, level);
-                    Assert.AreEqual(level, row.Get(requirements), row.Label);
+                    Assert.AreEqual(level, row.Get(requirements), row.Check);
                 }
                 foreach (var limit in row.Limits)
                 {
                     limit.Set(requirements, 12f);
-                    Assert.AreEqual(12f, limit.Get(requirements), 1e-3f, row.Label + ", " + limit.Label);
+                    Assert.AreEqual(12f, limit.Get(requirements), 1e-3f, row.Check + ", " + limit.Label);
                 }
             }
             foreach (var field in fields) Assert.AreEqual(RequirementLevel.Warning, field.GetValue(requirements), field.Name + " has no row");
-            requirements.lodRatio = RequirementLevel.Error;
-            Assert.AreEqual("LOD triangles: too many kept", requirements.RowOf(ModelRequirements.LodTrianglesCheck, RequirementLevel.Error).Label, "the row whose level it is, of two under one name");
+        }
+
+        [Test]
+        public void AFindingsName_IsThatOfItsRow_AndOfNoOther()
+        {
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => row.Check));
+            // What the guide points at is found by its words without their numbers and what stands in brackets.
+            CollectionAssert.AllItemsAreUnique(ModelRequirements.Rows.Select(row => UiLandmarks.Key(row.Check)));
+
+            // A LOD with too many triangles kept is not one with none taken off: each error leads to its own row.
+            var requirements = new ModelRequirements { lodReduction = RequirementLevel.Error, lodRatio = RequirementLevel.Error };
+            var report = new PrepareReport("Bench");
+            ModelLodChecks.CheckLods(new[] { ("Seat_LOD0", 1000), ("Seat_LOD1", 950), ("Back_LOD0", 100), ("Back_LOD1", 100) }, requirements, report);
+            var kept = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Seat'").check);
+            var same = ModelRequirements.RowOf(report.Lines.Single(l => l.subject == "'Back'").check);
+
+            kept.Set(requirements, RequirementLevel.Off);
+            Assert.AreEqual(RequirementLevel.Off, requirements.lodRatio);
+            Assert.AreEqual(RequirementLevel.Error, requirements.lodReduction);
+            same.Set(requirements, RequirementLevel.Warning);
+            Assert.AreEqual(RequirementLevel.Warning, requirements.lodReduction);
+            Assert.IsNull(ModelRequirements.RowOf("a mesh that could not be read"));
         }
 
         [Test]

@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
                 "Parts are paired into LODs by name: a part whose name differs between LODs (a typo, a stray prefix) reads as two parts, each missing a LOD. "
                 + "Rename the objects alike, or make the missing LOD."),
             [ModelRequirements.LodTrianglesCheck] = new PrepareHint(
+                "A LOD with as many triangles as the one before it saves nothing: usually the wrong mesh under its name. Reduce it, or drop it."),
+            [ModelRequirements.LodRatioCheck] = new PrepareHint(
                 "A LOD that keeps most of its triangles costs a switch for nothing. Reduce it further, or drop it."),
             [ModelRequirements.NamesCheck] = new PrepareHint("Mesh Lab pairs objects by name; give each object under one parent its own."),
             [ModelRequirements.ImportScaleCheck] = new PrepareHint(

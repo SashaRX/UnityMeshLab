@@ -326,7 +326,7 @@ namespace SashaRX.UnityMeshLab
         {
             // The default requirements of a model no recipe takes are nobody's to change.
             var recipe = MeshLabProjectSettings.Instance.recipes?.Find(r => r != null && r.requirements == requirements);
-            string rule = requirements.RowOf(line.check, RequirementLevel.Error)?.Label;
+            string rule = ModelRequirements.RowOf(line.check)?.Check;
             if (rule == null || recipe == null) return;
             DrawUnderLine(() =>
             {
