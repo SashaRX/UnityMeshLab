@@ -212,8 +212,9 @@ Read this before changing any code that writes an FBX.
 **The document.**
 
 5. The SDK loads on a worker, a copy and never the original, and edits and writes the document there
-   (`FbxSourceDocument.Work`, `SaveAtomicSteps`); the swap is on the main thread. Unity's import and the exporter's call
-   are the steps that cannot be split (`Tools~/main_thread_holds.txt`).
+   (`FbxSourceDocument.Work`, `SaveAtomicSteps`); the swap is on the main thread. The editor is free until then: what
+   must still hold, above all that the file is the one read, is checked again right before the swap (`BeforeReplace`).
+   Unity's import and the exporter's call are the steps that cannot be split (`Tools~/main_thread_holds.txt`).
 6. The FBX version of the source is kept; older than 7.1 becomes 7.1, the oldest the SDK writes. The format is the
    project's (Project Settings ▸ Mesh Lab ▸ Saving ▸ **FBX Format**; Binary by default).
 7. Only a corner whose value changed is written. Others keep their stored doubles bit for bit, and a set stays per

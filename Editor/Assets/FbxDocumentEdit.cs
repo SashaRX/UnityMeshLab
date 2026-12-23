@@ -134,6 +134,12 @@ namespace SashaRX.UnityMeshLab
             => SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, sliced);
 
         /// <summary>
+        /// Called on the main thread in the step of an atomic save that puts the new file in place, right before it does:
+        /// what must still hold then (the file is as it was read) is looked at here. An exception leaves the file as it is.
+        /// </summary>
+        internal Action BeforeReplace { private get; set; }
+
+        /// <summary>
         /// <see cref="Save(string, FbxWriteSettings)"/> in the steps of a job, for a file only this save uses (one still to be
         /// swapped in): stopped while it is written, the file goes.
         /// </summary>
@@ -274,7 +280,9 @@ namespace SashaRX.UnityMeshLab
                 IEnumerator<float> ExportSteps(string output)
                 {
                     string full = Path.GetFullPath(output);
-                    return Work("Writing " + file, stopped => FbxExport.WriteTemporary(full, Export, stopped), 0.5f, sliced);
+                    using (var writing = Work("Writing " + file, stopped => FbxExport.WriteTemporary(full, Export, stopped), 0.5f, sliced))
+                        while (writing.MoveNext()) yield return writing.Current;
+                    if (calls.atomic) BeforeReplace?.Invoke();
                 }
                 using (var write = calls.atomic ? FbxExport.ReplaceAtomicallySteps(path, ExportSteps, calls.committed) : ExportSteps(path))
                     while (write.MoveNext()) yield return write.Current;

@@ -54,7 +54,7 @@ Editor/Assets/FbxExport.cs | import | 2 | The import of a written FBX (material 
 Editor/Assets/FbxExport.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users, once per save, to relink them after the import: grows with the loaded objects, not the project.
 Editor/Assets/FbxExternalMedia.cs | import | 2 | The import of media files a save writes beside the FBX, once per new file.
 Editor/Assets/FbxGeometryCleanup.cs | fbx-load | 2 | Both on a worker (ScanFile and EditFile run under UiJob.Wait).
-Editor/Assets/FbxGeometryCleanup.cs | import | 1 | The import of the cleaned FBX in Commit: Unity's import cannot be split.
+Editor/Assets/FbxGeometryCleanup.cs | import | 1 | The import of the cleaned FBX in CommitSteps' last step: Unity's import cannot be split.
 Editor/Assets/FbxSceneCleanup.cs | import | 1 | The import of the FBX whose scene was cleaned, in WriteSteps' last step: Unity's import cannot be split. The file's edit runs on a worker.
 Editor/Assets/FbxSceneCleanup.cs | save-assets | 1 | SaveAssets before an Apply's plan reads the project's references, so a use only in an unsaved asset keeps its object (as the node rename does); Unity's save cannot be split.
 Editor/Assets/FbxModelScale.cs | import | 2 | A holder prefab opened and saved once to take the new scale (reStruct Bake Scale).

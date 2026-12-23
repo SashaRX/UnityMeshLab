@@ -488,7 +488,10 @@ namespace SashaRX.UnityMeshLab
             var input = ReadWrite(assetPath, unityNames, fixes);
             if (input == null) return FbxWriteOutcome.NotWritten;
             using var edited = EditFile(input);
-            return Commit(edited, log);
+            var outcome = FbxWriteOutcome.NotWritten;
+            using (var steps = CommitSteps(edited, log, false, made => outcome = made))
+                while (steps.MoveNext()) { }
+            return outcome;
         }
 
         /// <summary>What a cleanup's write reads of Unity, taken on the main thread by <see cref="ReadWrite"/>.</summary>
@@ -500,11 +503,13 @@ namespace SashaRX.UnityMeshLab
             internal HashSet<string> replayed;
         }
 
-        /// <summary>The file edited, not saved yet (<see cref="Commit"/> saves it); nothing to save when <see cref="Changed"/> is false.</summary>
+        /// <summary>The file edited, not saved yet (<see cref="CommitSteps"/> saves it); nothing to save when <see cref="Changed"/> is false.</summary>
         internal sealed class Edited : IDisposable
         {
             internal WriteInput input;
             internal FbxSourceDocument document;
+            /// <summary>The file as it was when it was loaded.</summary>
+            internal (long length, long written) source;
             internal readonly List<string> lines = new List<string>();
             internal bool Changed => document != null;
             public void Dispose()
@@ -535,7 +540,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static Edited EditFile(WriteInput input, System.Threading.CancellationToken token = default)
         {
-            var edited = new Edited { input = input };
+            var edited = new Edited { input = input, source = FbxPolygonSplitFile.SourceFingerprint(input.full) };
             var document = FbxSourceDocument.Load(input.full);
             try
             {
@@ -583,19 +588,39 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The main-thread half after the edit: the file saved whole or not at all and imported again (Unity's import cannot
-        /// be split). Disposes the document.
+        /// The half after the edit, in the steps of a job (<paramref name="sliced"/>: the file is written on a worker) or
+        /// drained in one call: the file saved whole or not at all and, in the step that puts it in place, imported again
+        /// (Unity's import cannot be split). Refused when something else saved the file since it was read.
+        /// <paramref name="done"/> hears the outcome. Disposes the document, also when the steps are stopped, which leaves
+        /// the file as it was.
         /// </summary>
-        internal static FbxWriteOutcome Commit(Edited edited, List<string> log = null)
+        internal static IEnumerator<float> CommitSteps(Edited edited, List<string> log, bool sliced, Action<FbxWriteOutcome> done)
         {
-            if (!edited.Changed) return FbxWriteOutcome.Unchanged;
+            if (!edited.Changed)
+            {
+                done(FbxWriteOutcome.Unchanged);
+                yield break;
+            }
             string assetPath = edited.input.path;
-            try { edited.document.SaveAtomic(edited.input.full); }
+            try
+            {
+                edited.document.BeforeReplace = () => RequireAsRead(edited);
+                using var save = edited.document.SaveAtomicSteps(edited.input.full, null, sliced);
+                while (save.MoveNext()) yield return save.Current;
+            }
             finally { edited.Dispose(); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             log?.AddRange(edited.lines);
             foreach (string line in edited.lines) UvtLog.Info($"[FBX Cleanup] {line} -> {assetPath}");
-            return FbxWriteOutcome.Written;
+            done(FbxWriteOutcome.Written);
+        }
+
+        // The editor is free while the file is cleaned and written: one saved by a modelling tool meanwhile holds work the
+        // cleaned copy does not have.
+        static void RequireAsRead(Edited edited)
+        {
+            if (FbxPolygonSplitFile.SourceFingerprint(edited.input.full) != edited.source)
+                throw new IOException("something else saved the file while it was cleaned; run the fix again on the file as it is now.");
         }
 
         static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));
