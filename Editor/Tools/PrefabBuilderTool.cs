@@ -365,31 +365,58 @@ namespace SashaRX.UnityMeshLab
                     pendingNames.Remove(id);
         }
 
-        const string NormalizeTooltip = "Renames the children after the root with their LOD number, puts their position, rotation and scale into the meshes, " +
-            "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does. " +
-            "Changes the object in the scene only. One Undo step.";
+        const string NormalizeTooltip = "With no _LOD ending on any child, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
+            "Else only adds the ending to those without: their level in the LODGroup, or _LOD0. " +
+            "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
+            "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
+            "else each is half of the one before. Changes the object in the scene only. One Undo step.";
 
         /// <summary>
         /// Why Normalize cannot put every placement under <paramref name="root"/> into the meshes, with the object named; null
-        /// when it can. It bakes the meshes right under the root and sets their placement, and the root's scale, back to
-        /// nothing: whatever else hangs on one of those would move or change its size.
+        /// when it can. It bakes the meshes right under the root, with the mesh colliders on them, and sets their placement,
+        /// and the root's scale, back to nothing: whatever else hangs on one of those would move or change its size.
         /// </summary>
         internal static string NormalizeBlockedBy(Transform root)
         {
             bool rootScaled = root.localScale != Vector3.one;
+            if (rootScaled && KeepsPlacement(root.gameObject) is string atRoot) return atRoot;
             foreach (Transform child in root)
             {
                 var mf = child.GetComponent<MeshFilter>();
                 bool mesh = mf != null && mf.sharedMesh != null;
-                if (mesh && child.childCount > 0 && (rootScaled || HasPlacement(child)))
-                    return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
-                           "Put it directly under the root first.";
-                if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null))
+                if (mesh && (rootScaled || HasPlacement(child)))
+                {
+                    if (child.childCount > 0)
+                        return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
+                               "Put it directly under the root first.";
+                    if (KeepsPlacement(child.gameObject) is string atChild) return atChild;
+                }
+                if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null
+                    || child.GetComponent<Collider>() != null))
                     return $"The root's scale cannot go into '{child.name}': it is no mesh right under the root, and it would change its size or place. " +
                            "Set the root's scale to 1 first.";
             }
             return null;
         }
+
+        // Why an object's placement cannot go into its meshes; null when it can. A box, sphere or capsule is no mesh. And
+        // a mesh change that waits for its FBX is no place for it: the save would put the placement into the file, whose
+        // node has it already, and a scene saved before that keeps the file's mesh, without the placement, on the object.
+        static string KeepsPlacement(GameObject go)
+        {
+            foreach (var collider in go.GetComponents<Collider>())
+                if (!(collider is MeshCollider))
+                    return $"'{go.name}' has a {ObjectNames.NicifyVariableName(collider.GetType().Name)}, which would move or change its size: " +
+                           "a placement goes only into meshes. Take the collider off first, and add it again afterwards.";
+            return WaitsForItsFbx(go)
+                ? $"'{go.name}' has a mesh change that is not in the FBX yet, and its placement would be saved into the file with it. Press Overwrite FBX first."
+                : null;
+        }
+
+        static bool WaitsForItsFbx(GameObject go) =>
+            go.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && !EditorUtility.IsPersistent(filter.sharedMesh)
+                && SceneEditRegistry.TryGetImported(filter, filter.sharedMesh, out var imported) && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported))
+            || go.GetComponents<MeshCollider>().Any(FbxSceneSaveGuard.HoldsUnsavedEdit);
 
         static bool HasPlacement(Transform child) => child.localPosition != Vector3.zero
             || child.localRotation != Quaternion.identity || child.localScale != Vector3.one;
@@ -409,7 +436,7 @@ namespace SashaRX.UnityMeshLab
             // Sanitize root name
             if (MeshHygieneUtility.HasInvalidChars(root.name))
             {
-                string sanitized = MeshHygieneUtility.SanitizeName(root.name);
+                string sanitized = MeshHygieneUtility.SanitizeNodeName(root.name);
                 Undo.RecordObject(root.gameObject, "Sanitize Root");
                 root.name = sanitized;
                 baseName = UvToolContext.ExtractGroupKey(sanitized);
@@ -467,32 +494,20 @@ namespace SashaRX.UnityMeshLab
                 meshChildren.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
 
                 // If children already have valid _LOD{N} suffixes, just ensure suffix is correct
-                bool hasExistingLodNames = false;
-                foreach (var (t, _) in meshChildren)
-                {
-                    if (System.Text.RegularExpressions.Regex.IsMatch(
-                        t.name, @"_LOD\d+$",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                    {
-                        hasExistingLodNames = true;
-                        break;
-                    }
-                }
+                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
 
                 if (hasExistingLodNames)
                 {
                     // Multi-mesh LODs: preserve names, only fix missing LOD suffix.
                     // Don't renumber — existing suffixes reflect the intended LOD level.
+                    // Without a suffix: the level the LODGroup shows it at, LOD0 when it shows it at none.
+                    var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
                     foreach (var (t, _) in meshChildren)
                     {
-                        if (!System.Text.RegularExpressions.Regex.IsMatch(
-                            t.name, @"_LOD\d+$",
-                            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                        {
-                            // No LOD suffix — add _LOD0 as default
-                            Undo.RecordObject(t.gameObject, "Add LOD Suffix");
-                            t.name = t.name + "_LOD0";
-                        }
+                        if (MeshNaming.HasLodSuffix(t.name)) continue;
+                        int level = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).DefaultIfEmpty(0).First();
+                        Undo.RecordObject(t.gameObject, "Add LOD Suffix");
+                        t.name = MeshNaming.LodName(t.name, level);
                     }
                 }
                 else
@@ -526,7 +541,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (MeshHygieneUtility.HasInvalidChars(child.name))
                 {
-                    string sanitized = MeshHygieneUtility.SanitizeName(child.name);
+                    string sanitized = MeshHygieneUtility.SanitizeNodeName(child.name);
                     Undo.RecordObject(child.gameObject, "Sanitize Name");
                     child.name = sanitized;
                 }
@@ -632,6 +647,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (child.parent == container) continue;
                     Undo.SetTransformParent(child, container, "Group LODs");
+                    // Under an object that stands elsewhere it stays where it is; else it is put there exactly.
+                    if (HasPlacement(container)) continue;
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
@@ -654,6 +671,7 @@ namespace SashaRX.UnityMeshLab
                 ? Matrix4x4.Scale(root.localScale)
                 : Matrix4x4.identity;
 
+            var baked = new BakedMeshes();
             // Process each direct child: bake rootScale * childLocal into mesh, reset to identity
             foreach (Transform child in root)
             {
@@ -670,7 +688,8 @@ namespace SashaRX.UnityMeshLab
                     ? rootScaleMatrix * Matrix4x4.TRS(child.localPosition, child.localRotation, child.localScale)
                     : Matrix4x4.TRS(child.localPosition, child.localRotation, child.localScale);
 
-                BakeMatrixIntoMesh(mf, combined);
+                BakeMatrixIntoMesh(mf, combined, baked);
+                BakeMatrixIntoColliders(child, combined, baked);
 
                 if (childHasTransform)
                 {
@@ -688,7 +707,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var rootMf = root.GetComponent<MeshFilter>();
                 if (rootMf != null && rootMf.sharedMesh != null)
-                    BakeMatrixIntoMesh(rootMf, rootScaleMatrix);
+                    BakeMatrixIntoMesh(rootMf, rootScaleMatrix, baked);
+                BakeMatrixIntoColliders(root, rootScaleMatrix, baked);
 
                 Undo.RecordObject(root, "Normalize Root Scale");
                 root.localScale = Vector3.one;
@@ -696,26 +716,51 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void BakeMatrixIntoMesh(MeshFilter mf, Matrix4x4 matrix)
+        /// <summary>
+        /// The copies of meshes with a placement put in, one per mesh and placement: what shared a mesh goes on sharing it,
+        /// a collision mesh with the root's collider too. Always a copy, of a mesh that is only in the scene as well: Undo
+        /// takes a copy away with its assignment, and vertices changed in place it would not bring back.
+        /// </summary>
+        internal sealed class BakedMeshes
+        {
+            readonly Dictionary<(Mesh, Matrix4x4), Mesh> made = new Dictionary<(Mesh, Matrix4x4), Mesh>();
+
+            internal Mesh Of(Mesh mesh, Matrix4x4 matrix)
+            {
+                if (made.TryGetValue((mesh, matrix), out var copy)) return copy;
+                // Baked before Undo learns of it: a redo brings the copy back as it was registered. A mesh with
+                // Read/Write off is copied from the graphics card.
+                copy = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
+                copy.name = mesh.name;
+                MeshTransform.BakeMatrix(copy, matrix);
+                Undo.RegisterCreatedObjectUndo(copy, "Bake Transform");
+                made.Add((mesh, matrix), copy);
+                return copy;
+            }
+        }
+
+        internal static void BakeMatrixIntoMesh(MeshFilter mf, Matrix4x4 matrix, BakedMeshes baked)
         {
             var mesh = mf.sharedMesh;
             if (mesh == null) return;
+            var copy = baked.Of(mesh, matrix);
+            Undo.RecordObject(mf, "Bake Transform");
+            mf.sharedMesh = copy;
+            // A mesh change stands for its imported mesh, and so does its copy (one of an FBX waits for the save: KeepsPlacement).
+            if (SceneEditRegistry.TryGetImported(mf, mesh, out var imported, out bool workingCopy, out var baseline))
+                SceneEditRegistry.Register(mf, imported, copy, workingCopy, baseline);
+        }
 
-            // Clone if it's an asset-backed mesh, baked before Undo learns of it: a redo brings the
-            // copy back as it was registered, so it must already hold the baked vertices. A mesh with
-            // Read/Write off is copied from the graphics card.
-            if (!mesh.isReadable || !string.IsNullOrEmpty(UnityEditor.AssetDatabase.GetAssetPath(mesh)))
+        // The mesh colliders of an object whose placement goes into its mesh take it in too, or its collision would stand elsewhere.
+        internal static void BakeMatrixIntoColliders(Transform of, Matrix4x4 matrix, BakedMeshes baked)
+        {
+            foreach (var collider in of.GetComponents<MeshCollider>())
             {
-                mesh = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
-                mesh.name = mf.sharedMesh.name;
-                MeshTransform.BakeMatrix(mesh, matrix);
-                // The copy exists only in the scene: Undo takes it away again with the assignment.
-                Undo.RegisterCreatedObjectUndo(mesh, "Bake Transform");
-                Undo.RecordObject(mf, "Bake Transform");
-                mf.sharedMesh = mesh;
-                return;
+                if (collider.sharedMesh == null) continue;
+                var copy = baked.Of(collider.sharedMesh, matrix);
+                Undo.RecordObject(collider, "Bake Transform");
+                collider.sharedMesh = copy;
             }
-            MeshTransform.BakeMatrix(mesh, matrix);
         }
 
         // Every renderer below the root named _LOD{n} (meshes can sit inside group
