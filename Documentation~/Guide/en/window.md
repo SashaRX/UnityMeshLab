@@ -31,7 +31,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 |---|---|
 | **LOD0** | Shows that LOD level. There is a button for each level. (S) marks the source: the level the others are made from. |
 | **UV0** | Shows the texture UVs: where the model's textures lie. |
-| **UV1** | Shows the lightmap UVs: where the baked light lies. Unity calls the same set UV2 in scripts and in its Inspector, and so does the tab UV2 Transfer. |
+| **UV1** | Shows the lightmap UVs: where the baked light lies. Scripts call the same set UV2, and so does the tab UV2 Transfer. |
 | **Spot** | Links the UV layout with the model: point at a place in one and see it in the other. A click picks the UV island. |
 | **Lock** | Keeps the picked island while the pointer moves on. |
 | **Clear** | Lets go of what is picked. |
@@ -39,7 +39,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Fit** | Brings the whole UV layout into view. |
 | **Lit** | Lights the model, or shows its colours flat. |
 | **Floor** | Shows or hides the reference grid. |
-| **Up axis** | Which axis of the model points up in the 3D view. |
+| **Up axis** | Which axis of the model points up in the 3D view. It turns only the view: the mesh and what is saved stay as they are. |
 | **Frame** | Brings the whole model into view. |
 | **Shading** | What the surface shows: the model shaded, or its vertex colours, normals, tangents or UVs as colours. Only what the meshes have is listed. |
 | **Inspect** | Lists what a mesh holds: its size, channels, submeshes and bounds. |
