@@ -613,16 +613,17 @@ namespace SashaRX.UnityMeshLab
             && !MeshNaming.IsCollision(child.name) && string.Equals(MeshNaming.GroupKey(child.name), part, StringComparison.OrdinalIgnoreCase));
 
         // The root's mesh goes into the group as LOD0 also when that shows only meshes further down: a rebuild by the names
-        // would leave out a part it shows nothing of. A group whose first level shows LOD1s has no LOD0: it gets one.
+        // would leave out a part it shows nothing of. A group whose first level shows LOD1s has no LOD0: it gets one, with the
+        // meshes of that level that have no number, shown from the first level on as before.
         static void JoinLod0(LODGroup lodGroup, Renderer moved)
         {
             var lods = lodGroup.GetLODs();
             if (moved == null || lods.Length == 0 || PartsShown(lodGroup).Contains(PartOf(moved.transform, lodGroup.transform))) return;
-            int first = (lods[0].renderers ?? Array.Empty<Renderer>()).Where(r => r != null)
-                .Select(r => MeshNaming.LodIndex(r.name)).DefaultIfEmpty(0).Min();
+            var shown = (lods[0].renderers ?? Array.Empty<Renderer>()).Where(r => r != null).ToList();
+            int first = shown.Select(r => MeshNaming.LodIndex(r.name)).Where(level => level >= 0).DefaultIfEmpty(0).Min();
             if (first > 0 && lods.Length < MeshHygieneUtility.MaxLodLevels)
             {
-                lods = lods.Prepend(new LOD(1f, new[] { moved })).ToArray();
+                lods = lods.Prepend(new LOD(1f, shown.Where(r => MeshNaming.LodIndex(r.name) < 0).Prepend(moved).ToArray())).ToArray();
                 for (int i = 0; i < lods.Length; i++) lods[i].screenRelativeTransitionHeight = Transition(i, lods.Length);
             }
             else lods[0].renderers = (lods[0].renderers ?? Array.Empty<Renderer>()).Append(moved).ToArray();

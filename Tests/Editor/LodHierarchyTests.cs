@@ -818,6 +818,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APartWithoutANumberIsShownAtTheLod0MadeForTheRootsMesh()
+        {
+            var root = Node("Chair", null, Tris(5));
+            var mesh1 = Node("ChairMesh_LOD1", root.transform, Tris(3)).GetComponent<Renderer>();
+            var mesh2 = Node("ChairMesh_LOD2", root.transform, Tris(1)).GetComponent<Renderer>();
+            var handle = Node("Handle", root.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { mesh1, handle }), new LOD(.1f, new[] { mesh2, handle }) });
+
+            var moved = LodHierarchy.MoveRootMeshToChild(root).GetComponent<Renderer>();
+            LodHierarchy.RebuildFromNames(lg, recursive: false, keepDistances: true);
+
+            Assert.AreEqual(3, lg.lodCount);
+            CollectionAssert.AreEquivalent(new[] { moved, handle }, lg.GetLODs()[0].renderers, "gone near by, it would be missing where it was seen before");
+            CollectionAssert.AreEquivalent(new[] { mesh1, handle }, lg.GetLODs()[1].renderers, "the root's mesh is shown at LOD0 alone");
+            CollectionAssert.AreEquivalent(new[] { mesh2, handle }, lg.GetLODs()[2].renderers);
+        }
+
+        [Test]
         public void TheRootsMeshTakesNoNameAnotherLod0Has()
         {
             var root = Node("Chair", null, Tris(5));
