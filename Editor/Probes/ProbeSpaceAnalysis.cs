@@ -731,7 +731,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Whether the player stands in front of the opening on that side: within the reach of ClassifyOpening's own look, a
+        // Whether the player stands in front of the opening on that side: within StandReach of its plane, a
         // place the player gets to under the opening's middle, no lower than a tall sill under its bottom and with nothing
         // between. Not the air the player's reach is carried up through: over an open gallery that air stands in front of
         // every storey's windows up to the sky.
@@ -739,7 +739,7 @@ namespace SashaRX.UnityMeshLab
         {
             var grid = Grid;
             float depth = leak.center.y - leak.bottom + SillBelow;
-            for (int k = 2; k <= 12; k++)
+            for (int k = 2; k * grid.CellSize <= StandReach; k++)
             {
                 var point = leak.center + side * (k * grid.CellSize);
                 for (float down = 0f; down <= depth; down += grid.CellSize)
@@ -756,6 +756,9 @@ namespace SashaRX.UnityMeshLab
         // How far under an opening's bottom the floor the player stands on is looked for: a transom light over a window or
         // a door, under a storey's height (the floor in front of the storey below is not this opening's).
         private const float SillBelow = 2.5f;
+        // How far from the opening's plane the player is looked for: the player's middle stands a pose's radius off the wall,
+        // past the reveal and what is put under a window (on a real level 0.7 to 1 m from the plane, further by a safe).
+        private const float StandReach = 1.6f;
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
         {
