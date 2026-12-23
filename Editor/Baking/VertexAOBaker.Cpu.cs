@@ -42,87 +42,39 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal sealed class CpuBake
         {
-            sealed class Target
-            {
-                public Mesh mesh;
-                public Matrix4x4 xform;
-                public Vector3[] verts, worldPos, worldNorm;
-                public int[] tris;
-                public float[] raw, face;
-            }
-
-            readonly List<Target> targets = new List<Target>();
+            readonly BakeGeometry geometry = new BakeGeometry();
             readonly VertexAOSettings settings;
-            Vector3[] allVerts;
-            int[] allTris;
-            Bounds bounds;
+            readonly Dictionary<BakeGeometry.Target, float[]> raw = new Dictionary<BakeGeometry.Target, float[]>();
+            readonly Dictionary<BakeGeometry.Target, float[]> face = new Dictionary<BakeGeometry.Target, float[]>();
             TriangleRays bvh;
             Vector3[] directions;
 
             CpuBake(VertexAOSettings settings) { this.settings = settings; }
 
             /// <summary>The vertices of the targets: what Bake works through.</summary>
-            internal int VertexCount { get; private set; }
+            internal int VertexCount => geometry.VertexCount;
 
-            /// <summary>Reads the meshes. Main thread; the readable copies it makes are gone when it returns.</summary>
+            /// <summary>Reads the meshes in this call. Main thread; the readable copies it makes are gone when it returns.</summary>
             internal static CpuBake Read(
                 List<(Mesh mesh, Matrix4x4 transform)> targets,
                 List<(Mesh mesh, Matrix4x4 transform)> occluders,
                 VertexAOSettings settings)
             {
-                var bake = new CpuBake(settings);
-                var copies = new List<Mesh>();
-                try
-                {
-                    var verts = new List<Vector3>();
-                    var tris = new List<int>();
-                    AppendGeometryBuffers(targets, verts, tris, copies);
-                    AppendGeometryBuffers(occluders, verts, tris, copies);
-                    bake.allVerts = verts.ToArray();
-                    bake.allTris = tris.ToArray();
-                    if (targets == null) return bake;
-                    bake.bounds = ComputeCombinedBounds(targets);
-
-                    foreach (var (mesh, xform) in targets)
-                    {
-                        var readable = EnsureReadable(mesh);
-                        try
-                        {
-                            var local = readable.vertices;
-                            var norms = readable.normals;
-                            if (norms == null || norms.Length != local.Length)
-                            {
-                                readable.RecalculateNormals();
-                                norms = readable.normals;
-                            }
-                            var target = new Target
-                            {
-                                mesh = mesh, xform = xform, verts = local, tris = readable.triangles,
-                                worldPos = new Vector3[local.Length], worldNorm = new Vector3[local.Length],
-                            };
-                            for (int v = 0; v < local.Length; v++)
-                            {
-                                target.worldPos[v] = xform.MultiplyPoint3x4(local[v]);
-                                target.worldNorm[v] = xform.MultiplyVector(norms[v]).normalized;
-                            }
-                            bake.targets.Add(target);
-                            bake.VertexCount += local.Length;
-                        }
-                        finally
-                        {
-                            if (readable != mesh) UnityEngine.Object.DestroyImmediate(readable);
-                        }
-                    }
-                }
-                finally
-                {
-                    foreach (var copy in copies)
-                        if (copy != null) UnityEngine.Object.DestroyImmediate(copy);
-                }
+                var reading = Reading(targets, occluders, settings, out var bake);
+                bool more = true;
+                while (more) more = reading.MoveNext();
                 return bake;
             }
 
-            bool Empty => allVerts == null || allTris == null || allVerts.Length == 0 || allTris.Length == 0;
+            /// <summary>Reads the meshes a step each, for a job's sliced stage. Main thread; <paramref name="bake"/> is whole when the steps are over.</summary>
+            internal static IEnumerator<float> Reading(
+                List<(Mesh mesh, Matrix4x4 transform)> targets,
+                List<(Mesh mesh, Matrix4x4 transform)> occluders,
+                VertexAOSettings settings, out CpuBake bake)
+            {
+                bake = new CpuBake(settings);
+                return bake.geometry.Reading(targets, occluders);
+            }
 
             /// <summary>
             /// The AO of every target vertex. No Unity object: safe on a worker. <paramref name="report"/> is told the
@@ -131,7 +83,11 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal bool Bake(Func<bool> stop, Action<int, int> report = null)
             {
-                if (Empty) return true;
+                if (!geometry.Assemble(stop)) return false;
+                if (geometry.Empty) return true;
+                Vector3[] allVerts = geometry.AllVerts;
+                int[] allTris = geometry.AllTris;
+                Bounds bounds = geometry.Bounds;
                 // Embree (meshlab-rays) when the plugin loads, else TriangleBvh. A bake run again builds a new tree and
                 // frees the one before at once.
                 bvh?.Dispose();
@@ -149,12 +105,12 @@ namespace SashaRX.UnityMeshLab
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
 
                 int processed = 0;
-                foreach (var target in targets)
+                foreach (var target in geometry.Targets)
                 {
                     var worldPos = target.worldPos;
                     var worldNorm = target.worldNorm;
                     var ao = new float[worldPos.Length];
-                    target.raw = ao;
+                    raw[target] = ao;
                     bool cancelled = false;
 
                     // Parallel bake — BVH is read-only, each vertex is independent
@@ -245,21 +201,7 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal bool Correct(Func<bool> stop, Action<int, int> report = null)
             {
-                if (Empty || bvh == null) return true;
-                float extent = Mathf.Max(bounds.extents.magnitude, 0.0001f);
-                float normalOffset = 0.001f * extent;
-                float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-                float groundY = settings.GroundY(bounds);
-                for (int i = 0; i < targets.Count; i++)
-                {
-                    var target = targets[i];
-                    if (target.raw == null) continue;
-                    target.face = FaceAreaCorrection(target.raw, target.verts, target.tris, target.xform, bvh,
-                        directions, maxDist, normalOffset, settings, groundY, stop);
-                    report?.Invoke(i + 1, targets.Count);
-                    if (stop()) return false;
-                }
-                return true;
+                return geometry.Empty || bvh == null || geometry.Correct(raw, face, bvh, directions, settings, stop, report);
             }
 
             /// <summary>
@@ -268,34 +210,17 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal void Release()
             {
-                allVerts = null;
-                allTris = null;
                 bvh?.Dispose();
                 bvh = null;
                 directions = null;
-                foreach (var target in targets)
-                {
-                    target.verts = target.worldPos = target.worldNorm = null;
-                    target.tris = null;
-                }
+                geometry.Release();
             }
 
             /// <summary>The baked AO by mesh (a mesh given twice keeps its last). Main thread.</summary>
-            internal Dictionary<Mesh, float[]> Raw() => ByMesh(t => t.raw);
+            internal Dictionary<Mesh, float[]> Raw() => geometry.ByMesh(raw);
 
             /// <summary>The corrected AO by mesh. Main thread.</summary>
-            internal Dictionary<Mesh, float[]> Face() => ByMesh(t => t.face);
-
-            Dictionary<Mesh, float[]> ByMesh(Func<Target, float[]> values)
-            {
-                var result = new Dictionary<Mesh, float[]>();
-                foreach (var target in targets)
-                {
-                    var value = values(target);
-                    if (value != null) result[target.mesh] = value;
-                }
-                return result;
-            }
+            internal Dictionary<Mesh, float[]> Face() => geometry.ByMesh(face);
         }
     }
 }

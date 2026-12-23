@@ -2172,9 +2172,11 @@ namespace SashaRX.UnityMeshLab
 
             var batch = pendingLodBatches[pendingLodBatchIndex];
 
-            activeGpuJob = VertexAOBaker.StartGPUBake(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, pendingBakeSettings),
-                result => OnGpuLodBakeComplete(result, batch),
+            VertexAOBaker.GpuAOBakeJob job = null;
+            job = VertexAOBaker.StartGPUBake(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, pendingBakeSettings),
+                result => OnGpuLodBakeComplete(result, job.Corrected, batch),
                 error => OnGpuLodBakeError(error, batch));
+            activeGpuJob = job;
 
             if (activeGpuJob == null)
             {
@@ -2189,28 +2191,16 @@ namespace SashaRX.UnityMeshLab
                 (batch.usedSidecarCollisionFallback ? ", sidecar collision fallback." : "."));
         }
 
-        void OnGpuLodBakeComplete(Dictionary<Mesh, float[]> result, LodBakeBatch batch)
+        void OnGpuLodBakeComplete(Dictionary<Mesh, float[]> result, Dictionary<Mesh, float[]> corrected, LodBakeBatch batch)
         {
             activeGpuJob = null;
-            try
-            {
-                if (pendingRawAO == null) pendingRawAO = new Dictionary<Mesh, float[]>();
-                foreach (var kvp in result)
-                    pendingRawAO[kvp.Key] = kvp.Value;
-
-                var faceArea = VertexAOBaker.ApplyFaceAreaCorrection(
-                    result,
-                    batch.targetMeshes,
-                    batch.occluderMeshes,
-                    SettingsFor(batch, pendingBakeSettings));
-                if (pendingFaceAreaAO == null) pendingFaceAreaAO = new Dictionary<Mesh, float[]>();
-                foreach (var kvp in faceArea)
-                    pendingFaceAreaAO[kvp.Key] = kvp.Value;
-            }
-            finally
-            {
-                DisposeBatchTemporaryMeshes(batch);
-            }
+            if (pendingRawAO == null) pendingRawAO = new Dictionary<Mesh, float[]>();
+            foreach (var kvp in result)
+                pendingRawAO[kvp.Key] = kvp.Value;
+            if (pendingFaceAreaAO == null) pendingFaceAreaAO = new Dictionary<Mesh, float[]>();
+            foreach (var kvp in corrected)
+                pendingFaceAreaAO[kvp.Key] = kvp.Value;
+            DisposeBatchTemporaryMeshes(batch);
 
             pendingLodBatchIndex++;
             StartNextGpuLodBatch();
@@ -2401,9 +2391,13 @@ namespace SashaRX.UnityMeshLab
         static IEnumerator<float> ReadCpuBatch(LodBakeBatch batch, VertexAOSettings settings, VertexAOBaker.CpuBake[] reads, int index)
         {
             LogCpuBatch(batch);
-            try { reads[index] = VertexAOBaker.CpuBake.Read(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, settings)); }
+            try
+            {
+                var reading = VertexAOBaker.CpuBake.Reading(batch.targetMeshes, batch.occluderMeshes, SettingsFor(batch, settings), out var bake);
+                while (reading.MoveNext()) yield return reading.Current;
+                reads[index] = bake;
+            }
             finally { DisposeBatchTemporaryMeshes(batch); }
-            yield return 1f;
         }
 
         void FinalizeBake(List<MeshEntry> entries)
