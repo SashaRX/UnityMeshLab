@@ -668,7 +668,7 @@ namespace SashaRX.UnityMeshLab
             var center = mean + along * ((aMin + aMax) * .5f) + axis * ((tMin + tMax) * .5f);
             center.y = (yMin + yMax) * .5f;
             // The room's side: where a zone's enclosed air stands within reach of the plane. With such air on both sides (the
-            // wall's far side is over the same zone's floor) the side that holds more of it, so that the lights of one window
+            // wall's far side is over the same zone's floor) the side that holds more of it in one piece from the plane, so that the lights of one window
             // look into the same room whichever way their cells turned the plane's axis.
             float side = 0f;
             int cellAt = -1, most = 0;
@@ -683,7 +683,12 @@ namespace SashaRX.UnityMeshLab
                     if (!grid.TryCell(point, out int cell))
                         break;
                     if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
+                    {
+                        // Past the room's air: what stands behind its far wall is another room's.
+                        if (first >= 0)
+                            break;
                         continue;
+                    }
                     if (first < 0)
                     {
                         first = cell;
