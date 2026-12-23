@@ -76,11 +76,13 @@ namespace SashaRX.UnityMeshLab
 
         // ── The box Result ──
 
+        const string ResultFold = "RemeshBake.Result";
+
         void DrawResult(bool busy)
         {
             using var saving = new EditorGUI.DisabledScope(Busy || busy);
             UiSection.Draw($"Result of '{pipeline.ResultName}'" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
-                "The new model as the last run made it.", foldKey: "RemeshBake.Result");
+                "The new model as the last run made it.", foldKey: ResultFold);
         }
 
         void DrawResultBody()
@@ -236,6 +238,8 @@ namespace SashaRX.UnityMeshLab
         // `then` runs once the result is written; not after an error, a cancel or a folder nobody chose.
         void Save(string outputFbxPath, Action then = null)
         {
+            // What the save comes to is said in the box, also of a folder that cannot be taken: it opens.
+            UiFolds.Set(ResultFold, true);
             saveError = saveNote = savedPrefab = savedAs = null;
             replacedOriginal = false;
             string parent = (pipeline.CapturedFbxPath != null ? RemeshExporter.ResolveDefaultFolder(pipeline.CapturedFbxPath)
