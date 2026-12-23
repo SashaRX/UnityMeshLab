@@ -78,14 +78,16 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      # Skipped is fine (no licence); a failure or a cancelled run is not.
+      # Skipped is fine when the gate ran and found no licence; a failure or a cancelled run is not.
       - env:
+          GATE: ${{ needs.check-license.result }}
           RESULT: ${{ needs.editmode.result }}
-        run: '[ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]'
+        run: '[ "$GATE" = "success" ] && { [ "$RESULT" = "success" ] || [ "$RESULT" = "skipped" ]; }'
 
   release:
     needs: summary
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Without always() a skipped editmode further up skips this job too.
+    if: always() && needs.summary.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -106,7 +108,8 @@ jobs:
 ## The licence
 
 - Unity no longer activates a Personal licence by hand (`.alf` to `.ulf`). A Personal project has three ways:
-  1. Keep the licence gate above. The tests are skipped, the checks that need no Unity still run.
+  1. Keep the licence gate above. The tests are skipped, and a green run then says nothing about the package: add jobs
+     that need no Unity (`.meta` files, `package.json`, a compile against reference assemblies).
   2. Try the `.ulf` of a machine where Unity is active, encoded with `base64 -w0` or as it is, in the secret
      `UNITY_LICENSE`. The file is bound to that machine and usually fails on a hosted runner.
      It stands in `C:\ProgramData\Unity\Unity_lic.ulf` on Windows, `/Library/Application Support/Unity/Unity_lic.ulf` on
