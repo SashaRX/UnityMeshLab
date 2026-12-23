@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Drops the UV2 entries of every sidecar behind <paramref name="fbxPaths"/>.
-        /// Collision entries and tool settings are kept; a sidecar left with nothing is deleted.
+        /// Collision, its plan and tool settings are kept; a sidecar left with nothing is deleted.
         /// Returns the number of sidecars that had UV2 entries.
         /// </summary>
         internal static int ClearUv2Entries(IEnumerable<string> fbxPaths)
@@ -213,11 +213,12 @@ namespace SashaRX.UnityMeshLab
             return cleared;
         }
 
-        // Nothing left to keep: no UV2 entries, collision, collision placements or tool settings.
+        // Nothing left to keep: no UV2 entries, collision, plan of a collision, collision placements or tool settings.
         static bool IsEmpty(Uv2DataAsset data)
             => (data.entries == null || data.entries.Count == 0)
             && (data.collisionEntries == null || data.collisionEntries.Count == 0)
             && (data.collisionAtRoot == null || data.collisionAtRoot.Count == 0)
+            && !CollisionPlan.SetsAnything(data.collisionPlan)
             && !HasSettings(data);
 
         // Settings saved (or, in a sidecar written before ToolSettings.saved, differing from the
@@ -250,21 +251,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Deletes the sidecars behind <paramref name="fbxPaths"/> for a UV2 reset, except the
-        /// collision nodes they put at the root's placement: the scene objects and prefabs kept in
-        /// place for those would move if the import stopped placing them (CollisionRootPlacement.
-        /// ClearSidecar removes them and keeps those in step). Returns how many existed.
+        /// The reset of a UV2 as the hub's button asks for it: the UV2 entries go
+        /// (<see cref="ClearUv2Entries"/>) and everything else the sidecar holds stays: saved
+        /// collision, its plan, the nodes placed at the root and the tool settings. Returns how
+        /// many sidecars had a UV2.
         /// </summary>
-        internal static int DeleteKeepingCollisionPlacement(IEnumerable<string> fbxPaths)
-        {
-            if (fbxPaths == null) return 0;
-            var paths = fbxPaths.Where(p => !string.IsNullOrEmpty(p)).ToList();
-            var placements = paths.Distinct(StringComparer.Ordinal).ToDictionary(p => p, CollisionAtRoot, StringComparer.Ordinal);
-            int deleted = Delete(paths);
-            foreach (var placed in placements.Where(p => p.Value.Count > 0))
-                SetCollisionAtRoot(placed.Key, placed.Value);
-            return deleted;
-        }
+        internal static int DeleteKeepingCollisionPlacement(IEnumerable<string> fbxPaths) => ClearUv2Entries(fbxPaths);
 
         /// <summary>Deletes the sidecars behind <paramref name="fbxPaths"/>. Returns how many existed.</summary>
         internal static int Delete(IEnumerable<string> fbxPaths)

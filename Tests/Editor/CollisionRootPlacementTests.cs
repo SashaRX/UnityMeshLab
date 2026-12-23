@@ -161,27 +161,61 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void DeleteKeepingCollisionPlacement_KeepsOnlyTheNodesPlacedAtTheRoot()
+        public void DeleteKeepingCollisionPlacement_TakesTheUv2AndKeepsEverythingElse()
         {
-            if (!AssetDatabase.IsValidFolder("Assets/UnityMeshLab")) AssetDatabase.CreateFolder("Assets", "UnityMeshLab");
-            string fbx = "Assets/UnityMeshLab/Placement-" + Guid.NewGuid().ToString("N") + ".fbx";
-            string sidecar = SidecarStore.PathFor(fbx);
-            try
+            WithSidecar((fbx, sidecar) =>
             {
                 SidecarStore.SetCollisionAtRoot(fbx, new[] { "Seat_COL[0]" });
                 Assert.IsNull(SidecarStore.LoadSettings(sidecar), "a sidecar no settings were saved in has none");
                 SidecarStore.SaveSettings(sidecar, settings => { });
                 Assert.IsNotNull(SidecarStore.LoadSettings(sidecar), "saved settings, the defaults included");
+                var data = SidecarStore.Load(fbx);
+                data.collisionEntries.Add(new CollisionMeshEntry { meshGroupKey = "Seat" });
+                data.collisionPlan = new CollisionPlan.Model { maxTriangles = 200 };
+                SidecarStore.Save(data);
+                Assert.AreEqual(0, SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }), "no UV2 to take");
+                SidecarStore.SaveEntries(fbx, new[] { new MeshUv2Entry { meshName = "Seat" } });
 
                 Assert.AreEqual(1, SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }));
 
-                CollectionAssert.AreEqual(new[] { "Seat_COL[0]" }, SidecarStore.CollisionAtRoot(fbx), "a UV2 reset keeps the nodes placed at the root");
-                Assert.IsNull(SidecarStore.LoadSettings(sidecar), "and drops the rest of the sidecar");
                 var kept = SidecarStore.Load(fbx);
+                Assert.IsNotNull(kept, "the sidecar stays for what it still holds");
+                Assert.AreEqual(0, kept.entries.Count, "its UV2 is gone");
+                Assert.AreEqual(1, kept.collisionEntries.Count, "the saved collision stays");
+                Assert.AreEqual(200, kept.collisionPlan.maxTriangles, "and the plan it was made by");
+                CollectionAssert.AreEqual(new[] { "Seat_COL[0]" }, SidecarStore.CollisionAtRoot(fbx), "and the nodes placed at the root");
+                Assert.IsNotNull(SidecarStore.LoadSettings(sidecar), "and the settings");
                 kept.toolSettings = new ToolSettings { atlasResolution = 2048 };   // as saved before ToolSettings.saved
                 SidecarStore.Save(kept);
                 Assert.AreEqual(2048, SidecarStore.LoadSettings(sidecar)?.atlasResolution, "older settings count when they differ from the defaults");
-            }
+            });
+        }
+
+        [Test]
+        public void ClearUv2Entries_KeepsASidecarThatHoldsOnlyAPlan_AndDeletesAnEmptyOne()
+        {
+            WithSidecar((fbx, sidecar) =>
+            {
+                SidecarStore.SaveEntries(fbx, new[] { new MeshUv2Entry { meshName = "Seat" } });
+                var data = SidecarStore.Load(fbx);
+                data.collisionPlan = new CollisionPlan.Model { maxTriangles = 200 };
+                SidecarStore.Save(data);
+                SidecarStore.ClearUv2Entries(new[] { fbx });
+                Assert.AreEqual(200, SidecarStore.Load(fbx)?.collisionPlan.maxTriangles, "a plan with no collision made yet is work of the user's too");
+
+                SidecarStore.Load(fbx).collisionPlan = new CollisionPlan.Model();
+                SidecarStore.SaveEntries(fbx, new[] { new MeshUv2Entry { meshName = "Seat" } });
+                SidecarStore.ClearUv2Entries(new[] { fbx });
+                Assert.IsFalse(SidecarStore.Exists(fbx), "nothing left to keep");
+            });
+        }
+
+        static void WithSidecar(Action<string, string> test)
+        {
+            if (!AssetDatabase.IsValidFolder("Assets/UnityMeshLab")) AssetDatabase.CreateFolder("Assets", "UnityMeshLab");
+            string fbx = "Assets/UnityMeshLab/Placement-" + Guid.NewGuid().ToString("N") + ".fbx";
+            string sidecar = SidecarStore.PathFor(fbx);
+            try { test(fbx, sidecar); }
             finally { AssetDatabase.DeleteAsset(sidecar); }
         }
 
