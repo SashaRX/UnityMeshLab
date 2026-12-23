@@ -57,7 +57,9 @@ namespace SashaRX.UnityMeshLab.Tests
             lamp = new GameObject("Lamp");
             owned.Add(lamp);
             hub = ScriptableObject.CreateInstance<UvToolHub>();
+            // One tab for every test: what the test before left on it is not this one's.
             holder.Unsaved = null;
+            holder.Busy = false;
             ((List<IUvTool>)Field("tools")).Add(holder);
             ctx = (UvToolContext)Field("ctx");
             Select(crate);
