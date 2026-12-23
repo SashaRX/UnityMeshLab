@@ -49,6 +49,7 @@ The tabs of the group **Level**.
 ## For the whole project
 
 - [Project Settings and menus](settings.md): which tabs are shown, how files are saved, the recipes of Prepare, the scene rules.
+- [AI agents](agents.md): let Codex, Claude Code or a script check and prepare models for you.
 
 ## For the work on Mesh Lab itself
 
