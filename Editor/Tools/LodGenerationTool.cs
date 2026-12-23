@@ -709,7 +709,7 @@ namespace SashaRX.UnityMeshLab
                 $"How far LOD{lod} may stand off the surface, in pixels of a screen {core.screenHeight} pixels high (Fine-tuning > Screen height), at the size " +
                 "the model has when the level takes over. One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
                 generateLodPixelErrors[i], MinPixelError, MaxPixelError);
-            changed |= !pixels.Equals(generateLodPixelErrors[i]);
+            changed |= !Mathf.Approximately(pixels, generateLodPixelErrors[i]);
             generateLodPixelErrors[i] = pixels;
             // What the user tunes is what the view shows.
             if (changed) previewShown = i;
@@ -764,7 +764,7 @@ namespace SashaRX.UnityMeshLab
             float pixels = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may stand off the surface, in pixels of a screen " +
                 $"{core.screenHeight} pixels high, with the model filling its height: the closest it is ever seen. Below one pixel it is not seen.",
                 sourcePixelError, MinPixelError, MaxPixelError);
-            changed |= !pixels.Equals(sourcePixelError);
+            changed |= !Mathf.Approximately(pixels, sourcePixelError);
             sourcePixelError = pixels;
             if (changed) previewShown = -1;
             UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris");

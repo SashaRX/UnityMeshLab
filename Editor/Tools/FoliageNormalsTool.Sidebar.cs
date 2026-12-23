@@ -523,7 +523,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiStageRow.Header(Fold + "Smooth", stage, false)) return;
             settings.smoothingStrength = UiFields.Slider(Words.Strength, $"How much each pass of {Words.Softness} smooths. 0: nothing.", settings.smoothingStrength, 0, 1);
             var defaults = Defaults();
-            if (UiSection.Tuning(Fold + "Taubin", settings.lambda.Equals(defaults.lambda) && settings.mu.Equals(defaults.mu), () =>
+            if (UiSection.Tuning(Fold + "Taubin", Mathf.Approximately(settings.lambda, defaults.lambda) && Mathf.Approximately(settings.mu, defaults.mu), () =>
                 {
                     settings.lambda = defaults.lambda;
                     settings.mu = defaults.mu;
