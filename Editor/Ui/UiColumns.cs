@@ -35,6 +35,32 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool ResultStacked { get; private set; }
 
+        // The part of the window a tab is drawn in while something else stands beside it (the guide); 0: all of it.
+        static float BodyWidth { get; set; }
+
+        /// <summary>
+        /// The width a full-window tab has to lay itself out in: the window's, less what stands beside the tab. A tab
+        /// reads this and never <see cref="EditorGUIUtility.currentViewWidth"/>.
+        /// </summary>
+        internal static float WindowWidth => BodyWidth > 0f ? BodyWidth : EditorGUIUtility.currentViewWidth;
+
+        /// <summary>The tab drawn inside has this much of the window's width.</summary>
+        internal static BodyScope Body(float width)
+        {
+            var outer = new BodyScope(BodyWidth);
+            BodyWidth = width;
+            return outer;
+        }
+
+        internal readonly struct BodyScope : IDisposable
+        {
+            readonly float outer;
+
+            internal BodyScope(float outer) => this.outer = outer;
+
+            public void Dispose() => BodyWidth = outer;
+        }
+
         /// <summary>The result pane's width in a window, beside a settings column this wide or under it.</summary>
         internal static float ResultWidthFor(float windowWidth, float settingsWidth) =>
             Stacked(windowWidth) ? windowWidth : Mathf.Max(0f, windowWidth - settingsWidth - UiTheme.SplitWidth);
@@ -59,7 +85,7 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="scroll"/> is the tab's to keep.
         /// </summary>
         internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result) =>
-            Draw(key, ref scroll, settings, result, EditorGUIUtility.currentViewWidth);
+            Draw(key, ref scroll, settings, result, WindowWidth);
 
         /// <summary>
         /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, in a part of the window

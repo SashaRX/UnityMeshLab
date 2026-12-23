@@ -1,0 +1,72 @@
+<!-- lesson order=1 minutes=5 -->
+# First steps in Mesh Lab
+
+Five minutes: how to find the tab for a job, show a model, run a check, look at the result and save it. The lesson itself changes nothing in your project.
+
+## The two rows of tabs
+<!-- step target="Model" done=press -->
+
+The first row is what you work on. **Model** is one model and its FBX file, **Surface** is what lies on its surface (baked shading, textures, normals), **Level** is a whole scene.
+
+Press **Model**. The second row now holds its tabs, in the order the work is usually done. Point at a tab to read what it is for.
+
+## Open a tab
+<!-- step tab=cleanup done=tab -->
+
+We will check a model for common faults. That is the tab **Cleanup**, the first one in the group **Model**. Mesh Lab opens a group on the tab you used last in it, so you may be there already.
+
+## Show a model
+<!-- step tab=cleanup done=model -->
+
+Mesh Lab works on the object you select in Unity's **Hierarchy**.
+
+1. If the scene has no model, drag an FBX from the **Project** window into it.
+2. Click the model in the **Hierarchy**.
+
+It appears in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Clean Up**.
+
+## Run a check
+<!-- step tab=cleanup target="Mesh Data > Check All" done=finish -->
+
+Each part of a tab can be folded. Open **Mesh Data** and press **Check All**.
+
+A check only reads: it changes nothing. Long work shows its progress in the strip at the bottom of the window, with **Cancel** beside it, and you can go on using Unity meanwhile.
+
+## Read the result
+<!-- step tab=cleanup target="Mesh Data" done=next -->
+
+Every row is one check:
+
+- ✓ nothing is wrong
+- **!** works, but look at it
+- ✗ should be fixed
+- · not checked yet
+- ↻ something changed since: check again
+
+Where Mesh Lab can repair what it found, the button of the row turns from **Check** into **Fix**. The other rows only tell you. **Show**, where a row has it, marks the places on the model.
+
+Ctrl+Z undoes a fix made in the scene. A fix of the model's file cannot be undone: that is **FBX geometry** here, and **FBX importers** in Import Settings.
+
+## Look at the model
+<!-- step tab=cleanup target="3D" done=next -->
+
+The switch **UV | 3D** at the bottom of the view turns between the UV layout and the model. The Tab key does the same while the pointer is over the view.
+
+In 3D: drag to turn the model, use the wheel to zoom, press **Frame** to see all of it. With several LOD levels, the buttons **LOD0**, **LOD1**… over the view choose the one shown.
+
+## Save the work
+<!-- step tab=cleanup target="Overwrite FBX" done=next -->
+
+Most of what a tab makes or fixes stands in the open scene first. It is lost if you close Unity without saving it into a file:
+
+- **Overwrite FBX** writes the changes into the model's own FBX. It asks first. Undo does not bring the old file back, so keep the project in version control.
+- **Export New FBX** writes a new file and leaves the old one as it is.
+
+With nothing to save, a press writes no file and says so in the Console. In a tab that makes a result of its own the buttons stay off until there is one, and the line under them says why. You do not have to press anything now.
+
+## Where to go next
+<!-- step target="Guide" done=next -->
+
+This pane is the guide. Open any tab and it says what that tab is for. **Under the pointer** at its foot explains the control you point at.
+
+The **Start** tab lists every job Mesh Lab does. When you do not know which tab you need, begin there.

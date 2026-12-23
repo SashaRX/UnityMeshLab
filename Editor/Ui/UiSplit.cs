@@ -78,10 +78,21 @@ namespace SashaRX.UnityMeshLab
 
         static bool Divider(bool vertical, ref float size, float reset, out bool released)
         {
-            released = false;
             Rect strip = vertical
                 ? GUILayoutUtility.GetRect(UiTheme.SplitWidth, 0f, GUILayout.Width(UiTheme.SplitWidth), GUILayout.ExpandHeight(true))
                 : GUILayoutUtility.GetRect(0f, UiTheme.SplitWidth, GUILayout.Height(UiTheme.SplitWidth), GUILayout.ExpandWidth(true));
+            return Divider(strip, vertical, ref size, reset, out released);
+        }
+
+        /// <summary>
+        /// As <see cref="Vertical"/>, at a place of the window's own: between two areas a layout does not hold together.
+        /// </summary>
+        internal static bool VerticalAt(Rect strip, ref float size, float reset, out bool released) =>
+            Divider(strip, true, ref size, reset, out released);
+
+        static bool Divider(Rect strip, bool vertical, ref float size, float reset, out bool released)
+        {
+            released = false;
             int id = GUIUtility.GetControlID(vertical ? VerticalHash : HorizontalHash, FocusType.Passive, strip);
             EditorGUIUtility.AddCursorRect(strip, vertical ? MouseCursor.ResizeHorizontal : MouseCursor.ResizeVertical);
             GUI.Label(strip, Tip, GUIStyle.none);
