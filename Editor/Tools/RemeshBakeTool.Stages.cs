@@ -36,6 +36,7 @@ namespace SashaRX.UnityMeshLab
 
         const string Fold = "RemeshBake.Stage.";
         const string RunningBlock = "Remesh & Bake is running: wait, or press Cancel in the strip at the bottom.";
+        const string OtherWorkBlock = "Another operation is running.";
         const string SelectFirst = "Select a model in the Hierarchy first.";
 
         static readonly RemeshSettings Default = new RemeshSettings();
@@ -129,15 +130,14 @@ namespace SashaRX.UnityMeshLab
         string StageBlockedBy(RemeshPipeline.Stage stage)
         {
             if (pipeline.IsRunning) return RunningBlock;
-            if (UvProgress.IsActive) return UiJob.BusyReason ?? "Another operation is running.";
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? OtherWorkBlock;
             if (RemeshExporter.RenderPipelineProblem() is string problem) return problem;
             if (!source && (!pipeline.Has(RemeshPipeline.Stage.Prepare) || stage == RemeshPipeline.Stage.Prepare)) return SelectFirst;
             return null;
         }
 
-        string RunAllBlockedBy() => pipeline.IsRunning ? RunningBlock :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." :
-            RemeshExporter.RenderPipelineProblem() ?? (source ? null : SelectFirst);
+        // A run of everything reads the model first.
+        string RunAllBlockedBy() => StageBlockedBy(RemeshPipeline.Stage.Prepare);
 
         // ── The column ──
 

@@ -131,8 +131,13 @@ namespace SashaRX.UnityMeshLab
         string SaveTarget() => !saveFolderKnown ? null : saveFolder != null ? $"Saves {SavedFiles} to {saveFolder}." :
             $"Saves {SavedFiles} into a folder it asks for: the original has no folder of its own under Assets.";
 
-        string SaveBlock() => pipeline.IsRunning ? RunningBlock : Busy ? "The save is running." :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : RemeshExporter.RenderPipelineProblem();
+        string SaveBlock()
+        {
+            if (pipeline.IsRunning) return RunningBlock;
+            if (Busy) return "The save is running.";
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? OtherWorkBlock;
+            return RemeshExporter.RenderPipelineProblem();
+        }
 
         string ReplaceBlock()
         {
@@ -251,7 +256,7 @@ namespace SashaRX.UnityMeshLab
                 else Saved(prefab, outputFbxPath, said, then);
                 Repaint();
             });
-            if (!Run(save)) saveError = UiJob.BusyReason ?? "Another operation is running.";
+            if (!Run(save)) saveError = UiJob.BusyReason ?? OtherWorkBlock;
             Repaint();
         }
 
