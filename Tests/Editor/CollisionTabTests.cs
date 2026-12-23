@@ -98,6 +98,19 @@ namespace SashaRX.UnityMeshLab.Tests
 
         void Generate() => CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
 
+        // Ctrl+Z and Ctrl+Y on a step of the tab: the window, which hears of them, asks each tab to take what is its own.
+        void UndoOfTheTab()
+        {
+            Undo.PerformUndo();
+            Assert.IsTrue(tool.TakeUndo(), "the step was the tab's");
+        }
+
+        void RedoOfTheTab()
+        {
+            Undo.PerformRedo();
+            Assert.IsTrue(tool.TakeUndo(), "the step was the tab's");
+        }
+
         // The hierarchy changed: what the editor's event tells the tab.
         void ReadRowsAgain()
         {
@@ -120,17 +133,40 @@ namespace SashaRX.UnityMeshLab.Tests
             // Surface is another way to make it, not a plan: the plan stays for when the user comes back.
             tool.ApplyKind("Surface");
             Assert.AreEqual("Surface", tool.CurrentKind());
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.AreEqual("", tool.CurrentKind());
             Assert.AreEqual(CollisionPlan.Target.Static, tool.plan.target);
-            Undo.PerformRedo();
+            RedoOfTheTab();
             Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
 
             Undo.IncrementCurrentGroup();
             tool.ApplyKind("");
             Assert.IsFalse(CollisionPlan.SetsAnything(tool.plan), "Automatic is the plan that sets nothing");
+        }
+
+        [Test]
+        public void AnUndoOfSomethingElse_IsNotTheTabs_AlsoWithASettingARoundingOff()
+        {
+            Model(1);
+            tool.ApplyKind("Surface");
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Hull);
+            // What a slider that shows percent does to its value on the way there and back.
+            var angle = typeof(CollisionMeshTool).GetField("simplifyFeatureAngle", Private);
+            float rounded = (float)angle.GetValue(tool) + 1e-4f;
+            angle.SetValue(tool, rounded);
+
+            Undo.IncrementCurrentGroup();
+            var node = ctx.MeshEntries[0].renderer.gameObject;
+            Undo.RecordObject(node, "Rename");
+            node.name = "Renamed";
+            Undo.FlushUndoRecordObjects();
+            Undo.PerformUndo();
+            Assert.AreEqual("Block0_LOD0", node.name);
+            Assert.IsFalse(tool.TakeUndo(), "the window reads the model again after a step that is no tab's own");
+            Assert.AreEqual(rounded, (float)angle.GetValue(tool));
+            Assert.AreEqual(CollisionPlan.Method.Hull, CollisionPlan.Resolve(tool.plan, Block(0)).method);
         }
 
         [Test]
@@ -184,7 +220,7 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("settings changed", Blocked);
             Assert.IsFalse(tool.ResultStands, "the screen shows another collision than the one made");
             Assert.AreEqual(2, Generated.Count, "it stays all the same: an Undo brings it back");
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.IsNull(Blocked);
             Assert.IsTrue(tool.ResultStands);
 
