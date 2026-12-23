@@ -255,9 +255,22 @@ namespace SashaRX.UnityMeshLab
         {
             if (_pipelineInFlight || UvProgress.IsActive) throw new InvalidOperationException("Wait for the active operation to finish.");
             if (!HasModel) throw new InvalidOperationException("Select a LODGroup or a mesh first.");
-            ctx.CaptureNextTransfer = true;
-            FireAndForget(ExecFullPipelineAsync, "Captured Full Pipeline");
+            string blocked = RunPipelineBlockedBy(TickedOnly);
+            if (blocked != null) throw new InvalidOperationException(blocked);
+            FireAndForget(ExecCapturedRunAsync, "Captured Full Pipeline");
         }
+
+        // The run of Make Lightmap UVs with a capture armed: with some meshes unticked only the ticked ones, the others
+        // keeping their UV2. The capture is armed only where the run begins to record: one that stops before it leaves none
+        // armed, and one the user armed for another run stays.
+        async Task ExecCapturedRunAsync()
+        {
+            captureThisRun = true;
+            try { await ExecRunPipelineAsync(); }
+            finally { captureThisRun = false; }
+        }
+
+        bool captureThisRun;
 
         /// <summary>
         /// Schedule a fire-and-forget async pipeline action with: (a) an
@@ -812,6 +825,8 @@ namespace SashaRX.UnityMeshLab
             if (!HasModel) return false;
             using var previewChange = PreservePreviewDuringMeshChange();
             PrepareTransferInputs();
+            if (captureThisRun) ctx.CaptureNextTransfer = true;
+            captureThisRun = false;
             var capture = TransferCaseCapture.Begin(ctx, this, runLabel);
             using var _bench = BenchmarkRecorder.NewRun(ctx, runLabel,
                 splitTargetsInSymmetryStep, SymmetrySplitMode);

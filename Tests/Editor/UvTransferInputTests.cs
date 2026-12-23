@@ -331,7 +331,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
-        public IEnumerator ARunKeepsTheNewUv2OfALodThatIsNotTicked()
+        public IEnumerator ARunKeepsTheNewUv2OfALodThatIsNotTicked([Values(false, true)] bool captured)
         {
             var near = ctx.MeshEntries[0];
             near.meshGroupKey = "Part";
@@ -346,15 +346,38 @@ namespace SashaRX.UnityMeshLab.Tests
             };
             ctx.MeshEntries.Add(far);
             ctx.AtlasResolution = 128;
-            var run = (Task)typeof(UvTransferWorkflow).GetMethod("ExecRunPipelineAsync", Private).Invoke(workflow, null);
+            string before = TransferCaseCapture.LastManifest;
+            var run = (Task)typeof(UvTransferWorkflow).GetMethod(captured ? "ExecCapturedRunAsync" : "ExecRunPipelineAsync", Private).Invoke(workflow, null);
             while (!run.IsCompleted) yield return null;
             run.GetAwaiter().GetResult();
+            if (captured)
+            {
+                Assert.AreNotEqual(before, TransferCaseCapture.LastManifest, "the run wrote a capture");
+                string captureFolder = Path.GetDirectoryName(TransferCaseCapture.LastManifest);
+                try
+                {
+                    var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(TransferCaseCapture.LastManifest));
+                    var stage = TransferCaseCapture.ReadDetails<TransferCaseCapture.Stage>(captureFolder, manifest.stages[0].details);
+                    CollectionAssert.AreEqual(new[] { 0 }, stage.meshes.Select(m => m.lod), "of the ticked LOD alone");
+                }
+                finally { Directory.Delete(captureFolder, true); }
+            }
+            Assert.IsFalse(ctx.CaptureNextTransfer);
             Assert.IsTrue(near.repackedMesh, "the ticked LOD is made anew");
             Assert.IsTrue(made, "the one not ticked keeps the UV2 it has");
             Assert.AreSame(made, far.transferredMesh);
             Assert.IsTrue(ctx.HasTransfer, "and it is still there to save");
             Assert.IsFalse(far.include);
             Assert.Greater(near.uv2Run, far.uv2Run, "a save tells the newer UV2 of the mesh by its run");
+        }
+
+        [Test]
+        public void ACapturedRunIsRefusedForWhatHoldsMakeLightmapUvs()
+        {
+            ctx.MeshEntries[0].include = false;
+            var refused = Assert.Throws<InvalidOperationException>(() => workflow.RunCapturedPipeline());
+            Assert.AreEqual("LOD0 is not ticked, and the layout is made from it. Tick it in Fine-tuning ▸ LODs to work on.", refused.Message);
+            Assert.IsFalse(ctx.CaptureNextTransfer, "no capture is left armed for a later run");
         }
 
         [Test]
