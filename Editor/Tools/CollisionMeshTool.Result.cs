@@ -554,6 +554,8 @@ namespace SashaRX.UnityMeshLab
         // The collision objects under the model and in its file, read on an event, never while drawing.
         readonly List<ExistingObject> existingObjects = new List<ExistingObject>();
         int existingInFile;
+        // The meshes whose collision only the sidecar keeps: its FBX has no collision mesh.
+        int keptBeside;
         // Of them, the meshes that nothing collides with, and those that get no collider for their names, in words; and the
         // first object of the model with a collider, in words.
         int bareMeshes;
@@ -566,7 +568,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawExisting()
         {
-            if (existingObjects.Count == 0 && existingInFile == 0 && removeWords == null && (collidersWords == null || savedToFile)) return;
+            if (existingObjects.Count == 0 && existingInFile == 0 && keptBeside == 0 && removeWords == null && (collidersWords == null || savedToFile)) return;
             UiSection.Gap();
             UiSection.Draw("Already in the Model", () =>
             {
@@ -585,6 +587,8 @@ namespace SashaRX.UnityMeshLab
                         (existingInFile > 0 ? $"; {CountOf(existingInFile, "collision mesh", "collision meshes")} in the FBX" : ""));
                 else UiStatus.Line(UiState.NotRun, existingInFile == 0 ? "The model has no collision mesh"
                     : $"None in the scene, {CountOf(existingInFile, "collision mesh", "collision meshes")} in the FBX");
+                if (keptBeside > 0)
+                    UiStatus.Note($"The collision of {CountOf(keptBeside, "mesh", "meshes")} is still kept beside the FBX (_uv2data.asset), though the FBX has none. Remove from FBX… drops it.");
                 if (!savedToFile && (bareMeshes > 0 || collidersWords != null)) DrawMakeColliders(false);
                 if (removeWords != null) UiStatus.Line(removeState, removeWords);
                 using (new EditorGUILayout.HorizontalScope())
@@ -594,21 +598,32 @@ namespace SashaRX.UnityMeshLab
                             $"Deletes {(existingObjects.Count == 1 ? "the collision object" : $"all {existingObjects.Count} collision objects")} under this model in the scene, also ones made by hand. The FBX keeps them. Undo brings them back.",
                             UiRole.Danger, existingObjects.Count == 0 ? "There is no collision object under the model in the scene" : asset))
                         Later(RemoveFromScene);
-                    if (UiActions.Button("Remove from FBX…",
-                            $"Takes {(existingInFile == 1 ? "the collision mesh" : $"all {existingInFile} collision meshes")} out of the model's FBX, also ones made by hand; it asks before the file is changed. " +
-                            "The file is written anew, so Undo does not bring them back. A Mesh Collider that uses one of them is left without a mesh.",
-                            UiRole.Danger, RemoveFromFileBlockedBy))
+                    if (UiActions.Button("Remove from FBX…", RemoveFromFileTooltip, UiRole.Danger, RemoveFromFileBlockedBy))
                         Later(RemoveFromFile);
                 }
             }, "The collision meshes this model has now, made here or by hand: objects whose names end in _COL.", "Collision.AlreadyInModel");
+        }
+
+        string RemoveFromFileTooltip
+        {
+            get
+            {
+                if (existingInFile == 0 && keptBeside > 0)
+                    return "Drops the collision kept beside the FBX (_uv2data.asset); it asks first. The FBX has no collision mesh and is not changed. " +
+                        "The settings the collision was made by stay. Undo does not bring it back.";
+                string all = existingInFile == 1 ? "the collision mesh" : $"all {existingInFile} collision meshes";
+                return $"Takes {all} out of the model's FBX, also ones made by hand, and what is kept of them beside it; it asks before the file is changed. " +
+                    "The file is written anew, so Undo does not bring them back. A Mesh Collider that uses one of them is left without a mesh.";
+            }
         }
 
         string RemoveFromFileBlockedBy
         {
             get
             {
+                if (existingInFile == 0) return keptBeside == 0 ? "The model's FBX has no collision mesh, and none is kept beside it" : JobBlockedBy;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-                return existingInFile == 0 ? "The model's FBX has no collision mesh" : JobBlockedBy;
+                return JobBlockedBy;
 #else
                 return "The FBX Exporter package is not installed";
 #endif
@@ -620,7 +635,7 @@ namespace SashaRX.UnityMeshLab
         {
             existingStale = false;
             existingObjects.Clear();
-            existingInFile = bareMeshes = 0;
+            existingInFile = keptBeside = bareMeshes = 0;
             unnamedWords = colliderOn = null;
             if (ctx?.LodGroup == null) return;
             // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
@@ -647,7 +662,9 @@ namespace SashaRX.UnityMeshLab
             foreach (string fbx in files)
             {
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
-                if (model != null) existingInFile += FindExistingCollisionObjects(model.transform).Count;
+                int inFile = model != null ? FindExistingCollisionObjects(model.transform).Count : 0;
+                existingInFile += inFile;
+                if (inFile == 0) keptBeside += SidecarStore.CollisionCount(fbx);
             }
         }
 
@@ -742,20 +759,28 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Every collision node out of the model's files, whoever made it, with the entries the sidecars hold of them.
-        /// The plan stays as it is: it says how to make collision, not whether there is some. The save asks as Overwrite
-        /// FBX does.
+        /// Every collision node out of the model's files, whoever made it, with the entries the sidecars hold of them, also
+        /// those of a file that has no collision node any more. The plan stays as it is: it says how to make collision, not
+        /// whether there is some. The save asks as Overwrite FBX does; with no file to write, a question of its own.
         /// </summary>
         void RemoveFromFile()
         {
             if (ctx?.LodGroup == null || RemoveFromFileBlockedBy != null) return;
             var staged = new Dictionary<string, Uv2DataAsset>(StringComparer.OrdinalIgnoreCase);
+            var beside = new List<string>();
             foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
             {
                 var data = WithNoCollision(fbx);
                 if (data != null) staged[fbx] = data;
+                else if (SidecarStore.CollisionCount(fbx) > 0) beside.Add(fbx);
             }
-            if (staged.Count == 0) return;
+            if (staged.Count == 0)
+            {
+                if (beside.Count > 0)
+                    DropBeside(beside, UiDialogs.Ask("Remove Collision", $"Drop the collision kept beside {Files(beside)}?\n\n" +
+                        "No FBX is changed: there is no collision mesh in it. The settings the collision was made by stay. Undo does not bring it back.", "Remove", "Cancel"));
+                return;
+            }
             saving = true;
             removeOf = ctx.LodGroup;
             int version = resultVersion;
@@ -765,6 +790,9 @@ namespace SashaRX.UnityMeshLab
                 existingStale = true;
                 var end = ctx.Assets.LastToolSave;
                 (removeState, removeWords) = RemovedWords(end, staged.Count, DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                // One question for all the model's files: refused, nothing of any of them goes.
+                if (!end.cancelled && SidecarStore.ClearCollisionEntries(beside) > 0)
+                    removeWords += $". The collision kept beside {Files(beside)} is dropped too";
                 if (version == resultVersion)
                 {
                     // What was made here is not in the file any more, if it was.
@@ -779,6 +807,21 @@ namespace SashaRX.UnityMeshLab
                 CheckModel();
                 Repaint();
             });
+        }
+
+        // The files have no collision mesh, only the sidecars keep some: it goes from there, and no FBX is written.
+        void DropBeside(IReadOnlyList<string> files, bool approved)
+        {
+            removeOf = ctx.LodGroup;
+            if (approved)
+            {
+                SidecarStore.ClearCollisionEntries(files);
+                (removeState, removeWords) = (UiState.Ok, $"The collision kept beside {Files(files)} is dropped, " +
+                    DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                existingStale = partRowsStale = true;
+            }
+            else (removeState, removeWords) = (UiState.NotRun, "Not removed: the collision beside the FBX is kept");
+            Repaint();
         }
 
         // The file's sidecar, staged with none of its collision and every collision node of the file to take out; null
