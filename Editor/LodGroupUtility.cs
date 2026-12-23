@@ -360,7 +360,7 @@ namespace SashaRX.UnityMeshLab
                 PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
         }
 
-        internal static void ClearGeneratedLods(UvToolContext ctx, bool refreshContext = true)
+        internal static void ClearGeneratedLods(UvToolContext ctx)
         {
             if (ctx.GeneratedLodObjects.Count == 0) return;
             int undoGroup = Undo.GetCurrentGroup();
@@ -368,15 +368,24 @@ namespace SashaRX.UnityMeshLab
             DestroyGeneratedLodObjects(ctx);
             Undo.CollapseUndoOperations(undoGroup);
             ctx.GeneratedLodObjects.Clear();
-            if (ctx.LodGroup == null) return;
-            if (refreshContext) ctx.Refresh(ctx.LodGroup);
-            else
-            {
-                // Regeneration keeps the source entries and their edited working
-                // channels, which also key the already validated preflight data.
-                ctx.MeshEntries.RemoveAll(entry => entry.renderer == null);
-                ctx.ClearAllCaches();
-            }
+            if (ctx.LodGroup != null) ctx.Refresh(ctx.LodGroup);
+        }
+
+        /// <summary>
+        /// Before a run makes levels again: <paramref name="objects"/>, generated ones, leave the group, which keeps
+        /// <paramref name="kept"/> (their slots empty), and are destroyed. The context is not read again: the source's
+        /// entries stay with their edited working channels, which also key the already validated preflight data.
+        /// </summary>
+        internal static void TakeOutGenerated(UvToolContext ctx, HashSet<GameObject> objects, LOD[] kept)
+        {
+            Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
+            ctx.LodGroup.SetLODs(kept);
+            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            DestroyGeneratedLodObjects(ctx, objects);
+            ctx.GeneratedLodObjects.RemoveAll(go => go == null || objects.Contains(go));
+            ctx.MeshEntries.RemoveAll(entry => entry.renderer == null);
+            ctx.ClearAllCaches();
         }
 
         static void RemoveGeneratedLodSlots(UvToolContext ctx)

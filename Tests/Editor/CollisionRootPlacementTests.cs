@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void DeleteKeepingCollisionPlacement_TakesTheUv2AndKeepsEverythingElse()
+        public void ClearUv2Entries_TakesTheUv2AndKeepsEverythingElse()
         {
             WithSidecar((fbx, sidecar) =>
             {
@@ -173,10 +173,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 data.collisionEntries.Add(new CollisionMeshEntry { meshGroupKey = "Seat" });
                 data.collisionPlan = new CollisionPlan.Model { maxTriangles = 200 };
                 SidecarStore.Save(data);
-                Assert.AreEqual(0, SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }), "no UV2 to take");
+                Assert.AreEqual(0, SidecarStore.ClearUv2Entries(new[] { fbx }), "no UV2 to take");
                 SidecarStore.SaveEntries(fbx, new[] { new MeshUv2Entry { meshName = "Seat" } });
 
-                Assert.AreEqual(1, SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }));
+                Assert.AreEqual(1, SidecarStore.ClearUv2Entries(new[] { fbx }));
 
                 var kept = SidecarStore.Load(fbx);
                 Assert.IsNotNull(kept, "the sidecar stays for what it still holds");

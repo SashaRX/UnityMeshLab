@@ -109,6 +109,11 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Where the ticks stand: a model of several meshes has them in this list, one of a single mesh in Fine-tuning.
+        bool TicksInMeshList => panelParts != null && panelParts.Count > 1;
+
+        static string TicksPlace(bool meshList) => meshList ? "in the list at the right" : "in Fine-tuning ▸ LODs to work on";
+
         void IUvToolMeshPanel.DrawMeshPanel(float width) => WatchSettings(() => DrawMeshPanel(width));
 
         void DrawMeshPanel(float width)
@@ -127,7 +132,7 @@ namespace SashaRX.UnityMeshLab
                     "The model's meshes, each with its LODs. Ticked: Make Lightmap UVs works on it. Not ticked: it keeps the UV2 it has. Click a name to see that mesh alone."),
                     EditorStyles.boldLabel);
 
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                using (new EditorGUI.DisabledScope(SettingsHeld))
                 {
                     bool perMesh = EditorGUILayout.ToggleLeft(new GUIContent("Atlas per mesh", AtlasPerMeshPanelTooltip), ctx.RepackPerMesh);
                     if (perMesh != ctx.RepackPerMesh)
@@ -140,10 +145,10 @@ namespace SashaRX.UnityMeshLab
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (UiActions.Button("All", "Tick every mesh, on every LOD.", blockedBy: PipelineBusy,
+                    if (UiActions.Button("All", "Tick every mesh, on every LOD.", blockedBy: Busy,
                             options: GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
                         SetIncluded(ctx.MeshEntries, true);
-                    if (UiActions.Button("None", "Untick every mesh: then tick only the ones to work on.", blockedBy: PipelineBusy,
+                    if (UiActions.Button("None", "Untick every mesh: then tick only the ones to work on.", blockedBy: Busy,
                             options: GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
                         SetIncluded(ctx.MeshEntries, false);
                 }
@@ -171,7 +176,7 @@ namespace SashaRX.UnityMeshLab
         void DrawLodTickChips(List<(string key, List<MeshEntry> entries)> parts)
         {
             if (WithoutLodGroup || ctx.LodCount < 2) return;
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(SettingsHeld))
             using (new EditorGUILayout.HorizontalScope())
             {
                 for (int li = 0; li < ctx.LodCount; li++)
@@ -217,7 +222,7 @@ namespace SashaRX.UnityMeshLab
                 RequestRepaint?.Invoke();
                 return;
             }
-            if (key != UiKey.Toggle || meshPartFocus == 0 || _pipelineInFlight) return;
+            if (key != UiKey.Toggle || meshPartFocus == 0 || SettingsHeld) return;
             var focused = parts[meshPartFocus - 1].entries;
             bool on = focused.Any(e => e.include) && focused.All(e => e.include);
             SetIncluded(focused, !on);
@@ -264,13 +269,13 @@ namespace SashaRX.UnityMeshLab
                 // run in flight unticks copies of one FBX mesh for its length (mixed), which unticked the whole mesh
                 // mid-run (the run then found no target and no source).
                 bool nowOn = wasOn;
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                using (new EditorGUI.DisabledScope(SettingsHeld))
                 {
                     EditorGUI.BeginChangeCheck();
                     EditorGUI.showMixedValue = mixed;
                     bool clicked = EditorGUILayout.Toggle(wasOn && !mixed, GUILayout.Width(UiTheme.CheckWidth));
                     EditorGUI.showMixedValue = false;
-                    if (EditorGUI.EndChangeCheck() && !_pipelineInFlight)
+                    if (EditorGUI.EndChangeCheck() && !SettingsHeld)
                     {
                         nowOn = mixed || clicked;
                         SetIncluded(part, nowOn);
@@ -297,7 +302,7 @@ namespace SashaRX.UnityMeshLab
                 RevealMeshPart(row);
             }
             if (part.Count < 2 || !openParts.Contains(key)) return;
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(SettingsHeld))
                 foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
         }
 

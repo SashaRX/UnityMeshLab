@@ -29,16 +29,21 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static TransferCaseCapture.Manifest Capture(string status, params string[] pairs) => new TransferCaseCapture.Manifest
         {
-            status = status, createdUtc = "2026-01-02T03:04:05.0000000Z",
+            run = "Full Pipeline", status = status, createdUtc = "2026-01-02T03:04:05.0000000Z",
             pairs = pairs.Select(p => new TransferCaseCapture.Pair { status = p }).ToList(),
         };
 
         [Test]
         public void ACaptureOfTheModelIsToldFromACaptureOfARun()
         {
-            var model = TransferCaseCapture.Told(Capture("complete"));
+            var alone = Capture("complete");
+            alone.run = TransferCaseCapture.ModelOnly;
+            var model = TransferCaseCapture.Told(alone);
             Assert.AreEqual(UiState.Ok, model.state);
             StringAssert.Contains("cannot be replayed", model.words);
+            var single = TransferCaseCapture.Told(Capture("complete"));
+            Assert.AreEqual(UiState.Ok, single.state);
+            StringAssert.Contains("no other LODs", single.words, "a run on a model of one LOD is a run");
             var run = TransferCaseCapture.Told(Capture("complete", "complete", "superseded", "failed"));
             Assert.AreEqual(UiState.Ok, run.state);
             StringAssert.Contains("1 of 2 transfers finished", run.words);
@@ -171,8 +176,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     atlasResolutions = new[] { 256, 512 }, shellPaddingPxVariants = new[] { 2 }, arapIterationsVariants = new[] { 0 },
                 };
-                int done = 0;
-                using (var cells = SweepRunner.Cells(host, matrix, folder, new SweepRunner.InFlight(), n => done = n))
+                float coverage = context.TargetUvCoverage;
+                context.CaptureNextTransfer = true;
+                int gave = -1;
+                using (var cells = SweepRunner.Cells(host, matrix, folder, new SweepRunner.InFlight(), n => gave = n))
                 {
                     foreach (int resolution in matrix.atlasResolutions)
                     {
@@ -181,18 +188,25 @@ namespace SashaRX.UnityMeshLab.Tests
                         // What UV2 Transfer does when it is opened on a model with settings of its own.
                         context.AtlasResolution = 4096;
                         context.RepackPerMesh = false;
+                        context.TargetUvCoverage = .33f;
                         context.SourceLodIndex = 0;
                         Assert.IsTrue(cells.MoveNext());
                         Assert.AreEqual(resolution, context.AtlasResolution, "the cell in flight keeps its resolution");
                         Assert.IsTrue(context.RepackPerMesh);
+                        Assert.AreEqual(coverage, context.TargetUvCoverage, "what the matrix does not name is the same in every cell");
+                        Assert.IsTrue(context.SettingsLent);
+                        Assert.IsFalse(context.CaptureNextTransfer, "the capture waits for the user's own run");
                         Assert.AreEqual(1, context.SourceLodIndex);
                         host.runs[host.runs.Count - 1].SetResult(true);
                         Assert.IsTrue(cells.MoveNext(), "the end of the cell is a step");
                     }
                     Assert.IsFalse(cells.MoveNext());
                 }
-                Assert.AreEqual(2, done);
+                Assert.AreEqual(2, host.runs.Count);
+                Assert.AreEqual(0, gave, "neither run wrote a result");
                 Assert.AreEqual(777, context.AtlasResolution, "the settings come back");
+                Assert.IsFalse(context.SettingsLent);
+                Assert.IsTrue(context.CaptureNextTransfer);
             }
             finally
             {

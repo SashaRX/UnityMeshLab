@@ -33,6 +33,8 @@ namespace SashaRX.UnityMeshLab
             public readonly HashSet<Renderer> remove = new HashSet<Renderer>();
             // The scene's outermost instances of the prefab that hide exactly those.
             public readonly List<GameObject> instances = new List<GameObject>();
+            // The look found its variant beside the prefab, saved before: that one is used, and nothing new is written.
+            public bool savedBefore;
         }
 
         /// <summary>What a run did, for the tab's status and the log.</summary>
@@ -92,7 +94,22 @@ namespace SashaRX.UnityMeshLab
             public readonly Report report = new Report();
             public List<Item> items = new List<Item>();
 
+            /// <summary>The variants to be saved; the other items use one saved before.</summary>
+            public int New => items.Count(item => !item.savedBefore);
+
             public string LeftWords() => report.LeftWords();
+
+            /// <summary>What the run would do, as the question before it: which files it saves, if any, and where they go.</summary>
+            public string Question()
+            {
+                int made = New, used = items.Count - made, instances = items.Sum(item => item.instances.Count);
+                string where = $"for {instances:N0} object(s) of the open scenes?";
+                string what = made == 0 ? $"Use {used:N0} prefab(s) saved before, without the meshes of the never seen objects, {where} No new file is saved."
+                    : used == 0 ? $"Save {made:N0} new prefab(s) without the meshes of the never seen objects, and use them {where}"
+                    : $"Save {made:N0} new prefab(s) without the meshes of the never seen objects, and use them and {used:N0} saved before {where}";
+                return what + "\n\nEach is a Prefab Variant named <Prefab>" + Suffix + " beside its prefab. The prefabs themselves do not change. " +
+                    "Undo puts the old prefabs back into the scene" + (made > 0 ? "; the new files stay in the project." : ".");
+            }
         }
 
         /// <summary>
@@ -111,6 +128,23 @@ namespace SashaRX.UnityMeshLab
             foreach (var item in plan.items.Where(item => !InAssets(item)))
                 plan.report.inPackage += item.remove.Count * item.instances.Count;
             plan.items.RemoveAll(item => !InAssets(item));
+            // A step of its own for each: the prefabs that may be its variant are loaded.
+            foreach (var item in plan.items)
+            {
+                yield return 1f;
+                item.savedBefore = SavedBefore(item);
+            }
+        }
+
+        // Whether the item's variant is there already. No name left for one is the save's to report.
+        static bool SavedBefore(Item item)
+        {
+            try
+            {
+                PathFor(item, out var variant, out _);
+                return variant != null;
+            }
+            catch (InvalidOperationException) { return false; }
         }
 
         static bool InAssets(Item item) => item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal);

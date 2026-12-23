@@ -1,8 +1,8 @@
 # Sonar Autofix — fix a PR's NEW findings from the self-hosted SonarQube with the AI
 # SUBSCRIPTIONS (Claude, Codex/ChatGPT, ZCode/GLM Coding Plan) — no pay-per-request
 # model API: Tools~/sonar-fix.sh strips every API key and refuses an API-key login.
-# Modelled on SashaRX/Space's sonar-autofix.yml; the Sonar runbook in SashaRX/Space (docs/sonar-autofix.md; here the tools live in Tools~/ and the config in ~/.config/meshlab/) is the
-# setup runbook.
+# Modelled on SashaRX/Space's sonar-autofix.yml; its docs/sonar-autofix.md is the setup
+# runbook (here the tools live in Tools~/ and the config in ~/.config/meshlab/).
 #
 # Called by the SonarQube run of a pull request (the `autofix` job in
 # sonar-static-analysis.yml, one call per checked PR), right after its scan job published

@@ -1,6 +1,6 @@
 // PrefabBuilderTool.WithoutLodGroup.cs — LOD Setup with no LODGroup to work on: what to select, or the
-// LODGroup added to the selected model in one click, with its meshes as LOD0. And what the two save
-// buttons under the tab write.
+// LODGroup added to the selected model in one click, its meshes at the levels their names say. And what
+// the two save buttons under the tab write.
 // Drawn through the shared layer (Editor/Ui, Documentation~/UI_GUIDELINES.md).
 
 using UnityEditor;
@@ -11,7 +11,8 @@ namespace SashaRX.UnityMeshLab
     public partial class PrefabBuilderTool
     {
         string IUvToolSave.SaveNote =>
-            "Saves every change made to this model, in any tab, into its FBX. Runs the checks of Check before Saving first.";
+            "Saves what is on this model's meshes into its FBX. A result another tab still holds is saved from that tab. " +
+            "Names, levels and distances stay in the scene or the prefab. Missing meshes and materials are checked first: they stop the save.";
 
         string IUvToolSave.SaveBlockedBy => "Select a model with a mesh first.";
 
@@ -50,21 +51,22 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (UiEmptyState.Draw($"'{selected.name}' has no LODGroup",
-                    $"This tab arranges the levels of a LODGroup. Add one with {(meshes == 1 ? "its mesh" : $"its {meshes:N0} meshes")} as LOD0, " +
-                    "then add levels here, or make lighter meshes for them in LOD Gen.",
-                    $"Add LODGroup to '{selected.name}'",
-                    $"Add a LODGroup to '{selected.name}' with every mesh below it as LOD0. One Undo step.", ctx.ModelKeptBy))
+                    "This tab arranges the levels of a LODGroup. Add one: " +
+                    (meshes == 1 ? "its mesh becomes LOD0. " : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N; without such names all go to LOD0. ") +
+                    "Then add levels here, or make lighter meshes for them in LOD Gen.",
+                    $"Add LODGroup to '{selected.name}'", AddLodGroupOptions.AddTooltip, ctx.ModelKeptBy))
                 AfterThisEvent(() => AddLodGroup(selected));
+            if (meshes > 1) AddLodGroupOptions.DrawCheck();
         }
 
         void AddLodGroup(GameObject model)
         {
             if (ctx == null || model == null) return;
-            var lodGroup = LodHierarchy.CreateFromRenderers(model, 0.5f, requireRenderers: true, out int renderers);
+            var lodGroup = AddLodGroupOptions.AddTo(model, out string words);
             if (lodGroup == null) return;
             ctx.Refresh(lodGroup);
             OnRefresh();
-            UvtLog.Info($"[LOD Setup] Added a LODGroup to '{model.name}' with {Count(renderers, "object", "objects")} as LOD0.");
+            UvtLog.Info($"[LOD Setup] Added a LODGroup to '{model.name}': {words}.");
             requestRepaint?.Invoke();
         }
 

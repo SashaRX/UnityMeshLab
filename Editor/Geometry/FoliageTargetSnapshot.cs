@@ -14,6 +14,9 @@ namespace SashaRX.UnityMeshLab
     /// <summary>Renderer correspondence stays independent of the welded scatter geometry. Main-thread capture/write only.</summary>
     internal sealed class FoliageTargetSnapshot : IDisposable
     {
+        /// <summary>What a mesh with new normals is named after its source: the copy Apply to Scene leaves in the scene has it too.</summary>
+        internal const string ResultSuffix = "_FoliageNormals";
+
         internal readonly Mesh source, original;
         internal Mesh working, applied;
         internal readonly MeshRenderer renderer;
@@ -27,7 +30,6 @@ namespace SashaRX.UnityMeshLab
         internal readonly int[] selectedIndices;
         readonly Hash128 sourceContent;
         readonly Transform captureRoot;
-        Hash128 appliedContent;
 
         internal FoliageTargetSnapshot(MeshRenderer renderer, Matrix4x4 worldToCapture, FoliageNormalsSettings settings, CancellationToken token, bool deferArrayProcessing = false,
             Transform captureRoot = null)
@@ -40,7 +42,8 @@ namespace SashaRX.UnityMeshLab
             this.renderer = renderer;
             this.captureRoot = captureRoot;
             filter = renderer.GetComponent<MeshFilter>();
-            source = filter.sharedMesh;
+            // A copy an earlier Apply to Scene put there stands for the model's mesh.
+            source = FoliageAppliedMeshes.ModelOf(filter.sharedMesh);
             ValidateReadableChannels(source, !source.isReadable, settings.recalculateTangents);
             sourceContent = ContentFingerprint(source);
             materials = renderer.sharedMaterials;
@@ -188,13 +191,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal bool IsCurrent(Matrix4x4 worldToCapture) => source && renderer && renderer.enabled && renderer.gameObject.activeInHierarchy && filter && filter.sharedMesh &&
-            (filter.sharedMesh == source || filter.sharedMesh == applied) && localToWorld == renderer.localToWorldMatrix &&
+            localToWorld == renderer.localToWorldMatrix &&
             localToCapture == (captureRoot ? PreviewSpace.LocalToRelatedRoot(renderer.transform, captureRoot) : worldToCapture * renderer.localToWorldMatrix) && !renderer.additionalVertexStreams && SameMaterials() &&
-            ContentFingerprint(source) == sourceContent && (filter.sharedMesh == source || ContentFingerprint(applied) == appliedContent);
+            FoliageAppliedMeshes.ModelOf(filter.sharedMesh) == source && ContentFingerprint(source) == sourceContent;
 
         internal void SetApplied(Mesh mesh)
         {
-            appliedContent = ContentFingerprint(mesh);
+            FoliageAppliedMeshes.Remember(mesh, source);
             applied = mesh;
         }
 
@@ -304,7 +307,7 @@ namespace SashaRX.UnityMeshLab
             var result = duplicates == 0 ? Object.Instantiate(original) : DuplicateChannels(original, map, token);
             try
             {
-                result.name = source.name + "_FoliageNormals";
+                result.name = source.name + ResultSuffix;
                 result.hideFlags = HideFlags.HideAndDontSave;
                 if (duplicates > 0) { RemapSubmeshes(result, map.Count, selectedMap); }
                 WriteNormals(result, map, selectedMap, normals);

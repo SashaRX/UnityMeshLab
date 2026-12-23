@@ -54,13 +54,13 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheFirstLineSaysWhereTheLightmapUvIs()
         {
             const string file = "Crate_uv2data.asset";
-            Assert.AreEqual((UiState.NotRun, "Lightmap UV (UV2): none"), UvTransferWorkflow.PlaceWords(false, Place.None, null));
-            Assert.AreEqual((UiState.Ok, "Lightmap UV (UV2): from the FBX"), UvTransferWorkflow.PlaceWords(false, Place.Fbx, null));
-            Assert.AreEqual((UiState.Ok, "Lightmap UV (UV2): made here, saved in " + file), UvTransferWorkflow.PlaceWords(false, Place.Sidecar, file));
+            Assert.AreEqual((UiState.NotRun, "Lightmap UV (UV2, UV1 in the canvas): none"), UvTransferWorkflow.PlaceWords(false, Place.None, null));
+            Assert.AreEqual((UiState.Ok, "Lightmap UV (UV2, UV1 in the canvas): from the FBX"), UvTransferWorkflow.PlaceWords(false, Place.Fbx, null));
+            Assert.AreEqual((UiState.Ok, "Lightmap UV (UV2, UV1 in the canvas): made here, saved in " + file), UvTransferWorkflow.PlaceWords(false, Place.Sidecar, file));
             Assert.AreEqual(UiState.Warning, UvTransferWorkflow.PlaceWords(false, Place.SidecarNotUsed, file).state, "a saved UV2 no import reads");
             Assert.AreEqual(UiState.Warning, UvTransferWorkflow.PlaceWords(false, Place.OnModelOnly, null).state, "a UV2 the next import takes away");
             foreach (Place place in Enum.GetValues(typeof(Place)))
-                Assert.AreEqual((UiState.Warning, "Lightmap UV (UV2): made here, not saved"), UvTransferWorkflow.PlaceWords(true, place, file),
+                Assert.AreEqual((UiState.Warning, "Lightmap UV (UV2, UV1 in the canvas): made here, not saved"), UvTransferWorkflow.PlaceWords(true, place, file),
                     "what is not saved comes before what is");
         }
 
@@ -75,6 +75,84 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("UV2 written into Crate.fbx, 14:32.", UvTransferWorkflow.SavedWords(false, false, "Crate.fbx", at));
             Assert.AreEqual("UV2 saved in Crate_uv2data.asset, 14:32.", UvTransferWorkflow.SavedWords(true, true, "Crate_uv2data.asset", at));
             StringAssert.Contains("No file holds it", UvTransferWorkflow.SavedWords(true, false, "Crate.fbx", at), "one import is no save");
+        }
+
+        [Test]
+        public void ASaveSaysWhatIsLeftToDoAndWhatStaysChangedInTheImport()
+        {
+            StringAssert.StartsWith("Bake the light again", UvTransferWorkflow.AfterSaveWords(false));
+            StringAssert.Contains("stay off in the model's import settings", UvTransferWorkflow.AfterSaveWords(false));
+            StringAssert.Contains("Remove Saved UV2 puts them back", UvTransferWorkflow.AfterSaveWords(true), "a UV2 on trial need not stay");
+        }
+
+        // ── Which meshes a save takes ──
+
+        [Test]
+        public void ASaveTakesEveryMeshWithANewUv2TickedOrNot()
+        {
+            var ticked = new MeshEntry { originalMesh = NewMesh("Crate_LOD0"), repackedMesh = NewMesh("Packed") };
+            var unticked = new MeshEntry { originalMesh = NewMesh("Lid_LOD0"), repackedMesh = NewMesh("Packed lid"), include = false };
+            var untouched = new MeshEntry { originalMesh = NewMesh("Hinge_LOD0"), include = false };
+            var groups = FbxExport.GroupByFbx(new[] { ticked, unticked, untouched }, e => e.repackedMesh ?? e.originalMesh, "Assets/Crate.fbx");
+
+            Assert.AreEqual(1, groups.Count);
+            CollectionAssert.AreEqual(new[] { ticked, unticked }, groups["Assets/Crate.fbx"].ConvertAll(p => p.entry),
+                "a save ends by releasing every working mesh: a new UV2 left out of it would be lost");
+
+            var copies = MeshAssetOperations.SavedCopies(groups["Assets/Crate.fbx"]);
+            Assert.IsTrue(copies.TrueForAll(copy => copy.include), "the writers skip an entry that is not ticked");
+            Assert.AreSame(unticked.repackedMesh, copies[1].originalMesh);
+            Assert.IsFalse(unticked.include, "the tick itself stays as the user left it");
+        }
+
+        [Test]
+        public void ATransferredMeshOrAWrittenChannelIsTakenToo()
+        {
+            Assert.IsTrue(new MeshEntry().TakenBySave, "ticked");
+            Assert.IsFalse(new MeshEntry { include = false }.TakenBySave);
+            Assert.IsTrue(new MeshEntry { include = false, transferredMesh = NewMesh("Transferred") }.TakenBySave);
+            Assert.IsTrue(new MeshEntry { include = false, writtenChannels = FbxExportIntent.UV1 }.TakenBySave, "a UV2 tried on the model");
+        }
+
+        [Test]
+        public void WhatWasTriedBeforeStaysBesideWhatIsTriedNow()
+        {
+            var before = new[] { new MeshUv2Entry { meshName = "Crate_LOD0" }, new MeshUv2Entry { meshName = "Lid_LOD0" } };
+            var made = new List<MeshUv2Entry> { new MeshUv2Entry { meshName = "Lid_LOD0" } };
+            var all = MeshAssetOperations.WithMadeBefore(made, before);
+            Assert.AreEqual(2, all.Count);
+            Assert.AreSame(made[0], all[0], "the new one of a mesh takes the place of the old");
+            Assert.AreSame(before[0], all[1]);
+            Assert.AreEqual(1, made.Count, "the list handed in is left as it is");
+            CollectionAssert.AreEqual(before, MeshAssetOperations.WithMadeBefore(null, before));
+        }
+
+        [Test]
+        public void AMeshNoFbxCanTakeIsNamedWithWhereItsTickStands()
+        {
+            string one = UvTransferWorkflow.UnstoredWords(new[] { "'Crate'" }, true, true);
+            StringAssert.Contains("'Crate' does not come from a model file", one);
+            StringAssert.Contains("Untick it in the list at the right", one);
+            string more = UvTransferWorkflow.UnstoredWords(new[] { "'Crate'", "'Lid'" }, true, false);
+            StringAssert.Contains("'Crate', 'Lid' do not come", more);
+            StringAssert.Contains("Untick them in Fine-tuning", more, "a model of one mesh has no list of meshes");
+            StringAssert.DoesNotContain("Untick", UvTransferWorkflow.UnstoredWords(new[] { "'Crate'" }, false, true), "nothing else to save");
+        }
+
+        [Test]
+        public void RemovingTheSavedUv2AsksForAllItTakes()
+        {
+            string plain = SavedUv2Removal.Question("Crate", 1, null, null, null);
+            StringAssert.Contains("'Crate'?", plain);
+            StringAssert.DoesNotContain("Not saved yet", plain);
+            StringAssert.DoesNotContain("mport settings", plain);
+            StringAssert.Contains("Saved collision and settings stay", plain);
+
+            string all = SavedUv2Removal.Question("Crate", 3, "the new lightmap UVs (UV2 Transfer)", "Weld Vertices", null);
+            StringAssert.Contains("and 2 more FBX files", all);
+            StringAssert.Contains("lost with them: the new lightmap UVs (UV2 Transfer).", all);
+            StringAssert.Contains("turned on again: Weld Vertices.", all);
+            StringAssert.Contains("stay off: Generate Lightmap UVs.", SavedUv2Removal.Question("Crate", 1, null, null, "Generate Lightmap UVs"));
         }
 
         [Test]
@@ -136,6 +214,39 @@ namespace SashaRX.UnityMeshLab.Tests
 
             typeof(UvTransferWorkflow).GetMethod("ForgetRunProblems", Private).Invoke(workflow, null);
             Assert.AreEqual(UiState.NotRun, RunResult(workflow).state, "said until the next run");
+        }
+
+        [Test]
+        public void ARunThatDropsTheUv2MadeBeforeSaysSo()
+        {
+            var context = new UvToolContext();
+            foreach (string name in new[] { "Crate", "Lid" })
+            {
+                var go = new GameObject(name);
+                owned.Add(go);
+                context.MeshEntries.Add(new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), originalMesh = NewMesh(name), repackedMesh = NewMesh("Packed") });
+            }
+            context.HasRepack = true;
+            var workflow = Workflow(context);
+            void Run(Action drop)
+            {
+                typeof(UvTransferWorkflow).GetMethod("NoteHeldBeforeRun", Private).Invoke(workflow, null);
+                typeof(UvTransferWorkflow).GetMethod("ForgetRunProblems", Private).Invoke(workflow, null);
+                drop();
+                typeof(UvTransferWorkflow).GetField("fullPipelineCancelled", Private).SetValue(workflow, true);
+                typeof(UvTransferWorkflow).GetMethod("NoteLostInRun", Private).Invoke(workflow, null);
+            }
+
+            Run(() => context.MeshEntries[0].repackedMesh = null);
+            Assert.AreEqual((UiState.Warning, "Cancelled. The new UV2 made before for 1 mesh, not saved, is gone."),
+                (RunResult(workflow).state, RunResult(workflow).words), "the other mesh still holds its own");
+
+            Run(() => { context.MeshEntries[1].repackedMesh = null; context.HasRepack = false; });
+            Assert.AreEqual(UiState.Warning, RunResult(workflow).state);
+            StringAssert.EndsWith("The new UV2 made before, not saved, is gone too.", RunResult(workflow).words);
+
+            Run(() => { });
+            StringAssert.DoesNotContain("is gone", RunResult(workflow).words, "nothing was held before this one");
         }
 
         [Test]
@@ -274,6 +385,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, now.Experimental);
             now.oversample = 1;
             Assert.AreNotEqual(now.Json(), UvTransferPipelineSettings.Defaults().WithShownFrom(now).Json());
+        }
+
+        // A sweep of the Diagnostics tab runs in the window's context with settings of its own, also behind this tab.
+        [Test]
+        public void TheTabNeitherTakesNorGivesSettingsWhileASweepHasThem()
+        {
+            var crate = new GameObject("Crate");
+            try
+            {
+                var context = new UvToolContext();
+                var tab = new LightmapTransferTool();
+                tab.OnActivate(context, new UvCanvasView());
+                context.LightmapDensity = 35f;
+                tab.OnDeactivate();
+
+                context.SettingsLent = true;
+                context.LightmapDensity = 3f;
+                context.LodGroup = crate.AddComponent<LODGroup>();
+                tab.OnActivate(context, new UvCanvasView());
+                Assert.AreEqual(3f, context.LightmapDensity, "the sweep's stay");
+                tab.OnDeactivate();
+
+                context.SettingsLent = false;
+                tab.OnActivate(context, new UvCanvasView());
+                Assert.AreEqual(35f, context.LightmapDensity, "the person's come back with the next model, not the sweep's");
+                tab.OnDeactivate();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(crate); }
         }
 
         [Test]

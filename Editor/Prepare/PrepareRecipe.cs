@@ -185,6 +185,19 @@ namespace SashaRX.UnityMeshLab
             return step;
         }
 
+        /// <summary>
+        /// A copy of the recipe that takes only the models of <paramref name="folder"/> and under it, by the same name
+        /// pattern, named after the folder.
+        /// </summary>
+        internal PrepareRecipe ForFolder(string folder)
+        {
+            var copy = UnityEngine.JsonUtility.FromJson<PrepareRecipe>(UnityEngine.JsonUtility.ToJson(this));
+            copy.importerPreset = importerPreset;
+            copy.name = PrepareRecipes.FolderName(folder);
+            copy.folderPattern = folder;
+            return copy;
+        }
+
         /// <summary>Whether a name and a folder (an asset's, without a trailing '/') match the recipe's patterns.</summary>
         internal bool Matches(string targetName, string folder)
             => !TakesNothing && PrepareRecipes.NameMatches(namePattern, targetName) && PrepareRecipes.FolderMatches(folderPattern, folder);
@@ -306,6 +319,35 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The folder a recipe for the target would name: its model's, else its own; empty for one in no folder.</summary>
         internal static string FolderFor(PrepareTarget target) => FolderOf(target.ModelPath ?? target.AssetPath);
+
+        /// <summary>What a recipe for a folder is called: the folder's own name.</summary>
+        internal static string FolderName(string folder) => Path.GetFileName((folder ?? "").TrimEnd('/'));
+
+        /// <summary>The folder <see cref="AddOwn"/> can take from <paramref name="recipe"/> for this target; null when there is none.</summary>
+        internal static string OwnFolder(PrepareRecipe recipe, PrepareTarget target) => OwnFolder(recipe, FolderFor(target), Subjects(target));
+
+        /// <summary>
+        /// <paramref name="folder"/>, when a recipe of its own would take from <paramref name="recipe"/> what that one takes
+        /// by the name alone; null when that one is for a folder already, when the folder is no more than the whole project,
+        /// or when it is another of the <paramref name="subjects"/> the recipe matches by.
+        /// </summary>
+        internal static string OwnFolder(PrepareRecipe recipe, string folder, IReadOnlyList<Subject> subjects)
+        {
+            if (recipe == null || !string.IsNullOrWhiteSpace(recipe.folderPattern)) return null;
+            if (string.IsNullOrEmpty(folder) || folder == "Assets") return null;
+            return subjects.Any(s => s.Folder == folder && recipe.Matches(s.Name, s.Folder)) ? folder : null;
+        }
+
+        /// <summary>
+        /// Puts a copy of <paramref name="general"/> for the models of <paramref name="folder"/> before it in
+        /// <paramref name="recipes"/>: the first recipe that matches takes a model.
+        /// </summary>
+        internal static PrepareRecipe AddOwn(List<PrepareRecipe> recipes, string folder, PrepareRecipe general)
+        {
+            var own = general.ForFolder(folder);
+            recipes.Insert(Math.Max(0, recipes.IndexOf(general)), own);
+            return own;
+        }
 
         static string FolderOf(string path) => string.IsNullOrEmpty(path) ? "" : (Path.GetDirectoryName(path) ?? "").Replace('\\', '/');
 

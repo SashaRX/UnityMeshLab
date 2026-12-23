@@ -30,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         // ── Settings ──
         int generateLodCount = 2;
         LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
+        /// <summary>
+        /// Each level's triangle limit as a share of the level the run starts after (<see cref="LimitsAfter"/>); of the
+        /// source while the model holds no other level.
+        /// </summary>
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
         /// <summary>Each level's error in pixels at the height it starts to show.</summary>
         float[] generateLodPixelErrors = { 1, 1, 1, 1 };
@@ -168,6 +172,8 @@ namespace SashaRX.UnityMeshLab
         {
             public bool saved;
             public float[] generateLodRatios;
+            /// <summary>The limits are shares of the level a run starts after. An older store has them as the last start had lowered them.</summary>
+            public bool limitsAfterStart;
             /// <summary>Each level's pixel error; an older store has none and takes its core pixel error for every level.</summary>
             public float[] generateLodPixelErrors;
             /// <summary>Live preview was turned off: an older store has the field false, so it stores the switch inverted.</summary>
@@ -199,9 +205,11 @@ namespace SashaRX.UnityMeshLab
             preferencesRestored = true;
             var saved = LoadPreferences<SavedSettings>();
             if (!saved.saved) return;
-            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length)) generateLodRatios = saved.generateLodRatios;
             generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
             generateReductionStep = MeshLabWindowPreferences.Clamp(saved.generateReductionStep, 2, 8, generateReductionStep);
+            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length))
+                generateLodRatios = saved.limitsAfterStart ? saved.generateLodRatios
+                    : LimitsOfOlderStore(saved.generateLodRatios, generateReductionStep, generateLodCount);
             if (saved.coreSaved) core = RestoredCore(saved);
             generateLodPixelErrors = RestoredPixelErrors(saved.generateLodPixelErrors, core.pixelError, generateLodPixelErrors.Length);
             livePreview = !saved.previewOff;
@@ -212,6 +220,13 @@ namespace SashaRX.UnityMeshLab
                 sourcePixelError = MeshLabWindowPreferences.Clamp(saved.sourcePixelError, MinPixelError, MaxPixelError, DefaultSourcePixelError);
             }
         }
+
+        /// <summary>
+        /// The limits of a store that kept them as the last start had lowered them: ones the step slider set, for a start
+        /// after a light level, are its own again; others stay as they are.
+        /// </summary>
+        internal static float[] LimitsOfOlderStore(float[] saved, float step, int count)
+            => count > 1 && saved[0] * step <= 1.01f && Evenly(saved, saved[0] * step, step, count) ? SteppedRatios(1, step, saved.Length) : saved;
 
         /// <summary>The levels' pixel errors as stored, each kept in the slider's range; missing ones take <paramref name="fallback"/>.</summary>
         internal static float[] RestoredPixelErrors(float[] saved, float fallback, int count)
@@ -255,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             if (!preferencesRestored) return;
             SavePreferences(new SavedSettings {
                 saved = true,
-                generateLodRatios = generateLodRatios,
+                generateLodRatios = generateLodRatios, limitsAfterStart = true,
                 generateLodCount = generateLodCount,
                 generateReductionStep = generateReductionStep,
                 generateLodPixelErrors = generateLodPixelErrors,
@@ -295,8 +310,8 @@ namespace SashaRX.UnityMeshLab
             string blocked = JobBlockedBy ?? (baselineSourceTris == 0 ? $"LOD{ctx.SourceLodIndex} has no mesh to make levels from" : null);
             if (UiActions.Primary($"Generate {LevelRange(baselineStartLod, generateLodCount)}",
                     "Put the levels into the LODGroup, in the open scene: the previewed ones, else made now in the background (Cancel at the " +
-                    "bottom of the window). Levels made here before are replaced. An object whose name has no LOD in it gets the suffix _LOD0. " +
-                    "Undo takes the run back.", blocked))
+                    "bottom of the window). Levels made here before are replaced, except those before Start at. An object whose name has no LOD in it gets the suffix _LOD0. " +
+                    "Undo takes the run back.", blocked, landmark: "Generate"))
                 Later(StartGenerate);
             UiStatus.Message(lastGenerationState, lastGenerationError);
             if (holdsGenerated)
@@ -492,7 +507,7 @@ namespace SashaRX.UnityMeshLab
             if (startByGroup.TryGetValue(ctx.LodGroup.gameObject.GetInstanceID(), out int chosen) && chosen > ctx.SourceLodIndex && chosen < baselineFreeLod)
             {
                 baselineStartLod = chosen;
-                BaselineBefore(chosen, out _, out _, out baselineLastRatio);
+                baselineLastRatio = LastRatioBefore(chosen);
             }
             plannedHeights = null;
         }
@@ -511,18 +526,26 @@ namespace SashaRX.UnityMeshLab
         {
             var lods = Context.LodGroup.GetLODs();
             groupHeights = Array.ConvertAll(lods, lod => lod.screenRelativeTransitionHeight);
-            var kept = LodPipelineOps.LodsBeforeGeneration(lods, generatedObjects, out float cull);
+            var remade = LodPipelineOps.MadeAgain(lods, generatedObjects, baselineStartLod);
+            var kept = LodPipelineOps.LodsBeforeGeneration(lods, remade, out float cull);
             LodGroupUtility.NormalizeSingleLodTransitionForGeneration(kept, baselineStartLod);
             plannedHeights = LodPipelineOps.PlannedTransitions(kept, cull, baselineStartLod, generateLodCount);
         }
 
         // Generate replaces the objects owned by this context. They must not
-        // change the next run's level numbers or clamp its ratio sliders.
+        // change the next run's level numbers or its limits.
         internal void GetGenerationBaseline(out int sourceTris, out int startLod, out float lastRatio)
-            => BaselineBefore(int.MaxValue, out sourceTris, out startLod, out lastRatio);
+            => BaselineBefore(int.MaxValue, countMade: false, out sourceTris, out startLod, out lastRatio);
+
+        // The share of the source the level before a chosen start keeps: a level made here stays when the run starts after it.
+        float LastRatioBefore(int startLod)
+        {
+            BaselineBefore(startLod, countMade: true, out _, out _, out float lastRatio);
+            return lastRatio;
+        }
 
         // The baseline of a run whose first level is before the level `before`: the levels from there on do not count.
-        void BaselineBefore(int before, out int sourceTris, out int startLod, out float lastRatio)
+        void BaselineBefore(int before, bool countMade, out int sourceTris, out int startLod, out float lastRatio)
         {
             var ctx = Context;
             sourceTris = 0;
@@ -534,7 +557,7 @@ namespace SashaRX.UnityMeshLab
                 bool hasExistingMesh = false;
                 foreach (var e in ctx.ForLod(li))
                 {
-                    if (e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
+                    if (!countMade && e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
                     // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
                     if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
@@ -563,37 +586,43 @@ namespace SashaRX.UnityMeshLab
                 float share = sourceTris > 0 ? (float)row.triangles / sourceTris : 1f;
                 string text = $"LOD{row.lod}: {row.triangles:N0} tris" + (row.source ? "" : $" ({Percent(share)})") +
                     $", {row.vertices:N0} verts, from {Percent(LodPipelineOps.EntryHeight(groupHeights, row.lod))} of the screen";
+                string whose = row.source ? "The new levels are made from this one."
+                    : !row.made ? "Belongs to the model."
+                    : row.lod < baselineStartLod ? $"Made here. It stays: the next Generate starts at LOD{baselineStartLod}."
+                    : "Made here: the next Generate replaces it.";
                 UiStatus.Line(row.source ? UiState.Ok : UiState.NotRun, text,
-                    (row.source ? "The new levels are made from this one." : row.made ? "Made here: the next Generate replaces it." : "Belongs to the model.") +
-                    " It shows from this height of the model on the screen down; the heights are the LODGroup's (its Inspector, or Prefab Builder > LOD Levels).");
+                    whose + " It shows from this height of the model on the screen down; the heights are the LODGroup's (its Inspector, or LOD Setup > LOD Levels).");
             }
         }, "What the LODGroup holds now: each level's triangles and vertices, and how tall the model is on the screen when the level takes over.");
 
         // ── The new levels ──
 
         /// <summary>
-        /// Each limit below the last kept level's and below the one before it. Run whether or not
-        /// the box is open: a folded box must not leave the limits of another group's baseline.
+        /// Each limit below the one before it. Run whether or not the box is open: a folded box must not leave limits
+        /// out of order.
         /// </summary>
         void NormalizeRatios()
         {
-            float lastRatio = baselineLastRatio;
-            if (lastRatio < 1f)
-                for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
-                    if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
-                        generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
             for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
             {
-                float maxRatio = MaxRatio(i, lastRatio);
-                if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
+                float maxRatio = i == 0 ? .99f : generateLodRatios[i - 1] * .99f;
+                // A limit dragged to its slider's end is the most allowed, give or take the rounding of its percent.
+                if (generateLodRatios[i] > maxRatio * 1.0001f) generateLodRatios[i] = maxRatio / generateReductionStep;
             }
         }
 
-        float MaxRatio(int i, float lastRatio)
-        {
-            float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
-            return maxRatio < 0.001f ? 0.001f : maxRatio;
-        }
+        const float MinLimit = .001f;
+
+        /// <summary>
+        /// The limits of a run as shares of the source: <paramref name="ratios"/> are shares of the level it starts
+        /// after, which keeps <paramref name="lastRatio"/> of the source. So a start after a light level lowers them
+        /// for that run only, and an earlier start has them back.
+        /// </summary>
+        internal static float[] LimitsAfter(float[] ratios, float lastRatio)
+            => Array.ConvertAll(ratios, ratio => Mathf.Clamp(ratio * Share(lastRatio), MinLimit, 1));
+
+        // A level heavier than the source sets no limit above it.
+        static float Share(float lastRatio) => Mathf.Clamp(lastRatio, MinLimit, 1);
 
         void DrawNewLevels()
         {
@@ -618,17 +647,23 @@ namespace SashaRX.UnityMeshLab
             int picked = UiFields.Popup("Start at", "The first level to make. A level the model already holds is made again and replaced; " +
                 "the levels before it stay.", now, options);
             if (picked != now) StartAt(first + picked);
-            string replaced = Replaced(levelRows.Where(row => !row.made).Select(row => row.lod), baselineStartLod, generateLodCount);
+            var held = levelRows.Where(row => !row.made && row.lod >= first).Select(row => row.lod).ToList();
+            string replaced = Replaced(held, baselineStartLod, generateLodCount);
             if (replaced != null) UiStatus.Line(UiState.Warning, replaced + " of the model will be replaced.",
                 "Undo brings the levels back in the scene. The FBX keeps them until Overwrite FBX.");
-            else if (baselineFreeLod - first == 1) UiStatus.Note($"LOD{first} belongs to the model and stays. To make it again, start at LOD{first}.");
-            else UiStatus.Note($"{LevelRange(first, baselineFreeLod - first)} belong to the model and stay. To make them again, start at LOD{first}.");
+            else UiStatus.Note(Staying(held));
         }
+
+        /// <summary>The note on the model's own levels when a run touches none of them.</summary>
+        internal static string Staying(IReadOnlyList<int> held) =>
+            held.Count == 0 ? null
+            : held.Count == 1 ? $"LOD{held[0]} belongs to the model and stays. To make it again, start at LOD{held[0]}."
+            : $"{Replaced(held, held.Min(), int.MaxValue)} belong to the model and stay. To make them again, start at LOD{held.Min()}.";
 
         /// <summary>Which of the levels <paramref name="held"/> a run over <paramref name="start"/> and <paramref name="count"/> takes the place of, in words; null for none.</summary>
         internal static string Replaced(IEnumerable<int> held, int start, int count)
         {
-            var levels = held.Where(lod => lod >= start && lod < start + count).OrderBy(lod => lod).ToList();
+            var levels = held.Where(lod => lod >= start && lod - start < count).OrderBy(lod => lod).ToList();
             if (levels.Count == 0) return null;
             return levels[levels.Count - 1] - levels[0] == levels.Count - 1
                 ? LevelRange(levels[0], levels.Count)
@@ -643,10 +678,9 @@ namespace SashaRX.UnityMeshLab
             if (!Mathf.Approximately(step, generateReductionStep))
             {
                 generateReductionStep = step;
-                generateLodRatios = SteppedRatios(baselineLastRatio, step, 4);
-                NormalizeRatios();
+                generateLodRatios = SteppedRatios(1, step, 4);
             }
-            if (!Evenly(generateLodRatios, baselineLastRatio, generateReductionStep, generateLodCount))
+            if (!Evenly(generateLodRatios, 1, generateReductionStep, generateLodCount))
                 UiStatus.Note("The limits below are set level by level. Moving this slider sets them all.");
         }
 
@@ -662,10 +696,15 @@ namespace SashaRX.UnityMeshLab
         void DrawLevelFields(int i)
         {
             int lod = baselineStartLod + i;
+            var limits = LimitsAfter(generateLodRatios, baselineLastRatio);
             bool changed = PercentSlider($"LOD{lod} triangle limit, %",
                 $"The most triangles LOD{lod} may keep, in percent of LOD{Context.SourceLodIndex}'s. The level stops earlier where its pixel error allows no more.",
-                ref generateLodRatios[i], .001f, MaxRatio(i, baselineLastRatio));
-            if (changed) NormalizeRatios();
+                ref limits[i], MinLimit, Mathf.Max(MinLimit, (i == 0 ? Share(baselineLastRatio) : limits[i - 1]) * .99f));
+            if (changed)
+            {
+                generateLodRatios[i] = limits[i] / Share(baselineLastRatio);
+                NormalizeRatios();
+            }
             float pixels = UiFields.Slider($"LOD{lod} pixel error",
                 $"How far LOD{lod} may stand off the surface, in pixels of a screen {core.screenHeight} pixels high (Fine-tuning > Screen height), at the size " +
                 "the model has when the level takes over. One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
@@ -674,7 +713,7 @@ namespace SashaRX.UnityMeshLab
             generateLodPixelErrors[i] = pixels;
             // What the user tunes is what the view shows.
             if (changed) previewShown = i;
-            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * generateLodRatios[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * limits[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
             DrawPreviewLine(i);
         }
 
@@ -718,7 +757,7 @@ namespace SashaRX.UnityMeshLab
                 "Off and Generate again: the full mesh comes back, until the FBX is overwritten or Unity restarts.",
                 reduceSource);
             if (!reduceSource) return;
-            UiStatus.Line(UiState.Warning, $"Overwrite FBX will replace LOD{sourceLod}'s full mesh in the file. Keep a copy: Export New FBX, or version control.",
+            UiStatus.Line(UiState.Warning, $"Overwrite FBX will replace LOD{sourceLod}'s full mesh in the file. To keep it, save with Export New FBX instead, or have the file in version control.",
                 "Nothing in Unity keeps the full mesh after that.");
             bool changed = PercentSlider($"LOD{sourceLod} triangle limit, %", $"The most triangles LOD{sourceLod} may keep, in percent of its full mesh's. " +
                 "It stops earlier where its pixel error allows no more.", ref sourceRatio, MinSourceRatio, 1);
@@ -859,7 +898,9 @@ namespace SashaRX.UnityMeshLab
             MarkPreviewStale();
             if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
-                lastResults.Clear();
+                // The levels before the start stayed, and so does what their own run said of them.
+                int first = result.perLod.Min(info => info.lodLevel);
+                lastResults.RemoveAll(r => r.lodLevel >= first || Context == null || first <= Context.SourceLodIndex + 1);
                 foreach (var info in result.perLod)
                     lastResults.Add(new GeneratedLodInfo
                     {
@@ -908,7 +949,7 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
+            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), firstGeneratedLod = startLod, core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };

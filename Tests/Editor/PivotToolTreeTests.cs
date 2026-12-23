@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -66,6 +67,117 @@ namespace SashaRX.UnityMeshLab.Tests
             Call(tool, "UndoEdit");
             Assert.IsFalse(Draft(tool).Changed, "one edit, however many rows it took");
             Assert.IsEmpty(PivotDraftStore.Waiting(null).Where(k => k.path == ModelA), "nothing is left to write");
+        }
+
+        [Test]
+        public void DeletingANewGroupWithANodeSaysOnlyWhatLeavesTheFile()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            int group = Draft(tool).AddEmpty(0, "Group");
+            Assert.IsNull(Draft(tool).Move(2, group));
+            Pick(tool, 3, group);
+            Call(tool, "DeletePicked", false);
+
+            Assert.AreEqual(1, Draft(tool).DeletedCount, "Box alone was in the file and leaves it");
+            Assert.AreEqual(0, Draft(tool).Items[2].parent, "Pin went back up to where the group stood");
+            string said = Get<string>(tool, "resultLine");
+            StringAssert.Contains("'Box' leaves the FBX", said);
+            StringAssert.Contains("The new empty node 'Group' is gone; the model's nodes in it went back up", said);
+            StringAssert.DoesNotContain("below", said);
+        }
+
+        [Test]
+        public void DeletingAParentSaysHowManyGoWithIt()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            Pick(tool, 1);
+            Call(tool, "DeletePicked", false);
+            StringAssert.Contains("'Holder' and 1 node(s) below leave the FBX", Get<string>(tool, "resultLine"));
+        }
+
+        [Test]
+        public void ARenameOpensWhatHidesItsRow()
+        {
+            const string fold = "reStruct.Model";
+            bool open = UiFolds.Get(fold, true);
+            try
+            {
+                var tool = new PivotTool();
+                Show(tool, Model(ModelA));
+                UiFolds.Set(fold, false);
+                Get<HashSet<int>>(tool, "folded").Add(1);
+
+                Call(tool, "StartRenaming", 2);
+                Assert.IsTrue(UiFolds.Get(fold, true), "the tree's box is open");
+                Assert.IsEmpty(Get<HashSet<int>>(tool, "folded"), "Holder, over Pin, is unfolded");
+                Assert.AreEqual(2, Get<int>(tool, "revealItem"), "the tree scrolls to the row");
+
+                Set(tool, "renameText", "Bolt");
+                Call(tool, "StartRenaming", 2);
+                Assert.AreEqual("Bolt", Get<string>(tool, "renameText"), "a second Rename of the same node keeps what is typed");
+            }
+            finally { UiFolds.Set(fold, open); }
+        }
+
+        [Test]
+        public void ANameBeingTypedIsAnEditAndARefusedOneIsRemembered()
+        {
+            const string fold = "reStruct.Model", nothing = "Edit the tree first";
+            bool open = UiFolds.Get(fold, true);
+            try
+            {
+                var tool = new PivotTool();
+                Show(tool, Model(ModelA));
+                Call(tool, "StartRenaming", 3);
+                StringAssert.StartsWith(nothing, (string)Call(tool, "HierarchyBlockedBy"), "the name is as it was");
+                Set(tool, "renameText", "Holder");
+                StringAssert.DoesNotStartWith(nothing, (string)Call(tool, "HierarchyBlockedBy") ?? "");
+
+                Call(tool, "EndRenaming", true);
+                StringAssert.DoesNotStartWith(nothing, (string)Call(tool, "HierarchyBlockedBy") ?? "", "ended, and its edit is on the way");
+                UiLater.Tick();
+                Assert.AreEqual("Box", Draft(tool).Items[3].name, "the root has a Holder already");
+                Assert.IsTrue(Get<bool>(tool, "nameRefused"), "Apply pressed by the same click must not write without the name");
+
+                Call(tool, "StartRenaming", 3);
+                Set(tool, "renameText", "Crate");
+                Call(tool, "EndRenaming", true);
+                UiLater.Tick();
+                Assert.AreEqual("Crate", Draft(tool).Items[3].name);
+                Assert.IsFalse(Get<bool>(tool, "nameRefused"));
+            }
+            finally { UiFolds.Set(fold, open); }
+        }
+
+        [Test]
+        public void ThePickedNodeIsFoundByItsObjectWhereverTheTreePutsIt()
+        {
+            var box = new GameObject("Box");
+            var other = new GameObject("Group");
+            try
+            {
+                var tool = new PivotTool();
+                var target = Model(ModelA);
+                // A group written before it: Box stands one place further on, under it.
+                target.nodes.Insert(3, new PivotNode { name = "Group", path = "Group", parent = 0, shownAt = other.transform });
+                target.nodes[4].parent = 3;
+                target.nodes[4].path = "Group/Box";
+                target.nodes[4].shownAt = box.transform;
+                Set(tool, "target", target);
+
+                int node = (int)Call(tool, "NodeOf", null, "Box", box.transform);
+                Assert.AreEqual(4, node);
+                Assert.IsTrue(PivotTool.IsStill(target, node, 3, box.transform), "the pivot placed on it stays");
+                Assert.IsFalse(PivotTool.IsStill(target, 3, 3, box.transform), "its old place holds another node");
+                Assert.IsTrue(PivotTool.IsStill(target, 1, 1, null), "a node the instance has no object of goes by its place");
+            }
+            finally
+            {
+                Object.DestroyImmediate(box);
+                Object.DestroyImmediate(other);
+            }
         }
 
         [Test]

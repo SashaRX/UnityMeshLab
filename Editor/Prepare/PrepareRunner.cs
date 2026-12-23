@@ -24,7 +24,8 @@
 // Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply run each selected target's chain (its recipe's,
 // PrepareRecipe) as a job, the progress and Cancel in the editor's Background Tasks and in the
 // Mesh Lab window's strip, each result in the log; the Prepare tab (PrepareTool) runs the same
-// with its result shown.
+// with its result shown. Apply looks first and asks, as the tab does, before an FBX is replaced
+// (PrepareWrites.Agreed).
 
 using System;
 using System.Collections.Generic;
@@ -591,20 +592,49 @@ namespace SashaRX.UnityMeshLab
         static bool HasSelection() => PrepareTarget.FromSelection().Count > 0;
 
         [MenuItem(MenuRoot + "Preview", false, 21)]
-        static void PreviewSelection() => StartSelection(false);
-
-        [MenuItem(MenuRoot + "Apply", false, 22)]
-        static void ApplySelection() => StartSelection(true);
-
-        // The selection as it is now, each target through its recipe's chain, as a job: the menu's call returns at
-        // once, and a step that takes time (a file read, the Collision step's making) holds the editor no more than
-        // it does from the tab. Each result is logged as its target's turn ends, the run in a line at its end.
-        static void StartSelection(bool apply)
+        static void PreviewSelection()
         {
-            var targets = PrepareTarget.FromSelection().Select(target => (target, Chain(target))).ToList();
-            string what = apply ? "Apply" : "Preview";
-            PrepareJob.Start(apply ? PrepareJob.ApplyTitle : PrepareJob.PreviewTitle, targets, apply,
-                (outcome, results) => LogRun($"{what} from the menu", targets.Count, outcome, results, !apply));
+            var targets = Selected();
+            PrepareJob.Start(PrepareJob.PreviewTitle, targets, false, (outcome, results) => LogRun(PreviewFromMenu, targets.Count, outcome, results, true));
+        }
+
+        // Looked at first, as the tab does it: the files an Apply would replace are asked for by name before the first is written.
+        [MenuItem(MenuRoot + "Apply", false, 22)]
+        static void ApplySelection()
+        {
+            var targets = Selected();
+            var stamp = new PrepareRunStamp(targets);
+            PrepareJob.Start(PrepareJob.PreviewTitle, targets, false, (outcome, plans) =>
+            {
+                if (outcome == UiJobOutcome.Done) UiLater.Run(() => ApplyPlanned(targets, plans, stamp));
+                else LogRun(ApplyFromMenu, targets.Count, outcome, plans, true);
+            }, log: false);
+        }
+
+        const string PreviewFromMenu = "Preview from the menu", ApplyFromMenu = "Apply from the menu";
+
+        // The selection as it is now, each target with its recipe's chain. A menu item runs it as a job: its call returns at
+        // once, and a step that takes time (a file read, the Collision step's making) holds the editor no more than it does
+        // from the tab. Each result is logged as its target's turn ends, the run in a line at its end.
+        static List<(PrepareTarget target, PrepareChain chain)> Selected() => PrepareTarget.FromSelection().Select(target => (target, Chain(target))).ToList();
+
+        // What was planned, applied once the FBX files it replaces are agreed to. A target whose look failed has no plan:
+        // the error is logged, and nothing of it is applied unasked.
+        static void ApplyPlanned(List<(PrepareTarget target, PrepareChain chain)> targets, IReadOnlyList<PrepareResult> plans, PrepareRunStamp stamp)
+        {
+            string changed = stamp.Changed();
+            if (changed != null)
+            {
+                UvtLog.Warn($"[{Tag}] {ApplyFromMenu}: nothing was applied, {changed} while Prepare looked at the models. Choose Apply again.");
+                return;
+            }
+            var agreed = PrepareWrites.Of(plans).Agreed(targets.Where(t => plans.Any(plan => plan.Target == t.target)).ToList());
+            if (agreed.Count == 0)
+            {
+                UvtLog.Info($"[{Tag}] {ApplyFromMenu}: nothing was applied.");
+                return;
+            }
+            PrepareJob.Start(PrepareJob.ApplyTitle, agreed, true, (outcome, results) => LogRun(ApplyFromMenu, agreed.Count, outcome, results, false));
         }
 
         /// <summary>

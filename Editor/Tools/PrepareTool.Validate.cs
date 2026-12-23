@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             var paths = asked;
             asked = null;
             if (paths == null || EditorApplication.timeSinceStartup - askedAt > AskStands) return;
-            Later(() => RunOver(Checks(paths), "Validate", false, whole: false));
+            Later(() => RunOver(Checks(paths), "Validate", false, leftOut, whole: false));
         }
 
         // Each model with a chain of the one step: its recipe's requirements, whether or not the recipe has Validate on.

@@ -59,11 +59,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     UseSettings(tuningDefaults);
                     ctx.SourceLodIndex = 0;
-                })) return;
+                }, SettingsHeld ? "A run reads the settings as it goes: wait until it is over." : null)) return;
 
             if (ctx.LodGroup != null)
                 // A run reads the source LOD target by target: it holds still while one is in flight.
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                using (new EditorGUI.DisabledScope(SettingsHeld))
                     ctx.SourceLodIndex = UiFields.IntSlider("Source LOD",
                         "The LOD whose texture UV the new layout is made from; the other LODs take it. LOD0 is right unless its texture UV is worse than another LOD's.",
                         ctx.SourceLodIndex, 0, Mathf.Max(0, ctx.LodCount - 1));
@@ -84,7 +84,7 @@ namespace SashaRX.UnityMeshLab
             int included = entries.Count(e => e.include);
             if (!UiSection.Fold(Fold + "Lods", "LODs to work on", false,
                     included == entries.Count ? "all" : included + " of " + entries.Count)) return;
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(SettingsHeld))
                 foreach (var e in entries) DrawTickRow(e, 0f);
         }
 
@@ -115,24 +115,24 @@ namespace SashaRX.UnityMeshLab
         // The stages without folds: a stage switched on shows its settings at once (Sasha: folds only added clicks).
         void DrawStages()
         {
-            UiStageRow.Switch(Stage(1), ref stageRunAnalyzeUv0);
+            StageSwitch(1, ref stageRunAnalyzeUv0);
             DrawStageProblem(1);
 
-            if (UiStageRow.Switch(Stage(2), ref stageRunWeldUv0))
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            if (StageSwitch(2, ref stageRunWeldUv0))
+                using (new EditorGUI.DisabledScope(SettingsHeld))
                     stageWeldRunMeshopt = UiFields.Check("Sort triangles first",
                         "Orders the triangles for the graphics card before the join. Changes no shape and no UV.", stageWeldRunMeshopt);
             DrawStageProblem(2);
 
             bool runSym = !skipSymmetrySplitStep;
-            if (UiStageRow.Switch(Stage(3), ref runSym)) DrawSymmetryStageSettings();
+            if (StageSwitch(3, ref runSym)) DrawSymmetryStageSettings();
             skipSymmetrySplitStep = !runSym;
             DrawStageProblem(3);
 
             // Repack Only stays at hand with the stage switched off for the full run: the switch is not the action.
-            if (UiStageRow.Switch(Stage(4), ref stageRunRepack))
+            if (StageSwitch(4, ref stageRunRepack))
                 // Per-mesh repack reads these group by group: they hold still while a run is in flight.
-                using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                using (new EditorGUI.DisabledScope(SettingsHeld))
                     DrawRepackSettings();
             DrawRepackOnlyAction();
             DrawStageProblem(4);
@@ -145,9 +145,15 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // Transfer alone too: a repacked layout goes to the LODs whether the run includes the stage or not.
-            UiStageRow.Switch(Stage(5), ref stageRunTransfer);
+            StageSwitch(5, ref stageRunTransfer);
             DrawTransferAction();
             DrawStageProblem(5);
+        }
+
+        // A run reads the switches stage by stage: they hold still with the settings.
+        bool StageSwitch(int n, ref bool on)
+        {
+            using (new EditorGUI.DisabledScope(SettingsHeld)) return UiStageRow.Switch(Stage(n), ref on);
         }
 
         void DrawStageProblem(int n)
@@ -160,12 +166,14 @@ namespace SashaRX.UnityMeshLab
         void DrawSymmetryStageSettings()
         {
             // A run in flight reads a stage's settings as it reaches the stage: they hold still until it is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
-            UseThreshold(UiFields.Popup("Separate halves by",
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
+            int by = UiFields.Popup("Separate halves by",
                 "How far apart two islands on one place of the texture UV must stand on the model to be two halves.\n"
                 + "Best of three: the run tries three distances and keeps the one with the fewest faults.\n"
                 + "Island size: the distance follows each island's own size.",
-                (int)SymmetrySplitMode, new[] { "Best of three (default)", "Island size" }));
+                (int)SymmetrySplitMode, new[] { "Best of three (default)", "Island size" });
+            // The way in use is one for every workflow: a sweep's stays.
+            if (!SettingsHeld) UseThreshold(by);
             // Advanced / debug-only toggle — hidden from production UI.
             if (DebugUi.Enabled)
                 splitTargetsInSymmetryStep = UiFields.Check("Separate on every LOD",
@@ -225,7 +233,7 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                if (PipelineBusy != null) return PipelineBusy;
+                if (Busy != null) return Busy;
                 if (!HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex)) return "No other LOD is ticked: tick a mesh of another LOD.";
                 return HasTransferSource() ? null : $"LOD{ctx.SourceLodIndex} has no lightmap UV yet: make it first.";
             }
@@ -328,7 +336,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             int on = tuningNow.Experimental;
             if (!UiSection.Fold(Fold + "Experimental", "Experimental", false, on > 0 ? on + " on" : null)) return;
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(SettingsHeld))
             {
                 ctx.CutNarrowUvJunctions = UiFields.Check("Cut narrow junctions",
                     "An island in the shape of a T, H, E or a frame is cut at its narrow places, along edges of the mesh, so its parts pack tighter. "
@@ -349,11 +357,11 @@ namespace SashaRX.UnityMeshLab
         {
             UiStatus.Note("Makes the layout from the simplest LOD and matches the finer LODs' islands to it, up to LOD0.");
             // A run in flight reads these: they hold still until it is over.
-            using (new EditorGUI.DisabledScope(PipelineBusy != null))
+            using (new EditorGUI.DisabledScope(SettingsHeld))
                 DrawReverseTransferSettings();
             bool twoLods = ctx.LodGroup && ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() >= 2;
             if (UiActions.Button("Run Reverse UV", "Make new lightmap UVs for every ticked LOD the other way round, from the simplest LOD to LOD0, in place of the ones made above.",
-                    UiRole.Neutral, PipelineBusy ?? (twoLods ? null : "Tick meshes of at least two LODs."))
+                    UiRole.Neutral, Busy ?? (twoLods ? null : "Tick meshes of at least two LODs."))
                 && ConfirmReverseReimport())
             {
                 ForgetRunProblems();
@@ -530,6 +538,9 @@ namespace SashaRX.UnityMeshLab
             Array.Clear(stageSettingsAtRun, 0, stageSettingsAtRun.Length);
             Array.Clear(stageProblems, 0, stageProblems.Length);
             meshProblems.Clear();
+            // What the rows and the Reverse UV fold say of the result: it is gone with it.
+            lastSymmetrySplitLods.Clear();
+            ClearReverseSummary();
         }
 
         /// <summary>

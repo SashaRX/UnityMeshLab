@@ -81,7 +81,7 @@ Editor/Diagnostics/VisibilityWalkingBench.cs | project-scan | 1 | Debug UI (benc
 Editor/Diagnostics/VisibilityWalkingBench.cs | save-assets | 1 | Debug UI (bench): opens the scenes it measures.
 Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved once to take an operation's result at the prefab level.
 Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
-Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, behind the Delete All Sidecars confirmation.
+Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, for the count in the question of Delete All Sidecars.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
 Editor/LodPipelineOps.cs | save-assets | 1 | After the generated LOD meshes are written as assets.
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved once each.

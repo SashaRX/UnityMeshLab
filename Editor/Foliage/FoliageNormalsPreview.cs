@@ -175,7 +175,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var target in pipeline.Targets)
                 if (target.renderer && !originals.ContainsKey(target.renderer)) originals.Add(target.renderer, target.original);
             Mesh MeshFor(MeshRenderer renderer) => (originals.TryGetValue(renderer, out var original) ? original : null)
-                ?? FoliageLodSelection.SharedMesh(renderer);
+                ?? FoliageLodSelection.ModelMesh(renderer);
             var plan = new List<FoliageLodSelection.Target>();
             using (var resolving = FoliageLodSelection.ResolveSteps(root, options, CancellationToken.None, MeshFor, plan).GetEnumerator())
             {
@@ -199,6 +199,7 @@ namespace SashaRX.UnityMeshLab
                 var mesh = MeshFor(renderer);
                 if (!mesh) continue;
                 build.read.Add(mesh);
+                build.read.Add(FoliageLodSelection.SharedMesh(renderer));
                 if (!build.geometry.TryGetValue(mesh, out var geometry))
                 {
                     var readable = MeshAccess.Readable(mesh, out bool copy, preserveVertexLayout: true);

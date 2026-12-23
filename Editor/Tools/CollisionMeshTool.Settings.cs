@@ -120,6 +120,9 @@ namespace SashaRX.UnityMeshLab
         // One object for the settings and one for the plan of each model changed in this window: Unity's Undo gives an
         // object back as it was, so a step on one model's plan never brings back another's.
         CollisionMeshToolState settingsState;
+        // What that object held when the tab last wrote or read it. The settings themselves are no measure of an Undo: a
+        // slider in percent gives its value back a rounding off, and a value out of its range is held to it.
+        string settingsSeen;
         readonly Dictionary<string, CollisionMeshToolState> planStates = new Dictionary<string, CollisionMeshToolState>(StringComparer.OrdinalIgnoreCase);
 
         static CollisionMeshToolState NewState(string json)
@@ -133,9 +136,9 @@ namespace SashaRX.UnityMeshLab
         // What the settings are before the user touches one: the first change needs it to go back to.
         void WatchSettings()
         {
-            string now = JsonUtility.ToJson(SettingsNow());
-            if (settingsState == null) settingsState = NewState(now);
-            else settingsState.json = now;
+            settingsSeen = JsonUtility.ToJson(SettingsNow());
+            if (settingsState == null) settingsState = NewState(settingsSeen);
+            else settingsState.json = settingsSeen;
         }
 
         /// <summary>
@@ -150,7 +153,7 @@ namespace SashaRX.UnityMeshLab
             if (now == settingsState.json) return;
             // The object still holds what the settings were: that is what an Undo gives back.
             Undo.RegisterCompleteObjectUndo(settingsState, what);
-            settingsState.json = now;
+            settingsState.json = settingsSeen = now;
             WritePreferences();
             SettingsChanged();
         }
@@ -194,8 +197,9 @@ namespace SashaRX.UnityMeshLab
         public bool TakeUndo()
         {
             bool took = false;
-            if (settingsState != null && settingsState.json != JsonUtility.ToJson(SettingsNow()))
+            if (settingsState != null && settingsState.json != settingsSeen)
             {
+                settingsSeen = settingsState.json;
                 var undone = JsonUtility.FromJson<KeptSettings>(settingsState.json);
                 if (undone != null)
                 {

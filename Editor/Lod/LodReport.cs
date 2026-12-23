@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
         {
             switch (limit)
             {
-                case LodLimit.Tolerance: return "A larger pixel error lets it go lighter, or a lower switching height (LODGroup Inspector, or Prefab Builder > LOD Levels).";
+                case LodLimit.Tolerance: return "A larger pixel error lets it go lighter, or a lower switching height (LODGroup Inspector, or LOD Setup > LOD Levels).";
                 case LodLimit.ShapeEdge: return "A larger hard edge angle lets softer edges go.";
                 case LodLimit.Uv0Seam: return "Fewer texture islands let it go lighter.";
                 case LodLimit.Uv2Seam: return "Lightmap seams set to Free let it go lighter (run UV2 Transfer for it after).";

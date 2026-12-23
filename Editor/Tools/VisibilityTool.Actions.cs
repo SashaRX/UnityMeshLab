@@ -15,6 +15,8 @@ namespace SashaRX.UnityMeshLab
     {
         // The tab's job looks at the prefabs of the never seen meshes or saves the new ones: not a read of the open scenes.
         bool removing;
+        // Which of the two, in words.
+        string removingWords;
         // The mostly hidden objects go with the never seen: asked for anew with each result, never kept.
         bool alsoMostly;
         // The listed objects Turn Off takes that are still on, those of them that are mostly hidden, and the listed never seen
@@ -25,6 +27,9 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<int, ShadowCastingMode> formerShadows = new Dictionary<int, ShadowCastingMode>();
 
         const string ShadowsGo = "They also stop casting shadows: check roofs and outer walls.";
+        // What turning off an object the player sees does to the result, as what changed (staleWhy) and as a sentence.
+        const string SeenTurnedOff = "objects the player sees were turned off here";
+        const string SeenMeans = "What stands behind an object the player sees can come into view without it, so the result goes out of date.";
         const string NeverSeenMeans = "Never seen: the player saw no part of it from any place that was tried. A very small gap can be missed.";
 
         // What a turned off object does with its shadow, for a row's tooltip.
@@ -55,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 bool mostly = alsoMostly;
                 UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
                     () => alsoMostly = UiFields.Check("Mostly hidden too", "On: Turn Off also takes the listed Mostly hidden objects, though the player does see a small part of them. " +
-                        "Off again with every new result.", alsoMostly),
+                        SeenMeans + " Off again with every new result.", alsoMostly),
                     () => state.keepShadows = UiFields.Check("Keep their shadows", "On: an object turned off goes on casting its shadow (Cast Shadows is set to Shadows Only), " +
                         "so a roof keeps the sun out of the rooms. Off: its shadow goes with it, and nothing of it is drawn.", state.keepShadows));
                 if (mostly != alsoMostly) CountTurnable();
@@ -108,7 +113,11 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
                 if (UiActions.Row("Use It Anyway", "Lets this result be used though the scene changed: for a change that opens no view, a moved crate or a new lamp. " +
                         "Do not use it when a wall, a door or the way the player walks changed.", UiTheme.LabelWidth))
+                {
                     useStale = true;
+                    // An object made empty since may hold walls by now: its deletion counts from here on.
+                    VisibilitySceneChanges.ForgetMade();
+                }
             }
         }
 
@@ -137,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         {
             int mostly = going.FindAll(r => !r.NeverSeen).Count;
             var words = new List<string> { $"Turn off {going.Count:N0} object(s), {renderers:N0} mesh(es) with their LODs?", NeverSeenMeans };
-            if (mostly > 0) words.Add($"{mostly:N0} of them are Mostly hidden: the player does see a small part of them.");
+            if (mostly > 0) words.Add($"{mostly:N0} of them are Mostly hidden: the player does see a small part of them. " + SeenMeans);
             words.Add(MoveWords(going));
             words.Add(state.keepShadows ? "Their shadows stay." : ShadowsGo + " Keep their shadows, over the button, leaves them their shadows.");
             if (stale) words.Add(ChangeWords());
@@ -168,13 +177,14 @@ namespace SashaRX.UnityMeshLab
             var plan = new HiddenMeshVariants.Plan();
             var look = new UiJob(ToolName).InSlices("Looking at the prefabs", () => HiddenMeshVariants.Look(hidden, plan))
                 .Then((outcome, error) => PrefabsSeen(plan, never, outcome, error));
-            StartRemoving(look, "Looking at the prefabs of the never seen objects…");
+            StartRemoving(look, "Looking at the prefabs of the never seen objects");
         }
 
         void StartRemoving(UiJob job, string words)
         {
             removing = true;
-            if (Run(job)) SetStatus(words, false);
+            removingWords = words;
+            if (Run(job)) SetStatus(words + "…", false);
             else
             {
                 removing = false;
@@ -201,25 +211,28 @@ namespace SashaRX.UnityMeshLab
 
         void AskAndSave(HiddenMeshVariants.Plan plan, List<VisibilityResult> never)
         {
-            // Asked after the look, which ran while the editor was live.
-            if (!IsActive || TurnOffBlockedBy() != null) return;
-            if (!UiDialogs.Ask("Make prefabs without never seen objects", PrefabQuestion(plan, never), "Save Prefabs", "Cancel")) return;
+            // Asked after the look, which ran while the editor was live: a question is no answer to another tab, or to a scene
+            // that changed meanwhile.
+            if (!IsActive)
+            {
+                SetStatus("The prefabs were looked at while another tab was shown, and none was saved: press Make Prefabs Without Them again.", false);
+                return;
+            }
+            string blocked = TurnOffBlockedBy();
+            if (blocked != null)
+            {
+                SetStatus("The prefabs were looked at, none was saved. " + blocked, false);
+                return;
+            }
+            if (!UiDialogs.Ask("Make prefabs without never seen objects", PrefabQuestion(plan, never), plan.New > 0 ? "Save Prefabs" : "Use Prefabs", "Cancel")) return;
             var job = new UiJob(ToolName).InSlices("Saving prefabs", () => HiddenMeshVariants.Save(plan))
                 .Then((outcome, error) => Removed(plan.report, outcome, error));
-            StartRemoving(job, "Saving prefabs…");
+            StartRemoving(job, plan.New > 0 ? "Saving prefabs" : "Putting the prefabs in place");
         }
 
         string PrefabQuestion(HiddenMeshVariants.Plan plan, List<VisibilityResult> never)
         {
-            int instances = 0;
-            foreach (var item in plan.items) instances += item.instances.Count;
-            var words = new List<string>
-            {
-                $"Save {plan.items.Count:N0} new prefab(s) without the meshes of the never seen objects, and use them for {instances:N0} object(s) of the open scenes?",
-                "Each is a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " beside its prefab. The prefabs themselves do not change. " +
-                    "Undo puts the old prefabs back into the scene; the new files stay in the project.",
-                plan.LeftWords(), NeverSeenMeans, MoveWords(never), ShadowsGo,
-            };
+            var words = new List<string> { plan.Question(), plan.LeftWords(), NeverSeenMeans, MoveWords(never), ShadowsGo };
             if (stale) words.Add(ChangeWords());
             return string.Join("\n\n", words.FindAll(line => !string.IsNullOrEmpty(line)));
         }
@@ -230,7 +243,12 @@ namespace SashaRX.UnityMeshLab
             // The instances swapped lost their hidden objects: the rows of those are gone with them.
             byObject = null;
             listDirty = true;
-            if (report.instances > 0) MarkStale("new prefabs took the place of " + report.instances.ToString("N0") + " object(s)");
+            if (report.instances > 0)
+            {
+                // Named for what it was, not for the first of the imports and replaced objects it was made of.
+                stale = false;
+                MarkStale("new prefabs took the place of " + report.instances.ToString("N0") + " object(s)");
+            }
             string words = report.Words();
             if (outcome == UiJobOutcome.Cancelled) words = "Cancelled. " + words;
             else if (outcome == UiJobOutcome.Failed) words = (error?.Message ?? "The prefabs could not be saved.") + " " + words;
@@ -253,6 +271,10 @@ namespace SashaRX.UnityMeshLab
             Switch(renderers, on, undoName, FormerShadow);
             UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
             RecordToggle(changed, on);
+            // One nobody saw stood before nothing anybody saw. Taken as it is after that once, the result is not asked about
+            // again for the next one.
+            if (!on && changed.Exists(c => c.renderers.Count > 0 && !c.result.NeverSeen) && !(useStale && staleWhy == SeenTurnedOff))
+                MarkStale(SeenTurnedOff);
             SceneView.RepaintAll();
             Repaint();
         }

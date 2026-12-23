@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
         // The level whose Remake settings are open; -1: none.
         int remakeLevel = -1;
         List<BuildValidator.Issue> buildIssues;
+        // Whether buildIssues tells about the mesh faults too: a save checks without them.
+        bool faultsChecked;
 
         // ── Edge report cache ──
         struct MeshEdgeReport
@@ -145,7 +147,7 @@ namespace SashaRX.UnityMeshLab
         void DrawPreviewModeToolbar()
         {
             int current = System.Array.FindIndex(PreviewModes, m => m.mode == previewMode);
-            int chosen = UiFields.Popup("Scene Preview", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back.",
+            int chosen = UiFields.Popup("Show on Model", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back.",
                 Mathf.Max(0, current), PreviewLabels);
             if (chosen != current && chosen >= 0) SetPreview(PreviewModes[chosen].mode);
         }
@@ -260,10 +262,11 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             var target = UiEditTarget.Operation(ctx.EditTarget, StructureOperation);
+            string kept = ctx.ModelKeptBy;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button($"Apply Names ({pendingShown})", "Rename the objects whose names were typed above. " + UiEditTarget.UndoWords(target),
-                        UiRole.Apply, pendingShown > 0 ? null : "Type a name above first."))
+                        UiRole.Apply, pendingShown > 0 ? kept : "Type a name above first."))
                     ApplyPendingNames(root);
                 if (UiActions.Button("Discard Names", "Put the names the objects have now back into the fields above. No object changes.", UiRole.Neutral,
                         pendingShown > 0 ? null : "No name was typed above."))
@@ -276,7 +279,7 @@ namespace SashaRX.UnityMeshLab
             // Apart from the names: it changes meshes and levels, and only on the object in the scene.
             UiSection.Gap();
             UiEditTarget.Operation(ctx.EditTarget, NormalizeOperation);
-            if (UiActions.Button("Normalize", NormalizeTooltip, UiRole.Apply, NormalizeBlockedBy(root)))
+            if (UiActions.Button("Normalize", NormalizeTooltip, UiRole.Apply, NormalizeBlockedBy(root) ?? kept))
                 NormalizeHierarchy();
 
             // Warnings
@@ -307,6 +310,10 @@ namespace SashaRX.UnityMeshLab
             return (level >= 0 ? $"LOD{level}, " : "") + $"{MeshHygieneUtility.GetTriangleCount(mesh):N0} tris";
         }
 
+        // The name fields have no words of their own on screen: the guide knows them by these.
+        const string NameLabel = "Name";
+        const string NameTip = "The name of this object. Type a new one: Apply Names below renames the object. The ending _LOD and a number says which level a mesh is, _COL that it is for collision.";
+
         void DrawEditableName(GameObject go, string suffix, int indent)
         {
             if (go == null) return;
@@ -325,6 +332,7 @@ namespace SashaRX.UnityMeshLab
 
                 // Editable name field
                 string newName = EditorGUILayout.TextField(editName, GUILayout.MinWidth(UiTheme.FieldMinWidth));
+                UiLandmarks.MarkLast(NameLabel, NameTip);
                 if (newName != editName)
                 {
                     if (newName != go.name)
@@ -334,7 +342,7 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // What the node is: LOD level and size, COL, Group.
-                EditorGUILayout.LabelField(suffix, EditorStyles.miniLabel, GUILayout.Width(UiTheme.LabelWidth));
+                EditorGUILayout.LabelField(UiContent.Temp(suffix, NameTip), EditorStyles.miniLabel, GUILayout.Width(UiTheme.LabelWidth));
 
                 // A name edited and not applied yet.
                 if (pendingNames.ContainsKey(id))
@@ -365,31 +373,58 @@ namespace SashaRX.UnityMeshLab
                     pendingNames.Remove(id);
         }
 
-        const string NormalizeTooltip = "Renames the children after the root with their LOD number, puts their position, rotation and scale into the meshes, " +
-            "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does. " +
-            "Changes the object in the scene only. One Undo step.";
+        const string NormalizeTooltip = "With no _LOD ending on any child, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
+            "Else only adds the ending to those without: their level in the LODGroup, or _LOD0. " +
+            "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
+            "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
+            "else each is half of the one before. Changes the object in the scene only. One Undo step.";
 
         /// <summary>
         /// Why Normalize cannot put every placement under <paramref name="root"/> into the meshes, with the object named; null
-        /// when it can. It bakes the meshes right under the root and sets their placement, and the root's scale, back to
-        /// nothing: whatever else hangs on one of those would move or change its size.
+        /// when it can. It bakes the meshes right under the root, with the mesh colliders on them, and sets their placement,
+        /// and the root's scale, back to nothing: whatever else hangs on one of those would move or change its size.
         /// </summary>
         internal static string NormalizeBlockedBy(Transform root)
         {
             bool rootScaled = root.localScale != Vector3.one;
+            if (rootScaled && KeepsPlacement(root.gameObject) is string atRoot) return atRoot;
             foreach (Transform child in root)
             {
                 var mf = child.GetComponent<MeshFilter>();
                 bool mesh = mf != null && mf.sharedMesh != null;
-                if (mesh && child.childCount > 0 && (rootScaled || HasPlacement(child)))
-                    return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
-                           "Put it directly under the root first.";
-                if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null))
+                if (mesh && (rootScaled || HasPlacement(child)))
+                {
+                    if (child.childCount > 0)
+                        return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
+                               "Put it directly under the root first.";
+                    if (KeepsPlacement(child.gameObject) is string atChild) return atChild;
+                }
+                if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null
+                    || child.GetComponent<Collider>() != null))
                     return $"The root's scale cannot go into '{child.name}': it is no mesh right under the root, and it would change its size or place. " +
                            "Set the root's scale to 1 first.";
             }
             return null;
         }
+
+        // Why an object's placement cannot go into its meshes; null when it can. A box, sphere or capsule is no mesh. And
+        // a mesh change that waits for its FBX is no place for it: the save would put the placement into the file, whose
+        // node has it already, and a scene saved before that keeps the file's mesh, without the placement, on the object.
+        static string KeepsPlacement(GameObject go)
+        {
+            foreach (var collider in go.GetComponents<Collider>())
+                if (!(collider is MeshCollider))
+                    return $"'{go.name}' has a {ObjectNames.NicifyVariableName(collider.GetType().Name)}, which would move or change its size: " +
+                           "a placement goes only into meshes. Take the collider off first, and add it again afterwards.";
+            return WaitsForItsFbx(go)
+                ? $"'{go.name}' has a mesh change that is not in the FBX yet, and its placement would be saved into the file with it. Press Overwrite FBX first."
+                : null;
+        }
+
+        static bool WaitsForItsFbx(GameObject go) =>
+            go.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && !EditorUtility.IsPersistent(filter.sharedMesh)
+                && SceneEditRegistry.TryGetImported(filter, filter.sharedMesh, out var imported) && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported))
+            || go.GetComponents<MeshCollider>().Any(FbxSceneSaveGuard.HoldsUnsavedEdit);
 
         static bool HasPlacement(Transform child) => child.localPosition != Vector3.zero
             || child.localRotation != Quaternion.identity || child.localScale != Vector3.one;
@@ -409,7 +444,7 @@ namespace SashaRX.UnityMeshLab
             // Sanitize root name
             if (MeshHygieneUtility.HasInvalidChars(root.name))
             {
-                string sanitized = MeshHygieneUtility.SanitizeName(root.name);
+                string sanitized = MeshHygieneUtility.SanitizeNodeName(root.name);
                 Undo.RecordObject(root.gameObject, "Sanitize Root");
                 root.name = sanitized;
                 baseName = UvToolContext.ExtractGroupKey(sanitized);
@@ -467,32 +502,20 @@ namespace SashaRX.UnityMeshLab
                 meshChildren.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
 
                 // If children already have valid _LOD{N} suffixes, just ensure suffix is correct
-                bool hasExistingLodNames = false;
-                foreach (var (t, _) in meshChildren)
-                {
-                    if (System.Text.RegularExpressions.Regex.IsMatch(
-                        t.name, @"_LOD\d+$",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                    {
-                        hasExistingLodNames = true;
-                        break;
-                    }
-                }
+                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
 
                 if (hasExistingLodNames)
                 {
                     // Multi-mesh LODs: preserve names, only fix missing LOD suffix.
                     // Don't renumber — existing suffixes reflect the intended LOD level.
+                    // Without a suffix: the level the LODGroup shows it at, LOD0 when it shows it at none.
+                    var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
                     foreach (var (t, _) in meshChildren)
                     {
-                        if (!System.Text.RegularExpressions.Regex.IsMatch(
-                            t.name, @"_LOD\d+$",
-                            System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                        {
-                            // No LOD suffix — add _LOD0 as default
-                            Undo.RecordObject(t.gameObject, "Add LOD Suffix");
-                            t.name = t.name + "_LOD0";
-                        }
+                        if (MeshNaming.HasLodSuffix(t.name)) continue;
+                        int level = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).DefaultIfEmpty(0).First();
+                        Undo.RecordObject(t.gameObject, "Add LOD Suffix");
+                        t.name = MeshNaming.LodName(t.name, level);
                     }
                 }
                 else
@@ -526,7 +549,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (MeshHygieneUtility.HasInvalidChars(child.name))
                 {
-                    string sanitized = MeshHygieneUtility.SanitizeName(child.name);
+                    string sanitized = MeshHygieneUtility.SanitizeNodeName(child.name);
                     Undo.RecordObject(child.gameObject, "Sanitize Name");
                     child.name = sanitized;
                 }
@@ -632,6 +655,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (child.parent == container) continue;
                     Undo.SetTransformParent(child, container, "Group LODs");
+                    // Under an object that stands elsewhere it stays where it is; else it is put there exactly.
+                    if (HasPlacement(container)) continue;
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
@@ -654,6 +679,7 @@ namespace SashaRX.UnityMeshLab
                 ? Matrix4x4.Scale(root.localScale)
                 : Matrix4x4.identity;
 
+            var baked = new BakedMeshes();
             // Process each direct child: bake rootScale * childLocal into mesh, reset to identity
             foreach (Transform child in root)
             {
@@ -670,7 +696,8 @@ namespace SashaRX.UnityMeshLab
                     ? rootScaleMatrix * Matrix4x4.TRS(child.localPosition, child.localRotation, child.localScale)
                     : Matrix4x4.TRS(child.localPosition, child.localRotation, child.localScale);
 
-                BakeMatrixIntoMesh(mf, combined);
+                BakeMatrixIntoMesh(mf, combined, baked);
+                BakeMatrixIntoColliders(child, combined, baked);
 
                 if (childHasTransform)
                 {
@@ -688,7 +715,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var rootMf = root.GetComponent<MeshFilter>();
                 if (rootMf != null && rootMf.sharedMesh != null)
-                    BakeMatrixIntoMesh(rootMf, rootScaleMatrix);
+                    BakeMatrixIntoMesh(rootMf, rootScaleMatrix, baked);
+                BakeMatrixIntoColliders(root, rootScaleMatrix, baked);
 
                 Undo.RecordObject(root, "Normalize Root Scale");
                 root.localScale = Vector3.one;
@@ -696,33 +724,58 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void BakeMatrixIntoMesh(MeshFilter mf, Matrix4x4 matrix)
+        /// <summary>
+        /// The copies of meshes with a placement put in, one per mesh and placement: what shared a mesh goes on sharing it,
+        /// a collision mesh with the root's collider too. Always a copy, of a mesh that is only in the scene as well: Undo
+        /// takes a copy away with its assignment, and vertices changed in place it would not bring back.
+        /// </summary>
+        internal sealed class BakedMeshes
+        {
+            readonly Dictionary<(Mesh, Matrix4x4), Mesh> made = new Dictionary<(Mesh, Matrix4x4), Mesh>();
+
+            internal Mesh Of(Mesh mesh, Matrix4x4 matrix)
+            {
+                if (made.TryGetValue((mesh, matrix), out var copy)) return copy;
+                // Baked before Undo learns of it: a redo brings the copy back as it was registered. A mesh with
+                // Read/Write off is copied from the graphics card.
+                copy = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
+                copy.name = mesh.name;
+                MeshTransform.BakeMatrix(copy, matrix);
+                Undo.RegisterCreatedObjectUndo(copy, "Bake Transform");
+                made.Add((mesh, matrix), copy);
+                return copy;
+            }
+        }
+
+        internal static void BakeMatrixIntoMesh(MeshFilter mf, Matrix4x4 matrix, BakedMeshes baked)
         {
             var mesh = mf.sharedMesh;
             if (mesh == null) return;
+            var copy = baked.Of(mesh, matrix);
+            Undo.RecordObject(mf, "Bake Transform");
+            mf.sharedMesh = copy;
+            // A mesh change stands for its imported mesh, and so does its copy (one of an FBX waits for the save: KeepsPlacement).
+            if (SceneEditRegistry.TryGetImported(mf, mesh, out var imported, out bool workingCopy, out var baseline))
+                SceneEditRegistry.Register(mf, imported, copy, workingCopy, baseline);
+        }
 
-            // Clone if it's an asset-backed mesh, baked before Undo learns of it: a redo brings the
-            // copy back as it was registered, so it must already hold the baked vertices. A mesh with
-            // Read/Write off is copied from the graphics card.
-            if (!mesh.isReadable || !string.IsNullOrEmpty(UnityEditor.AssetDatabase.GetAssetPath(mesh)))
+        // The mesh colliders of an object whose placement goes into its mesh take it in too, or its collision would stand elsewhere.
+        internal static void BakeMatrixIntoColliders(Transform of, Matrix4x4 matrix, BakedMeshes baked)
+        {
+            foreach (var collider in of.GetComponents<MeshCollider>())
             {
-                mesh = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
-                mesh.name = mf.sharedMesh.name;
-                MeshTransform.BakeMatrix(mesh, matrix);
-                // The copy exists only in the scene: Undo takes it away again with the assignment.
-                Undo.RegisterCreatedObjectUndo(mesh, "Bake Transform");
-                Undo.RecordObject(mf, "Bake Transform");
-                mf.sharedMesh = mesh;
-                return;
+                if (collider.sharedMesh == null) continue;
+                var copy = baked.Of(collider.sharedMesh, matrix);
+                Undo.RecordObject(collider, "Bake Transform");
+                collider.sharedMesh = copy;
             }
-            MeshTransform.BakeMatrix(mesh, matrix);
         }
 
         // Every renderer below the root named _LOD{n} (meshes can sit inside group
         // containers): a compact slot list. The distances set by hand stay while the level count does;
-        // another count gets equal steps, 1.0 → 0.01.
+        // another count gets new ones, each half of the one before.
         void RebuildLodGroupFromNames()
-            => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepEmptySlots: false, LodHierarchy.Transitions.Linear, keepDistances: true);
+            => LodHierarchy.RebuildFromNames(ctx.LodGroup, recursive: true, keepDistances: true);
 
         // ═══════════════════════════════════════════════════════════
         // Check before Saving: what the two save buttons under the tab check first.
@@ -736,7 +789,7 @@ namespace SashaRX.UnityMeshLab
 
         string BuildSummary() => UiCheckRow.Summary(System.Array.ConvertAll(BuildChecks, BuildCheckRow));
 
-        // The checks run before a save, a row each: one run fills them all.
+        // The checks, a row each. A save runs those that take no time and leaves the mesh faults, which stop no save.
         static readonly (BuildValidator.IssueGroup group, string name, string tooltip)[] BuildChecks =
         {
             (BuildValidator.IssueGroup.NullRefs, "Meshes", "Objects of the LODGroup without a mesh, or whose mesh is gone."),
@@ -749,11 +802,12 @@ namespace SashaRX.UnityMeshLab
         {
             var found = buildIssues?.Where(i => i.group == check.group).ToList();
             bool blocks = BuildValidator.IsBlocker(check.group);
+            bool checkedNow = buildIssues != null && (faultsChecked || check.group != BuildValidator.IssueGroup.Topology);
             return new UiCheck
             {
                 Name = check.name,
                 Tooltip = check.tooltip + (blocks ? " A finding here stops the save." : " A finding here does not stop the save."),
-                Run = buildIssues == null ? UiCheckRun.NotChecked : UiCheckRun.Checked,
+                Run = checkedNow ? UiCheckRun.Checked : UiCheckRun.NotChecked,
                 Found = found?.Count ?? 0,
                 Level = blocks ? UiState.Error : UiState.Warning,
                 Status = found != null && found.Count > 0 ? UiCheckRow.Counted(blocks ? found.Count : 0, blocks ? 0 : found.Count) : null,
@@ -763,9 +817,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawBuildValidate()
         {
-            if (UiActions.Button("Check All", "Run the four checks below: reads and changes nothing. Overwrite FBX and Export New FBX run them too.",
+            if (UiActions.Button("Check All", "Run the four checks below: reads and changes nothing. Overwrite FBX and Export New FBX run the first two themselves.",
                     UiRole.Check, UiJob.BusyReason))
-                AfterThisEvent(() => { if (ctx?.LodGroup != null) buildIssues = BuildValidator.Run(ctx); requestRepaint?.Invoke(); });
+                AfterThisEvent(StartChecks);
             foreach (var check in BuildChecks)
             {
                 UiCheckRow.Draw(BuildCheckRow(check));
@@ -808,9 +862,31 @@ namespace SashaRX.UnityMeshLab
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);
 
+        // Check All: a mesh a step, for the faults of each are counted over all its faces.
+        void StartChecks()
+        {
+            if (ctx?.LodGroup == null) return;
+            var group = ctx.LodGroup;
+            var found = new List<BuildValidator.Issue>();
+            RunJob(new UiJob("Check before Saving").InSlices("Reading meshes", () => BuildValidator.Steps(ctx, found)).Then((outcome, failed) =>
+            {
+                if (outcome == UiJobOutcome.Done && ctx != null && ctx.LodGroup == group)
+                {
+                    buildIssues = found;
+                    faultsChecked = true;
+                }
+                else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD Setup] Check before Saving: {failed?.Message}");
+                requestRepaint?.Invoke();
+            }), "Check before Saving");
+        }
+
         void ExecBuildSave(bool overwriteSource)
         {
+            // Without the mesh faults: they stop no save, and each mesh would be read whole for them. What Check All found of them stays.
+            var faults = faultsChecked && buildIssues != null ? buildIssues.Where(i => i.group == BuildValidator.IssueGroup.Topology).ToList() : null;
+            faultsChecked = faults != null;
             buildIssues = BuildValidator.Run(ctx);
+            if (faults != null) buildIssues.AddRange(faults);
             var blockers = buildIssues.Where(i => BuildValidator.IsBlocker(i.group)).ToList();
             if (blockers.Count > 0)
             {
@@ -855,7 +931,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             if (UiActions.Button("+ Add LOD Level", "Add an empty level after the last one; move objects into it with the arrows. " +
                         "New lighter meshes are made in LOD Gen. " + UiEditTarget.UndoWords(target), UiRole.Neutral,
-                    lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : null))
+                    lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : ctx.ModelKeptBy))
                 AddLodLevel();
         }
 
@@ -885,7 +961,7 @@ namespace SashaRX.UnityMeshLab
                         UiTheme.RowWideButtonWidth))
                     remakeLevel = remakeLevel == li ? -1 : li;
 
-                if (lods.Length > 1 && UiActions.Row("Remove", RemoveTooltip(li, target), UiTheme.RowWideButtonWidth, UiRole.Danger))
+                if (lods.Length > 1 && UiActions.Row("Remove", RemoveTooltip(li, target), UiTheme.RowWideButtonWidth, UiRole.Danger, ctx.ModelKeptBy))
                 {
                     RemoveLodLevel(li);
                     return true;
@@ -927,8 +1003,8 @@ namespace SashaRX.UnityMeshLab
                     "at the height the level starts to show. Larger: lighter meshes, more visible change.", buildPixelError, .25f, 8);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (UiActions.Button($"Remake LOD{li}", "Works in the background, then changes the object in the scene. One Undo step. " +
-                                "Overwrite FBX writes the new meshes into the file.", UiRole.Apply, UiJob.BusyReason))
+                    if (UiActions.Button("Remake This Level", $"Makes the meshes of LOD{li} again. Works in the background, then changes the object in the scene. " +
+                                "One Undo step. Overwrite FBX writes the new meshes into the file.", UiRole.Apply, UiJob.BusyReason ?? ctx.ModelKeptBy))
                     {
                         remakeLevel = -1;
                         // After this GUI event: the job changes the meshes the rows show.
@@ -945,6 +1021,7 @@ namespace SashaRX.UnityMeshLab
         // The objects of a level, each with the arrows that move it. True when one was moved.
         bool DrawLevelRenderers(LOD[] lods, int li, EditTargetLink target)
         {
+            string kept = ctx.ModelKeptBy;
             foreach (var renderer in lods[li].renderers ?? System.Array.Empty<Renderer>())
             {
                 if (renderer == null) continue;
@@ -954,10 +1031,10 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.Space(UiTheme.SmallLabelWidth + UiTheme.RowGap);
                     EditorGUILayout.LabelField(renderer.name, EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
                     if (UiActions.Row("\u25B2", $"Move this object to LOD{li - 1}. " + UiEditTarget.UndoWords(target), UiTheme.RowIconButtonWidth, UiRole.Neutral,
-                            li > 0 ? null : "LOD0 is the first level."))
+                            li > 0 ? kept : "LOD0 is the first level."))
                         to = li - 1;
                     if (UiActions.Row("\u25BC", $"Move this object to LOD{li + 1}. " + UiEditTarget.UndoWords(target), UiTheme.RowIconButtonWidth, UiRole.Neutral,
-                            li < lods.Length - 1 ? null : "This is the last level. Add one below first."))
+                            li < lods.Length - 1 ? kept : "This is the last level. Add one below first."))
                         to = li + 1;
                 }
                 if (to < 0) continue;
@@ -989,7 +1066,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Note("To change the prefab with Undo, open it.");
                 if (UiActions.Row("Open Prefab", $"Open {System.IO.Path.GetFileName(path)} in Prefab Mode with this tab on it: every change there has Undo.",
-                        UiTheme.RowLabelWidth))
+                        UiTheme.RowLabelWidth, UiRole.Neutral, ctx.ModelKeptBy))
                     AfterThisEvent(() => OpenPrefab(path));
             }
         }
@@ -1019,46 +1096,58 @@ namespace SashaRX.UnityMeshLab
             WriteStructure("Remove LOD Level", new Object[] { shown }, (root, map) => RemoveLevel(MappedLodGroup(map, shown), lodIndex, shownCount));
         }
 
-        // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
-        // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
-        // prefab instance keeps its structure; only their meshes change, in one Undo step.
-        // The remake job in flight: the hub keeps the context still while it runs, and when
+        // The job in flight, a remake or the checks: the hub keeps the context still while it runs, and when
         // the window closes it asks the job to stop and waits for it through WhenIdle.
-        UiJob regenJob;
-        readonly List<System.Action> whenRegenIdle = new List<System.Action>();
+        UiJob job;
+        readonly List<System.Action> whenIdle = new List<System.Action>();
 
-        bool IUvToolBusy.Busy => regenJob != null && regenJob.IsRunning;
+        bool Busy => job != null && job.IsRunning;
+        bool IUvToolBusy.Busy => Busy;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
             if (action == null) return;
-            if (regenJob != null && regenJob.IsRunning) whenRegenIdle.Add(action);
+            if (Busy) whenIdle.Add(action);
             else action();
         }
 
-        void RegenJobEnded(UiJob ended)
+        // Starts a job as this tab's own, where none of it runs.
+        void RunJob(UiJob next, string what)
         {
-            if (!ReferenceEquals(regenJob, ended)) return;
-            regenJob = null;
-            var waiting = whenRegenIdle.ToArray();
-            whenRegenIdle.Clear();
+            if (Busy) return;
+            next.Then((outcome, failed) => JobEnded(next));
+            job = next;
+            if (next.Start()) return;
+            job = null;
+            UvtLog.Warn($"[LOD Setup] {what}: {UiJob.BusyReason}");
+        }
+
+        void JobEnded(UiJob ended)
+        {
+            if (!ReferenceEquals(job, ended)) return;
+            job = null;
+            var waiting = whenIdle.ToArray();
+            whenIdle.Clear();
             foreach (var action in waiting)
             {
                 try { action(); }
-                catch (System.Exception ex) { UvtLog.Warn("[LOD] After the remake: " + ex.Message); }
+                catch (System.Exception ex) { UvtLog.Warn("[LOD Setup] After the job: " + ex.Message); }
             }
         }
 
         static void AfterThisEvent(EditorApplication.CallbackFunction call) => UiLater.Run(call);
 
+        // Make one level's meshes again from the LOD0 meshes of the same name key (LOD0 'Wall'
+        // pairs with LODN 'Wall_LOD2'), by the LOD core, as a job: the renderer objects stay, so a
+        // prefab instance keeps its structure; only their meshes change, in one Undo step.
         void RegenerateLod(int lodIndex)
         {
-            if (ctx.LodGroup == null || (regenJob != null && regenJob.IsRunning)) return;
+            if (ctx.LodGroup == null || Busy) return;
             float ratio = RemakeShare(lodIndex);
             var core = LodPipelineOps.CoreOptions.Default;
             core.pixelError = buildPixelError;
             var group = ctx.LodGroup;
-            var job = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
+            var remake = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
             {
                 if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
@@ -1069,14 +1158,8 @@ namespace SashaRX.UnityMeshLab
                 else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD] Remake LOD{lodIndex}: {failed?.Message}");
                 requestRepaint?.Invoke();
             }, out string error);
-            if (job == null) { UvtLog.Warn($"[LOD] {error}"); return; }
-            job.Then((outcome, failed) => RegenJobEnded(job));
-            regenJob = job;
-            if (!job.Start())
-            {
-                regenJob = null;
-                UvtLog.Warn($"[LOD] Remake LOD{lodIndex}: {UiJob.BusyReason}");
-            }
+            if (remake == null) { UvtLog.Warn($"[LOD] {error}"); return; }
+            RunJob(remake, $"Remake LOD{lodIndex}");
         }
 
         void MoveRendererBetweenLods(Renderer renderer, int toLod)

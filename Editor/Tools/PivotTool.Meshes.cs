@@ -50,7 +50,8 @@ namespace SashaRX.UnityMeshLab
             // A job in flight is seen in the strip under the window, and ends by itself.
             if (JobBlockedBy != null || ReadingBlockedBy != null || MeshesBlockedBy is not string why) return;
             UiStatus.Line(UiState.Warning, why);
-            if (draft.Changed && UiActions.Button("Go to " + TreePart, "Shows the edits of the tree with Apply Names & Hierarchy and Revert."))
+            // Written out, not put together from the part's name: the guide finds a button by the words in the code.
+            if (draft.Changed && UiActions.Button("Go to Names & Tree", "Shows the edits of the tree with Apply Names & Hierarchy and Revert."))
                 ShowPart(Part.Tree);
             UiSection.Gap();
         }
@@ -117,7 +118,7 @@ namespace SashaRX.UnityMeshLab
                     if (written && target != null && target.fbxPath == modelPath)
                     {
                         // The node a pivot was placed on is another now: the point would stand elsewhere on it.
-                        if (Placed) resultLine += "; the new pivot placed before it was not written: place it again";
+                        if (Placed) resultLine += PivotDropped;
                         pivot = Vector3.zero;
                         leastBox = null;
                         draft = null;

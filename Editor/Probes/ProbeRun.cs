@@ -1168,7 +1168,7 @@ namespace SashaRX.UnityMeshLab
                     : "No place of the region can be reached from the NavMesh.");
             if (accepted.Length > 0 && accepted.Length < 4)
                 layout.Notes.Add($"Only {accepted.Length} probes: the open ground is smaller than {settings.MaxSpacing:0.#} m across, and fewer than four "
-                    + "probes make no tetrahedra, so no links are drawn. The probes of the rooms around join them in the scene.");
+                    + "probes have no light blended between them, so no links are drawn. The probes of the rooms around join them in the scene.");
             var edges = new List<(Vector3 a, Vector3 b)>();
             if (accepted.Length >= 4)
             {
@@ -1392,17 +1392,17 @@ namespace SashaRX.UnityMeshLab
             if (last.RoomCapsules > 0)
                 report.Notes.Add($"The rooms' player places kept from light through a wall by every step of the open space: {last.RoomCapsules}; at the end outside the probes "
                     + $"{last.RoomCapsulesOutside}, with light from behind a wall {last.RoomCapsulesLeaking}; pairs across the sun's shadow taken back for them: {optimizer.SunGapsTakenBack}"
-                    + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
+                    + (optimizer.RoomCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes around them: "
                         + string.Join(", ", optimizer.RoomCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (last.StreetCapsules > 0)
                 report.Notes.Add($"The ground's player places within {settings.StreetGuardReach:0.#} m of a room's wall kept from light through a wall by every step of the "
                     + $"open space: {last.StreetCapsules}; at the end outside the probes {last.StreetCapsulesOutside}, with a room's light from "
                     + $"behind a wall {last.StreetCapsulesLeaking}"
-                    + (optimizer.StreetCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes in their tetrahedra: "
+                    + (optimizer.StreetCapsulesFailedUnblamed.Count > 0 ? "; failing after a step with none of its probes around them: "
                         + string.Join(", ", optimizer.StreetCapsulesFailedUnblamed.Select(pair => $"{pair.Key} {pair.Value}")) : "") + ".");
             if (optimizer.SunGapsAdded > 0 || optimizer.SunGapsLeftToTheEdge > 0)
-                report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses an edge of the "
-                    + $"tetrahedra at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
+                report.Notes.Add($"Across the sun's shadow: {optimizer.SunGapsAdded} probes in {settings.SunGapRounds} passes, a pair where the shadow crosses a line "
+                    + $"between two probes at least {settings.SunGapLength:0.#} m long over the ground the player reaches."
                     + (optimizer.SunGapsLeftToTheEdge > 0 ? $" Left to the probes at the shadow's edge, within {ProbeOutdoorOptimizer.SunGapByAnEdgeProbe:0.#} m of one: {optimizer.SunGapsLeftToTheEdge} crossings." : ""));
             if (optimizer.PlacesLeftToTheBlend > 0)
                 report.Notes.Add($"Wrong by less than {settings.RepairFrom:0.#} times the tolerance: left to the blend of the probes that stand, "
@@ -1747,7 +1747,7 @@ namespace SashaRX.UnityMeshLab
                 + $"rooms around. A place fails when its probes' blend is off by more than {settings.SunTolerance:0.##} in the sun it sees or {settings.SkyTolerance:0.##} "
                 + $"in the sky, when probes behind a wall weigh over {settings.LeakTolerance:0.##}, or when it is outside the probes. "
                 + (settings.Optimize ? $"Probes against failing places: {curve}. " : "")
-                + $"Now {last.Probes} probes, {last.Tetrahedra} tetrahedra: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
+                + $"Now {last.Probes} probes: failing {last.Bad} of {last.Places} ({last.BadShare:P1}); the sun off {last.SunBad}, the sky off "
                 + $"{last.SkyBad}, light from behind a wall {last.Leaking}, outside the probes {last.Outside} (at the start {first.Outside}); mean error of the sun "
                 + $"{last.SunMean:0.000}, of the sky {last.SkyMean:0.000}."
                 + (last.RoomPlaces > 0 ? $" Points in the rooms by their openings checked with them: {last.RoomPlaces}, failing {last.RoomBad}; pairs taken back for making one fail: {optimizer.TakenBackForRooms}." : "")
@@ -1795,13 +1795,13 @@ namespace SashaRX.UnityMeshLab
             foreach (string name in names)
             {
                 if (!zones.TryGetValue(name, out var bounds))
-                    throw new InvalidOperationException($"The zone {name} is not in the scene {_scene.path}.");
+                    throw new InvalidOperationException($"The room {name} is not in the scene {_scene.path}.");
                 if (started) region.Encapsulate(bounds);
                 else region = bounds;
                 started = true;
             }
             if (!started)
-                throw new InvalidOperationException("No zone is selected.");
+                throw new InvalidOperationException("No room is ticked.");
             region.Expand(_settings.Margin * 2f);
             var snapshot = ProbeSceneCapture.Capture(_scene, region, _rules, _settings.ProxyMaxSize);
             // A named room the rules give no walls takes its shell by what the pieces are: its own large static ones
@@ -2480,7 +2480,7 @@ namespace SashaRX.UnityMeshLab
             // The room's own zone is the one selected in its run; its notes name it as the space read it.
             var note = layout?.Notes.FirstOrDefault(line => line.StartsWith(zone + ": no ", StringComparison.Ordinal))
                 ?? layout?.Notes.FirstOrDefault(line => line.Contains(": no probes") || line.Contains(": no place to start from"));
-            return note ?? $"{zone}: no probes, and its calculation gave no reason: its box may hold no free space of its own, or its zone "
+            return note ?? $"{zone}: no probes, and its calculation gave no reason: its box may hold no free space of its own, or the room "
                 + "was not found in the space read for it.";
         }
 

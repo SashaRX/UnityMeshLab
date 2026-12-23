@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
@@ -39,10 +40,19 @@ namespace SashaRX.UnityMeshLab.Tests
             return context;
         }
 
+        // Check All: every step to its end.
+        static List<BuildValidator.Issue> All(UvToolContext context)
+        {
+            var issues = new List<BuildValidator.Issue>();
+            using (var steps = BuildValidator.Steps(context, issues))
+                while (steps.MoveNext()) { }
+            return issues;
+        }
+
         [Test]
         public void FindingsAreWordedAsCleanupWordsThem()
         {
-            var issues = BuildValidator.Run(Context());
+            var issues = All(Context());
             string[] Of(BuildValidator.IssueGroup group) => issues.Where(i => i.group == group).Select(i => i.detail).ToArray();
 
             CollectionAssert.IsEmpty(Of(BuildValidator.IssueGroup.NullRefs));
@@ -58,6 +68,46 @@ namespace SashaRX.UnityMeshLab.Tests
             var context = Context();
             mesh.uv2 = new Vector2[4];
             CollectionAssert.IsEmpty(BuildValidator.Run(context).Where(i => i.group == BuildValidator.IssueGroup.Uv2Readable));
+        }
+
+        [Test]
+        public void ASaveIsCheckedWithoutReadingTheMeshes()
+        {
+            var issues = BuildValidator.Run(Context());
+            Assert.IsTrue(issues.Any(i => BuildValidator.IsBlocker(i.group)), "what stops a save is found");
+            CollectionAssert.IsEmpty(issues.Where(i => i.group == BuildValidator.IssueGroup.Topology), "mesh faults stop none: Check All reads them");
+        }
+
+        [Test]
+        public void AnObjectShownAtTwoLevelsIsSaidOnce()
+        {
+            var context = Context();
+            var first = context.MeshEntries[0];
+            context.MeshEntries.Add(new MeshEntry
+            {
+                include = true, renderer = first.renderer, meshFilter = first.meshFilter, originalMesh = mesh, fbxMesh = mesh, lodIndex = 1,
+            });
+            Assert.AreEqual(1, All(context).Count(i => i.group == BuildValidator.IssueGroup.Materials));
+        }
+
+        [Test]
+        public void AnObjectOfALevelWithoutAMeshIsFound()
+        {
+            var context = Context();
+            var empty = new GameObject("Crate_LOD1", typeof(MeshFilter), typeof(MeshRenderer));
+            empty.transform.SetParent(model.transform, false);
+            var group = model.AddComponent<LODGroup>();
+            group.SetLODs(new[]
+            {
+                new LOD(.5f, new Renderer[] { model.GetComponent<MeshRenderer>() }),
+                new LOD(.2f, new Renderer[] { empty.GetComponent<MeshRenderer>() }),
+                new LOD(.1f, new Renderer[] { empty.GetComponent<MeshRenderer>() }),
+            });
+            context.LodGroup = group;
+
+            var missing = BuildValidator.Run(context).Single(i => i.group == BuildValidator.IssueGroup.NullRefs);
+            Assert.AreSame(empty, missing.target, "it has no entry: a model is read without what has no mesh");
+            Assert.AreEqual("no mesh", missing.detail);
         }
     }
 }

@@ -281,13 +281,10 @@ namespace SashaRX.UnityMeshLab
                 var root = plan.model.transform;
                 var node = string.IsNullOrEmpty(path) ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 var mesh = node != null && node.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                var data = SidecarStore.Load(modelPath);
                 outcome.refusal = node == null ? $"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the model"
                     : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
                     : mesh == null ? $"'{node.name}' shows no mesh"
-                    : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
-                        ? $"UV2 or collision made in Mesh Lab for '{mesh.name}' is not in the FBX yet: press Overwrite FBX below first"
-                    : null;
+                    : SidecarStore.KeptFor(SidecarStore.Load(modelPath), new[] { mesh.name });
                 plan.split = node;
                 if (outcome.Done)
                     foreach (var t in root.GetComponentsInChildren<Transform>(true))
@@ -379,9 +376,7 @@ namespace SashaRX.UnityMeshLab
             if (node.GetComponent<SkinnedMeshRenderer>() != null) return $"'{node.name}' is skinned: its elements share its bones";
             if (mesh == null) return $"'{node.name}' shows no mesh";
             if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
-            if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
-                return $"UV2 or collision made in Mesh Lab for '{mesh.name}' is not in the FBX yet: press Overwrite FBX below first";
-            return null;
+            return SidecarStore.KeptFor(data, new[] { mesh.name });
         }
 
         // What an instance does to a node whose elements leave it, and the new node beside it would not do alike: the part
@@ -531,10 +526,7 @@ namespace SashaRX.UnityMeshLab
             if (other != null) return $"'{other.name}' and '{plan.mergeInto.name}' are of different LOD levels";
             var parent = plan.mergedAway.FirstOrDefault(t => t.childCount > 0);
             if (parent != null) return $"'{parent.name}' has children, which would leave with it: move them out first";
-            var data = SidecarStore.Load(plan.modelPath);
-            var named = meshes.Select(m => m.name).ToList();
-            if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
-                return "UV2 or collision made in Mesh Lab for one of the picked meshes is not in the FBX yet: press Overwrite FBX below first";
+            if (SidecarStore.KeptFor(SidecarStore.Load(plan.modelPath), meshes.Select(m => m.name).ToList()) is string kept) return kept;
             // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
             var placed = new HashSet<Transform>();
             foreach (var t in plan.mergedAway)

@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
         // Zones whose box holds other zones (a whole level filed as one zone): not matched as rooms.
         List<string> zoneGroups;
 
-        // The rooms of the shown result, or of the player space read for them (Find Rooms Automatically) while that scene is open.
+        // The rooms of the shown result, or of the player space read for them (Look for Rooms, or Calculate) while that scene is open.
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf != null && (foundRoomsOf == result || FoundInSpace) ? foundRooms : null;
 
         // The rooms were found in the player space read for them, not in a calculation's result.
@@ -53,7 +53,7 @@ namespace SashaRX.UnityMeshLab
             + "area of that name is replaced";
         const string FoundAreaName = "Found rooms";
 
-        string FindBlockedBy => run != null ? "A calculation is running: the rooms are found when it ends." : JobBlockedBy;
+        string FindBlockedBy => Calculating ? "A calculation is running: wait for its end, or cancel it." : JobBlockedBy;
 
         // The Areas step's classification: the rooms found in the geometry, whatever is or is not calculated yet.
         void DrawAutomaticAreas() => DrawFoundRooms(true);
@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
                     && UiActions.Button("Save as Rooms Area", SaveFoundHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
                     Later(SaveFoundRoomsArea);
                 GUILayout.FlexibleSpace();
-                if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the rooms' boxes in the Scene view"))
+                if (rooms != null && UiActions.Chip(ref showFoundRooms, "Show", "Draw the outline of each room's floor in the Scene view, with its name and area"))
                     SceneView.RepaintAll();
             }
             if (rooms == null)
@@ -201,6 +201,9 @@ namespace SashaRX.UnityMeshLab
             return match.zones > 1 && match.share < .9f ? $"{match.zone} +{match.zones - 1}" : match.zone;
         }
 
+        // The names Scene Rules give the rooms, in brackets after the words; nothing while no Room Name Prefix is set.
+        internal static string ByPrefix(string prefix) => string.IsNullOrEmpty(prefix) ? "" : $" ({prefix}*)";
+
         // How the found rooms stand to the scene's own (zones): how many lie in one, how many in none, which hold no room found.
         void DrawZoneSummary(List<ProbeFoundRoom> rooms)
         {
@@ -208,13 +211,13 @@ namespace SashaRX.UnityMeshLab
                 return;
             if (namedRooms.Count == 0)
             {
-                UiStatus.Line(UiState.Warning, $"The scene has no named room ({ProjectRules.zonePrefix}*): every room here is new.");
+                UiStatus.Line(UiState.Warning, $"The scene has no named room{ByPrefix(ProjectRules.zonePrefix)}: every room here is new.");
                 return;
             }
             var held = new HashSet<string>(foundRoomZones.Where(match => match.keys != null).SelectMany(match => match.keys));
             int inZones = foundRoomZones.Count(match => match.zone != null), over = foundRoomZones.Count(match => match.zone != null && match.zones > 1 && match.share < .9f);
             int fresh = rooms.Count - inZones;
-            UiStatus.Line(UiState.Ok, $"In named rooms ({ProjectRules.zonePrefix}*): {inZones} found in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)}"
+            UiStatus.Line(UiState.Ok, $"In named rooms{ByPrefix(ProjectRules.zonePrefix)}: {inZones} found in {held.Count} of {namedRooms.Count - (zoneGroups?.Count ?? 0)}"
                 + (over > 0 ? $", {over} of them over several." : "."),
                 "Found over several named rooms: no wall stands between those (an open doorway, a stair between floors), or one's box reaches over another's");
             if (fresh > 0)
@@ -248,7 +251,7 @@ namespace SashaRX.UnityMeshLab
         // each time: the scene may have changed since.
         void FindRoomsAutomatically() => StartSpaceRun();
 
-        // The player space read by Find Rooms Automatically: the rooms are found in it, the result on screen is left as it was.
+        // The player space read for Look for Rooms or for Calculate: the rooms are found in it, the result on screen is left as it was.
         // Read as Calculate's first part, the rooms found are matched with the calculation's own zones and the calculation
         // starts with those no name holds (CalculateWithFoundRooms); a read that fails or is cancelled starts nothing.
         void SpaceOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
@@ -259,7 +262,7 @@ namespace SashaRX.UnityMeshLab
             if (spaceChangedInRead && !(error == null && cancelled))
             {
                 ForgetSpaceRead();
-                SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Find the rooms again."), false);
+                SetStatus("The scene changed while where the player can be was read: nothing is kept. " + (calculate ? "Calculate again." : "Look for the rooms again."), false);
             }
             else if (error == null && cancelled)
                 SetStatus("Cancelled.", false);
@@ -281,7 +284,8 @@ namespace SashaRX.UnityMeshLab
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
                     // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
                     var calculated = new Dictionary<string, Bounds>(Zones());
-                    Later(() => FindRooms(spaceRead, calculated, CalculateWithFoundRooms));
+                    calculateWaits = true;
+                    Later(() => FindRoomsThenCalculate(calculated));
                 }
                 else
                 {
@@ -294,13 +298,35 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // The second part of Calculate, a job in the strip. Another tab may have started its own while the first part ran: the
+        // calculation waits for the end of that one, looking again every editor update, until its Cancel or the window's end.
+        void FindRoomsThenCalculate(Dictionary<string, Bounds> calculated)
+        {
+            if (!calculateWaits)
+                return;
+            if (spaceRead != null && JobBlockedBy != null)
+            {
+                Later(() => FindRoomsThenCalculate(calculated));
+                return;
+            }
+            calculateWaits = false;
+            if (spaceRead == null)
+            {
+                SetStatus(ChangedBeforeStart, false);
+                RequestRepaint?.Invoke();
+                return;
+            }
+            var scene = spaceReadScene;
+            FindRooms(spaceRead, calculated, CalculateWithFoundRooms, why => CalculateWithoutFoundRooms(scene, why));
+        }
+
         // Finding rooms is Calculate's own help, not its condition: a scene where the read of where the player can be fails
         // (no ground the player's colliders give) or finds nothing still has its named rooms calculated, as without the read.
         void CalculateWithoutFoundRooms(Scene scene, string why)
         {
             if (scene != SceneManager.GetActiveScene())
             {
-                SetStatus("The scene changed before the calculation could start: Calculate again.", false);
+                SetStatus(ChangedBeforeStart, false);
                 return;
             }
             UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
@@ -308,9 +334,9 @@ namespace SashaRX.UnityMeshLab
             {
                 // Another scene made active meanwhile is not calculated in its place.
                 if (scene != SceneManager.GetActiveScene())
-                    SetStatus("The scene changed before the calculation could start: Calculate again.", false);
+                    SetStatus(ChangedBeforeStart, false);
                 else if (MayStartNow())
-                    StartCalculationWith(null);
+                    WithDraft(() => StartCalculationWith(null));
             });
         }
 
@@ -327,7 +353,7 @@ namespace SashaRX.UnityMeshLab
         void SaveFoundRoomsAreaNow()
         {
             var rooms = FoundRooms;
-            if (!IsActive || rooms == null || rooms.Count == 0)
+            if (closed || rooms == null || rooms.Count == 0)
                 return;
             // Only the rooms the scene's zones do not hold already: a zone's room kept again would be calculated twice.
             var fresh = UnnamedFoundRooms(false);
@@ -410,11 +436,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The finder over the places of a result or of the player space read, on a worker, the places read out of the surface there too.
-        // matchWith: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found.
-        void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> matchWith = null, System.Action then = null)
+        // matchWith: the rooms they are matched with (null: the scene's zones by its names alone); then: called once they are found,
+        // for a calculation that waits for them; failed: called instead, with the reason, when they could not be looked for.
+        void FindRooms(ProbeRunResult of, Dictionary<string, Bounds> matchWith = null, System.Action then = null, System.Action<string> failed = null)
         {
             var surface = SurfaceOf(of);
-            if (surface == null)
+            if (closed || surface == null)
                 return;
             float column = surface.ColumnSize;
             List<ProbeFoundRoom> found = null;
@@ -441,14 +468,21 @@ namespace SashaRX.UnityMeshLab
                 }, stallSeconds: 0) // reads its token but gives no sign of life yet: no stall limit until it does
                 .Then((outcome, error) =>
                 {
-                    if (outcome == UiJobOutcome.Failed)
+                    if (outcome == UiJobOutcome.Failed && failed != null)
+                        failed(error.Message);
+                    else if (outcome == UiJobOutcome.Failed)
                         SetStatus("Rooms: " + error.Message, true);
                     // Said, or the status would go on promising the rooms, and with them a calculation that does not come.
                     else if (outcome == UiJobOutcome.Cancelled)
                         SetStatus("Cancelled.", false);
                     // A result or a player space read replaced meanwhile: its rooms are not the shown one's.
                     if (outcome != UiJobOutcome.Done || found == null || (of != result && of != spaceRead))
+                    {
+                        // The calculation that waited for them does not come: said, or the status would go on promising it.
+                        if (outcome == UiJobOutcome.Done && then != null)
+                            SetStatus(ChangedBeforeStart, false);
                         return;
+                    }
                     foundRooms = found;
                     // A pick is a place in the old list: another room may stand there now.
                     foundRoomPicked = -1;
@@ -462,7 +496,11 @@ namespace SashaRX.UnityMeshLab
                     if (then != null)
                         Later(() => then());
                 });
-            if (!Run(job))
+            if (Run(job))
+                return;
+            if (failed != null)
+                failed(JobBlockedBy ?? "another job is running");
+            else
                 SetStatus(JobBlockedBy ?? "The rooms could not be looked for now.", true);
         }
 

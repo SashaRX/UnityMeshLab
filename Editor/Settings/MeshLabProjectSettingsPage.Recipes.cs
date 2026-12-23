@@ -217,7 +217,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiFields.Label(row.Label, PrepareHelp.TryGet(row.Check, out var hint) ? hint.Why : row.Label);
+                UiFields.Label(row.Check, PrepareHelp.TryGet(row.Check, out var hint) ? hint.Why : row.Check);
                 var level = row.Get(requirements);
                 var picked = (RequirementLevel)EditorGUILayout.EnumPopup(level, GUILayout.Width(UiTheme.RowWideButtonWidth));
                 if (picked != level) row.Set(requirements, picked);

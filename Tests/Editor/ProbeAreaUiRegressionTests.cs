@@ -343,7 +343,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AStartWaitingForTheReadIsDroppedWhenTheTabIsLeft()
+        public void AStartWaitingForTheReadGoesOnWhenTheTabIsLeftAndIsDroppedWhenTheWindowCloses()
         {
             tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
             DrawScope();
@@ -361,11 +361,52 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.RefreshAreaScopeAfterGui();
             read = UiJob.Current;
             Assert.IsNotNull(read, "A second read was started");
+            bool behind = false;
+            tool.AfterAreaRead(() => behind = true);
+            tool.OnDeactivate();
+            Assert.IsFalse(behind, "The view's read is asked to stop, not over yet");
+            CollisionGenerateJobTests.Pump(read);
+            Assert.IsTrue(behind, "The tab left meanwhile: what the user started goes on");
+            Assert.IsNull(UiJob.Current);
+
+            tool.OnActivate(null, null);
+            DrawScope();
+            tool.RefreshAreaScopeAfterGui();
+            read = UiJob.Current;
+            Assert.IsNotNull(read, "A third read was started");
             bool dropped = true;
             tool.AfterAreaRead(() => dropped = false);
             tool.OnDeactivate();
+            tool.OnWindowClosing();
             CollisionGenerateJobTests.Pump(read);
-            Assert.IsTrue(dropped, "The tab left meanwhile: the start is dropped with the read");
+            Assert.IsTrue(dropped, "The window is gone: nothing starts in it");
+            Assert.IsNull(UiJob.Current);
+        }
+
+        // A calculation reads the areas itself before it starts: that read is the calculation's, not the view's.
+        [Test]
+        public void ACalculationsOwnReadGoesOnWhenTheTabIsLeftAndShownAgain()
+        {
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Street, namePrefix = "Chosen_" });
+            bool started = false;
+            tool.RefreshBeforeRun(() => started = true);
+            var read = UiJob.Current;
+            Assert.IsNotNull(read, "The start reads the areas");
+            tool.OnDeactivate();
+            Assert.IsTrue(read.IsRunning);
+            tool.OnActivate(null, null);
+            Assert.IsTrue(read.IsRunning);
+            CollisionGenerateJobTests.Pump(read);
+            Assert.IsTrue(started, "Neither leaving the tab nor the return stopped it");
+
+            started = false;
+            tool.RefreshBeforeRun(() => started = true);
+            read = UiJob.Current;
+            Assert.IsNotNull(read);
+            tool.OnDeactivate();
+            tool.OnWindowClosing();
+            CollisionGenerateJobTests.Pump(read);
+            Assert.IsFalse(started, "The window is gone: nothing starts in it");
             Assert.IsNull(UiJob.Current);
         }
 

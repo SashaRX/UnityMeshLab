@@ -1,7 +1,7 @@
-// LightProbesHeader.cs — what stands over the Light Probes tab's steps: while a calculation goes on, its bar with Cancel;
-// under it one line with the tab's state at the left (the room and the stage of the run, else the last result in a few words
-// with its state as an icon) and the tab's two switches at the right (Show in Scene, Scene Rules). An error is a message
-// box under the line: it is what the user has to act on.
+// LightProbesHeader.cs — what stands over the Light Probes tab's steps: one line with the tab's state at the left (the room and
+// the stage of a calculation going on, else the last result in a few words with its state as an icon) and what the Scene view
+// shows at the right (Show in Scene, Scene Panel) with Scene Rules; under it the "Next:" line. An error is a message box under the
+// line: it is what the user has to act on. A calculation's bar with Cancel is the window's, in the strip at its bottom.
 
 using System;
 using UnityEditor;
@@ -12,6 +12,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed partial class LightProbesTool
     {
         const string ShowInSceneHelp = "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is.";
+        const string ScenePanelHelp = "The panel in the lower left corner of the Scene view: what each colour means, which probes are drawn and from how far, the next "
+            + "problem place, Inspect a point. Off: the probes stay, the panel is gone. It is there only while Show in Scene is on.";
         const string SceneRulesHelp = "Optional, in Project Settings: how this project names its rooms and containers, what is glass, the player's layer.";
 
         // What the header shows, read once a frame on Layout: a run ends between two events of a frame, and what is drawn
@@ -51,13 +53,19 @@ namespace SashaRX.UnityMeshLab
                 headerState = UiState.Running;
                 return;
             }
+            if (calculateWaits)
+            {
+                headerLine = WaitingLine() + ".";
+                headerState = UiState.Running;
+                return;
+            }
             headerLine = string.IsNullOrEmpty(status) ? null : OnScreen(StatusText);
             headerState = StatusState;
         }
 
         void DrawHeaderSwitches()
         {
-            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp))
+            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp) | UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp))
                 SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
                 OpenSceneRules();
@@ -65,7 +73,8 @@ namespace SashaRX.UnityMeshLab
 
         static void OpenSceneRules() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
 
-        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
+        // What a running calculation's bar in the window's strip says: short, so a narrow window does not cut it; the stage is on
+        // the tab's own line (RunStage).
         string RunLine()
         {
             string where;
@@ -81,7 +90,10 @@ namespace SashaRX.UnityMeshLab
             return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
         }
 
-        // The room and the stage a run is at (the bar above counts).
+        // Between the two parts of a calculation (FindRoomsThenCalculate).
+        static string WaitingLine() => JobBlockedBy != null ? "Finding rooms: waits for the other job to end" : "Finding rooms";
+
+        // The room and the stage a run is at (its bar in the window's strip counts).
         string RunStage()
         {
             string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";

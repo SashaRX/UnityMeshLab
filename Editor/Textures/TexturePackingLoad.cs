@@ -17,7 +17,8 @@ namespace SashaRX.UnityMeshLab
         private Task<Color32[]> pixelAllocation;
         private Task<SourceLease> leaseTask;
         private SourceLease lease;
-        private Task validation;
+        // The last look at the file, and the image itself: a look at all its pixels is none for the editor's thread.
+        private Task<TexturePackingImage> validation;
         private readonly string sourcePath;
         private UnityWebRequest request;
         private Texture2D texture;
@@ -66,6 +67,7 @@ namespace SashaRX.UnityMeshLab
                 streamStamp = source.Stamp;
                 var image = TexturePackingImage.DecodeStream(path, source.Input, token);
                 source.Validate(token);
+                _ = image.Opaque;
                 return image;
             }
         }
@@ -179,12 +181,17 @@ namespace SashaRX.UnityMeshLab
             {
                 var token = cancellation.Token;
                 var source = lease;
-                validation = Task.Run(() => source.Validate(token), token);
+                var read = new TexturePackingImage(texture.width, texture.height, pixels);
+                validation = Task.Run(() =>
+                {
+                    source.Validate(token);
+                    _ = read.Opaque;
+                    return read;
+                }, token);
                 return false;
             }
             if (!validation.IsCompleted) return false;
-            validation.GetAwaiter().GetResult();
-            image = new TexturePackingImage(texture.width, texture.height, pixels);
+            image = validation.GetAwaiter().GetResult();
             return true;
         }
 

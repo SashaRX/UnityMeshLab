@@ -196,6 +196,97 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty((ICollection)Method("ChangedOnDisk").Invoke(null, new[] { Call(panel, "FilesAsRead", true) }));
         }
 
+        [UnityTest]
+        public IEnumerator AnImageWithoutAnAlphaPutIntoAlphaIsReadByItsRed()
+        {
+            Write(Path.Combine(folder, "grey.tga"), new Color32(90, 90, 90, 255));
+            Write(Path.Combine(folder, "cutout.tga"), new Color32(10, 20, 30, 40));
+            object alpha = AlphaSlot("mrca");
+            Call(panel, "Assign", Get(panel, "mrca"), alpha, Path.Combine(folder, "grey.tga"));
+            Assert.AreEqual(3, Field(alpha, "channel"), "nothing is known of the image before it is read");
+            yield return Until(() => !panel.Working);
+            Assert.AreEqual(0, Field(alpha, "channel"));
+            Assert.AreEqual("This image has no alpha: its R is read.", AlphaWords(alpha));
+
+            Call(panel, "Assign", Get(panel, "mrca"), alpha, Path.Combine(folder, "cutout.tga"));
+            yield return Until(() => !panel.Working);
+            Assert.AreEqual(3, Field(alpha, "channel"), "the next image has an alpha to read");
+            Assert.IsNull(AlphaWords(alpha));
+        }
+
+        [UnityTest]
+        public IEnumerator AnImageReadAlreadyIsPutIntoAlphaTheSameWay()
+        {
+            Write(Path.Combine(folder, "grey.tga"), new Color32(90, 90, 90, 255));
+            Drop("mrca", "grey.tga");
+            yield return Until(() => !panel.Working);
+            object alpha = AlphaSlot("albedo");
+            Call(panel, "Assign", Get(panel, "albedo"), alpha, Path.Combine(folder, "grey.tga"));
+            Assert.AreEqual(0, Field(alpha, "channel"));
+        }
+
+        [UnityTest]
+        public IEnumerator TheChannelOfASavedSlotAndOneChosenByHandStay()
+        {
+            string grey = Path.Combine(folder, "grey.tga");
+            Write(grey, new Color32(90, 90, 90, 255));
+            object saved = AlphaSlot("mrca"), chosen = AlphaSlot("albedo");
+            SetField(saved, "path", grey);
+            Call(panel, "ReloadSources");
+            Call(panel, "Assign", Get(panel, "albedo"), chosen, grey);
+            Call(panel, "ReadChannel", chosen, 2);
+            yield return Until(() => !panel.Working);
+            Assert.AreEqual(3, Field(saved, "channel"), "a slot kept from before is packed as it was");
+            Assert.AreEqual("This image has no alpha: the channel is white.", AlphaWords(saved), "and says what that comes to");
+            Assert.AreEqual(2, Field(chosen, "channel"));
+            Assert.IsNull(AlphaWords(chosen));
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelledSecondReadingSaysNothingOfAFileReadAgain()
+        {
+            string source = Path.Combine(folder, "paint.tga");
+            Write(source, new Color32(1, 2, 3, 4));
+            Drop("albedo", "paint.tga");
+            yield return Until(() => !panel.Working);
+            Call(panel, "ReadAgain", new List<string> { source });
+            StringAssert.Contains("read again", (string)Get(panel, "changedNote"));
+            panel.CancelWork();
+            Assert.IsFalse(panel.Working);
+            Assert.IsEmpty((string)Get(panel, "changedNote"));
+            Assert.AreEqual(1, ((ICollection)Get(panel, "loaded")).Count, "the picture read before is still the slot's");
+        }
+
+        [UnityTest]
+        public IEnumerator AnImageWhoseReadingWasCancelledSaysHowToReadIt()
+        {
+            Write(Path.Combine(folder, "a.tga"), new Color32(1, 2, 3, 4));
+            Drop("albedo", "a.tga");
+            panel.CancelWork();
+            var failure = Assert.Throws<TargetInvocationException>(() => Call(panel, "BuildPreview", Get(panel, "albedo")));
+            StringAssert.Contains("a.tga is not read yet: press Read Files Again", failure.InnerException.Message);
+            Call(panel, "ReloadSources");
+            yield return Until(() => !panel.Working);
+            Assert.DoesNotThrow(() => Call(panel, "BuildPreview", Get(panel, "albedo")));
+        }
+
+        [Test]
+        public void AnAlphaIsOneOnlyWhereSomePixelIsNotWhite()
+        {
+            var white = new Color32(1, 2, 3, 255);
+            Assert.IsTrue(new TexturePackingImage(2, 1, new[] { white, white }).Opaque);
+            Assert.IsFalse(new TexturePackingImage(2, 1, new[] { white, new Color32(1, 2, 3, 254) }).Opaque);
+        }
+
+        object AlphaSlot(string outputField) => ((Array)Field(Get(panel, outputField), "slots")).GetValue(3);
+
+        // What the row says of the image it holds.
+        string AlphaWords(object slot)
+        {
+            object source = ((IDictionary)Get(panel, "loaded"))[Field(slot, "path")];
+            return (string)Method("AlphaWords").Invoke(null, new[] { slot, Field(source, "image") });
+        }
+
         void Drop(string outputField, string file)
         {
             object output = Get(panel, outputField);

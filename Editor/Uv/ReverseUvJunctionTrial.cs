@@ -71,7 +71,6 @@ namespace SashaRX.UnityMeshLab
                     reuseOccupancySnapshots = options.reuseOccupancySnapshots,
                     burstFootprintRaster = options.burstFootprintRaster,
                     footprintSearchApi = options.footprintSearchApi,
-                    queryBackend=options.queryBackend, queryApi=options.queryApi,
                     maxAtlasSize = options.maxAtlasSize, projectionReach = options.projectionReach, normalDot = options.normalDot,
                     maxAnisotropy = options.maxAnisotropy, preserveProjectedOverlap = options.preserveProjectedOverlap,
                     boundaryToleranceTexels = options.boundaryToleranceTexels, relativeStretchTolerance = options.relativeStretchTolerance,

@@ -154,7 +154,9 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             SceneChanges(OnSceneChanged, true);
-            VisibilityKeptResult.TabWatches = true;
+            Imports(OnGeometryImported, true);
+            watching = true;
+            VisibilityKeptResult.TabWatches = results != null;
             SelectionChanges(OnSelectionChanged, true);
             // The tab's own renderer switches are no change to the scenes the kept places were read from.
             VisibilityWalkingCache.OwnToggles = ownToggles;
@@ -189,10 +191,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
+            Imports(OnGeometryImported, false);
+            watching = scenesWaiting = false;
             VisibilityKeptResult.TabWatches = false;
             TurnedOffEvents(false);
-            StopKeeping();
+            // A result being written is written to its end, and lets the reload go there (StopKeeping).
+            if (!keepingWrites) StopKeeping();
         }
+
+        // Between the first showing of the tab and the window's closing: the scenes are watched, shown or not.
+        bool watching;
 
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
         protected override bool OwnWork => task != null;
@@ -216,6 +224,8 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.settings.Clone();
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
             runStaleWhy = null;
+            runLoaded = VisibilityKeptResult.Loaded();
+            VisibilitySceneChanges.ForgetMade();
             needsRules = false;
             ownToggles.Clear();
             // Places read under player rules since changed in Project Settings are read again.
@@ -340,7 +350,9 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
+            // A result out of date is watched on while the user takes it as it is: what changes next was not part of that.
+            bool result = Running || results != null && (!stale || useStale);
+            bool watched = result || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched) return;
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
             // light); a read under way has no region yet to tell by, and a failed one is tried again.
@@ -350,9 +362,16 @@ namespace SashaRX.UnityMeshLab
                 preview.SceneChanged();
                 Repaint();
             }
-            string what = Running || (results != null && !stale) ? VisibilitySceneChanges.First(ref stream, ReadOf()) : null;
-            if (what == null) return;
-            // The result shown goes out of date either way; a run in flight gives one that is, too.
+            string what = result ? VisibilitySceneChanges.First(ref stream, ReadOf()) : null;
+            if (what != null) OutOfDate(what);
+        }
+
+        // A model or a prefab imported again gives the scenes other walls, and Unity tells of it as of no change in them.
+        void OnGeometryImported(string what) => OutOfDate(what);
+
+        // The result shown goes out of date; a run in flight gives one that is, too.
+        void OutOfDate(string what)
+        {
             if (results != null) MarkStale(what);
             if (Running) runStaleWhy ??= what;
             Repaint();
@@ -361,18 +380,23 @@ namespace SashaRX.UnityMeshLab
         // What the run in flight read, or else the one whose result is shown. While the scenes are still being read it is not known.
         VisibilitySceneChanges.Read ReadOf()
         {
-            var scene = Running ? running : resultScene;
+            // The job that looks at prefabs or saves them is no run: the result it is about is the one shown.
+            bool run = Running && !removing;
+            var scene = run ? running : resultScene;
             return new VisibilitySceneChanges.Read
             {
-                renderers = scene?.readRenderers, materials = scene?.readMaterials, settings = Running ? runSettings : resultSettings, toggled = ownToggles,
+                renderers = scene?.readRenderers, materials = scene?.readMaterials, objects = scene?.readObjects,
+                settings = run ? runSettings : resultSettings, toggled = ownToggles, changedSince = !run && stale,
             };
         }
 
-        // The first change is the one named: the result was good until it.
+        // The first change is the one named: the result was good until it. One the user took all the same (useStale) was taken
+        // as it was then: the next change is named, and asked about again.
         void MarkStale(string what)
         {
-            if (stale) return;
+            if (stale && !useStale) return;
             stale = true;
+            useStale = false;
             staleWhy = what;
             if (!EditorApplication.isPlaying) VisibilityKeptResult.Changed(what);
         }
@@ -381,6 +405,12 @@ namespace SashaRX.UnityMeshLab
         {
             ObjectChangeEvents.changesPublished -= handler;
             if (on) ObjectChangeEvents.changesPublished += handler;
+        }
+
+        static void Imports(Action<string> handler, bool on)
+        {
+            VisibilityKeptResult.GeometryImported -= handler;
+            if (on) VisibilityKeptResult.GeometryImported += handler;
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -400,6 +430,15 @@ namespace SashaRX.UnityMeshLab
                 if (now - lastRepaint > .2) { lastRepaint = now; Repaint(); }
                 return;
             }
+            // The run held the scripts' reload off; it is not let go before the result is being kept (Keep holds it from then).
+            EditorApplication.LockReloadAssemblies();
+            try { Finish(); }
+            finally { EditorApplication.UnlockReloadAssemblies(); }
+        }
+
+        // The calculation is over: its result is shown and kept.
+        void Finish()
+        {
             var finished = task;
             var scene = running;
             long rays = progress.rays;
@@ -417,7 +456,18 @@ namespace SashaRX.UnityMeshLab
             }
             scene.ReleaseGeometry();
             Take(finished.Result, scene, runSettings);
+            resultLoaded = runLoaded;
+            resultTime = DateTime.Now;
+            if (Gone())
+            {
+                Drop();
+                SetStatus("The scenes this was calculated in were closed before it was over: no result. Press Calculate for those open now.", true);
+                // The result kept for the scenes open now, when there is one.
+                Later(ScenesChanged);
+                return;
+            }
             if (runStaleWhy != null) MarkStale(runStaleWhy);
+            MarkOtherScenes();
             int verified = byRender - trustedHidden;
             string rendered = (verified > 0 ? $", {verified:N0} shown in no rendered view, verified from all eyes in reach" : "")
                 + (trustedHidden > 0 ? $", {trustedHidden:N0} shown in no rendered view, taken as hidden from their nearest eyes" : "");
@@ -425,7 +475,8 @@ namespace SashaRX.UnityMeshLab
             string message = ResultWords();
             UvtLog.Info($"[Visibility] {message} {runDetails} {rays:N0} rays{rendered}. {timing}");
             SetStatus(message, false);
-            Keep(DateTime.Now);
+            // Kept for the scenes open now, which are to be the ones it is of: their own kept result stands.
+            if (VisibilityKeptResult.Loaded() == resultLoaded) Keep(resultTime);
         }
 
         // A result to show, from a run or as kept on disk.
@@ -437,6 +488,10 @@ namespace SashaRX.UnityMeshLab
             resultSettings = settings;
             stale = useStale = false;
             staleWhy = null;
+            resultScenes = resultLoaded = toldLoaded = null;
+            resultKept = false;
+            // With none to watch for here, the one kept on disk is watched without the tab (VisibilityKeptResult).
+            VisibilityKeptResult.TabWatches = watching && found != null;
             // What the player partly sees is asked for anew with each result.
             alsoMostly = false;
             eyeLines = null;
@@ -484,6 +539,7 @@ namespace SashaRX.UnityMeshLab
             task = null;
             running = null;
             clock.Stop();
+            ScenesSettled();
             Repaint();
         }
 
@@ -607,7 +663,7 @@ namespace SashaRX.UnityMeshLab
                 "Every floor within the reach below, with no wall in the way, is tried too, and again from each floor so reached. " +
                 "Off: only what can be walked to.", s.parkour);
             if (s.parkour)
-                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands. " +
+                UiFields.NumberRow("Reach, m", "Climb: the highest floor the player gets up onto from where it stands. " +
                     "Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
                     "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
                 {
@@ -749,14 +805,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The blockers' fold header: what is on, so the fold can stay shut.
-        static string BlockersSummary(VisibilitySettings s)
+        internal static string BlockersSummary(VisibilitySettings s)
         {
-            var on = new List<string>();
-            if (s.cutoutOccludes) on.Add("foliage and fences block");
-            if (s.terrainOccludes) on.Add("terrain blocks");
-            if (s.glassClear) on.Add("glass clear");
-            if (s.doorsOpen) on.Add("doors open");
-            return on.Count == 0 ? "everything blocks" : string.Join(", ", on);
+            var not = new List<string> { s.glassClear ? "glass" : "transparent materials" };
+            if (s.doorsOpen) not.Add("doors");
+            if (!s.cutoutOccludes) not.Add("foliage and fences");
+            if (!s.terrainOccludes) not.Add("terrain");
+            return "all but " + string.Join(", ", not);
         }
 
         void DrawBlockers(VisibilitySettings s)
@@ -820,7 +875,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
             else if (removing)
-                UiStatus.Line(UiState.Running, "Saving prefabs: the progress and Cancel are in the strip at the bottom of the window.");
+                UiStatus.Line(UiState.Running, removingWords + ": the progress and Cancel are in the strip at the bottom of the window.");
             else
             {
                 UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");
@@ -873,7 +928,7 @@ namespace SashaRX.UnityMeshLab
             }
             void Search()
             {
-                string filter = UiFields.Search(state.filter);
+                string filter = UiFields.Search(state.filter, "Shows only the objects whose name, or a parent's, holds this text. Empty: all of them.");
                 if (filter != state.filter) { state.filter = filter; changed = true; }
             }
             UiFlow.Toolbars(UiColumns.ResultWidth, States, Search, tooFarCount > 0 ? UiTheme.ToolbarJoinWidth : UiTheme.ResultMinWidth);
@@ -883,6 +938,7 @@ namespace SashaRX.UnityMeshLab
 
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawSceneLayers, DrawListActions);
             DrawNeverSeen();
+            DrawNothingListed();
             DrawList();
             if (state.showSeenFrom) DrawSeenFromLine();
         }
@@ -942,7 +998,11 @@ namespace SashaRX.UnityMeshLab
                     "Only never seen objects sunk under the ground: the player walks over them and there is no lower storey they could stand in.", state.underGroundOnly),
                 () => clear = UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
                     set == null ? "No filter is set." : null));
-            if (!clear) return;
+            if (clear) ClearFilter();
+        }
+
+        void ClearFilter()
+        {
             state.minSeen = 0f;
             state.maxSeen = 100f;
             state.minSize = 0f;
@@ -964,6 +1024,26 @@ namespace SashaRX.UnityMeshLab
             if (state.maxNearest > 0f) parts.Add($"seen from within {state.maxNearest:0.##} m");
             if (state.underGroundOnly) parts.Add("under the ground only");
             return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+
+        // Read on the layout pass: the event after it lays out the same.
+        bool nothingListed;
+
+        // An empty list with a search or a filter set looks like a result without such objects.
+        void DrawNothingListed()
+        {
+            if (Event.current.type == EventType.Layout)
+                nothingListed = listed.Count == 0 && (!string.IsNullOrWhiteSpace(state.filter) || FilterSummary() != null);
+            if (!nothingListed) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.NotRun, "No object of the chosen states passes the search and the filter.");
+                if (!UiActions.Row("Clear Both", "Empties the search and the filter: every object of the chosen states is listed again.", UiTheme.RowWideButtonWidth)) return;
+                state.filter = "";
+                ClearFilter();
+                listDirty = true;
+                Repaint();
+            }
         }
 
         bool Passes(VisibilityResult r)
@@ -1117,7 +1197,8 @@ namespace SashaRX.UnityMeshLab
                     Frame(r);
                 }
                 // Turning back on is always allowed; turning off only by a result that still describes the scene.
-                string tooltip = off ? "Turns the object's meshes back on." : "Turns the object's meshes off in this scene, whatever its state. Its colliders stay. " + ShadowWords;
+                string tooltip = off ? "Turns the object's meshes back on." : "Turns the object's meshes off in this scene, whatever its state. Its colliders stay. " + ShadowWords +
+                    (r.NeverSeen ? "" : " " + SeenMeans);
                 if (UiActions.Row(off ? "On" : "Off", tooltip, UiTheme.RowButtonWidth, UiRole.Neutral, gone ?? (off ? null : TurnOffBlockedBy())))
                     SetRenderers(new[] { r }, off, off ? "Turn objects on" : "Turn hidden objects off");
             }

@@ -2,8 +2,10 @@
 // through a change of settings, what is said of a save, and a failure in the names of the fields.
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
@@ -40,6 +42,47 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsEmpty(FoliageLeafMaterials.Guess(new[] { material, material }), "Of several, one that says nothing is not guessed.");
             }
             finally { Object.DestroyImmediate(material); }
+        }
+
+        [Test]
+        public void TheGuessIsOfferedAgainAfterAWrongTick()
+        {
+            var materials = Array.ConvertAll(new[] { "Oak_Leaves", "Oak_Bark", "Oak_Twig" }, name => new Material(Shader.Find("Standard")) { name = name });
+            Material leaves = materials[0], bark = materials[1];
+            try
+            {
+                var likely = FoliageLeafMaterials.Guess(materials);
+                CollectionAssert.AreEqual(new[] { leaves }, likely);
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, materials), "all are ticked");
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new[] { bark }), "the wrong one was unticked");
+                Assert.IsTrue(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new Material[0]));
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, likely, new[] { leaves }), "the guess is ticked");
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, new Material[0], materials), "nothing looks like leaves");
+                Assert.IsFalse(FoliageNormalsTool.OffersLikelyLeaves(materials, materials, new[] { bark }), "a guess that takes everything is none");
+            }
+            finally { foreach (var material in materials) Object.DestroyImmediate(material); }
+        }
+
+        [Test]
+        public void ADeletedMaterialLeavesTheListsAndTheTicks()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var leaves = new Material(Shader.Find("Standard")) { name = "Oak_Leaves" };
+            var bark = new Material(Shader.Find("Standard")) { name = "Oak_Bark" };
+            try
+            {
+                leaf.renderer.sharedMaterials = new[] { bark, leaves };
+                tool.settings.selection = FoliageFaceSelection.SelectedMaterials;
+                tool.SetRoot(leaf.root);
+                CollectionAssert.AreEqual(new[] { leaves }, tool.settings.materials);
+                Object.DestroyImmediate(leaves);
+                tool.OnRefresh();
+                Assert.IsEmpty(tool.settings.materials);
+                Assert.AreEqual("Tick at least one leaf material.", tool.NothingTicked);
+            }
+            finally { if (leaves) Object.DestroyImmediate(leaves); Object.DestroyImmediate(bark); }
         }
 
         [Test]
@@ -114,6 +157,135 @@ namespace SashaRX.UnityMeshLab.Tests
             task = tool.Run(Stage.Transfer);
             yield return FoliageNormalsToolTests.Await(task);
             Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator AStageSaysWhatItHoldsAndWarnsOfLeavesOutOfReach()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.SetRoot(leaf.root);
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+            Assert.AreEqual("1 mesh", tool.StageRow(Stage.Capture, null).Summary);
+            Assert.AreEqual($"{tool.pipeline.Envelope.TriangleCount:N0} triangles", tool.StageRow(Stage.Envelope, null).Summary);
+            var normals = tool.StageRow(Stage.Transfer, null);
+            Assert.AreEqual($"{tool.pipeline.TransferDiagnostics.transferred:N0} vertices", normals.Summary);
+            Assert.AreEqual(UiState.Ok, normals.State);
+            tool.pipeline.TransferDiagnostics.misses = 3;
+            normals = tool.StageRow(Stage.Transfer, null);
+            Assert.That(normals.Summary, Does.EndWith(", 3 too far"));
+            Assert.AreEqual(UiState.Warning, normals.State);
+        }
+
+        // ── Its place in the window and in the scene ──
+
+        [UnityTest]
+        public IEnumerator TheUnsavedWorkIsOnThePlantThatWasReadWhateverTheWindowShows()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            // A parent with no LODGroup and no mesh of its own: no model of the window's.
+            var oak = new GameObject("Oak");
+            try
+            {
+                leaf.root.transform.SetParent(oak.transform);
+                tool.SetRoot(oak);
+                var task = tool.Run(Stage.Transfer);
+                Assert.AreSame(oak, ((IUvToolWorkRoot)tool).WorkRoot, "from the start of the run, before the leaves are read");
+                yield return FoliageNormalsToolTests.Await(task);
+                Assert.AreEqual("the new leaf normals", tool.Unsaved, tool.pipeline.Status);
+                Assert.AreSame(oak, ((IUvToolWorkRoot)tool).WorkRoot);
+            }
+            finally
+            {
+                leaf.root.transform.SetParent(null);
+                Object.DestroyImmediate(oak);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator AFailureOfThePlantLeftBehindIsSaidByItsName()
+        {
+            using var first = new FoliageNormalTransferTests.Fixture();
+            using var second = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            first.root.name = "Oak";
+            Selection.activeGameObject = first.root;
+            tool.OnActivate(null, null);
+            tool.settings.proxyRadiusScale = 3; // the shape well away from every leaf
+            tool.settings.maxTransferDistance = 1e-6f;
+            LogAssert.Expect(LogType.Error, new Regex("No normals transferred"));
+            var task = tool.Run(Stage.Transfer);
+            Selection.activeGameObject = second.root;
+            tool.FollowSelection();
+            Assert.AreSame(first.root, tool.root, "the run goes on for its plant");
+            yield return FoliageNormalsToolTests.Await(task);
+            for (int i = 0; i < 10 && tool.root != second.root; i++) yield return null;
+            Assert.AreSame(second.root, tool.root);
+            Assert.IsNull(tool.pipeline.Failure);
+            Assert.That(tool.Outcome, Does.StartWith("'Oak': No leaf is near enough"));
+            tool.SetRoot(first.root);
+            Assert.IsNull(tool.Outcome, "said once, beside the plant that took the tab");
+        }
+
+        [UnityTest]
+        public IEnumerator ARunAfterApplyToSceneReadsTheModelsOwnNormals()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var filter = leaf.root.GetComponent<MeshFilter>();
+            var own = leaf.mesh.normals;
+            var applied = new List<Mesh>();
+            try
+            {
+                tool.SetRoot(leaf.root);
+                var task = tool.Run(Stage.Transfer);
+                yield return FoliageNormalsToolTests.Await(task);
+                tool.ApplyToScene();
+                Undo.FlushUndoRecordObjects();
+                applied.Add(filter.sharedMesh);
+                Assert.IsFalse(leaf.mesh == filter.sharedMesh, tool.pipeline.Status);
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(filter.sharedMesh) == leaf.mesh);
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(leaf.mesh) == leaf.mesh);
+
+                // The second part turns out to be wood: it has the leaf normals on the copy in the scene.
+                tool.settings.selection = FoliageFaceSelection.SelectedSubmeshIndices;
+                tool.settings.submeshes = new[] { 0 };
+                tool.SettingsChanged();
+                Assert.AreEqual(Stage.Capture, tool.StaleStage);
+                task = tool.Run(Stage.Transfer);
+                yield return FoliageNormalsToolTests.Await(task);
+                Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+                var target = tool.pipeline.Targets.Single();
+                Assert.IsTrue(target.source == leaf.mesh, "The model's mesh, which a save writes into.");
+                CollectionAssert.AreEqual(own, target.localNormals);
+
+                tool.ApplyToScene();
+                Undo.FlushUndoRecordObjects();
+                applied.Add(filter.sharedMesh);
+                var normals = filter.sharedMesh.normals;
+                foreach (int vertex in filter.sharedMesh.GetIndices(1)) Assert.AreEqual(own[vertex], normals[vertex], "The wood has its own normals back.");
+                Undo.PerformUndo();
+                Assert.IsTrue(filter.sharedMesh == applied[0]);
+                Assert.IsTrue(tool.pipeline.CanApply, "The copy before stands for the same mesh: the result still fits the plant.");
+
+                applied[0].colors = new Color[applied[0].vertexCount];
+                Assert.IsTrue(FoliageAppliedMeshes.ModelOf(applied[0]) == applied[0], "A copy edited since is a mesh of its own.");
+                Assert.IsFalse(tool.pipeline.CanApply);
+                Assert.That(FoliageFbxExport.Problem(applied[0], false), Does.Contain("put the model's own mesh back"));
+            }
+            finally
+            {
+                filter.sharedMesh = leaf.mesh;
+                Undo.ClearAll();
+                foreach (var mesh in applied) if (mesh) Object.DestroyImmediate(mesh);
+            }
         }
 
         [UnityTest]

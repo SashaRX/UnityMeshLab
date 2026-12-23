@@ -190,12 +190,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Unity test workflow can only compile this package when a Unity
-      # licence secret is configured, and Unity disabled manual Personal-tier
-      # activation in 2024 — so on a free seat nothing type-checks the C# at
-      # all. This check needs no licence and no compiler: it catches the
-      # specific failure that reached main, a declaration renamed with a call
-      # site left behind.
+      # Unity itself compiles the package on the self-hosted runners (test.yml),
+      # half an hour later. This check needs no Unity and no compiler and answers
+      # in seconds: it catches the specific failure that reached main, a
+      # declaration renamed with a call site left behind.
       # Runs first: if the heuristic itself has been loosened, it must fail
       # loudly rather than start passing everything.
       - name: Self-test the heuristic

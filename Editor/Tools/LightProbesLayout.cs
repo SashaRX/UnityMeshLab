@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab
         const string RunningReason = "A calculation is running: Cancel stops it.";
         const string SceneNotChanged = "The scene is not changed.";
 
-        enum OutdoorScope { Streets, OutsideRooms, Selection }
+        internal enum OutdoorScope { Streets, OutsideRooms, Selection }
 
         // The open space's density, from fewer probes to sharper small shadows, in the order of ProbeDensity.Presets.
         static readonly GUIContent[] DensityLabels =
@@ -134,9 +134,9 @@ namespace SashaRX.UnityMeshLab
             {
                 case Step.Areas: return "Optional: what of the scene is a street, a group of rooms, or left out";
                 case Step.Calculate: return "Probes in the rooms, then on the open ground outside them";
-                case Step.Draft: return "Take a result, edit it in the Scene view, write it to a LightProbeGroup";
+                case Step.Draft: return "Take a result, edit it in the Scene view, write it to a Light Probe Group";
                 case Step.Bake: return "After a bake: which probes came out dark, which are not needed, where one is missing";
-                default: return "Every LightProbeGroup of the scene";
+                default: return "Every Light Probe Group of the scene";
             }
         }
 
@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
                 words += finds ? $"Calculates the rooms found, then the open ground: {ground}. For the open ground alone turn off "
                     + (fromHierarchy && fromGeometry ? "both switches under Rooms." : fromHierarchy ? "Rooms from the hierarchy." : "Rooms from the geometry.")
                     : $"No room is ticked: calculates the open ground alone: {ground}.";
-            return words + " One result; Take Result into the Draft brings all of it in. " + SceneNotChanged;
+            return words + " One result; Take Result brings all of it into the draft. " + SceneNotChanged;
         }
 
         // The words on the button: a calculation that finds rooms by itself is never named by the open ground alone.
@@ -405,8 +405,8 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Rooms: 1 Read the room", () => UiDiagram.Group("LightProbes.Read",
                 "First the air the player can reach is found, and the walls around it.", ReadPicture, () =>
                 {
-                    state.cellSize = UiSetting.Slider(CellKey, "Voxel size, m", "Smaller: finds narrow gaps, but half the size is about eight times slower.",
-                        "Precision of the space calculation. Half the size is about eight times slower.", state.cellSize, CellRange);
+                    state.cellSize = UiSetting.Slider(CellKey, "Cell size, m", "Smaller: finds narrow gaps, but half the size is about eight times slower.",
+                        "The air of a room is read in cells of this size: the player is not found in a gap about as narrow as one. Half the size is about eight times slower.", state.cellSize, CellRange);
                     state.margin = UiSetting.Slider(MarginKey, "Look around rooms, m", "How far past the walls to read, so light leaking through them is noticed.",
                         "How much of the neighbouring rooms is taken in, to check that light does not leak through walls", state.margin, MarginRange);
                     state.proxyMaxSize = UiSetting.Slider(ProxyKey, "Small objects as boxes, m", "Objects up to this size count as a solid box. 0: every object by its real shape.",
@@ -433,11 +433,12 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Rooms: 3 Take out the extra", () => UiDiagram.Group("LightProbes.Thin", "Fewer probes with the same light.", ThinPicture, () =>
                 {
                     state.minSpacing = UiSetting.Slider(SpacingKey, "Min probe distance, m", "Two probes closer than this and in sight of each other: one goes.",
-                        "Probes of one room in line of sight closer than this are redundant", state.minSpacing, SpacingRange);
-                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Redundancy tolerance", "Higher: more probes are taken out. 0: none is.",
-                        "A probe goes when the others predict its openness this well and neither coverage nor isolation gets worse. 0: none goes",
+                        "Of two probes of one room in line of sight and closer than this one is unneeded", state.minSpacing, SpacingRange);
+                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Unneeded: off by less", "Higher: more probes are taken out. 0: none is.",
+                        "A probe is unneeded when the others tell how open its place is to within this, no place of the player gets outside the probes without it and none "
+                        + "gets more light from behind a wall. 0: none goes",
                         state.redundancyError, ToleranceRange);
-                }), "Which probes are taken out as redundant", "LightProbes.Tuning.Thin");
+                }), "Which probes are unneeded and taken out", "LightProbes.Tuning.Thin");
         }
 
         // The old ways of placing the probes are the author's, to compare with (Show Debug UI). A setting saved with one of them on
@@ -448,18 +449,32 @@ namespace SashaRX.UnityMeshLab
 
         // ── The open ground ──
 
-        OutdoorScope EffectiveScope()
+        OutdoorScope EffectiveScope() => EffectiveScope(SelectedInScene());
+
+        OutdoorScope EffectiveScope(int selected) => EffectiveScope(state.outdoorScope, AreaScope().HasStreets, selected);
+
+        // The ground a calculation takes for the one chosen (-1: none yet): a choice with nothing to take falls back.
+        internal static OutdoorScope EffectiveScope(int chosen, bool streets, int selected)
         {
-            var scope = (OutdoorScope)Mathf.Clamp(state.outdoorScope, -1, 2);
-            bool streets = AreaScope().HasStreets;
-            if (state.outdoorScope < 0)
+            var scope = (OutdoorScope)Mathf.Clamp(chosen, -1, 2);
+            if (chosen < 0 || scope == OutdoorScope.Selection && selected == 0)
                 return streets ? OutdoorScope.Streets : OutdoorScope.OutsideRooms;
-            if (scope == OutdoorScope.Streets && !streets)
-                return OutdoorScope.OutsideRooms;
-            if (scope == OutdoorScope.Selection && SelectedInScene() == 0)
-                return streets ? OutdoorScope.Streets : OutdoorScope.OutsideRooms;
-            return scope;
+            return scope == OutdoorScope.Streets && !streets ? OutdoorScope.OutsideRooms : scope;
         }
+
+        // What a calculation takes instead of the ground chosen, where the choice has nothing to take; null: what is chosen.
+        internal static string GroundFallback(int chosen, bool streets, int selected)
+        {
+            if (chosen == (int)OutdoorScope.Selection && selected == 0)
+                return "Selection is chosen, but nothing is selected in the Hierarchy: "
+                    + (streets ? "the Street areas of step 1 are" : "the whole open ground outside the rooms is") + " calculated until you select something.";
+            return EffectiveScope(chosen, streets, selected) == OutdoorScope.OutsideRooms && !streets
+                ? "No Street area in step 1: the whole open ground outside the rooms is calculated." : null;
+        }
+
+        // Read on Layout: a click on another ground must not change what is drawn between two events of a frame.
+        string groundFallback;
+        bool groundChosenIsEmpty;
 
         static int SelectedInScene()
         {
@@ -486,6 +501,11 @@ namespace SashaRX.UnityMeshLab
             bool hasStreets = AreaScope().HasStreets;
             int streets = Areas().areas.Count(area => area.enabled && area.kind == ProbeAreaKind.Street);
             int selectedCount = SelectedInScene();
+            if (Event.current.type == EventType.Layout)
+            {
+                groundFallback = GroundFallback(state.outdoorScope, hasStreets, selectedCount);
+                groundChosenIsEmpty = state.outdoorScope == (int)OutdoorScope.Selection && selectedCount == 0;
+            }
             var options = new[]
             {
                 new GUIContent($"Streets ({streets})", "The Street areas of step 1"),
@@ -507,8 +527,10 @@ namespace SashaRX.UnityMeshLab
             }
             if (pressed >= 0)
                 state.outdoorScope = pressed;
-            if (!hasStreets)
-                UiStatus.Note("No Street area in step 1: the whole open ground outside the rooms is calculated.");
+            if (groundChosenIsEmpty)
+                UiStatus.Line(UiState.Warning, groundFallback);
+            else
+                UiStatus.Note(groundFallback);
         }
 
         void DrawDensity()

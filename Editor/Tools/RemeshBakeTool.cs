@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class RemeshBakeTool : MeshLabTab, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences,
-        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved
+        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved, IUvToolWorkRoot
     {
         public override string ToolName => "Remesh & Bake";
         public override string ToolId => "remesh_bake";
@@ -456,6 +456,8 @@ namespace SashaRX.UnityMeshLab
                 "Paints the original in the Scene view, and in the canvas under Source, by what the remesh will read. It follows the two sliders above.", highlightFilterPreview);
             if (on != highlightFilterPreview) ShowLeftOutParts(on);
             if (!on) return;
+            // Asked for before the key is drawn: asked for later, by the canvas, its line would come after the layout.
+            EnsureHighlight();
             DrawLeftOutKey();
         }
 
@@ -598,7 +600,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current == null) ReadStale();
             SyncParts();
             previewData.canvasShowsUv = rightShowsUvHint;
-            previewData.showIn3D = Context.ShowModelIn3D;
+            previewData.showIn3D = Context?.ShowModelIn3D;
             previewData.meshes[(int)RemeshPreview.Stage.Source] = pipeline.SourceMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Remesh] = pipeline.VoxelMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Simplified] = pipeline.SimplifiedMesh;
@@ -623,8 +625,9 @@ namespace SashaRX.UnityMeshLab
             previewData.spaceToWorld = pipeline.PreviewSpaceToWorld;
             previewData.closureSpace = pipeline.ClosureSpaceToWorld;
             // Live from the current settings so the cage preview reflects projection
-            // distance changes before a re-bake; zero until a source snapshot exists.
-            previewData.cageDistance = pipeline.SourceDiagonal * settings.projectionDistance;
+            // distance changes before a re-bake; zero until a source snapshot exists, and for
+            // a box or a hull, whose bake looks straight in by the search depth and has no cage.
+            previewData.cageDistance = settings.sourceShape == RemeshShape.LOD0 ? pipeline.SourceDiagonal * settings.projectionDistance : 0;
             previewData.cageSmoothing = settings.cageSmoothing;
             previewData.cageFit = settings.cageFit && settings.sourceShape == RemeshShape.LOD0;
             previewData.sourceBackfaces = settings.sourceBackfaces;

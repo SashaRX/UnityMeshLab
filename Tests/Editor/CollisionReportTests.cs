@@ -134,6 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(surface, 0);
             var preset = CollisionPresets.All[surface];
             Assert.AreEqual("Surface", preset.name);
+            Assert.AreEqual("Ground / Shell", preset.Shown, "the window has a group of tabs called Surface");
             Assert.AreEqual(CollisionSimplifier.DefaultTriangles, preset.simplified.targetTriangles);
             Assert.AreEqual(CollisionSimplifier.BudgetMaxError, preset.simplified.maxError);
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
@@ -484,7 +485,12 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var leaves = new CollisionReport.HandMade { name = "Chair_COL" };
             StringAssert.Contains("'Chair_COL', already in the model, leaves the FBX with the save", CollisionReport.Line(leaves));
-            StringAssert.Contains("Prepare", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+            StringAssert.Contains("Make Colliders", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+
+            string forNothing = CollisionReport.Line(new CollisionReport.HandMade { name = "Chair_COL", nothingMade = true });
+            StringAssert.Contains("leaves the FBX with the save, and nothing is made in its place", forNothing);
+            StringAssert.DoesNotContain("takes its place", forNothing);
+            StringAssert.DoesNotContain("made here", CollisionReport.Line(new CollisionReport.HandMade { name = "Chair_COL", nothingMade = true, stays = true, holds = "Socket" }));
 
             var shared = new CollisionReport.HandMade { name = "Table_COL", stays = true, part = "Legs", why = "has no collider" };
             Assert.AreEqual("'Table_COL', already in the model, stays in the FBX beside the collision made here: it is also the collision of Legs, which has no collider",

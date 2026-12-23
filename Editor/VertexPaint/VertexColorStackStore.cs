@@ -86,6 +86,51 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // ── The colours the meshes had before the stack was written into them, in a file beside the stack ──
+
+        internal static string ColoursPathFor(string folder, string key) => Path.Combine(folder, key + ".colours");
+
+        /// <summary>The colours from before kept under <paramref name="key"/>; empty when none are, or the file could not be read (said in the Console).</summary>
+        internal static VertexColorsBefore LoadColours(string folder, string key)
+        {
+            if (string.IsNullOrEmpty(key)) return new VertexColorsBefore();
+            string path = ColoursPathFor(folder, key);
+            try
+            {
+                if (!File.Exists(path)) return new VertexColorsBefore();
+                using var from = new BinaryReader(File.OpenRead(path));
+                return VertexColorsBefore.Read(from);
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+                                          error is ArgumentException || error is InvalidDataException || error is FormatException)
+            {
+                UvtLog.Warn($"[Vertex Colors] The colours the meshes had before their layers could not be read from {path} ({error.Message}): " +
+                            "the stack starts from the colours they carry now.");
+                return new VertexColorsBefore();
+            }
+        }
+
+        /// <summary>Writes them, whole, for the meshes a later session can tell again. False when it could not be (said in the Console).</summary>
+        internal static bool SaveColours(string folder, string key, VertexColorsBefore before, Func<string, bool> lasting)
+        {
+            if (string.IsNullOrEmpty(key) || before == null || before.IsEmpty) return false;
+            try
+            {
+                WholeFile.Write(ColoursPathFor(folder, key), temporary =>
+                {
+                    using var to = new BinaryWriter(File.Create(temporary));
+                    before.Write(to, lasting);
+                });
+                return true;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn("[Vertex Colors] The colours the meshes had before their layers could not be kept: " + error.Message +
+                            " After a restart of Unity the stack would be laid over its own result.");
+                return false;
+            }
+        }
+
         // A file that cannot be read is kept beside the one the next edit writes.
         static void SetAside(string path, Exception error)
         {

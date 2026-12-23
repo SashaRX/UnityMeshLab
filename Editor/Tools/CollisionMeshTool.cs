@@ -95,7 +95,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
-        bool previewSource;
+        // The 3D view shows the model with its collision over it, or the collision alone. It starts on the model: a model
+        // gone from the view once Generate is over reads as a model lost.
+        bool previewSource = true;
 
         struct GeneratedCollisionInfo
         {
@@ -178,7 +180,7 @@ namespace SashaRX.UnityMeshLab
         // The window read its model again: another one, or this one after an Undo, an edit in another tab or a save.
         public override void OnRefresh()
         {
-            estimate.SetSources(null, Array.Empty<(Mesh, string)>());
+            estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
             refreshCount++;
             existingStale = true;
@@ -198,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             if (key != estimateSourceKey)
             {
                 estimateSourceKey = key;
-                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName)));
+                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName, source.node.metres)));
             }
             if (estimate.Step(SimplifiedSettings())) Repaint();
         }
@@ -207,8 +209,8 @@ namespace SashaRX.UnityMeshLab
 
         // What the source meshes are: the model, the level they are of, and each entry's mesh and whether it is
         // included, so an entry turned off in another tab or a mesh replaced reads them again; and each refresh counts,
-        // for a mesh changed in place.
-        string EstimateSourceKey() => SourcesKey() + "/" + refreshCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // for a mesh changed in place. The model's scale too: the estimate says how far off in metres of the scene.
+        string EstimateSourceKey() => SourcesKey() + FormattableString.Invariant($"/{refreshCount}/{Metres(ctx.LodGroup.transform)}");
 
         string SourcesKey() => MeshesKey() + "/" + ctx.SourceLodIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -263,7 +265,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // Read between two passes of drawing, never inside one. The line over Generate needs them in every mode.
-            if (Event.current.type == EventType.Layout) ReadRowsWhenStale();
+            if (Event.current.type == EventType.Layout)
+            {
+                ReadRowsWhenStale();
+                if (existingStale) ReadExisting();
+            }
 
             UiSection.Gap();
             DrawKind();
@@ -366,7 +372,7 @@ namespace SashaRX.UnityMeshLab
             if (name.Length == 0)
                 return new GUIContent(AutomaticName, AutomaticSays + " A collision mesh the model already has is kept. What the tab starts with; press it to go back to it.");
             var preset = Array.Find(CollisionPresets.All, p => p.name == name);
-            return new GUIContent(name, preset.tooltip + " Replaces a collision mesh already in the model.");
+            return new GUIContent(preset.Shown, preset.tooltip + " Replaces a collision mesh already in the model.");
         }
 
         void DrawKind() => UiSection.Draw("What Is It?", () =>
@@ -385,6 +391,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(KindWords(current));
             if (mode == CollisionMode.Parts) DrawTarget();
             DrawLevel();
+            UiStatus.Note(KeptWhere);
         }, "Choose what the object is: that sets how its collision is made. Everything below can stay as it is.");
 
         // The kind the settings are, "" for Automatic, null for settings of the user's own.
@@ -404,13 +411,31 @@ namespace SashaRX.UnityMeshLab
             return kind.Length == 0 ? AutomaticSays : Array.Find(CollisionPresets.All, p => p.name == kind).says;
         }
 
+        /// <summary>
+        /// Where the choices of this tab are kept, so that nobody counts on the rest of the team having them; null while
+        /// nothing is chosen for the model.
+        /// </summary>
+        internal string KeptWhere
+        {
+            get
+            {
+                if (mode != CollisionMode.Parts) return "These settings are kept on this computer, the same for every model of this project.";
+                if (!CollisionPlan.SetsAnything(plan)) return null;
+                if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
+                return planHasSidecar || PostprocessorDefineManager.IsEnabled()
+                    ? "What you choose for this model is written beside its FBX (_uv2data.asset) when you save its collision, for everyone in the project. Until then it is on this computer only."
+                    : "What you choose for this model is kept on this computer only. Turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab to keep it beside the FBX, for everyone in the project.";
+            }
+        }
+
         // A kind of object sets the model's row (the rows below keep what they set); Surface is the One Surface mode.
         internal void ApplyKind(string name)
         {
             // The plan of the model shown now: one picked while another mode was drawn has not been read yet.
             if (ctx?.LodGroup != null) LoadPlan(SourceMeshes());
             var preset = name.Length > 0 ? Array.Find(CollisionPresets.All, p => p.name == name) : null;
-            string step = "Collision: " + (preset != null ? preset.name : AutomaticName);
+            // The Edit menu shows the step's name, and a slash in a menu can open a submenu.
+            string step = "Collision: " + (preset != null ? preset.Shown.Replace(" / ", " or ") : AutomaticName);
             if (preset != null && !preset.OfPlan)
             {
                 EditSettings(step, () =>
@@ -441,21 +466,28 @@ namespace SashaRX.UnityMeshLab
             var levels = LevelNames();
             if (levels.Length < 2) return;
             int now;
-            using (new EditorGUI.DisabledScope(Busy))
-                now = UiFields.Popup("Made From",
+            string blocked = LevelBlockedBy;
+            using (new EditorGUI.DisabledScope(blocked != null))
+                now = UiFields.Popup("Made From", UiActions.Tooltip(
                     "The level of the model the collision is made of, with its triangles. LOD0 follows the model closest; a lighter level is quicker and often enough. " +
-                    "It is the same choice as Source LOD in UV2 Transfer. Methods set on single parts belong to the level they were set on.",
+                    "It is the same choice as Source LOD in UV2 Transfer. Methods set on single parts belong to the level they were set on.", blocked),
                     Mathf.Clamp(ctx.SourceLodIndex, 0, levels.Length - 1), levels);
-            if (now != ctx.SourceLodIndex && now < levels.Length)
-                Later(() =>
-                {
-                    ctx.SourceLodIndex = now;
-                    ctx.PreviewLod = now;
-                    partRowsStale = true;
-                    LookAtResult();
-                    Repaint();
-                    SceneView.RepaintAll();
-                });
+            if (blocked == null && now != ctx.SourceLodIndex && now < levels.Length) Later(() => MakeFrom(now));
+        }
+
+        // The level is the window's, not this tab's: a run of UV2 Transfer behind the tab reads it for every level it makes.
+        string LevelBlockedBy => JobBlockedBy ?? (ctx?.Assets?.Saving == true ? "Wait for the save to finish." : null);
+
+        internal void MakeFrom(int level)
+        {
+            // A run may have begun since the click.
+            if (LevelBlockedBy != null) return;
+            ctx.SourceLodIndex = level;
+            ctx.PreviewLod = level;
+            partRowsStale = true;
+            LookAtResult();
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         string[] levelNames = Array.Empty<string>();
@@ -497,6 +529,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (mode == CollisionMode.Parts) DrawPreviewLine();
             DrawReplaced();
+            if (sourceWithNoFile != null)
+                UiStatus.Line(UiState.Warning, $"'{sourceWithNoFile}' comes from no FBX file: its collision can be made and looked at here, but not saved.",
+                    "Collision is saved into the model's own FBX. To keep it, put the mesh into an FBX file first and use the model from that file.");
             if (resultChanged != null) UiStatus.Line(UiState.Stale, "Changed since Generate. Press Generate to keep this version for the save.");
             if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy)) Later(StartGenerate);
         }
@@ -992,7 +1027,6 @@ namespace SashaRX.UnityMeshLab
             maxClosedGap = convexMaxClosedGap
         };
 
-        // One source mesh a step on the main thread: the decomposition makes Unity meshes.
         // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until it
         // ends, and the next job's waits for it on its worker.
         static readonly object DecomposeGate = new object();
@@ -1165,7 +1199,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var source in sources) lastReport.Add(source.node);
             unsaved = generatedMeshes.Count > 0;
             if (lastResults.Count > 0)
-                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
+                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collision mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
             Repaint();
             SceneView.RepaintAll();
         }
@@ -1199,9 +1233,13 @@ namespace SashaRX.UnityMeshLab
 
         // A generation that made no mesh is saved too where it leaves something to take away: every part None. One that
         // is no longer what the settings and the model make is not saved: what is on screen is something else.
-        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && resultChanged == null
+        public bool CanExportFbx => ResultStands && NoFileWords == null;
+
+        /// <summary>Whether there is a result to save as the settings and the model stand, whatever file its meshes are of.</summary>
+        internal bool ResultStands => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && resultChanged == null
             && (generatedMeshes.Count > 0 ? lastResults.Count > 0 : HasRemovals) && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
+
         public void ExportFbx(bool overwriteSource)
         {
             LookAtResult();
@@ -1344,10 +1382,8 @@ namespace SashaRX.UnityMeshLab
             int offset = 0;
             foreach (var result in lastResults)
             {
-                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
-                    (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
-                string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-                if (!SidecarStore.IsFbxPath(path))
+                string path = FileOf(result);
+                if (path == null)
                 {
                     Refuse($"the mesh '{result.meshName}' comes from no FBX file", "[Collision] Cannot identify source FBX for " + result.meshName + "; sidecars were not changed.");
                     return false;
@@ -1359,6 +1395,20 @@ namespace SashaRX.UnityMeshLab
                 offset += result.hullCount;
             }
             return true;
+        }
+
+        // The FBX the source mesh of a result is in, or null.
+        string FileOf(GeneratedCollisionInfo result)
+        {
+            var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
+                (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
+            return FileOf(entry);
+        }
+
+        static string FileOf(MeshEntry entry)
+        {
+            string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+            return SidecarStore.IsFbxPath(path) ? path : null;
         }
 
         sealed class PreparedCollisionSidecar

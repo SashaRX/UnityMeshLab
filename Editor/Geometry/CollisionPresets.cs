@@ -12,8 +12,11 @@ namespace SashaRX.UnityMeshLab
     {
         internal sealed class Preset
         {
-            /// <summary>Its name, what stands under the row of them once it is chosen, and all of it.</summary>
+            /// <summary>Its name (a recipe names a kind by it), what stands under the row of them once it is chosen, and all of it.</summary>
             internal string name, says, tooltip;
+            /// <summary>What its button says where the name alone would mislead; null for the name.</summary>
+            internal string label;
+            internal string Shown => label ?? name;
             /// <summary>A preset of the plan of parts: whether the model moves, and what its row sets. Null for one of the Simplified mode.</summary>
             internal CollisionPlan.Choice row;
             internal CollisionPlan.Target target;
@@ -61,6 +64,8 @@ namespace SashaRX.UnityMeshLab
             new Preset
             {
                 name = "Surface",
+                // Not the window's group of tabs called Surface.
+                label = "Ground / Shell",
                 says = "One surface to walk on: ground, a terrain piece, a building's shell.",
                 tooltip = "One surface to walk on: ground, a terrain piece, a building's shell. Each mesh becomes one simplified surface of about 256 triangles, never more than 1% of its size off (2 cm on 2 m), edges that turn by 20° kept. It sets How to Make It below to One Surface: the whole mesh at once, no settings per part.",
                 simplified = DefaultSimplified,

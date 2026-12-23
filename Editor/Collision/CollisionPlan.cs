@@ -14,8 +14,8 @@ namespace SashaRX.UnityMeshLab
     /// its surface that touch nowhere (<see cref="CollisionElements"/>): an element goes with
     /// its mesh unless its own row names a method, or the mesh's row takes its elements apart,
     /// when it is a part of its own. Pure data, kept in the sidecar by node path; the
-    /// generators themselves are <see cref="CollisionProxy"/>, <see cref="CollisionWrap"/> and
-    /// <see cref="CollisionConvex"/>.
+    /// generators themselves are <see cref="CollisionProxy"/>, <see cref="CollisionWrap"/>,
+    /// <see cref="CollisionConvex"/> and <see cref="CollisionCompound"/>.
     /// </summary>
     internal static class CollisionPlan
     {

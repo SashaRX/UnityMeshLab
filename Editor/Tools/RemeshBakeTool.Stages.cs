@@ -141,12 +141,12 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnDrawSidebar()
         {
-            if (Event.current.type == EventType.Layout) { ReadStale(); staleIsRead = true; }
+            if (Event.current.type == EventType.Layout) ReadForLayout();
             bool busy = pipeline.IsRunning;
             using (new EditorGUI.DisabledScope(busy))
             {
                 DrawModel();
-                UiSection.Draw("Settings", DrawMainSettings,
+                UiSection.Draw("Main settings", DrawMainSettings,
                     "What most models need. The rest stands in the four stages below, and its defaults are good for a first run.");
             }
             UiSection.Gap();
@@ -161,18 +161,29 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Everything this column says is read here, once, before any of it is laid out. The window draws this column
+        // first: what the canvas or the right column read later in the same pass (a source preview let go, a folder
+        // found) would add or take a line of this one between its layout and its repaint, which IMGUI answers with an error.
+        void ReadForLayout()
+        {
+            ReadStale();
+            staleIsRead = true;
+            SyncPreviewData();
+            FindSaveFolder();
+        }
+
         void DrawModel()
         {
             if (!source && pipeline.Nodes.Count == 0)
                 UiEmptyState.Draw("No model selected", "Select a model's root object in the Hierarchy, or drag it into Source root. It has to stand in the open scene.");
-            UiSection.Draw("Model", () =>
+            UiSection.Draw("Original model", () =>
             {
                 SetSource(UiFields.Object("Source root",
                     "The original: the object the new mesh is made from, with everything under it. It follows the selection in the Hierarchy, except while a result is not saved. A model with LODs gives its LOD0.", source));
                 if (source && previewSourceRoot == source && sourceEntries.Count > 0)
                     UiStatus.Note(RemeshPipeline.Count(sourceEntries.Count, "mesh", "meshes") + $", {previewData.sourceTriangles:N0} triangles, " + Length(sourceDiagonal) + " across.");
                 UiStatus.Note("Builds one light mesh with one material that looks like the original. The original is not changed.");
-            });
+            }, "The model the new mesh is made from, and its size. Check here that the whole model is taken, not one part of it.");
         }
 
         void DrawMainSettings()
@@ -191,12 +202,13 @@ namespace SashaRX.UnityMeshLab
             {
                 settings.hullResolution = UiFields.IntSlider("Hull resolution",
                     "How fine the hull's blocks are: cubes along the model's longest side. Higher follows the outline closer; lower gives a simpler block.", settings.hullResolution, 8, 64);
-                settings.hullTriangles = Mathf.Clamp(UiFields.Int("Hull triangles", "How many triangles the hull may have. More keeps smaller steps of the outline.", settings.hullTriangles), 12, 100000);
+                settings.hullTriangles = Mathf.Clamp(UiFields.Int("Hull triangles", "About how many triangles the hull gets. More keeps smaller steps of the outline.", settings.hullTriangles), 12, 100000);
             }
             else UiStatus.Note("Small parts and rods get no box: see 'Skip parts under' in Remesh.");
             using (new EditorGUI.DisabledScope(!settings.simplify))
                 settings.targetTriangles = Mathf.Clamp(UiFields.Int("Stop at triangles",
-                    "The most triangles the new mesh may have" + (settings.keepHierarchy ? ", for each part" : "") + ". 0: no limit, the mesh gets as few as its shape needs (Maximum error in Simplify).",
+                    "Simplify stops as soon as " + (settings.keepHierarchy ? "a part" : "the mesh") + " is down to this many triangles, or before that where Maximum error stops it: then more stay. " +
+                    "A number here never gives fewer triangles than 0 does.\n\n0: it goes on until Maximum error (in Simplify) stops it. To get fewer triangles, raise Maximum error.",
                     settings.targetTriangles), 0, 5000000);
             UiStatus.Note(!settings.simplify ? "Off: Simplify is off, so the remesh keeps all its triangles." :
                 settings.targetTriangles == 0 ? "0: as few as the shape needs." :
@@ -331,7 +343,7 @@ namespace SashaRX.UnityMeshLab
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     UiStatus.Line(UiState.NotRun, "Left out: " + dropped + ".");
-                    if (UiActions.Row("Show", "Paints them in the Scene view and in the canvas.", UiTheme.RowButtonWidth)) ShowLeftOutParts(true);
+                    if (UiActions.Row("Show Parts", "Paints them in the Scene view and in the canvas, as 'Show left-out parts' does.", UiTheme.RowWideButtonWidth)) ShowLeftOutParts(true);
                 }
             UiStatus.Note(pipeline.ClosureSummary);
             UiStatus.Message(UiState.Warning, pipeline.ClosureSelectionWarning);
@@ -347,7 +359,8 @@ namespace SashaRX.UnityMeshLab
             }
             settings.planarCap = UiFields.Check("Close holes",
                 "Puts lids on the open edges, so the model becomes solid. Use it when walls have no thickness or the bottom is open and the remesh comes out torn or hollow. " +
-                "Every hole then has to be closed: press Read Model and look at Holes on the right. The lids take their colour from the original next to them.", settings.planarCap);
+                "Every hole then has to be closed: one that cannot be stops the whole run. Before a long run press Read Model, which only reads the model and puts the lids on, and look at Holes on the right.\n\n" +
+                "The lids take their colour from the original next to them.", settings.planarCap);
             if (!settings.planarCap) return;
             int method = Math.Max(0, Array.IndexOf(ClosureModes, settings.closureMode));
             settings.closureMode = ClosureModes[UiFields.Popup("Method",
@@ -580,15 +593,20 @@ namespace SashaRX.UnityMeshLab
 
         const string SearchDistance = "Search distance", SearchDepth = "Search depth";
 
-        // The texels that found no original, with the one slider that helps for this shape.
+        // The part of the texture that found no original, with the one slider that helps: on the model's surface it is a
+        // fault, painted magenta; a face of a box or a hull often has nothing behind it, and is filled.
         void DrawMissed()
         {
-            if (!pipeline.IsRunning && pipeline.Has(RemeshPipeline.Stage.Bake) && pipeline.MissedShare > 0)
-                UiStatus.Message(UiState.Warning, MissedWords(pipeline.MissedShare, settings.sourceShape));
+            if (pipeline.IsRunning || !pipeline.Has(RemeshPipeline.Stage.Bake)) return;
+            UiStatus.Message(UiState.Warning, MissedWords(pipeline.MissedShare));
+            UiStatus.Note(EmptyWords(pipeline.EmptyShare));
         }
 
-        internal static string MissedWords(double share, RemeshShape shape) =>
-            RemeshPipeline.Percent(share) + $" of the texture found no original (magenta). Raise '{(shape == RemeshShape.LOD0 ? SearchDistance : SearchDepth)}' in Bake and press Bake.";
+        internal static string MissedWords(double share) => share <= 0 ? null :
+            RemeshPipeline.Percent(share) + $" of the texture found no original (magenta). Raise '{SearchDistance}' in Bake and press Bake.";
+
+        internal static string EmptyWords(double share) => share <= 0 ? null :
+            RemeshPipeline.Percent(share) + $" of the texture has nothing of the original behind it and takes the colour beside it. That is usual for a box or a hull. If a side looks smeared, raise '{SearchDepth}' in Bake and press Bake.";
 
         internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing == Default.cageSmoothing && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
             s.dilationRadius == Default.dilationRadius && s.gpuProjection == Default.gpuProjection && s.vertexColorTint == Default.vertexColorTint;

@@ -121,7 +121,7 @@ namespace SashaRX.UnityMeshLab
         internal static int UvComponent(AOTargetChannel channel)
             => IsColor(channel) ? -1 : ((int)channel - (int)AOTargetChannel.UV0_X) % 2;
 
-        /// <summary>"Vertex Color R" … "UV4 Y", as the Vertex Colors tab labels them.</summary>
+        /// <summary>"Vertex Color R" … "UV4 Y", as the Baking tab labels them.</summary>
         internal static string Name(AOTargetChannel channel)
         {
             if (channel == AOTargetChannel.VertexColorRGB) return "Vertex Color RGB";

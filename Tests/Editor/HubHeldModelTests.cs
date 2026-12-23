@@ -32,6 +32,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public override int ToolOrder => 1001;
             public string Unsaved { get; set; }
             public GameObject WorkRoot { get; set; }
+            public bool OutlivesRoot { get; set; }
             public void DropUnsaved() => Unsaved = null;
         }
 
@@ -171,6 +172,39 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(root, Selection.activeGameObject, "Go Back selects the root the work is on");
         }
 
+        // The usual original of Remesh & Bake: a root of several meshes without a LODGroup, no model the window can show.
+        [Test]
+        public void GoBackToARemeshedRootKeepsTheResult()
+        {
+            var house = new GameObject("House");
+            owned.Add(house);
+            var wall = Model("Wall");
+            wall.transform.SetParent(house.transform);
+            Model("Roof").transform.SetParent(house.transform);
+            var remesh = hub.FindTool<RemeshBakeTool>();
+            var pipeline = (RemeshPipeline)typeof(RemeshBakeTool).GetField("pipeline", Private).GetValue(remesh);
+            void Set(string property, object value) =>
+                typeof(RemeshPipeline).GetProperty(property, Private | BindingFlags.Public).SetValue(pipeline, value);
+
+            Select(house);
+            Set("CapturedSource", house);
+            Set("Unsaved", true);
+            Select(wall);
+            Assert.IsNull(Field("heldWords"), "A part of the original is no other model for its result");
+            Select(house);
+            Assert.IsNull(Field("heldWords"));
+
+            Select(barrel);
+            Assert.AreEqual("the remeshed model (Remesh & Bake)", Field("heldWords"));
+            StringAssert.Contains("'House' stays", (string)typeof(UvToolHub).GetProperty("HeldMessage", Private).GetValue(hub));
+            Call("SelectShownModel");
+            Assert.AreSame(house, Selection.activeGameObject);
+            Assert.IsTrue(pipeline.Unsaved, "Go Back loses nothing");
+            Call("OnSelectionChange");
+            Assert.IsNull(Field("heldWords"), "Back on the original there is nothing to decide");
+            Assert.IsTrue(pipeline.Unsaved);
+        }
+
         [Test]
         public void UnityAsksBeforeItClosesAWindowWithUnsavedWork()
         {
@@ -193,6 +227,23 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("a bake (Holder)", ctx.ModelKeptBy);
             holder.Busy = true;
             StringAssert.Contains("in flight", ctx.ModelKeptBy);
+        }
+
+        [Test]
+        public void ATabCanNameAndDropEveryTabsWorkBeforeAnotherModelTakesItsPlace()
+        {
+            Assert.IsNull(ctx.UnsavedWork());
+            var worker = new RootHolder { Unsaved = "the layers", WorkRoot = crate };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+            holder.Unsaved = "a bake";
+            Assert.AreEqual("a bake (Holder), the layers (Root Holder)", ctx.UnsavedWork());
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork(crate), "the work on the model taken goes on there");
+
+            ctx.DropUnsavedWork(crate);
+            Assert.IsNull(holder.Unsaved);
+            Assert.AreEqual("the layers", worker.Unsaved);
+            ctx.DropUnsavedWork(barrel);
+            Assert.IsNull(ctx.UnsavedWork());
         }
 
         // A tab whose settings go back with Undo.
@@ -245,6 +296,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));
             Assert.AreEqual("a bake (Holder), the hulls (Holder)",
                 UvToolHub.HeldWords(new IUvTool[] { new Holder { Unsaved = "a bake" }, new Holder(), new Holder { Unsaved = "the hulls" } }));
+        }
+
+        // Add LODGroup is off only for work that reading the model again would lose.
+        [Test]
+        public void WorkThatStaysWithoutTheModelKeepsNoButtonOff()
+        {
+            var plant = new RootHolder { Unsaved = "the normals", WorkRoot = crate };
+            Assert.AreEqual("the normals (Root Holder)", UvToolHub.HeldOnModel(new IUvTool[] { plant }, crate));
+            Assert.IsNull(UvToolHub.HeldOnModel(new IUvTool[] { plant }, barrel), "on another object");
+            var remeshed = new RootHolder { Unsaved = "a model", WorkRoot = crate, OutlivesRoot = true };
+            Assert.AreEqual("a bake (Holder)", UvToolHub.HeldOnModel(new IUvTool[] { remeshed, new Holder { Unsaved = "a bake" } }, crate));
         }
     }
 }

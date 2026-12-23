@@ -2025,9 +2025,6 @@ namespace SashaRX.UnityMeshLab
 
             LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postOrphan]");
 
-            // ── Diagnostic: top longest UV2 edges (after fix) ──
-            DiagnoseLongestEdges(uv2, tris, faceShellIds, vertChartId, 10);
-
             if (opts.postPackDensityCorrection)
             {
                 ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding,
@@ -2614,61 +2611,6 @@ namespace SashaRX.UnityMeshLab
                     placed[pair.Key] = true;
                 }
                 total += sum.Count;
-            }
-        }
-
-        // ─────────────────────────────────────────────────────────────────
-        // Diagnostic: top longest UV2 edges
-        // ─────────────────────────────────────────────────────────────────
-        struct EdgeInfo
-        {
-            public int face;
-            public int v0, v1;
-            public uint shell;
-            public uint chart0, chart1;
-            public Vector2 uv2_0, uv2_1;
-            public float length;
-        }
-
-        static void DiagnoseLongestEdges(Vector2[] uv2, int[] tris, uint[] faceShellIds,
-                                          uint[] vertChartId, int topN)
-        {
-            int faceCount = tris.Length / 3;
-            var longest = new List<EdgeInfo>(topN + 1);
-            float minKeep = 0f;
-
-            for (int f = 0; f < faceCount; f++)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                uint shell = faceShellIds[f];
-                CheckEdge(longest, ref minKeep, topN, f, i0, i1, shell, uv2, vertChartId);
-                CheckEdge(longest, ref minKeep, topN, f, i1, i2, shell, uv2, vertChartId);
-                CheckEdge(longest, ref minKeep, topN, f, i2, i0, shell, uv2, vertChartId);
-            }
-
-            longest.Sort((a, b) => b.length.CompareTo(a.length));
-        }
-
-        static void CheckEdge(List<EdgeInfo> list, ref float minKeep, int topN,
-                               int face, int v0, int v1, uint shell,
-                               Vector2[] uv2, uint[] vertChartId)
-        {
-            float len = (uv2[v0] - uv2[v1]).magnitude;
-            if (len <= minKeep && list.Count >= topN) return;
-
-            list.Add(new EdgeInfo
-            {
-                face = face, v0 = v0, v1 = v1, shell = shell,
-                chart0 = vertChartId != null && v0 < vertChartId.Length ? vertChartId[v0] : ORPHAN_CHART,
-                chart1 = vertChartId != null && v1 < vertChartId.Length ? vertChartId[v1] : ORPHAN_CHART,
-                uv2_0 = uv2[v0], uv2_1 = uv2[v1], length = len,
-            });
-
-            if (list.Count > topN)
-            {
-                list.Sort((a, b) => b.length.CompareTo(a.length));
-                list.RemoveAt(list.Count - 1);
-                minKeep = list[list.Count - 1].length;
             }
         }
 

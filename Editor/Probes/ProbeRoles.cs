@@ -2,8 +2,10 @@
 //
 // Until this file a probe's importance was decided in four places that did not know each other: ProbeLayout.Removable (a
 // room's purposes), ProbeWeights.OfPurpose (a purpose's weight in a merge), ProbeOutdoorPlacement.Priority / Pinned (an
-// open-space probe, by the words of its reason) and the final pass's rank. This is the one reader of a purpose and of a
-// reason's words, and the one table of what follows from a role. A stage asks the role; none reads a reason itself.
+// open-space probe, by the words of its reason) and the final pass's rank. Here a purpose and a reason's words are read into a
+// role, and here is the one table of what follows from one: a stage that weighs, keeps or takes out a probe asks the role.
+// Outside this file a reason's words are still read for the colour a probe is shown in (ProbeResultSummary.ClassOf), and by
+// ProbeMovingCentres, ProbeOutdoorOptimizer and ProbeRun for a mark they wrote into it themselves.
 // Documentation~/LIGHT_PROBES_PLACEMENT_AUDIT.md, §3.1 and §4.1.
 
 using System;

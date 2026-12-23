@@ -188,7 +188,7 @@ namespace SashaRX.UnityMeshLab
             {
                 using (new UiActions.TintScope(UiRole.Danger))
                     if (UiToolbar.Button("Remove Saved UV2: " + selectedResetLabel,
-                            "Remove the lightmap UVs that Mesh Lab keeps for this model beside its FBX, and import the FBX again without them. Asks first."))
+                            SavedUv2Removal.Tooltip))
                         ResetSelectedUv2();
                 GUILayout.Space(6);
             }

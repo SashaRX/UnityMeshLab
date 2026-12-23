@@ -1,6 +1,6 @@
 // BenchmarkRecorder.cs — Machine-readable metrics capture for transfer pipeline runs.
 // Wrapped around ExecFullPipeline / ExecRepack / ExecTransferAll; writes CSV + JSON
-// into <projectRoot>/BenchmarkReports/ on Dispose. See TRANSFER_BENCHMARK.md.
+// into <projectRoot>/BenchmarkReports/ on Dispose. See Documentation~/Dev/Transfer/BENCHMARK.md.
 
 using System;
 using System.Collections.Generic;

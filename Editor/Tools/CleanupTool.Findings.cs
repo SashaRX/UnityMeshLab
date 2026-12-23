@@ -16,7 +16,8 @@ namespace SashaRX.UnityMeshLab
         // ── Not saved yet ──
 
         string IUvToolSave.SaveNote =>
-            "Saves every change made to this model, in any tab, into its FBX. A mesh fixed here is kept only that way: saving the scene does not keep it.";
+            "Saves what is on this model's meshes into its FBX. A result another tab still holds is saved from that tab. " +
+            "A mesh fixed here is kept only that way: saving the scene does not keep it.";
 
         // This tab has no export of its own: the hub offers the save whenever the model has an FBX.
         string IUvToolSave.SaveBlockedBy => null;
@@ -48,6 +49,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── Findings with a tick ──
 
+        // The tick has no words of its own on screen: the guide knows it by these.
+        const string TakeLabel = "Tick";
         const string TakeTip = "With the tick, Fix mends this line. Without it, Fix leaves it as it is.";
 
         // What the last fix of a row could not mend, with the reason; null when nothing stayed.
@@ -69,10 +72,15 @@ namespace SashaRX.UnityMeshLab
                     if (i == focus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
                     var width = GUILayout.Width(UiTheme.CheckWidth);
                     if (finding.Repair == null) GUILayout.Label(GUIContent.none, width);
-                    else if (GUILayout.Toggle(!finding.LeftOut, UiContent.Temp("", TakeTip), width) == finding.LeftOut)
+                    else
                     {
-                        finding.LeftOut = !finding.LeftOut;
-                        findings[i] = finding;
+                        bool take = GUILayout.Toggle(!finding.LeftOut, UiContent.Temp("", TakeTip), width);
+                        UiLandmarks.MarkLast(TakeLabel, TakeTip);
+                        if (take == finding.LeftOut)
+                        {
+                            finding.LeftOut = !take;
+                            findings[i] = finding;
+                        }
                     }
                     var state = level(finding);
                     string tip = LevelTip(state) + (finding.Repair == null ? "There is no automatic fix for it." : "") + more?.Invoke(finding);

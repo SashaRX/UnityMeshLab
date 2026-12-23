@@ -132,6 +132,9 @@ namespace SashaRX.UnityMeshLab
             ctx.OnEditTargetCounted += Repaint;
             ctx.ShowModelIn3D = () => SetCanvas3D(true);
             ctx.KeepsModel = WhyModelIsKept;
+            ctx.NamesUnsaved = next => HeldWords(tools, next);
+            ctx.DropsUnsaved = DropUnsaved;
+            ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -270,6 +273,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.OnEditTargetCounted -= Repaint;
                 ctx.ForgetEditTarget();
                 ctx.Assets.BeforeWrite = null; ctx.Assets.AfterWrite = null; ctx.Assets.WriteFinished = null;
+                ctx.SavedUv2Removed = null;
             }
 
             // Restore all previews
@@ -737,6 +741,7 @@ namespace SashaRX.UnityMeshLab
         //  button flush with the right edge.
         // ════════════════════════════════════════════════════════════
         const float kProgressStripHeight = 22f;
+        const float SeenSeconds = .5f;
 
         // Every work in flight has its row in this one place, with its Cancel in the same spot: the job's strip, and
         // over it a row for each tab's own run (IUvToolOwnWork) that goes on beside it. Read on the layout event, so
@@ -803,8 +808,9 @@ namespace SashaRX.UnityMeshLab
             if (!snap.active)
             {
                 // Idle — show last operation outcome if we have one.
+                // One done before it could be seen (a tab reading what it shows) is no news.
                 var last = UvProgress.Last;
-                if (!last.valid) return;
+                if (!last.valid || last.status == UnityEditor.Progress.Status.Succeeded && last.duration < SeenSeconds) return;
                 string symbol;
                 Color symbolColor;
                 switch (last.status)
@@ -1505,8 +1511,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = Event.current;
                 viewport.PrepareRect(rect, e.type);
-                topologyPreview.Input(viewport, e, items);
+                // The tab first: a click it waits for (a point for the pivot, an element) is its own, also with Pick or Holes of
+                // the bar on. It uses such a click, and those two then leave it; every other click reaches them as before.
                 if (rect.Contains(e.mousePosition)) (ActiveTool as IUvTool3DInput)?.On3DInput(viewport, e);
+                topologyPreview.Input(viewport, e, items);
                 if (inspectMesh && e.type == EventType.MouseDown && e.button == 0 && e.control && rect.Contains(e.mousePosition) &&
                     viewport.TryScreenRay(e.mousePosition, out var origin, out var direction)) {
                     if (inspection.Pick(items, origin, direction, out int item)) { inspectedItem = item; Repaint(); }
@@ -1575,6 +1583,7 @@ namespace SashaRX.UnityMeshLab
 
         void FinishAssetWrite()
         {
+            UpdateSelectedSidecar();   // the write may have made the file Remove Saved UV2 is about, or emptied it
             if (!suspendedPreviewMode.HasValue) return;
             canvas.CurrentPreviewMode = suspendedPreviewMode.Value;
             suspendedPreviewMode = null;
@@ -1844,9 +1853,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static void NukeAllSidecarsStatic() => NukeAllSidecars();
 
+        // Every sidecar of the project, after one question that says how many there are and what goes with them.
         static void NukeAllSidecars()
         {
-            // Find and delete all sidecar assets
             var sidecarGuids = AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset");
             var sidecarPaths = new List<string>();
             foreach (var guid in sidecarGuids)
@@ -1858,38 +1867,25 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                UiDialogs.Ask("Nothing to clean",
-                    "No sidecar assets found in the project.", "OK");
+                UiDialogs.Ask("Delete All Sidecars", "There is no sidecar (_uv2data.asset) in this project: nothing to delete.", "OK");
                 return;
             }
 
+            string files = MeshValidation.Plural(sidecarPaths.Count, "sidecar", "sidecars");
             if (!UiDialogs.Ask("Delete All Sidecars",
-                $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
-                "Import settings (weldVertices etc.) are left as-is —\n" +
-                "they do not break meshes.\n\nThis cannot be undone.",
+                $"Delete {files} (_uv2data.asset) from this project?\n\n"
+                + "Lost with them: the lightmap UVs and collision that are not saved into the FBX files, and the settings Mesh Lab keeps for each model. "
+                + "The FBX files and their import settings stay as they are.\n\n"
+                + (PostprocessorDefineManager.IsEnabled() ? "Sidecar UV2 Mode stays on: a sidecar is made again when a lightmap UV is saved.\n\n" : "")
+                + "There is no Undo.",
                 "Delete", "Cancel"))
                 return;
 
-            int deleted = 0;
-            foreach (var sp in sidecarPaths)
-            {
-                if (AssetDatabase.DeleteAsset(sp))
-                    deleted++;
-            }
-
-            // Offer to disable persistent sidecar mode if active
-            if (PostprocessorDefineManager.IsEnabled())
-            {
-                if (UiDialogs.Ask("Disable Sidecar Mode?",
-                    "Sidecar UV2 Mode is currently enabled.\n" +
-                    "Disable it to stop persistent UV replay on future reimports?\n" +
-                    "One-shot replay during overwrite/apply will still work.",
-                    "Disable", "Keep Enabled"))
-                    PostprocessorDefineManager.SetEnabled(false);
-            }
-
-            UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            var kept = sidecarPaths.Where(path => !AssetDatabase.DeleteAsset(path)).ToList();
+            UvtLog.Info($"[Sidecar] deleted {sidecarPaths.Count - kept.Count} of {files}.");
+            if (kept.Count == 0) return;
+            UvtLog.Warn("[Sidecar] Unity could not delete: " + string.Join(", ", kept));
+            UiDialogs.Ask("Delete All Sidecars", $"{kept.Count} of {files} could not be deleted; the Console lists them. A file may be read-only or locked by version control.", "OK");
         }
 
         void SetPreviewLod(int lodIndex)
@@ -2244,55 +2240,44 @@ namespace SashaRX.UnityMeshLab
             if (selectedSidecarPath != null) Repaint();
         }
 
+        // The button over the canvas and UV2 Transfer's of the same name are one action (SavedUv2Removal).
         void ResetSelectedUv2()
         {
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!UiDialogs.Ask("Remove Saved UV2",
-                $"Remove the lightmap UVs that Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
-                "Saved collision and the tab settings of the model stay. Undo does not bring the UVs back." + WhatReadingAgainDrops(),
-                "Remove", "Cancel"))
-                return;
+            // Every file of the model shown, else the one found under the selected object.
+            var files = SavedUv2Removal.Files(SidecarStore.FbxPaths(ctx.MeshEntries));
+            if (!files.Contains(selectedFbxPath)) files = SavedUv2Removal.Files(new[] { selectedFbxPath });
+            // Taken away meanwhile, by a pull: the bar only has not heard of it.
+            if (files.Count == 0) { UpdateSelectedSidecar(); return; }
+            string busy = UiJob.BusyReason;
+            if (busy != null) ShowNotification(new GUIContent(busy));
+            else if (SavedUv2Removal.Ask(ctx, files, HeldWords(tools)) && !SavedUv2Removal.Start(ctx, files))
+                ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
+        }
 
-            // The sidecar deleted and the FBX reimported without it as a job (ModelReimport): the editor draws around
-            // the import. DeleteAsset needs no project-wide Refresh.
-            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            string fbxPath = selectedFbxPath, label = selectedResetLabel;
-            bool started = ModelReimport.Start("Remove Saved UV2", new[] { fbxPath }, BeforeAssetWrite,
-                outcome =>
-                {
-                    try
-                    {
-                        if (outcome == UiJobOutcome.Done) UvtLog.Info($"[Reset] Deleted sidecar for '{label}', reimported FBX");
-                        if (ctx?.LodGroup != null)
-                        {
-                            ctx.Refresh(ctx.LodGroup);
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                        if (ctx != null)
-                        {
-                            ctx.PostResetColoring = true;
-                            ctx.ShellColorKeyCache.Clear();
-                            ctx.ShellColorKeyCacheDirty = true;
-                        }
-                        UpdateSelectedSidecar();
-                        Repaint();
-                    }
-                    finally { previewWrite?.Dispose(); }
-                },
-                // The sidecar deleted and the importer set in the import's own step: a Cancel before it changes nothing.
-                fbx =>
-                {
-                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx });
-                    var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
-                    if (imp != null)
-                    {
-                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
-                        if (imp.isReadable) imp.isReadable = false;
-                    }
-                });
-            if (!started) previewWrite?.Dispose();
+        // The saved UV2 went, by the button over the canvas or the tab's own. shown: of the model shown, read again by now.
+        void AfterSavedUv2Removed(bool shown)
+        {
+            if (shown)
+            {
+                if (ActiveTool is UvTransferWorkflow workflow) workflow.AfterSavedUv2Removed();
+                else ActiveTool?.OnRefresh();
+                InvalidateViewportCaches();
+                ctx.PostResetColoring = true;
+                ctx.ShellColorKeyCache.Clear();
+                ctx.ShellColorKeyCacheDirty = true;
+            }
+            UpdateSelectedSidecar();
+            Repaint();
+        }
+
+        // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
+        void DropUnsaved(GameObject next)
+        {
+            foreach (var tool in tools)
+                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, next)) holder.DropUnsaved();
         }
     }
 }

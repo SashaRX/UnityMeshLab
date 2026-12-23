@@ -60,9 +60,9 @@ namespace SashaRX.UnityMeshLab
             }
             if (UiEmptyState.Draw("'" + selected.name + "' has no LODGroup",
                     "Cleanup can check " + (meshes == 1 ? "its mesh" : "its " + MeshCount(meshes)) + " as LOD0. The checks of the LOD levels need a LODGroup.",
-                    "Check " + (meshes == 1 ? "This Mesh" : "These " + meshes + " Meshes"), TakeWithoutLodGroupTooltip(selected)))
+                    meshes == 1 ? "Check This Mesh" : $"Check These {meshes} Meshes", TakeWithoutLodGroupTooltip(selected), ctx.ModelKeptBy))
                 TakeWithoutLodGroup(selected);
-            DrawAddLodGroup(selected);
+            DrawAddLodGroup(selected, meshes > 1);
         }
 
         // A model without a LODGroup shown: what it holds, and the way to a LODGroup or to the whole model.
@@ -76,33 +76,38 @@ namespace SashaRX.UnityMeshLab
             var selected = Selection.activeGameObject;
             if (root != null)
             {
-                if (selected == root) DrawAddLodGroup(root);
+                // The switch for parts with fewer LODs, only where a name has a LOD past the first.
+                if (selected == root) DrawAddLodGroup(root, ctx.MeshEntries.Exists(e => e?.renderer != null && MeshNaming.LodIndex(e.renderer.name) > 0));
                 return;
             }
             // One mesh shown: a LODGroup on it, or the meshes of the model it belongs to, the selection's or its parent's.
             if (selected == null) return;
-            if (ctx.ShowsStandalone(selected)) DrawAddLodGroup(selected);
+            if (ctx.ShowsStandalone(selected)) DrawAddLodGroup(selected, false);
             var (whole, wholeMeshes) = StandaloneSelection(selected);
             // Still counted: which of the two the button would take, or how many it would take, is not known yet.
             if (wholeMeshes < 0) return;
             if (whole != null && wholeMeshes > 1
-                && UiActions.Button("All " + wholeMeshes + " Meshes Under '" + whole.name + "'", TakeWithoutLodGroupTooltip(whole)))
+                && UiActions.Button($"All {wholeMeshes} Meshes Under '{whole.name}'", TakeWithoutLodGroupTooltip(whole), blockedBy: ctx.ModelKeptBy))
                 TakeWithoutLodGroup(whole);
         }
 
-        void DrawAddLodGroup(GameObject selected)
+        void DrawAddLodGroup(GameObject selected, bool mayHaveLods)
         {
             if (selected.GetComponent<LODGroup>() != null) return;
-            if (!UiActions.Button("Add LODGroup to '" + selected.name + "'",
-                    "Adds a LODGroup to '" + selected.name + "' with every mesh below it as LOD0; the checks of the LOD levels then run too. One Undo step.",
-                    blockedBy: ctx.ModelKeptBy))
+            if (mayHaveLods) AddLodGroupOptions.DrawCheck();
+            if (!UiActions.Button($"Add LODGroup to '{selected.name}'",
+                    "The checks of the LOD levels then run too. " + AddLodGroupOptions.AddTooltip, blockedBy: ctx.ModelKeptBy))
                 return;
-            // Every renderer below the root becomes LOD0.
-            var lodGroup = LodHierarchy.CreateFromRenderers(selected, 0.5f, requireRenderers: false, out int rendererCount);
+            var lodGroup = AddLodGroupOptions.AddTo(selected, out string words);
+            if (lodGroup == null)
+            {
+                UvtLog.Warn($"[Cleanup] '{selected.name}' has no mesh of its own to put into a LODGroup.");
+                return;
+            }
             ctx.Refresh(lodGroup);
             OnRefresh();
             requestRepaint?.Invoke();
-            UvtLog.Info($"Added LODGroup to {selected.name} with {rendererCount} renderer(s)");
+            UvtLog.Info($"[Cleanup] Added a LODGroup to '{selected.name}': {words}.");
             GUIUtility.ExitGUI();
         }
 

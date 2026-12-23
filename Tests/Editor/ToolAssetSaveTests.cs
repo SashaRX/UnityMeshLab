@@ -432,6 +432,55 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ApplyTakesANewUv2WhoseMeshWasUntickedSince(bool persistent)
+        {
+            PostprocessorDefineManager.SetEnabled(persistent);
+            var source = Source("Unticked", secondMesh: true);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            var expected = new Dictionary<string, Vector2[]>();
+            foreach (var entry in context.MeshEntries) expected[entry.fbxMesh.name] = NewUv2(entry, .5f * expected.Count);
+            context.MeshEntries[1].include = false;
+            context.Assets.ApplyUv2Public();
+            Assert.AreEqual(2, expected.Count);
+            foreach (var entry in context.MeshEntries)
+                CollectionAssert.AreEqual(expected[entry.fbxMesh.name], entry.fbxMesh.uv2, entry.fbxMesh.name);
+        }
+
+        [Test]
+        public void AnotherTryKeepsTheUv2TriedOnTheOtherMeshes()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("TriedTwice", secondMesh: true);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            var expected = new Dictionary<string, Vector2[]>();
+            foreach (var entry in context.MeshEntries) expected[entry.fbxMesh.name] = NewUv2(entry, .5f * expected.Count);
+            try
+            {
+                UvTransferTriedImports.Try(new[] { source.path }, context.Assets.ApplyUv2Public);
+                var again = context.MeshEntries[0];
+                expected[again.fbxMesh.name] = NewUv2(again, .25f);
+                UvTransferTriedImports.Try(new[] { source.path }, context.Assets.ApplyUv2Public);
+                Assert.AreEqual(2, context.MeshEntries.Count);
+                foreach (var entry in context.MeshEntries)
+                    CollectionAssert.AreEqual(expected[entry.fbxMesh.name], entry.fbxMesh.uv2, entry.fbxMesh.name);
+                Assert.AreEqual(2, UvTransferTriedImports.Entries(source.path).Count, "a third try knows of both");
+            }
+            finally { UvTransferTriedImports.Forget(new[] { source.path }); }
+        }
+
+        // A new lightmap UV of the entry's triangle, as a run leaves it.
+        Vector2[] NewUv2(MeshEntry entry, float shift)
+        {
+            var packed = Object.Instantiate(entry.fbxMesh); owned.Add(packed);
+            var uv2 = new[] { new Vector2(.1f + shift, .1f), new Vector2(.4f + shift, .1f), new Vector2(.1f + shift, .4f) };
+            packed.uv2 = uv2; entry.repackedMesh = packed;
+            return uv2;
+        }
+
         [TestCase("geometry")] [TestCase("face order")] [TestCase("winding")]
         [TestCase("uv channel")] [TestCase("corrupt JSON")] [TestCase("surface identity")]
         [TestCase("face count")] [TestCase("valid")] [TestCase("vertex order")]

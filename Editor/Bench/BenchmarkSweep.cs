@@ -3,7 +3,7 @@
 // LightmapTransferTool.ExecSweep run) and the matching CellConfig snapshots,
 // reads each CSV, scores the cell, and writes a summary.csv + winner.json
 // into a sweep_<timestamp>/ subdirectory of BenchmarkReports/.
-// See TRANSFER_BENCHMARK.md for the metric definitions.
+// See Documentation~/Dev/Transfer/BENCHMARK.md for the metric definitions.
 
 using System;
 using System.Collections.Generic;

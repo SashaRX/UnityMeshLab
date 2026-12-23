@@ -70,11 +70,17 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static Renderer Of(GameObject root, string name) => root.transform.Find(name).GetComponent<Renderer>();
 
-        static HiddenMeshVariants.Report Remove(params Renderer[] hidden)
+        static HiddenMeshVariants.Plan Look(params Renderer[] hidden)
         {
             var plan = new HiddenMeshVariants.Plan();
             var look = HiddenMeshVariants.Look(hidden, plan);
             while (look.MoveNext()) { }
+            return plan;
+        }
+
+        static HiddenMeshVariants.Report Remove(params Renderer[] hidden)
+        {
+            var plan = Look(hidden);
             var save = HiddenMeshVariants.Save(plan);
             while (save.MoveNext()) { }
             return plan.report;
@@ -130,6 +136,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Remove(Of(first, "Fence_Back_LOD0"), Of(first, "Fence_Back_LOD1"));
 
             var second = Instance();
+            var plan = Look(Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
+            Assert.AreEqual(0, plan.New, "The question names no new file for a variant saved before.");
+            StringAssert.Contains("saved before", plan.Question());
+            StringAssert.DoesNotContain("stay in the project", plan.Question());
             var again = Remove(Of(second, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD1"));
 
             Assert.AreEqual(0, again.saved);
@@ -315,12 +325,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var instance = Instance();
             var own = new GameObject("Scene crate", typeof(MeshFilter), typeof(MeshRenderer));
             sceneObjects.Add(own);
-            var plan = new HiddenMeshVariants.Plan();
 
-            var look = HiddenMeshVariants.Look(new[] { Of(instance, "Fence_Back_LOD0"), own.GetComponent<Renderer>() }, plan);
-            while (look.MoveNext()) { }
+            var plan = Look(Of(instance, "Fence_Back_LOD0"), own.GetComponent<Renderer>());
 
             Assert.AreEqual(1, plan.items.Count);
+            Assert.AreEqual(1, plan.New);
+            StringAssert.Contains("Save 1 new prefab(s)", plan.Question());
             Assert.AreEqual(1, plan.items[0].instances.Count);
             Assert.AreEqual(1, plan.report.notInPrefab);
             StringAssert.Contains("1 in no prefab", plan.LeftWords());

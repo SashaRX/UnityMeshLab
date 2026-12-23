@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
             List<FoliageLodSelection.Target> current;
             try
             {
-                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None, MeshForSelection);
+                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None);
             }
             catch (InvalidOperationException) { return false; }
             if (current.Count != targets.Count)
@@ -166,13 +166,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             return targets.Count > 0;
-        }
-
-        Mesh MeshForSelection(MeshRenderer renderer)
-        {
-            var mesh = FoliageLodSelection.SharedMesh(renderer);
-            var snapshot = targets.FirstOrDefault(t => t.renderer == renderer);
-            return snapshot != null && mesh == snapshot.applied ? snapshot.source : mesh;
         }
 
         internal static string Key(Stage stage, FoliageNormalsSettings s, GameObject root)
@@ -341,7 +334,7 @@ namespace SashaRX.UnityMeshLab
                 ClearFromCore(Stage.Envelope);
                 EnvelopeBudgetExceeded = e;
                 rejectedEnvelopeKey = EnvelopeRecoveryKey(live, root);
-                Status = e.Message + $" Voxel resolution {live.voxelResolution} was kept.";
+                Status = e.Message + $" {FoliageNormalsWords.Detail} {live.voxelResolution} was kept.";
                 Fail(e.Message, Stage.Envelope);
                 UvtLog.Warn("[Foliage] " + Status);
                 return false;

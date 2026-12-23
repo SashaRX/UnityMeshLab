@@ -249,6 +249,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(Run(WallScene(true), new VisibilitySettings { maxDistance = 0f })[1].tooFar, "No limit, nothing is too far.");
         }
 
+        // Four panels around the eye as one mesh, faces to it, each centre that far away: the bounds hold the eye.
+        private static VisibilityScene RingScene(float distance, bool behindWalls)
+        {
+            var vertices = new List<Vector3>();
+            var occluders = new List<int>();
+            var ring = new List<int>();
+            foreach (var side in new[] { Vector3.forward, Vector3.back, Vector3.left, Vector3.right })
+            {
+                ring.AddRange(Quad(vertices, side * distance + Vector3.up * 1.7f, -side, 1f));
+                if (behindWalls) occluders.AddRange(Quad(vertices, side * 5f + Vector3.up * 1.7f, -side, 5f));
+            }
+            occluders.AddRange(ring);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), ground = new[] { Vector3.zero }, spacingUsed = 3f,
+            };
+            scene.targets.Add(Target("ring", ring.ToArray(), Vector3.up * 1.7f, distance));
+            return scene;
+        }
+
+        [Test]
+        public void ARingAroundThePlayerPastTheViewDistanceIsTooFarAndNotNeverSeen()
+        {
+            var open = Run(RingScene(20f, false), new VisibilitySettings { maxDistance = 100f })[0];
+            Assert.AreEqual(VisibilityState.Visible, open.state);
+            Assert.IsFalse(open.tooFar);
+
+            // Its bounds hold the eye, and every part of its surface is past the distance: in full view, and not looked at.
+            var far = Run(RingScene(20f, false), new VisibilitySettings { maxDistance = 10f })[0];
+            Assert.AreEqual(VisibilityState.Hidden, far.state);
+            Assert.IsTrue(far.tooFar);
+            Assert.IsFalse(far.NeverSeen);
+
+            // Near enough to look at, and walls stand before all of it.
+            var hidden = Run(RingScene(20f, true), new VisibilitySettings { maxDistance = 100f })[0];
+            Assert.IsFalse(hidden.tooFar);
+            Assert.IsTrue(hidden.NeverSeen);
+
+            Assert.IsFalse(Run(RingScene(20f, true), new VisibilitySettings { maxDistance = 0f })[0].tooFar, "No limit, nothing is too far.");
+        }
+
         // A large panel behind a wall and, as part of the same object, a corner of it 5 cm a side in front of the wall: its
         // area is too small for the object's points, and a rendered view (faked here) showed it from the eye.
         private static VisibilityScene SliverScene(bool withCorner)

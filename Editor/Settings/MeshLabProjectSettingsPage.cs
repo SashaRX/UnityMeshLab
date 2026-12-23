@@ -204,8 +204,6 @@ namespace SashaRX.UnityMeshLab
                     settings.sidecarMode);
                 if (!settings.sidecarMode)
                     UiStatus.Note("Off: only what is saved into the FBX stays. Prepare's step 6 UV2 does not write the FBX, so what it makes lasts one import.");
-                settings.savePath = UiFields.Text("Default Save Path",
-                    "The folder new meshes and textures are saved to when a tab asks for no other (Assets/…). It is made when it is missing.", settings.savePath);
             });
         }
 
@@ -318,8 +316,9 @@ namespace SashaRX.UnityMeshLab
             {
                 EditorGUI.BeginChangeCheck();
                 settings.showDebugUI = UiFields.Check("Show Debug UI",
-                    "Shows what is made for the work on Mesh Lab itself: the Diagnostics tab (sweeps, benchmarks, log filters, FBX metrics) and the Debug folds of the other tabs, "
-                    + "with their menu items under Tools ▸ Mesh Lab ▸ Diagnostics and Assets ▸ Create ▸ Mesh Lab.", settings.showDebugUI);
+                    "Shows what is made for the work on Mesh Lab itself: the Diagnostics tab (sweeps, benchmarks, log filters, FBX metrics) and the Debug folds of the other tabs. "
+                    + "It also turns on a few menu items: Export FBX Metrics, Hierarchical Containment Probe and Hierarchical UV2 to Selected LODGroup under Tools ▸ Mesh Lab ▸ Diagnostics, "
+                    + "and Sweep Test Suite under Assets ▸ Create ▸ Mesh Lab. The other items there need no setting.", settings.showDebugUI);
                 if (EditorGUI.EndChangeCheck()) MeshLabProjectSettings.SaveAndTell();
 
                 UvtLog.Current = UiFields.Choice("Log Level",
@@ -353,11 +352,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button("Delete All Sidecars",
-                        "Deletes every <model>_uv2data.asset of the project: the lightmap UVs, collision and settings Mesh Lab keeps beside the models. No Undo.", UiRole.Danger)
-                    && UiDialogs.Ask("Delete All Sidecars",
-                        "Delete every _uv2data.asset in the project?\n\nThe lightmap UVs, collision and settings kept in them are lost where they are not in the FBX. There is no Undo.",
-                        "Delete", "Cancel"))
-                    UvToolHub.NukeAllSidecarsStatic();
+                        "Deletes every <model>_uv2data.asset of the project: the lightmap UVs, collision and settings Mesh Lab keeps beside the models. "
+                        + "It counts them and asks first. No Undo.", UiRole.Danger))
+                    UiLater.Run(UvToolHub.NukeAllSidecarsStatic);
                 if (UiActions.Button("Reset to Defaults",
                         "Puts every setting on this page back to what a new project starts with, the recipes too. The models, their sidecars and the scenes stay as they are.", UiRole.Danger)
                     && UiDialogs.Ask("Reset Mesh Lab Settings",

@@ -23,8 +23,11 @@ namespace SashaRX.UnityMeshLab
             new GUIContent("Check & Save", "See whether the new lightmap UVs are good for a bake, save them, try them on the model or go back."),
         };
 
+        const string SweepHasSettings = "A sweep of the Diagnostics tab has the settings here for its runs. Yours come back when it is over.";
+
         public void OnDrawSidebar() => WatchSettings(() =>
         {
+            ReadDueSettings();
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
@@ -42,6 +45,8 @@ namespace SashaRX.UnityMeshLab
         void DrawSetup()
         {
             DrawModelField();
+            if (ctx.SettingsLent)
+                UiStatus.Line(UiState.Running, SweepHasSettings);
             if (ctx.LodGroup == null)
             {
                 if (!ctx.StandaloneMesh) { DrawMissingLodGroupSetup(); return; }
@@ -64,16 +69,16 @@ namespace SashaRX.UnityMeshLab
         {
             LODGroup group;
             bool changed;
-            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUI.DisabledScope(Busy != null))
             {
                 EditorGUI.BeginChangeCheck();
                 group = UiFields.Object("LODGroup",
                     "The model. One LOD gets a new lightmap layout, LOD0 as a rule, and the other LODs take the same one. Selecting a model in the Hierarchy fills this.", ctx.LodGroup);
                 changed = EditorGUI.EndChangeCheck();
             }
-            if (!changed || !MayDropResult()) return;
-            ctx.LodGroup = group;
-            ctx.Refresh(ctx.LodGroup);
+            if (!changed || !MayDropResult(group ? group.gameObject : null)) return;
+            // The context takes the group itself: until then what the window does to the old one is on the old one.
+            ctx.Refresh(group);
             OnRefresh();
         }
 
@@ -84,7 +89,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             // A run in flight reads it mesh by mesh: it holds still until the run is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
             double area = GetSourceAreaPreview();
             string surface = area.ToString("0.##", CultureInfo.InvariantCulture) + " m² of surface" + (SourceIsScaled ? " (at scale 1)" : "");
             if (ctx.RepackResolutionMode == ResolutionMode.Manual)
@@ -118,7 +123,7 @@ namespace SashaRX.UnityMeshLab
         {
             EditorGUILayout.Space(UiTheme.RowGap);
             // A run in flight reads the choice: it holds still until the run is over.
-            using var running = new EditorGUI.DisabledScope(_pipelineInFlight);
+            using var running = new EditorGUI.DisabledScope(SettingsHeld);
             int shared = UiSetting.Segments(null, "Lightmap of each LOD",
                 ctx.LodsShareLod0Lightmap
                     ? "All LODs show LOD0's lightmap: for Bakery, or a script that gives them LOD0's. Saves lightmap memory."
@@ -147,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             if (_pipelineInFlight)
             {
                 // Off without a line of its own: the line under it says what runs, and the column keeps its height.
-                using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, PipelineBusy);
+                using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, Busy);
                 if (Event.current.type == EventType.Repaint)
                     UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
                 return;
@@ -166,7 +171,7 @@ namespace SashaRX.UnityMeshLab
             if (keys != null && keys.Count == 0) return null;
             if (ctx.MeshEntries.Any(e => e != null && e.include && e.lodIndex == ctx.SourceLodIndex && (keys == null || keys.Contains(PartKey(e))))) return null;
             return "LOD" + ctx.SourceLodIndex + (keys == null ? "" : " of " + Names(keys)) + " is not ticked, and the layout is made from it. Tick it "
-                + (panelParts != null && panelParts.Count > 1 ? "in the list at the right." : "in Fine-tuning ▸ LODs to work on.");
+                + TicksPlace(TicksInMeshList) + ".";
         }
 
         // Why the stages switched on would leave no lightmap UV; null when they make one.
@@ -189,7 +194,10 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        string RunBlockedBy => PipelineBusy ?? (HasModel ? null : NoModel);
+        string RunBlockedBy => Busy ?? (HasModel ? null : NoModel);
+
+        // Why a button that makes a LODGroup is off: it reads the model anew, and what any tab holds of it unsaved would go.
+        string CreateLodGroupBlockedBy => Busy ?? ctx.ModelKeptBy;
 
         // ──────────────── Setup without a model ────────────────
 
@@ -222,7 +230,7 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Line(UiState.NotRun,
                         $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)");
                 if (!UiActions.Button("Create LODGroup", "Create a LODGroup from these LOD objects, to continue. With Undo.",
-                        UiRole.Apply, PipelineBusy)) return;
+                        UiRole.Apply, CreateLodGroupBlockedBy)) return;
                 var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                 ctx.Refresh(lodGroup);
                 OnRefresh();
@@ -262,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiActions.Button("Create LODGroup",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest of a chain to LOD0, a mesh with fewer LODs than the group stays out of it or fills the levels it misses (the switch); LODGroups below are " +
-                    "replaced, their levels kept. With Undo.", UiRole.Apply, PipelineBusy)) return;
+                    "replaced, their levels kept. With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
             AddLodGroupByName(selected);
             GUIUtility.ExitGUI();
         }
@@ -303,10 +311,10 @@ namespace SashaRX.UnityMeshLab
             var (siblings, meshes) = SetupStandaloneSelection(selected);
             if (takes && siblings != null && siblings.Count > 0)
             {
-                UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup, so that they take the lightmap UV too.");
+                UiStatus.Message(UiState.Warning, "LOD objects found next to it. Create a LODGroup, so that they take the lightmap UV too.");
                 if (UiActions.Button("Create LODGroup",
                         "Create a LODGroup from the LOD objects found next to the selection; they then take the new lightmap UV too. With Undo.",
-                        UiRole.Apply, PipelineBusy) && MayDropResult())
+                        UiRole.Apply, CreateLodGroupBlockedBy))
                 {
                     var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                     ctx.Refresh(lodGroup);
@@ -320,8 +328,8 @@ namespace SashaRX.UnityMeshLab
                 // One mesh shown: offer the model it belongs to, the selection's or its parent's meshes.
                 var model = meshes > 1 ? selected : ParentOf(selected);
                 int modelMeshes = model == selected ? meshes : SetupStandaloneParentMeshCount(model);
-                if (modelMeshes > 1 && UiActions.Button("All " + modelMeshes + " Meshes Under '" + model.name + "'",
-                        TakeWithoutLodGroupTooltip(model), blockedBy: PipelineBusy) && MayDropResult())
+                if (modelMeshes > 1 && UiActions.Button($"All {modelMeshes} Meshes Under '{model.name}'",
+                        TakeWithoutLodGroupTooltip(model), blockedBy: Busy) && MayDropResult(model))
                     TakeWithoutLodGroup(model);
             }
         }
@@ -392,7 +400,7 @@ namespace SashaRX.UnityMeshLab
             DebugUi.Banner();
             if (!UiSection.Fold(Fold + "Uv0Analysis", "UV0 Analysis & Fix", false)) return;
             if (UiActions.Button("Analyze UV0", "Count the islands and false seams of every ticked mesh's texture UV.",
-                    UiRole.Check, PipelineBusy))
+                    UiRole.Check, Busy))
                 RunAfterPreparedInputs(ExecAnalyzeUv0, "Analyze UV0");
             if (!uv0Analyzed) return;
             bool anyIssues = DrawUv0Reports();
@@ -400,7 +408,7 @@ namespace SashaRX.UnityMeshLab
             if ((anyIssues || hasTargetLods) && !uv0Welded)
             {
                 if (UiActions.Button("Weld (false seams + source-guided)", "Weld the false seams found, guided by the source LOD.",
-                        UiRole.Overwrite, PipelineBusy))
+                        UiRole.Overwrite, Busy))
                     RunAfterPreparedInputs(() => ExecWeldUv0(runMeshoptFirst: stageWeldRunMeshopt), "Weld UV0");
             }
             else if (uv0Welded) UiStatus.Line(UiState.Ok, "UV0 welded");

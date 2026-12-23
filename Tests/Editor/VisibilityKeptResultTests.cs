@@ -2,10 +2,34 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
+    /// <summary>
+    /// What the editor session knows of the user's own kept result, put back as it was: tests of a tab that goes out of date
+    /// or of the watch itself write there.
+    /// </summary>
+    internal sealed class VisibilityKeptWatch : IDisposable
+    {
+        readonly string watched = SessionState.GetString(VisibilityKeptResult.WatchedKey, ""), change = SessionState.GetString(VisibilityKeptResult.ChangeKey, "");
+        readonly bool tabWatches = VisibilityKeptResult.TabWatches;
+
+        public void Dispose()
+        {
+            Put(VisibilityKeptResult.WatchedKey, watched);
+            Put(VisibilityKeptResult.ChangeKey, change);
+            VisibilityKeptResult.TabWatches = tabWatches;
+        }
+
+        static void Put(string key, string value)
+        {
+            if (value.Length > 0) SessionState.SetString(key, value);
+            else SessionState.EraseString(key);
+        }
+    }
+
     /// <summary>
     /// The Visibility tab's last result kept on disk: one file per set of open scenes, read back whole for those scenes and
     /// no others.
@@ -84,6 +108,50 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(VisibilityKeptResult.Read(folder, Level));
             Assert.IsFalse(File.Exists(path));
             Assert.AreEqual(1, Directory.GetFiles(folder).Length, "The damaged file is kept beside.");
+        }
+
+        [Test]
+        public void AKeptResultIsCurrentUntilSomethingChanged()
+        {
+            using (new VisibilityKeptWatch())
+            {
+                var kept = Result(Level);
+                VisibilityKeptResult.Fresh(kept);
+                Assert.IsNull(VisibilityKeptResult.ChangeSince(kept));
+                VisibilityKeptResult.Changed("'Crate' moved");
+                VisibilityKeptResult.Changed("'Wall' moved");
+                Assert.AreEqual("'Crate' moved", VisibilityKeptResult.ChangeSince(kept), "The first is the one named.");
+                Assert.AreEqual("", VisibilityKeptResult.ChangeSince(Result(Props)), "Of another level nothing is known.");
+
+                VisibilityKeptResult.Fresh(kept, "'Lamp' moved");
+                Assert.AreEqual("'Lamp' moved", VisibilityKeptResult.ChangeSince(kept));
+            }
+        }
+
+        [Test]
+        public void AResultOfUnknownAgeKeptAgainStaysOfUnknownAge()
+        {
+            using (new VisibilityKeptWatch())
+            {
+                var kept = Result(Level);
+                VisibilityKeptResult.Fresh(kept, "");
+                Assert.AreEqual("", VisibilityKeptResult.ChangeSince(kept), "Saved under another path, it is as old as it was.");
+                VisibilityKeptResult.Changed("");
+                Assert.AreEqual("", VisibilityKeptResult.ChangeSince(kept));
+
+                VisibilityKeptResult.Fresh(kept);
+                VisibilityKeptResult.Changed("");
+                Assert.IsNull(VisibilityKeptResult.ChangeSince(kept), "No words, no change.");
+            }
+        }
+
+        [Test]
+        public void TheLoadedScenesAreTheirOwnSet()
+        {
+            string loaded = VisibilityKeptResult.Loaded();
+            Assert.AreEqual(loaded, VisibilityKeptResult.Loaded());
+            Assert.IsTrue(VisibilityKeptResult.StillLoaded(loaded));
+            Assert.IsFalse(VisibilityKeptResult.StillLoaded("0"), "No scene has this handle.");
         }
 
         [Test]

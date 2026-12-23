@@ -1,6 +1,7 @@
 // PrepareStepWords.cs — what each step of the chain comes to for a selection, in the few words that fit one line of the
-// Prepare tab: "makes a prefab beside the FBX" for a model, "sets the name and Static, makes no prefab" for an object in
-// a scene. What the step is for in full is its own Purpose, the line's tooltip. Pure data in and out.
+// Prepare tab: "makes a Static prefab beside the FBX" for a model, "sets the name and Static, makes no prefab" for an
+// object in a scene. Static is said wherever the recipe sets it: a door or a prop that moves must not have it, and nothing
+// else in the tab tells before the run. What the step is for in full is its own Purpose, the line's tooltip. Pure data in and out.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -25,9 +26,11 @@ namespace SashaRX.UnityMeshLab
                 case CollisionStep.StepName: return "adds collision to an FBX without";
                 case ColliderStep.StepName: return scene ? "puts colliders on the object" : "puts colliders on the prefab";
                 case PrefabStep.StepName:
-                    if (scene) return "sets the name and Static, makes no prefab";
-                    if (prefab) return "sets Static on the prefab";
-                    return kinds.Count == 0 || Only(kinds, PrepareTargetKind.ModelAsset) ? "makes a prefab beside the FBX" : "makes or changes the prefab";
+                    bool still = step is PrefabStep made && made.MakesStatic;
+                    if (scene) return still ? "sets the name and Static, makes no prefab" : "sets the name, makes no prefab";
+                    if (prefab) return still ? "sets Static on the prefab" : "changes the prefab in place";
+                    if (kinds.Count > 0 && !Only(kinds, PrepareTargetKind.ModelAsset)) return still ? "makes or changes the prefab, Static" : "makes or changes the prefab";
+                    return still ? "makes a Static prefab beside the FBX" : "makes a prefab beside the FBX";
                 default: return "";
             }
         }

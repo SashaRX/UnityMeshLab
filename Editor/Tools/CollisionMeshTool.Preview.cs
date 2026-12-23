@@ -403,7 +403,7 @@ namespace SashaRX.UnityMeshLab
             {
                 bool over = preview.budget != null && preview.budget.Over;
                 UiStatus.Line(preview.failed > 0 || over ? UiState.Warning : UiState.Ok,
-                    PreviewWords(preview) + (ResultCurrent ? ", as Generate made them." : ". Press Generate to keep them."), tooltip);
+                    PreviewWords(preview) + (ResultCurrent ? ", as Generate made it." : ". Press Generate to keep it."), tooltip);
                 if (CollisionReport.Says(preview.budget)) UiStatus.Note(CollisionReport.Line(preview.budget));
             }
             else UiStatus.Line(UiState.NotRun, "No preview yet", tooltip);
@@ -426,7 +426,8 @@ namespace SashaRX.UnityMeshLab
 
         static string PreviewWords(PartsPreview made)
         {
-            string words = FormattableString.Invariant($"Preview: {made.colliders} {(made.colliders == 1 ? "collider" : "colliders")}, {made.triangles:N0} triangles");
+            // Of a part each, and one can be several shapes. Collision, not colliders: those come after the save.
+            string words = FormattableString.Invariant($"Preview: collision for {made.colliders} {(made.colliders == 1 ? "part" : "parts")}, {made.triangles:N0} triangles");
             return made.failed > 0 ? words + FormattableString.Invariant($", {made.failed} not built") : words;
         }
 

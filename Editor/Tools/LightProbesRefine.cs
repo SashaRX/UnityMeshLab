@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        const string NoDraftReason = "Take a result into the draft or open a group in it first.";
+        const string NoDraftReason = "The draft of this scene is not ready yet.";
 
         // What the last refinement did, and the draft by the common measure before and after it (null: not measured).
         string refined;
@@ -46,8 +46,44 @@ namespace SashaRX.UnityMeshLab
             {
                 if (WrittenAfterBake)
                     return WrittenAfterBakeReason;
-                return draft == null ? NoDraftReason : JobBlockedBy;
+                return DraftNotBaked() ?? JobBlockedBy;
             }
+        }
+
+        // Why the draft is not the set of probes the bake is of (null: it is): the empty one, or another group's. Refined, it would
+        // take the missing probes of the bake and nothing else, and written to the baked group it would put those few in place of
+        // the whole of it. Counted once a change of the draft or of the bake; a refusal is looked at again every second, since a
+        // bake may write over the same data.
+        string draftNotBaked;
+        (ProbeDraft draft, int version, ProbeBakedPrediction.Measurement measurement, LightProbes baked) draftNotBakedFor;
+        double draftNotBakedAt;
+
+        string DraftNotBaked(bool again = false)
+        {
+            if (draft == null)
+                return NoDraftReason;
+            var probes = LightmapSettings.lightProbes;
+            var asked = (draft, draft.version, prediction, probes);
+            double now = EditorApplication.timeSinceStartup;
+            if (!again && draftNotBakedFor.Equals(asked) && (draftNotBaked == null || now < draftNotBakedAt + GroupsCountSeconds))
+                return draftNotBaked;
+            draftNotBakedFor = asked;
+            draftNotBakedAt = now;
+            var positions = prediction != null ? prediction.probes.Select(probe => probe.position).ToArray()
+                : probes != null ? probes.positions : Array.Empty<Vector3>();
+            draftNotBaked = DraftNotBakedWords(draft.probes.Count, draft.IndicesAt(positions).Where(index => index >= 0).Distinct().Count());
+            return draftNotBaked;
+        }
+
+        // By how many of the draft's probes stand where a baked one does. A draft edited after the bake still holds most of them; of
+        // another group, or of a new calculation, it holds few.
+        internal static string DraftNotBakedWords(int probes, int baked)
+        {
+            if (probes == 0)
+                return "The draft is empty: open the baked group in it first (Edit in Groups, or Load Group in step 3).";
+            return 2 * baked >= probes ? null
+                : $"The draft is not the group that was baked: {baked} of its {MeshValidation.Plural(probes, "probe", "probes")} stand where a baked one does. Open the baked "
+                    + "group in it first (Edit in Groups), or write this draft and bake.";
         }
 
         // Counts the times what a refinement did was dropped: a job that started before the last of them shows nothing.
@@ -70,7 +106,12 @@ namespace SashaRX.UnityMeshLab
             var probes = LightmapSettings.lightProbes;
             if (draft == null || prediction == null && (probes == null || probes.count == 0))
                 return;
-            bakedError = null;
+            bakedError = DraftNotBaked(again: true);
+            if (bakedError != null)
+            {
+                Repaint();
+                return;
+            }
             ForgetRefinement();
             int forgotten = refinementsForgotten;
             var of = draft;
@@ -99,7 +140,11 @@ namespace SashaRX.UnityMeshLab
             {
                 // A bake that ended meanwhile, or another scene, dropped what was shown: nothing of this job is shown over it.
                 if (!Current())
+                {
+                    if (generation == predictionGeneration && forgotten == refinementsForgotten)
+                        SayDraftPutAway(outcome, done);
                     return;
+                }
                 if (outcome == UiJobOutcome.Failed)
                     bakedError = "Refinement: " + error?.Message;
                 if (!done.HasValue)
@@ -114,12 +159,23 @@ namespace SashaRX.UnityMeshLab
             StartBakeCheck(job, "The refinement could not start.");
         }
 
+        // The bake's findings stand, but the draft the job was for was put away: the tab was left (DeactivateDraft), and what is
+        // shown now is a fresh read of its file. What was changed before that is in it; a change that did not come is said.
+        void SayDraftPutAway(UiJobOutcome outcome, ProbeBakedRefine.Outcome? done)
+        {
+            if (done.HasValue)
+                refined = done.Value.Summary();
+            else if (outcome != UiJobOutcome.Cancelled)
+                bakedError = "The tab was left before the draft was refined: nothing was changed. Refine it again and stay on the tab until it is done.";
+            Repaint();
+        }
+
         // A measure of the draft by the common measure as two phases of a job: Unity's tetrahedra and the colliders in steps on
         // the main thread, the tetrahedra's lookup, the places and the objects on a worker. The draft's probes are read when the phase starts.
         static void AddDraftQualityPhases(UiJob job, string when, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
         {
             ProbeQuality.Preparing preparing = null;
-            job.InSlices($"The draft {when} the refinement: Unity's tetrahedra", () =>
+            job.InSlices($"The draft {when} the refinement: Unity joins the probes", () =>
                 {
                     preparing = wanted() ? DraftQualityPreparing(of.probes.Select(probe => probe.position).Distinct().ToArray(),
                         of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene) : null;

@@ -80,6 +80,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var several = new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1, "A (L)", "A (1) (L)"), Row("Assets/B.fbx", 1) });
             StringAssert.Contains("2 FBX files", several.Summary);
             StringAssert.Contains("placed several times", several.Summary);
+
+            // A colour variant may have only its prefab there.
+            var prefab = new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1), Row("Assets/A_Red.prefab", 1) });
+            StringAssert.Contains("replaces 2 files on disk", prefab.Summary);
         }
 
         [Test]

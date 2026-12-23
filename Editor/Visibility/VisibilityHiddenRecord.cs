@@ -193,7 +193,7 @@ namespace SashaRX.UnityMeshLab
         {
             var parsed = new GlobalObjectId[ids.Count];
             var valid = new bool[ids.Count];
-            for (int i = 0; i < ids.Count; i++) valid[i] = GlobalObjectId.TryParse(ids[i], out parsed[i]);
+            for (int i = 0; i < ids.Count; i++) valid[i] = !string.IsNullOrEmpty(ids[i]) && GlobalObjectId.TryParse(ids[i], out parsed[i]);
             var objects = new UnityEngine.Object[ids.Count];
             GlobalObjectId.GlobalObjectIdentifiersToObjectsSlow(parsed, objects);
             for (int i = 0; i < ids.Count; i++)

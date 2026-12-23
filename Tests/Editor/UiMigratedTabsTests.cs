@@ -57,6 +57,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/VertexColorBakingTool.cs",
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/VertexColorBakingTool.Keep.cs",
+            "Editor/Tools/VertexColorBakingTool.Save.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
             "Editor/Tools/LodGenerationTool.Preview.cs",
@@ -79,6 +80,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Uv/UvTransferWorkflow.Settings.cs",
             // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).
             "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
+            // Remove Saved UV2: the one question of the tab's button and the canvas's.
+            "Editor/Uv/SavedUv2Removal.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
             "Editor/Tools/CleanupTool.FbxFile.cs",
@@ -90,6 +93,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",
+            // The FBX files of a group of models, each with its tick, in Hierarchy Mode.
+            "Editor/Framework/FbxSaveSelection.cs",
             // LOD Setup.
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",

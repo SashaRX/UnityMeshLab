@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
         internal int TriangleCount { get; }
         internal int Limit { get; }
         internal FoliageProxyBudgetException(int triangleCount, int limit)
-            : base($"Proxy triangle budget exceeded: {triangleCount:N0} triangles; limit {limit:N0}. Reduce Voxel resolution or increase Proxy triangle budget.")
+            : base($"Proxy triangle budget exceeded: {triangleCount:N0} triangles; limit {limit:N0}. Lower {FoliageNormalsWords.Detail} or raise {FoliageNormalsWords.TriangleLimit}.")
         {
             TriangleCount = triangleCount;
             Limit = limit;

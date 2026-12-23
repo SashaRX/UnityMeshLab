@@ -121,6 +121,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// A box to tick with its name to the right of it, <paramref name="width"/> px in all: for a row that is something
+        /// to leave in or out (a step of a run) with words of its own after the name, where <see cref="Check"/> is a setting.
+        /// </summary>
+        internal static bool Tick(string label, string tooltip, bool value, float width)
+        {
+            bool now = EditorGUILayout.ToggleLeft(UiContent.Temp(label, tooltip), value, GUILayout.Width(width));
+            UiLandmarks.MarkLast(label, tooltip);
+            if (now != value) UiLandmarks.Pressed(label);
+            return now;
+        }
+
+        /// <summary>
         /// The width of a check box's label of words this wide in a settings column this wide (0: no column): the label
         /// column, more for longer words, and never so much that the box after it leaves the column (the words then wrap).
         /// </summary>
@@ -272,11 +284,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
-        internal static string Search(string text)
+        internal static string Search(string text, string tooltip = "Shows only the rows whose name holds these words. Empty: all of them.")
         {
             text = EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
                 GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
-            UiLandmarks.MarkLast("Search", "Shows only the rows whose name holds these words. Empty: all of them.");
+            UiLandmarks.MarkLast("Search", tooltip);
             return text;
         }
 

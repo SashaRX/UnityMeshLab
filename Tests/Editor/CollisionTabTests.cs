@@ -92,10 +92,24 @@ namespace SashaRX.UnityMeshLab.Tests
 
         List<Mesh> Generated => (List<Mesh>)typeof(CollisionMeshTool).GetField("generatedMeshes", Private).GetValue(tool);
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);
-        string Blocked => ((IUvToolSave)tool).SaveBlockedBy;
+        // These meshes are in memory, in no file: what the tests look at is the result, not the file it would go into.
+        string Blocked => tool.ResultBlockedBy;
         string Unsaved => ((IUvToolUnsaved)tool).Unsaved;
 
         void Generate() => CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
+
+        // Ctrl+Z and Ctrl+Y on a step of the tab: the window, which hears of them, asks each tab to take what is its own.
+        void UndoOfTheTab()
+        {
+            Undo.PerformUndo();
+            Assert.IsTrue(tool.TakeUndo(), "the step was the tab's");
+        }
+
+        void RedoOfTheTab()
+        {
+            Undo.PerformRedo();
+            Assert.IsTrue(tool.TakeUndo(), "the step was the tab's");
+        }
 
         // The hierarchy changed: what the editor's event tells the tab.
         void ReadRowsAgain()
@@ -119,17 +133,51 @@ namespace SashaRX.UnityMeshLab.Tests
             // Surface is another way to make it, not a plan: the plan stays for when the user comes back.
             tool.ApplyKind("Surface");
             Assert.AreEqual("Surface", tool.CurrentKind());
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.AreEqual("", tool.CurrentKind());
             Assert.AreEqual(CollisionPlan.Target.Static, tool.plan.target);
-            Undo.PerformRedo();
+            RedoOfTheTab();
             Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
 
             Undo.IncrementCurrentGroup();
             tool.ApplyKind("");
             Assert.IsFalse(CollisionPlan.SetsAnything(tool.plan), "Automatic is the plan that sets nothing");
+        }
+
+        [Test]
+        public void AnUndoOfSomethingElse_IsNotTheTabs_AlsoWithASettingARoundingOff()
+        {
+            Model(1);
+            tool.ApplyKind("Surface");
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Hull);
+            // What a slider that shows percent does to its value on the way there and back.
+            var angle = typeof(CollisionMeshTool).GetField("simplifyFeatureAngle", Private);
+            float rounded = (float)angle.GetValue(tool) + 1e-4f;
+            angle.SetValue(tool, rounded);
+
+            Undo.IncrementCurrentGroup();
+            var node = ctx.MeshEntries[0].renderer.gameObject;
+            Undo.RecordObject(node, "Rename");
+            node.name = "Renamed";
+            Undo.FlushUndoRecordObjects();
+            Undo.PerformUndo();
+            Assert.AreEqual("Block0_LOD0", node.name);
+            Assert.IsFalse(tool.TakeUndo(), "the window reads the model again after a step that is no tab's own");
+            Assert.AreEqual(rounded, (float)angle.GetValue(tool));
+            Assert.AreEqual(CollisionPlan.Method.Hull, CollisionPlan.Resolve(tool.plan, Block(0)).method);
+        }
+
+        [Test]
+        public void TheTabSaysWhereItsChoicesAreKept_OnceThereIsOne()
+        {
+            Model(1);
+            Assert.IsNull(tool.KeptWhere, "Automatic: there is nothing to keep");
+            tool.ApplyKind("Architecture");
+            StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
+            tool.ApplyKind("Surface");
+            StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
         }
 
         [Test]
@@ -164,22 +212,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Unsaved);
             Generate();
             Assert.IsNull(Blocked);
-            Assert.IsTrue(tool.CanExportFbx);
-            Assert.AreEqual("the colliders made", Unsaved);
+            Assert.IsTrue(tool.ResultStands);
+            Assert.AreEqual("the collision meshes made", Unsaved);
 
             Undo.IncrementCurrentGroup();
             tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Proxy);
             StringAssert.Contains("settings changed", Blocked);
-            Assert.IsFalse(tool.CanExportFbx, "the screen shows another collision than the one made");
+            Assert.IsFalse(tool.ResultStands, "the screen shows another collision than the one made");
             Assert.AreEqual(2, Generated.Count, "it stays all the same: an Undo brings it back");
-            Undo.PerformUndo();
+            UndoOfTheTab();
             Assert.IsNull(Blocked);
-            Assert.IsTrue(tool.CanExportFbx);
+            Assert.IsTrue(tool.ResultStands);
 
             tool.ApplyKind("Surface");
             StringAssert.Contains("settings changed", Blocked);
             Generate();
             Assert.IsNull(Blocked);
+        }
+
+        [Test]
+        public void AfterGenerate_TheModelIsStillInThe3DView_UnderItsCollision()
+        {
+            Model(2);
+            Generate();
+            var items = new List<MeshViewport3D.Item>();
+            Assert.IsTrue(tool.Get3DContent(items));
+            CollectionAssert.AreEqual(ctx.MeshEntries.ConvertAll(entry => entry.originalMesh), items.ConvertAll(item => item.mesh));
+        }
+
+        [Test]
+        public void AMeshInNoFbxFile_IsSaidBeforeTheSaveButtonsAreOn()
+        {
+            Model(1);
+            StringAssert.Contains("press Generate", ((IUvToolSave)tool).SaveBlockedBy, "nothing is made yet: that comes first");
+            Generate();
+            Assert.IsNull(Blocked, "the result itself is one to save");
+            Assert.IsFalse(tool.CanExportFbx);
+            StringAssert.Contains("comes from no FBX file", ((IUvToolSave)tool).SaveBlockedBy);
         }
 
         [Test]
@@ -205,7 +274,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Generate();
             tool.OnRefresh();
             Assert.AreEqual(2, Generated.Count);
-            Assert.AreEqual("the colliders made", Unsaved);
+            Assert.AreEqual("the collision meshes made", Unsaved);
 
             var other = Object.Instantiate(ctx.MeshEntries[0].originalMesh);
             owned.Add(other);
@@ -224,6 +293,112 @@ namespace SashaRX.UnityMeshLab.Tests
             ((IUvToolUnsaved)tool).DropUnsaved();
             Assert.IsEmpty(Generated);
             Assert.IsNull(Unsaved);
+        }
+
+        [Test]
+        public void TheLevelItIsMadeFrom_HoldsStillWhileAnyRunIsInFlight()
+        {
+            Model(1);
+            UvProgress.Begin("A run of another tab");
+            try { tool.MakeFrom(1); }
+            finally { UvProgress.End(); }
+            Assert.AreEqual(0, ctx.SourceLodIndex, "the run reads the level again for every level it makes");
+            tool.MakeFrom(1);
+            Assert.AreEqual(1, ctx.SourceLodIndex);
+        }
+
+        // ── Remove from FBX ──
+
+        [Test]
+        public void AFileWrittenWithoutAnImportSetting_HasNoCollisionAnyMore()
+        {
+            var end = new MeshAssetOperations.ToolSaveEnd();
+            end.unfinished.Add("Assets/Bench.fbx");
+            var (state, words) = CollisionMeshTool.RemovedWords(end, 1, "10:00");
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.StartsWith("Taken out of Bench.fbx, 10:00", words);
+            StringAssert.Contains("import setting", words);
+
+            end = new MeshAssetOperations.ToolSaveEnd();
+            end.written.Add("Assets/Bench.fbx");
+            Assert.AreEqual((UiState.Ok, "Taken out of Bench.fbx, 10:00"), CollisionMeshTool.RemovedWords(end, 1, "10:00"));
+            (state, words) = CollisionMeshTool.RemovedWords(end, 2, "10:00");
+            Assert.AreEqual(UiState.Warning, state, "the other file still has it");
+            StringAssert.Contains("1 file was not written", words);
+
+            Assert.AreEqual(UiState.Error, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd(), 1, "10:00").state);
+            Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
+        }
+
+        // ── Make Colliders ──
+
+        GameObject CollisionNode(Transform parent, string name)
+        {
+            CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 2, out var positions, out var indices);
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            owned.Add(mesh);
+            var node = Child(parent, name);
+            node.AddComponent<MeshFilter>().sharedMesh = mesh;
+            node.AddComponent<MeshRenderer>();
+            return node;
+        }
+
+        [Test]
+        public void EveryCollisionMeshGetsItsCollider_AlsoDeepInTheModel_AndWithNoRecipeForIt()
+        {
+            Model(2);
+            var root = ctx.LodGroup.transform;
+            CollisionNode(root, "Block0_COL");
+            var group = Child(root, "Group").transform;
+            var hulls = Child(group, "Block1_COL").transform;
+            CollisionNode(hulls, "Block1_COL_Hull0");
+            CollisionNode(hulls, "Block1_COL_Hull1");
+            CollectionAssert.AreEqual(new[] { root.gameObject, group.gameObject }, CollisionMeshTool.ColliderRoots(root),
+                "the step looks two levels below the object it is given: the hulls stand deeper");
+
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            Assert.AreEqual(3, root.GetComponentsInChildren<Collider>(true).Length, "one for every mesh, not for the first alone");
+            Assert.IsTrue(root.TryGetComponent(out MeshCollider main) && main.sharedMesh != null, "the largest on the root");
+            foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+                Assert.IsFalse(MeshNaming.IsCollision(renderer.name), renderer.name + " is still drawn");
+            Assert.IsNull(tool.MakeCollidersJob(), "none is left without a collider");
+        }
+
+        [Test]
+        public void CollidersTakenBackByAnUndo_AreNotSaidToBeThere()
+        {
+            Model(1);
+            CollisionNode(ctx.LodGroup.transform, "Block0_COL");
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            var words = typeof(CollisionMeshTool).GetField("collidersWords", Private);
+            StringAssert.StartsWith("The collision mesh has its collider", (string)words.GetValue(tool));
+            Undo.PerformUndo();
+            Assert.IsNotNull(tool.MakeCollidersJob(), "it has none again");
+            Assert.IsNull(words.GetValue(tool));
+        }
+
+        [Test]
+        public void AMeshTheStepCannotReach_IsNoReasonToCollideWithALevelOfTheModel()
+        {
+            Model(1);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            Assert.IsEmpty(CollisionMeshTool.ColliderRoots(ctx.LodGroup.transform), "an empty object is no collision mesh");
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
+        }
+
+        [Test]
+        public void TheEndOfMakeCollidersIsSaidByWhatIsLeft()
+        {
+            Assert.AreEqual((UiState.Ok, "All 3 collision meshes have their colliders, 10:00"), CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 0, false, "10:00"));
+            Assert.AreEqual(UiState.Warning, CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 1, 0, true, "10:00").state);
+            var (state, words) = CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 1, false, "10:00");
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.StartsWith("2 of 3", words);
+            Assert.AreEqual(UiState.NotRun, CollisionMeshTool.CollidersMade(UiJobOutcome.Cancelled, 3, 3, false, "10:00").state);
+            Assert.AreEqual(UiState.Error, CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 3, true, "10:00").state);
         }
 
         // ── The collision meshes in the model ──
@@ -245,6 +420,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(CollisionReport.Built.Kept, Report[0].built, Report[0].error);
             Assert.AreEqual(CollisionReport.Built.Proxy, Report[1].built, Report[1].error);
             Assert.IsEmpty(tool.ReplacedHandMade);
+        }
+
+        [Test]
+        public void ACollisionMeshOfAPartNamedNone_LeavesWithNothingInItsPlace_AndThatIsSaid()
+        {
+            Model(2);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            ReadRowsAgain();
+            tool.ApplyKind("Static Prop");
+            Assert.IsEmpty(tool.TakenOutForNothing, "a new one takes its place");
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.TakenOutForNothing);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            Generate();
+            StringAssert.Contains("nothing is made in its place", CollisionReport.Line(tool.HandMadeReport[0]));
+
+            // A piece of the mesh with a method of its own: something is made after all.
+            tool.EditPlan("a piece", () => CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 0)).method = CollisionPlan.Method.Hull);
+            Assert.IsEmpty(tool.TakenOutForNothing);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+
+            tool.KeepExisting();
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
         }
 
         [TestCase(false)]

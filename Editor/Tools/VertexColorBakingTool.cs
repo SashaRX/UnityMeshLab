@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] channelTypeNames = Enumerable.Range(0, UvTargets).Select(TextureAoBakePanel.UvLabel).Prepend("Vertex Color").ToArray();
         static readonly string[] colorCompNames  = { "R", "G", "B", "A", "RGB" };
         static readonly string[] uvCompNames     = { "X", "Y" };
-        static readonly string[] occluderModeLabels = { "The Baked Meshes", "Meshes Nearby Too" };
+        static readonly string[] occluderModeLabels = { "The Baked Meshes", "This Object's Meshes Too" };
 
         int channelType = MeshLabProjectSettings.Instance.aoChannelType;
         int channelComp = MeshLabProjectSettings.Instance.aoChannelComp;
@@ -126,7 +126,6 @@ namespace SashaRX.UnityMeshLab
         bool hierarchyEntriesBuilt;
         bool hierarchyEntriesFoldout = true;
         Vector2 hierarchyEntriesScroll;
-        bool fbxOverwriteFoldout = true;
         Vector2 fbxOverwriteScroll;
         Dictionary<string, bool> fbxOverwriteMap = new Dictionary<string, bool>();
         int listVisibleRows = 8;
@@ -416,8 +415,25 @@ namespace SashaRX.UnityMeshLab
         {
             hierarchyRefreshQueued = false;
             // The previews' clones in the MeshFilters are read through as the model's own meshes (ModelMeshOf).
-            if (!shown || !hierarchyMode) return;
+            if (!shown) return;
+            LookForSkinned();
+            if (!hierarchyMode) return;
             RefreshHierarchyEntriesIfNeeded();
+            Repaint();
+        }
+
+        // The object selected, or the root listed, has meshes that move with bones and none the tab takes: its name, for the
+        // empty state to say so. Looked for after a change, never while drawing.
+        string skinnedOnly;
+
+        void LookForSkinned()
+        {
+            if (hierarchyMode) return;
+            var go = ctx?.MeshEntries == null || ctx.MeshEntries.Count == 0 ? Selection.activeGameObject : null;
+            string found = go != null && go.GetComponentInChildren<MeshRenderer>(true) == null &&
+                           go.GetComponentInChildren<SkinnedMeshRenderer>(true) != null ? go.name : null;
+            if (found == skinnedOnly) return;
+            skinnedOnly = found;
             Repaint();
         }
 
@@ -498,6 +514,7 @@ namespace SashaRX.UnityMeshLab
             var stack = new Stack<Transform>();
             if (root != null) stack.Push(root.transform);
             int read = 0;
+            bool skinned = false;
             while (stack.Count > 0)
             {
                 var t = stack.Pop();
@@ -508,6 +525,7 @@ namespace SashaRX.UnityMeshLab
                 for (int c = t.childCount - 1; c >= 0; c--) stack.Push(t.GetChild(c));
                 var entry = HierarchyEntryOf(t);
                 if (entry != null) entries.Add(entry);
+                else skinned |= t.TryGetComponent<SkinnedMeshRenderer>(out _);
             }
 
             // The user's include ticks as they stand now, not as they stood when the read began: the list
@@ -522,6 +540,7 @@ namespace SashaRX.UnityMeshLab
             hierarchyEntries.Clear();
             hierarchyEntries.AddRange(entries);
             hierarchyRoot = root;
+            skinnedOnly = skinned && entries.Count == 0 ? root.name : null;
             lastHierarchySelection = root;
             lastHierarchyMode = hierarchyMode;
             hierarchyEntriesBuilt = true;
@@ -610,7 +629,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
             }
-            listVisibleRows = UiFields.IntSlider("Rows", "Rows shown before the list scrolls: the Meshes and Overwrite FBX lists.",
+            listVisibleRows = UiFields.IntSlider("Rows", "Rows shown before the list scrolls: the Meshes and FBX Files lists.",
                 listVisibleRows, 3, 30);
 
             float listHeight = Mathf.Min(hierarchyEntries.Count, listVisibleRows) * UiTheme.RowHeight + UiTheme.RowGap * 2f;
@@ -645,7 +664,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (bakeKind != BakeKind.AO) continue;
                     GUILayout.FlexibleSpace();
-                    if (UiActions.Row(HasAoOf(e) ? "Rebake" : "Bake", "Bake this mesh alone with the settings below. The other meshes keep their result.",
+                    if (UiActions.Row(HasAoOf(e) ? "Rebake" : "Bake Alone", "Bake this mesh alone with the settings below. The other meshes keep their result.",
                             UiTheme.RowWideButtonWidth, UiRole.Neutral, rebakeBlockedBy)) rebake = e;
                 }
             }
@@ -663,7 +682,8 @@ namespace SashaRX.UnityMeshLab
         void ClearResults()
         {
             aoOrigin = null;
-            aoUnsaved = false;
+            aoUnsaved.Clear();
+            CountUnsaved();
             bakedPrints.Clear();
             bakedRawAO = null;
             aoLodMap = null;
@@ -720,7 +740,7 @@ namespace SashaRX.UnityMeshLab
                     if (hierarchyRead != null)
                         UiStatus.Line(UiState.Running, hierarchyReadRoot != null
                             ? $"Reading the meshes under '{hierarchyReadRoot.name}'…" : "Reading the root's meshes…");
-                    else UiEmptyState.Draw("Nothing to bake under the selected object",
+                    else UiEmptyState.Draw("Nothing to bake under the selected object", SkinnedWords() +
                         "In the Hierarchy, select an object with visible meshes under it: a room, or a group of props. For one model, turn Hierarchy Mode off.");
                     return false;
                 }
@@ -731,12 +751,16 @@ namespace SashaRX.UnityMeshLab
 
             if (ctx == null || ctx.MeshEntries == null || ctx.MeshEntries.Count == 0)
             {
-                UiEmptyState.Draw("No model selected",
+                UiEmptyState.Draw(skinnedOnly == null ? "No model selected" : "This model cannot be baked", SkinnedWords() +
                     "In the Hierarchy, select a model in the scene: an object with a mesh, or one with a LODGroup. For several models at once, turn Hierarchy Mode on and select the object they are under.");
                 return false;
             }
             return true;
         }
+
+        // A character is selected and nothing happens: the reason, before what to select instead.
+        string SkinnedWords() => skinnedOnly == null ? ""
+            : $"'{skinnedOnly}' has only skinned meshes, which move with bones: this tab takes meshes without bones.\n";
 
         // The other mode works on other meshes: a result that is not saved goes only when the user says so.
         void SwitchHierarchyMode(bool mode)
@@ -778,7 +802,7 @@ namespace SashaRX.UnityMeshLab
             if (bakeTypeIndex == 0)
                 groundPlane = UiFields.Check("Ground Plane", "The model stands on a ground, which darkens its bottom. Off for what hangs in the air or stands on a wall.", groundPlane);
             if (UiSection.Tuning("VertexColors.Tuning", BakeTuningIsDefault, ResetBakeTuning)) DrawBakeTuning();
-        }, foldKey: "VertexColors.Bake");
+        }, "What is baked, into which channel, how far a surface looks for others and how finely.", "VertexColors.Bake");
 
         // The channel the result goes into, and a warning where the model keeps something of its own there.
         void DrawTarget()
@@ -853,7 +877,7 @@ namespace SashaRX.UnityMeshLab
             backfaceCulling = UiFields.Check("Ignore Back Faces", "A face seen from behind does not darken. Less false shadow on thin walls and open meshes; turn it off for one-sided planes that should cast shadow both ways.", backfaceCulling);
             if (groundPlane)
                 groundOffset = Mathf.Max(0, UiFields.Float("Ground Offset", "How far below the lowest point of the model the ground is, in metres.", groundOffset));
-            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nMeshes Nearby Too: other meshes of the same root in the scene, close to them, darken them too.",
+            occluderModeIndex = UiFields.Popup("Shadow From", "The Baked Meshes: only the meshes being baked darken each other.\nThis Object's Meshes Too: other meshes close by that stand under the same object in the Hierarchy darken them too: under the same LODGroup or prefab, in Hierarchy Mode under the same top object of the scene. What stands outside that object, a wall beside a crate, does not.",
                 occluderModeIndex, occluderModeLabels);
             if ((VertexAOOccluderMode)occluderModeIndex == VertexAOOccluderMode.SelfOnly) return;
             occluderRadiusMultiplier = UiFields.Slider("Nearby Within", "Which meshes count as near: those within this many times the size of the baked mesh, and never farther than Radius. A large selection is baked in parts, each with the meshes near its own.",
@@ -940,7 +964,7 @@ namespace SashaRX.UnityMeshLab
             bool all = textureAllLevels && levels > 1;
             var targets = ActiveEntries().Where(e => e.include && e.originalMesh && e.renderer &&
                 (hierarchyMode || all || e.lodIndex == ctx.PreviewLod)).ToList();
-            TexturePanel.Draw(targets, ResolveOccluderRoot(targets), levels <= 1 ? null : new TextureAoBakePanel.Levels
+            TexturePanel.Draw(targets, ResolveOccluderRoot(targets), TickWords, levels <= 1 ? null : new TextureAoBakePanel.Levels
             {
                 count = levels,
                 chosen = all ? levels : Mathf.Clamp(ctx.PreviewLod, 0, levels - 1),
@@ -1026,7 +1050,7 @@ namespace SashaRX.UnityMeshLab
                 ? entries.Select(e => AssetDatabase.GetAssetPath(FbxMeshOf(e))).ToList()
                 : new List<string> { ctx?.SourceFbxPath }, out string noSource);
             string wrong = toExport.Count == 0 ? "Add a variant first." : VariantProblem(toExport)
-                ?? (entries.Count == 0 ? "No mesh to export: every mesh is left out." : noSource);
+                ?? (entries.Count == 0 ? "No mesh to export: every mesh is left out. To take one, " + TickWords : noSource);
             if (wrong != null)
             {
                 variantOutcome = Refused(wrong);
@@ -1041,7 +1065,7 @@ namespace SashaRX.UnityMeshLab
             // what is selected when the job ends.
             var selection = Selection.gameObjects.Append(selected).ToList();
             var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
-            toExport = VariantsToWrite(toExport, sourceFbxPath, sourcePrefab != null);
+            toExport = VariantsToWrite(toExport, sourceFbxPath, sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null);
             if (toExport.Count == 0) return;
 
             // One variant a step, the window live: its FBX, its import and its Prefab Variant, whole. Cancel in the
@@ -1050,7 +1074,7 @@ namespace SashaRX.UnityMeshLab
             var batch = toExport.Select(v => { v.stack = v.stack?.Clone(); return v; }).ToList();
             var results = new List<VariantExportPipeline.Result>();
             var modelRoot = LayerModelRoot(entries);
-            var stackInput = LayerStackInput();
+            var stackInput = LayerStackInput(entries);
             var job = new UiJob("Export Variants")
                 .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
                     fbxExporter, sourceFbxPath, sourcePrefab, entries, batch,
@@ -1069,16 +1093,40 @@ namespace SashaRX.UnityMeshLab
 
         // Files of these names that are there are replaced only as the user picks them, in the window every overwrite asks
         // in; a variant with no file yet is written either way. Nothing when the user cancels.
-        List<VariantExportPipeline.Variant> VariantsToWrite(List<VariantExportPipeline.Variant> variants, string sourceFbxPath, bool withPrefab)
+        internal static List<VariantExportPipeline.Variant> VariantsToWrite(List<VariantExportPipeline.Variant> variants, string sourceFbxPath,
+            string sourcePrefabPath, Func<string, bool> exists = null)
         {
-            string PathOf(VariantExportPipeline.Variant v) => VariantExportPipeline.OutputFbxPath(sourceFbxPath, v.suffix);
-            var there = variants.Where(v => System.IO.File.Exists(PathOf(v))).ToList();
+            var there = VariantFilesThere(variants, sourceFbxPath, sourcePrefabPath, exists ?? System.IO.File.Exists);
             if (there.Count == 0) return variants;
-            var picked = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
-                "the model in each variant's vertex colours" + (withPrefab ? ", with the variant's prefab replaced too" : ""),
-                there.Select(v => (PathOf(v), -1, "variant " + v.suffix)));
-            return picked.Count == 0 ? new List<VariantExportPipeline.Variant>()
-                : variants.Where(v => !there.Contains(v) || picked.Contains(PathOf(v))).ToList();
+            // A Prefab Variant there may hold work of its own, which its new version does not.
+            var prefabs = there.Where(t => t.prefab != null).Select(t => System.IO.Path.GetFileName(t.prefab)).ToList();
+            var picked = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the model in each variant's vertex colours",
+                there.Select(t => (t.file, -1, t.words)), rewrites: true,
+                loses: prefabs.Count == 0 ? null
+                    : "These prefabs are replaced whole, and what was added to them by hand (components, changed values) is gone: " + string.Join(", ", prefabs) + ".");
+            if (picked.Count == 0) return new List<VariantExportPipeline.Variant>();
+            var left = new HashSet<string>(there.Where(t => !picked.Contains(t.file)).Select(t => t.suffix), StringComparer.OrdinalIgnoreCase);
+            return variants.Where(v => !left.Contains(v.suffix)).ToList();
+        }
+
+        /// <summary>
+        /// The variants an export would write over something: the file that stands for each in the question, its FBX or,
+        /// where only that is there, its Prefab Variant (<paramref name="exists"/> tells), and the prefab, null when it is not there.
+        /// </summary>
+        internal static List<(string suffix, string file, string words, string prefab)> VariantFilesThere(
+            IEnumerable<VariantExportPipeline.Variant> variants, string sourceFbxPath, string sourcePrefabPath, Func<string, bool> exists)
+        {
+            var there = new List<(string, string, string, string)>();
+            foreach (var v in variants)
+            {
+                string fbx = VariantExportPipeline.OutputFbxPath(sourceFbxPath, v.suffix);
+                string prefab = VariantExportPipeline.OutputPrefabPath(sourcePrefabPath, v.suffix);
+                if (!exists(fbx)) fbx = null;
+                if (prefab != null && !exists(prefab)) prefab = null;
+                if (fbx == null && prefab == null) continue;
+                there.Add((v.suffix, fbx ?? prefab, "variant " + v.suffix + (fbx != null && prefab != null ? ", and " + System.IO.Path.GetFileName(prefab) : ""), prefab));
+            }
+            return there;
         }
 
         /// <summary>What an export of <paramref name="count"/> variants came to, in a line under its button.</summary>
@@ -1140,7 +1188,7 @@ namespace SashaRX.UnityMeshLab
                     DrawUseVariantButton(offer, prefab);
                 if (UiActions.Button("Keep the Scene as It Is", "Close this offer; the variants stay in the project."))
                     variantOffer = null;
-            });
+            }, "The prefabs just saved in the variants' colours. Put one in place of the objects that were selected, or leave the scene as it is.");
         }
 
         void DrawUseVariantButton(VariantOffer offer, GameObject prefab)
@@ -1154,6 +1202,8 @@ namespace SashaRX.UnityMeshLab
                     $"The selected instance(s) of {offer.SourceName} become instances of {prefab.name}: their place, name and overrides stay. Undo puts them back.",
                     UiRole.Apply, blockedBy))
                 Later(() => UseVariant(prefab));
+            // The button carries a prefab's name: the guide finds it under this one.
+            UiLandmarks.MarkLast("Use Variant", "Put this variant in place of the objects that were selected in the scene.");
         }
 
         void UseVariant(GameObject prefab)
@@ -1182,7 +1232,7 @@ namespace SashaRX.UnityMeshLab
         {
             string busy = BakeBlockedBy;
             string blocked = busy ?? (ActiveEntries().Any(e => e.include && e.renderer != null) ? null
-                : hierarchyMode ? "Tick a mesh in the Meshes list." : "Every mesh of this model is left out.");
+                : hierarchyMode ? "Tick a mesh in the Meshes list." : "Every mesh of this model is left out: " + TickWords);
             if (UiActions.Primary("Bake Vertex AO", "Bake by the settings above and show the result on the model, dark where it is occluded. Nothing is saved yet.", blocked))
                 Later(ExecuteBake);
             if (UiActions.Button("Load from Mesh", "Take the values already stored in the target channel of these meshes as the result, to adjust them and save them again.", UiRole.Check,
@@ -1210,10 +1260,10 @@ namespace SashaRX.UnityMeshLab
                                   (aoOrigin.savedColliders ? ", taken from what is saved with the model." : "."));
             }
             UiStatus.Note($"It goes into {TargetChannelName}.");
-            if (aoUnsaved)
-                UiStatus.Line(UiState.Warning, "Not saved yet: Overwrite FBX below saves it.",
+            if (UnsavedWords(aoUnsavedInFbx, aoUnsavedInScene, bakedRawAO?.Count ?? 0) is string unsaved)
+                UiStatus.Line(UiState.Warning, unsaved,
                     "The result is kept while this window is open and the meshes stay as they are, also when another tab is opened.");
-        });
+        }, "What was baked or read, the channel it goes into and whether it is saved.");
 
         // The darkest faces lifted, the smoothing and the levels: each change works the result out again for the preview.
         void DrawPostProcessing() => UiSection.Draw("Adjust", () =>
@@ -1232,7 +1282,7 @@ namespace SashaRX.UnityMeshLab
                 ResetAdjust();
                 AdjustChanged();
             }
-        });
+        }, "Changes the result without baking again. The preview on the model follows.");
 
         void DrawAoSmoothing()
         {
@@ -1264,7 +1314,7 @@ namespace SashaRX.UnityMeshLab
         // An adjusted result is another one than what was baked, read or saved.
         void AdjustChanged()
         {
-            aoUnsaved = true;
+            if (bakedRawAO != null) MarkUnsaved(bakedRawAO.Keys);
             applyOutcome = null;
             ApplyBlur();
         }
@@ -1299,7 +1349,7 @@ namespace SashaRX.UnityMeshLab
         const string ApplyLabel = "Apply (Not Saved)";
 
         // The preview, Apply, Clear and, in Hierarchy mode, which FBX files Overwrite FBX writes.
-        void DrawApplyAndExportRow() => UiSection.Draw("Apply", () =>
+        void DrawApplyAndExportRow() => UiSection.Draw("Show and Apply", () =>
         {
             bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model in the Scene view, in grey instead of its materials. Nothing is written.", previewActive);
             if (show != previewActive) Later(() => ShowAoPreview(show));
@@ -1313,7 +1363,7 @@ namespace SashaRX.UnityMeshLab
             }
             DrawOutcome(applyOutcome);
             if (hierarchyMode) DrawFbxOverwritePicker();
-        });
+        }, "See the result on the model and try it in the meshes, before Overwrite FBX saves it.");
 
         void ShowAoPreview(bool show)
         {
@@ -1333,7 +1383,7 @@ namespace SashaRX.UnityMeshLab
         // Per-FBX overwrite picker for Hierarchy Mode. Lists each unique FBX
         // referenced by hierarchyEntries; only checked files get rewritten.
         void DrawFbxOverwritePicker()
-            => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
+            => FbxSaveSelection.Draw("VertexColors.FbxFiles", hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
             !OnTextures && HoldsSaveResult && ActiveEntries().Any(IsSaveEntry);
@@ -1427,14 +1477,22 @@ namespace SashaRX.UnityMeshLab
                     SyncFbxOverwriteMap();
                     entries = entries.Where(e => fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) && use).ToList();
                 }
+                if (entries.Count == 0)
+                {
+                    applyOutcome = Refused(bakeKind == BakeKind.AO && applySelectedRendererOnly && applySelectedSubmeshOnly
+                        ? $"Nothing was saved: the selected object has no submesh {selectedSubmeshIndex}."
+                        : "Nothing was saved. " + SaveBlockedBy);
+                    Repaint();
+                    return;
+                }
                 int uv = bakeKind == BakeKind.AO ? VertexChannels.UvChannel(TargetChannel) : -1;
                 var intent = uv >= 0 ? (FbxExportIntent)(1 << uv) : FbxExportIntent.VertexColors;
                 // The save takes the copies over: they are destroyed when its last file is written.
                 handedOff = true;
-                var kind = bakeKind;
-                int files = entries.Select(e => AssetDatabase.GetAssetPath(e.fbxMesh)).Where(SidecarStore.IsFbxPath)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-                ctx.Assets.SaveToolEntries(entries, intent, overwriteSource, Release, written => SaveEnded(kind, written, files, overwriteSource));
+                var asked = AskSave(entries, overwriteSource);
+                applyOutcome = null;
+                var assets = ctx.Assets;
+                assets.SaveToolEntries(entries, intent, overwriteSource, Release, _ => SaveEnded(asked, assets.LastToolSave));
             }
             finally { if (!handedOff) Release(); }
         }
@@ -1465,7 +1523,7 @@ namespace SashaRX.UnityMeshLab
 
             if (entries.Count == 0)
             {
-                NotBaked("Nothing to bake: every mesh is left out.");
+                NotBaked("Nothing to bake: every mesh is left out. To take one, " + TickWords);
                 return;
             }
 
@@ -2358,7 +2416,9 @@ namespace SashaRX.UnityMeshLab
             PrintBakedMeshes();
             aoOrigin = pendingAoOrigin ?? new AoOrigin { settings = TraceSettings };
             pendingAoOrigin = null;
-            aoUnsaved = true;
+            // One mesh baked again: the others are as saved as they were.
+            var baked = new HashSet<Mesh>(entries.SelectMany(ResultMeshesOf));
+            MarkUnsaved(bakedRawAO.Keys.Where(baked.Contains));
             aoPreviewOn = true;
             bakeOutcome = applyOutcome = null;
 
@@ -2385,7 +2445,7 @@ namespace SashaRX.UnityMeshLab
 
             if (entries.Count == 0)
             {
-                bakeOutcome = Refused("Nothing to read: every mesh is left out.");
+                bakeOutcome = Refused("Nothing to read: every mesh is left out. To take one, " + TickWords);
                 Repaint();
                 return;
             }
@@ -2565,6 +2625,7 @@ namespace SashaRX.UnityMeshLab
             var channel = TargetChannel;
             LastAppliedTargetChannel = channel;
             var appliedMeshes = new HashSet<Mesh>();
+            var inScene = new List<Mesh>();
             int results = 0, inFbx = 0;
             var selectedRenderer = Selection.activeGameObject != null
                 ? Selection.activeGameObject.GetComponentInParent<Renderer>()
@@ -2600,7 +2661,9 @@ namespace SashaRX.UnityMeshLab
                         continue;
                 }
                 results++;
+                // A mesh of the scene has no other place to be saved in than the scene.
                 if (targetMeshes.Any(m => m != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(m)))) inFbx++;
+                else inScene.Add(seedMesh);
                 foreach (var mesh in targetMeshes)
                 {
                     if (mesh == null) continue;
@@ -2633,8 +2696,7 @@ namespace SashaRX.UnityMeshLab
             // Applied to be seen under the model's own materials.
             aoPreviewOn = false;
             applyOutcome = AppliedOutcome(results, inFbx);
-            // A mesh of the scene has no other place to be saved in than the scene.
-            if (inFbx == 0) aoUnsaved = false;
+            if (!(applySelectedRendererOnly && applySelectedSubmeshOnly)) TakeAsSaved(inScene);
             Repaint();
         }
 
