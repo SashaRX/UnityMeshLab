@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(IsDefault());
             stateType.GetMethod("ResetTuning").Invoke(state, null);
             Assert.IsTrue(IsDefault());
-            Assert.AreEqual(true, Read("outdoorStructure"));
+            Assert.IsTrue((bool)Read("outdoorStructure"));
             Assert.AreEqual(0, Read("outdoorBudget"));
             Assert.AreEqual(dense.Target, Read("outdoorTarget"), "Dense stays Dense");
             Assert.AreEqual(dense.Rounds, Read("outdoorRoundSpacing"));
