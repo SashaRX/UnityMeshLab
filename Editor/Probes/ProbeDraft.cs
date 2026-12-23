@@ -719,6 +719,8 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Major Code Smell", "S3011:Reflection should not be used to increase accessibility",
+            Justification = "Unity has no public call for an object's ID in its scene's file. Only the mode of a SerializedObject made here is set, and where the property is gone the ID is asked for (HasIdInScene).")]
         private static readonly System.Reflection.PropertyInfo InspectorModeOf = typeof(SerializedObject).GetProperty("inspectorMode",
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
 
@@ -1165,9 +1167,8 @@ namespace SashaRX.UnityMeshLab
     {
         // Held while the write is made: who asks for its end waits for it here.
         private readonly object _making = new object();
-        private readonly System.Threading.CancellationTokenSource _givenUp = new System.Threading.CancellationTokenSource();
         private ProbeDraft.SavedDraft _saved;
-        private volatile bool _ended;
+        private volatile bool _ended, _givenUp;
 
         public string Path { get; }
         // The draft as it was copied: what its file holds once this has ended well.
@@ -1223,15 +1224,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The draft is written anew: this one is not begun any more, and one begun is let end without further tries.</summary>
         internal void GiveUp()
         {
-            _givenUp.Cancel();
+            _givenUp = true;
             Make();
         }
 
         private void Write()
         {
-            if (_givenUp.IsCancellationRequested)
+            // Who gives it up waits for the lock: not begun after that, and not written once the JSON is made.
+            string json = _givenUp ? null : JsonUtility.ToJson(_saved, true);
+            if (_givenUp)
                 return;
-            ProbeJsonFile.Write(Path, JsonUtility.ToJson(_saved, true), overwrite: true, _givenUp.Token);
+            ProbeJsonFile.Write(Path, json, overwrite: true, () => _givenUp);
             // A read ahead that began before the swap read the file as it was.
             ProbeDraft.ForgetReadAhead(Path);
         }
@@ -1335,7 +1338,7 @@ namespace SashaRX.UnityMeshLab
         public static void Write(string path, string json) => Write(path, json, overwrite: true);
 
         // Whole or not at all: a write that fails leaves the file that was there.
-        internal static bool Write(string path, string json, bool overwrite, System.Threading.CancellationToken giveUp = default) =>
+        internal static bool Write(string path, string json, bool overwrite, Func<bool> giveUp = null) =>
             WholeFile.Write(path, temporary => File.WriteAllText(temporary, json), overwrite, giveUp);
     }
 }
