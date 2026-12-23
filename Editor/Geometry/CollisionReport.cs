@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab
             var said = new List<string>();
             if (node.cappedParts > 0) said.Add($"holes closed by flat caps in {Pieces(node.cappedParts)}");
             if (node.remeshedParts > 0)
-                said.Add($"{Pieces(node.remeshedParts)} remeshed into a closed solid" +
+                said.Add($"{Pieces(node.remeshedParts)} rebuilt as a closed solid" +
                          (node.remeshMoved > 0 ? $" (moved up to {Length(node, node.remeshMoved)}, on top of the fit)" : ""));
             if (node.sheetParts > 0) said.Add($"{Pieces(node.sheetParts)} without thickness kept as {(node.sheetParts == 1 ? "a sheet" : "sheets")}");
             if (node.openParts > 0)

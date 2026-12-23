@@ -1,13 +1,15 @@
-// CollisionMeshTool.Parts.cs — the Collision tab's Parts mode: the model as a tree of its parts.
-// A row per node of the model's hierarchy that holds a mesh of the source LOD (the model itself
+// CollisionMeshTool.Parts.cs — the Collision tab's Per Part way: the model as a tree of its parts.
+// A row per node of the model's hierarchy that holds a mesh of the level collision is made from (the model itself
 // first), each with the method it is made by; the picked row's settings under the tree. A row sets
 // only what it wants different from the row above (CollisionPlan): what it sets is marked and can be
 // given back. Generate makes each part by its row: the meshes joined into it read in slices, the
 // part built on the job's worker (or taken as the live preview built it, CollisionMeshTool.Preview.cs;
 // a part whose geometry and settings stand as they were is never built twice), its mesh made at the end. Under a mesh's row stand its elements
-// (CollisionElements), once they were found: an element goes with its mesh unless its row names a
+// (CollisionElements; "pieces" to the user), once they were found: an element goes with its mesh unless its row names a
 // method or the mesh's row takes its elements apart, when it is a part of its own; the colliders
 // made of one source mesh are kept together, as hulls when all are convex, else as one mesh.
+// The collision meshes the model has already are read with the rows: the ones Mesh Lab saved are made again, one
+// made by hand is kept by Auto and said over Generate where the save would replace it.
 
 using System;
 using System.Collections.Generic;
@@ -48,6 +50,10 @@ namespace SashaRX.UnityMeshLab
         // What the result says of each collision mesh made by hand a part of which was given a method.
         readonly List<CollisionReport.HandMade> handMadeReport = new List<CollisionReport.HandMade>();
 
+        // Mesh Lab's own collision of the same parts made from another level: it leaves the file with the next save, or
+        // a model made again from LOD1 would hold two.
+        readonly List<(Transform node, string meshName)> otherLevels = new List<(Transform node, string meshName)>();
+
         /// <summary>A row of the tree: a node of the model that holds a mesh of the source LOD, or has one below it.</summary>
         sealed class PartRow
         {
@@ -65,7 +71,7 @@ namespace SashaRX.UnityMeshLab
             internal int elements;
         }
 
-        /// <summary>A mesh's elements as the last look at it found them: a generation that took them apart, or Find Elements.</summary>
+        /// <summary>A mesh's elements as the last look at it found them: a generation that took them apart, or Find Pieces.</summary>
         sealed class ElementList
         {
             internal int count;
@@ -85,9 +91,17 @@ namespace SashaRX.UnityMeshLab
         // The mesh rows joined into each row that makes a collider, by the plan as it stands.
         readonly Dictionary<string, int> joinedInto = new Dictionary<string, int>(StringComparer.Ordinal);
         readonly Dictionary<string, string> hostOf = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Counts the reads of the joins: what was found by one of them is found again after the next.
+        int joinsRead;
         readonly HashSet<string> foldedRows = new HashSet<string>(StringComparer.Ordinal);
         bool partRowsStale = true;
+        // The level the rows were read of.
+        int rowsLevel = -1;
         string pickedRow = "", hoverRow;
+        // The rows the user looks for, by a part of the name.
+        string rowSearch = "";
+        // Rows from which a list is worth a search field.
+        const int SearchedRows = 12;
         Vector2 partsScroll;
 
         /// <summary>A mesh that goes into a part, and its node's placement in the part's frame.</summary>
@@ -95,8 +109,9 @@ namespace SashaRX.UnityMeshLab
         {
             internal Mesh mesh;
             internal string name;
-            // Its node under the model, or null for a mesh with none.
+            // Its node under the model, or null for a mesh with none, and metres in a unit of that node's frame.
             internal Transform node;
+            internal float metres;
             internal Matrix4x4 toPart;
             // Whether its node is mirrored against the part's frame (its faces are turned back), and its placement in the model's.
             internal bool mirrored;
@@ -116,7 +131,7 @@ namespace SashaRX.UnityMeshLab
             internal int firstElement;
         }
 
-        static readonly string[] TargetOptions = { "Static", "Dynamic" };
+        static readonly string[] TargetOptions = { "Stands Still", "Moves" };
 
         // The methods a row can name, the model's row first: it has no row above to be as, or to join.
         static readonly CollisionPlan.Method[] ModelMethods =
@@ -131,7 +146,7 @@ namespace SashaRX.UnityMeshLab
             CollisionPlan.Method.Join,
         };
         static readonly string[] ModelMethodNames = Array.ConvertAll(ModelMethods, CollisionReport.Method);
-        // An element has no LOD and no hand-made mesh of its own, and is one piece, which a compound makes one shape of
+        // An element has no LOD and no collision mesh of its own in the model, and is one piece, which a compound makes one shape of
         // as a hull does; Join is to go with its mesh, offered where the mesh takes its elements apart.
         static readonly CollisionPlan.Method[] ElementMethods =
         {
@@ -144,27 +159,36 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] PrimitiveOptions = { "Closest", "Box", "Capsule", "Sphere" };
 
         const string MethodTooltip =
-            "How the part's collider is made. Auto: by what the part is (a hand-made collision mesh is kept, a part under Ignore Parts Under gets none, " +
-            "a part a convex shape follows is that shape, the rest a proxy on a Static model and a compound on a Dynamic one). " +
-            "Proxy: one mesh of the part's own elements, none cut: boxes and convex shapes where they follow, simplified surfaces where not. " +
-            "Wrap: a shell wrapped around the part on a grid, for geometry with no clean parts: rubble, a ruin, parts that pass through each other. " +
-            "Compound: a few convex shapes of the part's own elements, none cut, the nearest joined down to Max Shapes: what moves and is more than one lump. " +
+            "How the part's collider is made. Auto: by what the part is (a collision mesh already in the model is kept, a small part gets none, " +
+            "a part one convex shape follows is that shape, any other a proxy, or a compound on a model that moves). " +
+            "Proxy: one mesh of the part's own pieces, none cut: boxes and convex shapes where they follow, simplified surfaces where not. " +
+            "Wrap: a shell wrapped around the part, for geometry with no clean pieces: rubble, a ruin, pieces that pass through each other. " +
+            "Compound: a few convex shapes of the part's own pieces, none cut: for what moves and is more than one lump. " +
             "Hull: one convex shape on a few corners, a box where a box follows. Primitive: a box, a capsule or a sphere. " +
-            "LOD: one of the part's LOD meshes as it is. Keep Hand-made: the collision mesh that is in the model stays. None: no collider. " +
-            "Join: the part's geometry goes into the collider of the row above.";
+            "LOD: one of the part's LOD meshes as it is. Keep Existing: the collision mesh that is in the model stays. None: no collider. " +
+            "Join: the part goes into the collider of the row above.";
 
         // ── Rows ──
+
+        // The rows are of a model and of the level collision is made from, which UV2 Transfer can change too.
+        internal void ReadRowsWhenStale()
+        {
+            if (partRowsStale || rowsLevel != ctx.SourceLodIndex) ReadPartRows();
+        }
 
         // Read once after the model or its hierarchy changed (an event), not on every repaint.
         void ReadPartRows()
         {
             partRowsStale = false;
+            rowsLevel = ctx != null ? ctx.SourceLodIndex : -1;
             partRows.Clear();
+            inTheModel.Clear();
             var root = ctx?.LodGroup != null ? ctx.LodGroup.transform : null;
             if (root == null) return;
             var sources = SourceMeshes();
             LoadPlan(sources);
             var facts = ReadFacts(root, sources);
+            ReadInTheModel(root, sources);
             var meshNodes = new HashSet<Transform>();
             var inTree = new HashSet<Transform> { root };
             foreach (var source in sources)
@@ -190,6 +214,7 @@ namespace SashaRX.UnityMeshLab
             AddElementRows();
             if (partRows.All(row => row.path != pickedRow)) pickedRow = "";
             ReadJoins();
+            ReadReplaced();
         }
 
         // Under each mesh's row: its elements as they were found, and before that the ones the plan has a row for.
@@ -209,7 +234,7 @@ namespace SashaRX.UnityMeshLab
                     if (!found && !planned.Contains(e)) continue;
                     rows.Add(new PartRow
                     {
-                        path = CollisionPlan.Element(row.path, e), name = "Element " + (e + 1), depth = row.depth + 1, element = e, meshRow = row.path,
+                        path = CollisionPlan.Element(row.path, e), name = "Piece " + (e + 1), depth = row.depth + 1, element = e, meshRow = row.path,
                         triangles = found ? known.triangles[e] : 0,
                         facts = new CollisionPlan.Facts { element = true, lods = 1, hullAir = -1, sizeShare = found ? known.share[e] : 1f },
                     });
@@ -265,36 +290,24 @@ namespace SashaRX.UnityMeshLab
                 break;
             }
             if (model == planModel) return;
+            // The plan left behind is written down now if a change of it still waits to be.
+            KeepPlan();
             if (planModel != null) sessionPlans[planModel] = plan;
             planModel = model;
-            if (!sessionPlans.TryGetValue(model, out plan))
-                plan = SidecarStore.CollisionPlanOf(model) ?? new CollisionPlan.Model();
+            if (!sessionPlans.TryGetValue(model, out plan)) plan = KeptPlan(model);
             pickedRow = "";
+            rowSearch = "";
             foldedRows.Clear();
             ForgetElements();
         }
 
-        // What is known of each mesh row before anything is built: a collision mesh made by hand, the LOD
+        // What is known of each mesh row before anything is built: the collision mesh the model has for it, the LOD
         // levels it has a mesh on, its share of the model's size.
         Dictionary<string, CollisionPlan.Facts> ReadFacts(Transform root, List<Source> sources)
         {
             var hand = HandMadeUnder(root).ConvertAll(made => (made.parent, made.key));
-            // Where each name is in the model: two parts of one name under different nodes are two parts.
-            var places = new HashSet<(Transform parent, string key)>();
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var source in sources)
-            {
-                string key = GroupKeyOf(source);
-                keys.Add(key);
-                var at = NodeOf(root, source);
-                places.Add((at != null ? at.parent : null, key));
-            }
-            // A mesh left out of the generation is a part of the model all the same: a collision mesh of its name is its own.
-            foreach (var part in LeftOutParts(root))
-            {
-                keys.Add(part.key);
-                places.Add((part.parent, part.key));
-            }
+            var own = OwnUnder(root);
+            PlacesOf(root, sources, out var places, out var keys);
             // One named after no part is the whole model's: every part has it.
             bool whole = hand.Any(made => !keys.Contains(made.key));
 
@@ -314,6 +327,7 @@ namespace SashaRX.UnityMeshLab
                 any = true;
                 facts.TryGetValue(row, out var known);
                 known.handMade = whole || IsHandMade(hand, places, GroupKeyOf(source), node != null ? node.parent : null);
+                known.own = HasOwn(source.entry, own);
                 known.lods = LodLevels(source);
                 known.hullAir = -1;
                 facts[row] = known;
@@ -328,16 +342,224 @@ namespace SashaRX.UnityMeshLab
             return facts;
         }
 
-        // A collision object under the model that no saved generation of this tab made is made by hand: each with
-        // the node it stands under and the name it is of.
+        // Where each name is in the model: two parts of one name under different nodes are two parts.
+        void PlacesOf(Transform root, List<Source> sources, out HashSet<(Transform parent, string key)> places, out HashSet<string> keys)
+        {
+            places = new HashSet<(Transform parent, string key)>();
+            keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var source in sources)
+            {
+                string key = GroupKeyOf(source);
+                keys.Add(key);
+                var at = NodeOf(root, source);
+                places.Add((at != null ? at.parent : null, key));
+            }
+            // A mesh left out of the generation is a part of the model all the same: a collision mesh of its name is its own.
+            foreach (var part in LeftOutParts(root))
+            {
+                keys.Add(part.key);
+                places.Add((part.parent, part.key));
+            }
+        }
+
+        // A collision object under the model that Mesh Lab did not save is made by hand: each with the node it stands
+        // under and the name it is of. Mesh Lab's own are known by the sidecar, and with none beside the file (the
+        // usual case) by the name it gives them.
         List<(Transform node, Transform parent, string key)> HandMadeUnder(Transform root)
         {
-            var ours = new List<string>();
-            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) ours.AddRange(SidecarStore.CollisionSources(fbx).Keys);
+            var ours = SavedKeys();
             var hand = new List<(Transform node, Transform parent, string key)>();
             foreach (var go in FindExistingCollisionObjects(root))
-                if (!ours.Any(key => MeshNaming.IsCollisionOf(go.name, key))) hand.Add((go.transform, go.transform.parent, MeshNaming.GroupKey(go.name)));
+                if (!IsOurs(go.name, ours)) hand.Add((go.transform, go.transform.parent, MeshNaming.GroupKey(go.name)));
             return hand;
+        }
+
+        // The names of the collision Mesh Lab saved that stands under the model.
+        List<string> OwnUnder(Transform root)
+        {
+            var ours = SavedKeys();
+            var own = new List<string>();
+            foreach (var go in FindExistingCollisionObjects(root))
+                if (IsOurs(go.name, ours)) own.Add(go.name);
+            return own;
+        }
+
+        List<string> SavedKeys()
+        {
+            var keys = new List<string>();
+            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries)) keys.AddRange(SidecarStore.CollisionSources(fbx).Keys);
+            return keys;
+        }
+
+        static bool IsOurs(string node, List<string> keys) =>
+            CollisionHierarchyAnalyzer.InstanceMesh(node) != null || keys.Exists(key => MeshNaming.IsCollisionOf(node, key));
+
+        // Whether one of the names is the collision saved for the mesh, on whatever level it is: by the key a save gives it.
+        bool HasOwn(MeshEntry entry, List<string> own)
+        {
+            if (own.Count == 0 || entry.fbxMesh == null) return false;
+            string fbx = AssetDatabase.GetAssetPath(entry.fbxMesh), name = entry.fbxMesh.name;
+            if (!SidecarStore.IsFbxPath(fbx)) return false;
+            TryResolveSidecarPath(AssetDatabase.LoadAssetAtPath<GameObject>(fbx), fbx, entry.renderer != null ? entry.renderer.transform : null, name, out string path);
+            string key = CollisionHierarchyAnalyzer.InstanceKey(name, path);
+            return own.Exists(node => MeshNaming.IsCollisionOf(node, key));
+        }
+
+        // ── The collision meshes made by hand ──
+
+        /// <summary>A collision mesh made by hand under the model, as of the last look at its rows.</summary>
+        sealed class InTheModel
+        {
+            internal string name;
+            // The mesh rows it is the collision of.
+            internal readonly List<string> rows = new List<string>();
+            // It stays whatever is made: a mesh left out of the generation has it too, or it holds what is not its own.
+            internal bool held;
+        }
+
+        readonly List<InTheModel> inTheModel = new List<InTheModel>();
+        // By the plan, or the way shown, as it stands: the ones the save would replace and the ones that stay.
+        readonly List<InTheModel> leaving = new List<InTheModel>(), staying = new List<InTheModel>();
+
+        // The models whose collision made by hand stays when One Surface or Convex Pieces makes collision; Per Part
+        // says it on the rows (Keep Existing).
+        readonly List<string> keepExistingOf = new List<string>();
+        bool KeepsExisting => keepExistingOf.Contains(planModel ?? "");
+
+        /// <summary>Their names, and the picked row: what a test reads.</summary>
+        internal List<string> LeavingWithTheSave => leaving.ConvertAll(one => one.name);
+        internal List<string> StayingInTheFile => staying.ConvertAll(one => one.name);
+        internal string PickedRow => pickedRow;
+
+        void ReadInTheModel(Transform root, List<Source> sources)
+        {
+            var under = HandMadeUnder(root);
+            if (under.Count == 0) return;
+            PlacesOf(root, sources, out var places, out var keys);
+            var leftOut = LeftOutParts(root);
+            foreach (var made in under)
+            {
+                // One named after no part is the whole model's.
+                bool whole = !keys.Contains(made.key);
+                bool Its(string key, Transform parent) => whole || IsHandMadeOf((made.parent, made.key), places, key, parent);
+                var one = new InTheModel { name = made.node.name };
+                foreach (var source in sources)
+                {
+                    var node = NodeOf(root, source);
+                    if (!Its(GroupKeyOf(source), node != null ? node.parent : null)) continue;
+                    string row = RowPath(root, source);
+                    if (!one.rows.Contains(row)) one.rows.Add(row);
+                }
+                if (one.rows.Count == 0) continue;
+                one.held = leftOut.Exists(part => Its(part.key, part.parent)) || OtherUnder(made.node, made.key, out _) != null;
+                inTheModel.Add(one);
+            }
+        }
+
+        // What the next save does with them, before anything is made: a part that then fails to build keeps its own
+        // (RememberHandMade), and the result says so.
+        void ReadReplaced()
+        {
+            leaving.Clear();
+            staying.Clear();
+            if (inTheModel.Count == 0) return;
+            var made = mode == CollisionMode.Parts ? RowsMade() : null;
+            foreach (var one in inTheModel)
+                (one.held || (made != null ? !one.rows.TrueForAll(made.Contains) : KeepsExisting) ? staying : leaving).Add(one);
+        }
+
+        // The mesh rows the plan makes a collider of, or names None: what is in the model for them leaves with the save.
+        HashSet<string> RowsMade()
+        {
+            var facts = new Dictionary<string, CollisionPlan.Facts>(StringComparer.Ordinal);
+            var rows = new List<string>();
+            foreach (var row in partRows)
+            {
+                if (!row.mesh) continue;
+                facts[row.path] = row.facts;
+                rows.Add(row.path);
+            }
+            var made = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var part in CollisionPlan.Parts(plan, rows))
+            {
+                var settings = CollisionPlan.HostSettings(plan, part.host);
+                var decision = CollisionPlan.Decide(settings, plan.target, FactsOf(part.members, facts));
+                if (decision.blocked != null || decision.method == CollisionPlan.Method.Keep) continue;
+                // Auto's None for a part too small is no word on what was made by hand.
+                if (decision.method == CollisionPlan.Method.None && settings.method != CollisionPlan.Method.None) continue;
+                made.UnionWith(part.members);
+            }
+            return made;
+        }
+
+        // A part of several meshes has a collision mesh when every one of them has, and the LOD levels all of them have.
+        static CollisionPlan.Facts FactsOf(List<string> members, Dictionary<string, CollisionPlan.Facts> facts)
+        {
+            var known = new CollisionPlan.Facts { handMade = true, own = true, lods = int.MaxValue, hullAir = -1 };
+            foreach (string member in members)
+            {
+                var its = facts[member];
+                known.handMade &= its.handMade;
+                known.own &= its.own || its.handMade;
+                known.lods = Mathf.Min(known.lods, its.lods);
+                // Each mesh row's share was measured against the model: one mesh's is the part's.
+                if (its.sizeShare > 0) known.sizeShare = its.sizeShare;
+            }
+            return known;
+        }
+
+        static string Names(List<InTheModel> ones) => ones.Count > 3 ? ones.Count + " collision meshes" : string.Join(", ", ones.ConvertAll(one => "'" + one.name + "'"));
+
+        /// <summary>Over Generate: what the save will do with the collision meshes made by hand, and the way to have it otherwise.</summary>
+        void DrawReplaced()
+        {
+            if (leaving.Count > 0)
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Line(UiState.Warning, $"The model has {Names(leaving)}. Saving replaces {(leaving.Count == 1 ? "it" : "them")}.",
+                        "A collision mesh that Mesh Lab did not make: an artist's, or another tool's. The save takes it out of the FBX and puts the one made here in its place.");
+                    if (UiActions.Row(leaving.Count == 1 ? "Keep It" : "Keep Them",
+                            mode == CollisionMode.Parts ? "Sets the method Keep Existing on its parts: it stays in the file, and nothing new is made for them."
+                                : "It stays in the file, and nothing new is made for the meshes it is of.", UiTheme.RowWideButtonWidth, UiRole.Neutral, JobBlockedBy))
+                        Later(KeepExisting);
+                }
+            if (staying.Count == 0) return;
+            string stays = $"The model has {Names(staying)}. {(staying.Count == 1 ? "It stays" : "They stay")} in the file";
+            if (staying.TrueForAll(one => one.held))
+            {
+                UiStatus.Note(stays + " beside what is made here: a mesh that takes no part in this has it too, or other objects stand under it.");
+                return;
+            }
+            if (mode == CollisionMode.Parts)
+            {
+                UiStatus.Note(stays + ". To make a new one in its place, press a kind of object, or give its part a method of its own.");
+                return;
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Note(stays + ", and nothing new is made for the meshes it is of.");
+                if (UiActions.Row("Replace It", "Make new collision for these meshes too: the save then takes the old one out of the FBX.",
+                        UiTheme.RowWideButtonWidth, UiRole.Neutral, JobBlockedBy))
+                    Later(() => EditSettings("Replace Existing Collision", () => keepExistingOf.Remove(planModel ?? "")));
+            }
+        }
+
+        internal void KeepExisting()
+        {
+            if (mode != CollisionMode.Parts)
+            {
+                EditSettings("Keep Existing Collision", () => { if (!KeepsExisting) keepExistingOf.Add(planModel ?? ""); });
+                return;
+            }
+            var rows = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var one in leaving) rows.UnionWith(one.rows);
+            EditPlan("Keep Existing Collision", () =>
+            {
+                // Of every part: said once, on the model's row. Then on each row that still has a method of its own.
+                if (partRows.TrueForAll(row => !row.mesh || rows.Contains(row.path))) CollisionPlan.Edit(plan, "").method = CollisionPlan.Method.Keep;
+                foreach (string row in rows)
+                    if (CollisionPlan.Resolve(plan, row).method != CollisionPlan.Method.Keep) CollisionPlan.Edit(plan, row).method = CollisionPlan.Method.Keep;
+            });
         }
 
         // The source LOD's meshes under the model that are left out of the generation (not included in Setup):
@@ -382,10 +604,10 @@ namespace SashaRX.UnityMeshLab
             return result;
         }
 
-        // The entries of the part a source is the source LOD's mesh of, on every LOD: its neighbours of the same name.
-        IEnumerable<MeshEntry> LodEntries(Source source)
+        // The entries of the part a mesh is of, on every LOD: its neighbours of the same name.
+        IEnumerable<MeshEntry> LodEntries(MeshEntry of)
         {
-            var renderer = source.entry.renderer;
+            var renderer = of.renderer;
             if (renderer == null || ctx.MeshEntries == null) yield break;
             string key = MeshNaming.GroupKey(renderer.name);
             foreach (var entry in ctx.MeshEntries)
@@ -399,13 +621,14 @@ namespace SashaRX.UnityMeshLab
         int LodLevels(Source source)
         {
             int last = 0;
-            foreach (var entry in LodEntries(source)) last = Mathf.Max(last, entry.lodIndex);
+            foreach (var entry in LodEntries(source.entry)) last = Mathf.Max(last, entry.lodIndex);
             return last + 1;
         }
 
         // The colliders the plan comes to, as the tree words them: the row each mesh row goes to, and how many go to each.
         void ReadJoins()
         {
+            joinsRead++;
             joinedInto.Clear();
             hostOf.Clear();
             var meshRows = new List<string>();
@@ -417,21 +640,16 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A change of the plan from a control: made after the event that drew it, so what is drawn in one pass
-        // is of one plan (a method with more settings would ask for controls the layout pass never saw).
-        void Change(Action edit) => Later(() =>
-        {
-            edit();
-            PlanChanged();
-        });
-
         // After every change of the plan: rows that set nothing leave it, the joins are read again, the results marked.
         void PlanChanged()
         {
             CollisionPlan.Tidy(plan);
             ReadJoins();
+            ReadReplaced();
             madeOutOfDate = madePlan != null && JsonUtility.ToJson(plan) != madePlan;
+            LookAtResult();
             Repaint();
+            SceneView.RepaintAll();
         }
 
         // Another model, or other meshes on this one: the elements found are of the meshes before.
@@ -445,6 +663,7 @@ namespace SashaRX.UnityMeshLab
         {
             madeByRow.Clear();
             clearedSources.Clear();
+            otherLevels.Clear();
             replacedHandMade.Clear();
             handMadeReport.Clear();
             madePlan = null;
@@ -459,30 +678,43 @@ namespace SashaRX.UnityMeshLab
 
         void DrawParts()
         {
-            // Read between two passes of drawing, never inside one.
-            if (partRowsStale && Event.current.type == EventType.Layout) ReadPartRows();
+            // The rows drawn are those of the layout pass, whatever a click or a key of this pass changes.
+            if (Event.current.type == EventType.Layout) ListRows();
             DrawPartsTree();
             UiSection.Gap();
             DrawPickedRow();
         }
 
-        void DrawPartsTree() => UiSection.Draw("Parts", () =>
+        // Whether the object stands still or moves: what Unity collides with hangs on it, so it stands with the kinds of object.
+        void DrawTarget()
         {
             EditorGUI.BeginChangeCheck();
-            int target = UiFields.Popup("Body",
-                "Static: the model stands still, so a part may collide as a mesh that is not convex (a proxy, a wrap, a LOD). " +
-                "Dynamic: the model moves (a Rigidbody), and physics collides only convex shapes on it: a hull or a primitive per part.",
+            int target = UiFields.Popup("The Object",
+                "Stands Still: it has no Rigidbody, so a part may collide as a mesh of any form (Proxy, Wrap, LOD). " +
+                "Moves: it has a Rigidbody. Unity then needs convex shapes: Compound (several), Hull (one) or Primitive (box, capsule, sphere).",
                 (int)plan.target, TargetOptions);
-            if (EditorGUI.EndChangeCheck()) Change(() => plan.target = (CollisionPlan.Target)target);
-            EditorGUI.BeginChangeCheck();
-            int limit = UiFields.IntSlider("Model Max Triangles",
-                "Most triangles of the model's collider over all the parts made here, 0 for no limit. Over it the parts made as a proxy are loosened, " +
-                "a small step of tolerance at a time and up to 1.75×, the part that gives the most triangles for the distance it adds first; the result says which and how far. " +
-                "A hull, a compound, a wrap and a LOD count as they are, a collision mesh kept as made by hand is not counted. A limit the model cannot meet is said, never forced.",
-                plan.maxTriangles, 0, 8192);
-            if (EditorGUI.EndChangeCheck()) Change(() => plan.maxTriangles = limit);
+            if (EditorGUI.EndChangeCheck()) Change("Collision: The Object " + TargetOptions[target], () => plan.target = (CollisionPlan.Target)target);
+        }
 
+        // The rows in view: under an open row, or while the user looks for a name, the ones that have it with the rows above them.
+        void ListRows()
+        {
             shownRows.Clear();
+            if (Searching)
+            {
+                // From the last to the first: a row stands after the rows above it, each one level less deep.
+                int above = 0;
+                for (int i = partRows.Count - 1; i >= 0; i--)
+                {
+                    var row = partRows[i];
+                    if (row.element >= 0) continue;
+                    if (row.name.IndexOf(rowSearch.Trim(), StringComparison.OrdinalIgnoreCase) < 0 && row.depth >= above) continue;
+                    above = row.depth;
+                    shownRows.Add(row);
+                }
+                shownRows.Reverse();
+                return;
+            }
             int hiddenBelow = int.MaxValue;
             foreach (var row in partRows)
             {
@@ -492,7 +724,20 @@ namespace SashaRX.UnityMeshLab
                 shownRows.Add(row);
                 if (row.holds && foldedRows.Contains(row.path)) hiddenBelow = row.depth;
             }
-            float height = Mathf.Min(shownRows.Count * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
+        }
+
+        bool Searching => !string.IsNullOrWhiteSpace(rowSearch);
+
+        // A row found stands open: what is under it is what was looked for.
+        bool IsOpen(PartRow row) => Searching || !foldedRows.Contains(row.path);
+
+        float PartsHeight => Mathf.Min(Mathf.Max(1, shownRows.Count) * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
+
+        void DrawPartsTree() => UiSection.Draw("Parts", () =>
+        {
+            if (partRows.Count >= SearchedRows)
+                using (new EditorGUILayout.HorizontalScope()) rowSearch = UiFields.Search(rowSearch);
+            float height = PartsHeight;
             partsScroll = EditorGUILayout.BeginScrollView(partsScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
             UiList.InView(partsScroll.y, height, shownRows.Count, out int first, out int last);
             GUILayout.Space(first * UiTheme.RowHeight);
@@ -504,16 +749,26 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndScrollView();
             PartsKeys(height);
             if (hoverRow != hoverBefore) Repaint();
-            if (madeOutOfDate) UiStatus.Note(PreviewShown
-                ? "The plan changed since the last Generate: the rows and the views show the preview of the plan as it is, the result below is of the plan before."
-                : "The plan changed since the last Generate: the result below is of the plan before.");
-            else if (PreviewShown && madePlan != null)
-                UiStatus.Note("The model changed since the last Generate: the rows and the views show the preview of the model as it is, the result below is of the model before.");
-        }, "The model's nodes that hold a mesh of the source LOD, the model itself first. After each name: how its collider is made, " +
-           "and after Generate what it came to. A name in bold sets something itself; the rest it takes from the row above. " +
-           "Pick a row to set its method and settings below. The eye at the left hides a node in the Scene view. " +
-           "A mesh's elements (the pieces of its surface that touch nowhere) stand under its row once they were found: Find Elements on the mesh's row. " +
+            if (shownRows.Count == 0) UiStatus.Note("No part has this in its name.");
+            DrawPlanTuning();
+        }, "The model's parts: each object with a mesh, the model itself first. After each name: how its collider is made, and what that came to. " +
+           "A name in bold has a method or a setting of its own; the rest it takes from the row above. " +
+           "Pick a row to change it below; its collider then keeps its colour on the model and the others fade. An object selected in the Scene view picks its row. " +
+           "The eye at the left hides an object in the Scene view. " +
+           "A mesh's pieces (what touches nowhere: a chair's seat, each leg, each bolt) stand under its row once they were found: Find Pieces, below. " +
            "Keys as in the Hierarchy: Up / Down pick the row above or below, Left / Right close or open it, Home / End the first and the last, F frames its object.");
+
+        // What rarely changes and is of the whole model, under the tree of its parts.
+        void DrawPlanTuning()
+        {
+            if (!UiSection.Tuning("Collision.PlanTuning", plan.maxTriangles <= 0, () => Change("Reset Collision Triangle Limit", () => plan.maxTriangles = 0))) return;
+            EditorGUI.BeginChangeCheck();
+            int limit = UiFields.IntSlider("Model Max Triangles",
+                "The most triangles of all the colliders made here together, 0 for no limit. Over it the parts made as a proxy are made looser, a little at a time and up to 1.75 times their tolerance, " +
+                "first where that saves the most triangles; the result says which and how far. A hull, a compound, a wrap and a LOD count as they are. A limit the model cannot meet is said, never forced.",
+                plan.maxTriangles, 0, 8192);
+            if (EditorGUI.EndChangeCheck()) Change("Collision Triangle Limit", () => plan.maxTriangles = limit);
+        }
 
         const string PartsKeysName = "Collision.Parts";
 
@@ -542,7 +797,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // A row folds the nodes under it, or (a mesh with no node below it) its elements.
                 bool holds = row.holds || row.elements > 0;
-                bool open = row.holds ? !foldedRows.Contains(row.path) : openElements.Contains(row.path);
+                bool open = row.holds ? IsOpen(row) : openElements.Contains(row.path);
                 rows.Add(new UiTreeRow(row.depth, holds, open));
             }
             var move = UiKeys.Tree(key, at, rows, UiKeys.Page(viewHeight));
@@ -563,12 +818,7 @@ namespace SashaRX.UnityMeshLab
                 string path = shownRows[move.pick].path;
                 UiKeys.Reveal(ref partsScroll, viewHeight, move.pick);
                 // The picked row's settings are drawn under the tree in this same pass: picked after it.
-                Later(() =>
-                {
-                    pickedRow = path;
-                    Repaint();
-                    SceneView.RepaintAll();
-                });
+                Later(() => PickRow(path));
             }
             UiKeys.Use(PartsKeysName);
             Repaint();
@@ -590,7 +840,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (row.holds)
             {
-                bool open = !foldedRows.Contains(row.path);
+                bool open = IsOpen(row);
                 bool now = UiTree.Foldout(parts.fold, open);
                 if (now && !open) foldedRows.Remove(row.path);
                 else if (!now && open) foldedRows.Add(row.path);
@@ -614,15 +864,17 @@ namespace SashaRX.UnityMeshLab
                 UiKeys.Claim(PartsKeysName);
                 // The picked row's settings are drawn under the tree in this same pass: picked after it.
                 string path = row.path;
-                Later(() =>
-                {
-                    pickedRow = path;
-                    Repaint();
-                    // A picked element is shown on the model.
-                    SceneView.RepaintAll();
-                });
+                Later(() => PickRow(path));
                 e.Use();
             }
+        }
+
+        // The picked row is shown on the model too: its colliders in their colour, an element's box.
+        void PickRow(string path)
+        {
+            pickedRow = path;
+            Repaint();
+            SceneView.RepaintAll();
         }
 
         void ShowElements(string meshRow, bool show)
@@ -657,7 +909,7 @@ namespace SashaRX.UnityMeshLab
             if (members == 0) return resolved.own != CollisionPlan.Sets.None ? method + " below" : "";
             string note = method;
             if (members > 1) note += $", {members} meshes";
-            if (row.mesh && resolved.apart && (CollisionPlan.Uses(resolved.method) & CollisionPlan.Sets.Elements) != 0) note += ", elements apart";
+            if (row.mesh && resolved.apart && (CollisionPlan.Uses(resolved.method) & CollisionPlan.Sets.Elements) != 0) note += ", pieces apart";
             if (!CameTo(row.path, out var node)) return note;
             return note + ": " + Made(node);
         }
@@ -676,9 +928,9 @@ namespace SashaRX.UnityMeshLab
             switch (node.built)
             {
                 case CollisionReport.Built.Failed: return "not built";
-                case CollisionReport.Built.Kept: return "hand-made kept";
+                case CollisionReport.Built.Kept: return "existing kept";
                 case CollisionReport.Built.None: return "no collider";
-                case CollisionReport.Built.Apart: return $"{node.apart} elements as parts";
+                case CollisionReport.Built.Apart: return $"{node.apart} pieces as parts";
                 case CollisionReport.Built.Proxy: return $"proxy, {node.resultTriangles} tris";
                 case CollisionReport.Built.Wrap: return $"wrap, {node.resultTriangles} tris";
                 case CollisionReport.Built.Compound: return $"{node.boxes + node.hulls} convex shapes, {node.resultTriangles} tris";
@@ -688,17 +940,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static string RowTooltip(PartRow row)
+        string RowTooltip(PartRow row)
         {
             if (row.element >= 0)
-                return "An element of the mesh: a piece of its surface that touches no other. It goes into its mesh's part unless its row names a method, " +
-                       "or the mesh's row takes its elements apart; then it is a part of its own. Picked, its box is drawn on the model." +
-                       (row.triangles > 0 ? FormattableString.Invariant($" {row.triangles} triangles, {row.facts.sizeShare:0.#%} of the model's size.") : " Not found on the mesh yet: Find Elements on the mesh's row.");
+                return "A piece of the mesh: a stretch of its surface that touches no other. It goes into its mesh's part unless its row names a method, " +
+                       "or the mesh's row makes each piece on its own; then it is a part of its own. Picked, its box is drawn on the model." +
+                       (row.triangles > 0 ? FormattableString.Invariant($" {row.triangles} triangles, {row.facts.sizeShare:0.#%} of the model's size.") : " Not found on the mesh yet: Find Pieces on the mesh's row.");
             if (!row.mesh) return row.depth == 0 ? "The model: what it sets, every part takes unless the part sets its own." : "A group: what it sets, the parts below it take.";
             string words = "A part with a mesh.";
-            if (row.facts.handMade) words += " The model holds a collision mesh made by hand for it.";
+            string existing = ExistingOf(row.path);
+            if (existing != null) words += $" The model already has a collision mesh for it: {existing}.";
+            else if (row.facts.own) words += " The model has the collision mesh Mesh Lab saved for it.";
             if (row.facts.lods > 1) words += $" {row.facts.lods} LOD levels.";
             return words;
+        }
+
+        // The collision mesh made by hand that a mesh row has, by name, or null.
+        string ExistingOf(string row)
+        {
+            var ones = inTheModel.FindAll(one => one.rows.Contains(row));
+            return ones.Count > 0 ? Names(ones) : null;
         }
 
         // The picked row's method and the settings its method reads. A change is the row's own from then on.
@@ -720,15 +981,15 @@ namespace SashaRX.UnityMeshLab
                 var uses = CollisionPlan.Uses(resolved.method, plan.target);
                 DrawSettings(row, resolved, uses);
                 if ((uses & CollisionPlan.Sets.Elements) != 0)
-                    Setting(row, resolved.apart ? 1 : 0, value => UiFields.Popup("Elements",
-                        "A mesh's elements are the pieces of its surface that touch nowhere: a chair's seat, each leg, each bolt. " +
-                        "Together: the mesh is one part. Each on Its Own: every element is a part of its own, made by this row's method " +
-                        "(Hull: a hull per element, the compound collider of a prop that moves; Auto: a small element gets none, one a convex shape follows is that shape). " +
-                        "An element's own row can name another method, or put it back with its mesh. The colliders of one mesh are kept together: as hulls when all are convex, else as one mesh.",
+                    Setting(row, resolved.apart ? 1 : 0, value => UiFields.Popup("Pieces",
+                        "A mesh's pieces are what touches nowhere: a chair's seat, each leg, each bolt. " +
+                        "Together: the mesh is one part. Each on Its Own: every piece is a part of its own, made by this row's method " +
+                        "(Hull: a hull per piece, for a prop that moves; Auto: a small piece gets none, one a convex shape follows is that shape). " +
+                        "A piece's own row can name another method, or put it back with its mesh. The colliders of one mesh are kept together: as hulls when all are convex, else as one mesh.",
                         value, ElementsOptions), (choice, value) => choice.elements = value + 1);
                 if (row.mesh) DrawElementsButton(row);
                 DrawRowState(row, model, resolved);
-            }, model ? "What the model sets, every part takes unless the part sets its own."
+            }, model ? "What the model sets, every part takes unless it sets its own."
                 : "What this row sets, it and the rows below it take; the rest comes from the row above.", "Collision.PickedRow");
         }
 
@@ -738,9 +999,9 @@ namespace SashaRX.UnityMeshLab
             string path = row.path;
             if (!elementsOf.TryGetValue(path, out var list))
             {
-                if (UiActions.Button("Find Elements",
-                        "Find the mesh's elements and list them under its row, so one can be given its own method or left out. " +
-                        "Generate finds them itself wherever the plan takes elements apart.", UiRole.Neutral, JobBlockedBy))
+                if (UiActions.Button("Find Pieces",
+                        "Find the mesh's pieces and list them under its row, so one can be given its own method or left out. " +
+                        "Generate finds them itself wherever they are made each on their own.", UiRole.Neutral, JobBlockedBy))
                     Later(() =>
                     {
                         var job = FindElementsJob(path);
@@ -750,12 +1011,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (list.count <= 1 && row.elements <= 1)
             {
-                UiStatus.Note("The mesh is one element.");
+                UiStatus.Note("The mesh is one piece.");
                 return;
             }
             bool open = openElements.Contains(path);
-            if (UiActions.Button(open ? "Hide Elements" : $"Show Elements ({list.count})",
-                    open ? "Fold the mesh's elements away in the tree. What their rows set stays." : "List the mesh's elements under its row."))
+            if (UiActions.Button(open ? "Hide Pieces" : $"Show Pieces ({list.count})",
+                    open ? "Fold the mesh's pieces away in the tree. What their rows set stays." : "List the mesh's pieces under its row."))
                 Later(() => ShowElements(path, !open));
         }
 
@@ -778,17 +1039,17 @@ namespace SashaRX.UnityMeshLab
                     : method == CollisionPlan.Method.Join ? "With Its Mesh" : CollisionReport.Method(method));
                 EditorGUI.BeginChangeCheck();
                 int chosen = UiFields.Popup("Method",
-                    "With Its Mesh: the element goes into its mesh's part. A method: the element is a part of its own, made by it " +
+                    "With Its Mesh: the piece goes into its mesh's part. A method: the piece is a part of its own, made by it " +
                     "(None: it gets no collider, and is left out of its mesh's). " + MethodTooltip, Mathf.Max(0, Array.IndexOf(methods, current)), names);
                 if (EditorGUI.EndChangeCheck())
                 {
                     var method = methods[chosen];
-                    Change(() => CollisionPlan.Edit(plan, row.path).method = method);
+                    Change("Collision Method of " + row.name, () => CollisionPlan.Edit(plan, row.path).method = method);
                 }
                 bool apart = CollisionPlan.IsApart(plan, row.meshRow, row.element);
                 if (apart) DrawSettings(row, resolved, CollisionPlan.Uses(resolved.method, plan.target));
                 DrawElementState(row, meshRow, resolved, apart);
-            }, "An element of the mesh: with its mesh unless it names a method, or the mesh's row takes its elements apart.", "Collision.PickedElement");
+            }, "A piece of the mesh: with its mesh unless it names a method, or the mesh's row makes each piece on its own.", "Collision.PickedElement");
         }
 
         void DrawElementState(PartRow row, PartRow meshRow, CollisionPlan.Resolved resolved, bool apart)
@@ -796,46 +1057,42 @@ namespace SashaRX.UnityMeshLab
             if (resolved.own != CollisionPlan.Sets.None)
             {
                 UiStatus.Note("Set on this row: " + OwnWords(resolved.own) + ".");
-                if (UiActions.Button("Reset to Its Mesh's", "Drop everything this row sets: the element is as its mesh's row says again."))
-                    Change(() => CollisionPlan.Reset(plan, row.path));
+                if (UiActions.Button("Reset to Its Mesh's", "Drop everything this row sets: the piece is as its mesh's row says again."))
+                    Change("Reset Collision of " + row.name, () => CollisionPlan.Reset(plan, row.path));
             }
             if (row.triangles == 0)
-                UiStatus.Note("The plan has a row for this element, but the mesh's elements were not found yet: Find Elements on the mesh's row shows which it is.");
+                UiStatus.Note("This piece has a setting, but the mesh's pieces were not found yet: Find Pieces on the mesh's row shows which it is.");
             if (!apart)
             {
                 UiStatus.Note("It goes into its mesh's part. Name a method to make it a part of its own.");
                 return;
             }
-            // Its mesh's part decides first: one kept as its hand-made mesh, or made of another LOD, is not taken apart.
+            // Its mesh's part decides first: one kept as the mesh in the model, or made of another LOD, is not taken apart.
             if (meshRow != null)
             {
                 hostOf.TryGetValue(meshRow.path, out string host);
                 var whole = CollisionPlan.Decide(CollisionPlan.HostSettings(plan, host ?? meshRow.path), plan.target, meshRow.facts);
                 if (whole.method == CollisionPlan.Method.Keep && whole.blocked == null)
                 {
-                    UiStatus.Line(UiState.Warning, "Its mesh keeps the collision mesh made by hand, which is the whole mesh's: its elements are not made. Name another method on the mesh's row.");
+                    UiStatus.Line(UiState.Warning, "Its mesh keeps the collision mesh already in the model, which is the whole mesh's: its pieces are not made. Choose another method on the mesh's row.");
                     return;
                 }
                 if (whole.method == CollisionPlan.Method.Lod)
                 {
-                    UiStatus.Line(UiState.Warning, "Its mesh is made of another LOD level, whose elements are not these: its elements are not made. Name another method on the mesh's row.");
+                    UiStatus.Line(UiState.Warning, "Its mesh is made of another LOD level, whose pieces are not these: its pieces are not made. Choose another method on the mesh's row.");
                     return;
                 }
             }
             if (resolved.method == CollisionPlan.Method.Auto)
             {
                 if (row.facts.sizeShare < resolved.minDetail)
-                    UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, under Ignore Parts Under."));
+                    UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, and parts under {resolved.minDetail:0.#%} are skipped."));
                 return;
             }
             string blocked = CollisionPlan.Decide(resolved, plan.target, row.facts).blocked;
             if (blocked != null) UiStatus.Line(UiState.Warning, blocked);
             else if (resolved.method == CollisionPlan.Method.Wrap && !WrapAvailable)
                 UiStatus.Line(UiState.Warning, WrapUnavailable);
-            if (row.facts.handMade && blocked == null && resolved.method != CollisionPlan.Method.Keep)
-                UiStatus.Note(resolved.method == CollisionPlan.Method.None
-                    ? "None makes no collider for it, and the collision mesh made by hand that is in the model leaves the FBX with the save, once every part it is of has a collider made or is None."
-                    : "The collision mesh made by hand that is in the model leaves the FBX with the save, once every part it is of has a collider made or is None.");
         }
 
         // The settings a method reads, each at what the row comes to.
@@ -843,19 +1100,23 @@ namespace SashaRX.UnityMeshLab
         {
             if ((uses & CollisionPlan.Sets.Tolerance) != 0)
                 Setting(row, resolved.tolerance * 100f, value => UiFields.Slider("Tolerance (%)",
-                    "How far the collider may stand from the part, as a percentage of the part's size (its bounds diagonal: 2% is 4 cm on 2 m). It decides the triangles: smaller follows the part closer with more of them. Auto takes a part for convex when its hull stands no farther than this.",
+                    "How far the collider may stand from the part, in percent of the part's size (2% is 4 cm on 2 m). It decides the triangles: smaller follows the part closer, with more of them. Auto gives a part one convex shape when that stands no farther off than this.",
                     value, .25f, 10f), (choice, value) => choice.tolerance = value / 100f);
             if ((uses & CollisionPlan.Sets.MinDetail) != 0)
-                Setting(row, resolved.minDetail * 100f, value => UiFields.Slider("Ignore Parts Under (%)",
-                    "Auto: a part smaller than this percentage of the model's size gets no collider. Proxy, Wrap and Compound: a separate piece of the part smaller than this percentage of the part's size is left out: a bolt, a handle, a wire. 0 keeps everything.",
-                    value, 0f, 25f), (choice, value) => choice.minDetail = value / 100f);
+                Setting(row, resolved.minDetail * 100f, value => resolved.method == CollisionPlan.Method.Auto
+                    ? UiFields.Slider("Skip Parts (% of model)",
+                        "A part smaller than this, in percent of the model's size, gets no collider. Inside each part, pieces smaller than this, in percent of the part's size, are left out too: a bolt, a handle, a wire. Larger: fewer triangles, more small things without collision. 0 keeps everything.",
+                        value, 0f, 25f)
+                    : UiFields.Slider("Skip Pieces (% of part)",
+                        "Pieces of the part smaller than this, in percent of the part's size, are left out: a bolt, a handle, a wire. Larger: fewer triangles, more small things without collision. 0 keeps everything.",
+                        value, 0f, 25f), (choice, value) => choice.minDetail = value / 100f);
             if ((uses & CollisionPlan.Sets.MaxShapes) != 0)
                 Setting(row, resolved.maxShapes, value => UiFields.IntSlider("Max Shapes",
-                    "Compound: most convex shapes of the part. Each element starts as a shape of its own; while there are more, the two that one shape follows closest are joined, beyond the tolerance where it takes that, and the result says how far. 1 is one hull of the whole part.",
+                    "The most convex shapes of the part. More follow it closer and cost physics more; for a prop that moves 4 to 8 are usual. Each piece starts as a shape of its own, and while there are too many the two closest are joined; the result says how far that is off. 1 is one hull of the whole part.",
                     value, 1, 32), (choice, value) => choice.maxShapes = value);
             if ((uses & CollisionPlan.Sets.Resolution) != 0)
                 Setting(row, resolved.resolution, value => UiFields.IntSlider("Wrap Cells",
-                    "Cells of the grid along the part's longest side. A gap narrower than a cell is closed and a piece thinner than one is thickened or lost; more cells follow the part closer and take longer (64: seconds, 128: several times that).",
+                    "How fine the shell is: cells along the part's longest side. A gap narrower than a cell is closed, a piece thinner than one is thickened or lost. More cells follow the part closer and take longer (64: seconds, 128: several times that).",
                     value, CollisionWrap.MinResolution, CollisionWrap.MaxResolution), (choice, value) => choice.resolution = value);
             if ((uses & CollisionPlan.Sets.Primitive) != 0)
                 Setting(row, Mathf.Max(0, (int)resolved.primitive - 1), value => UiFields.Popup("Shape",
@@ -863,7 +1124,7 @@ namespace SashaRX.UnityMeshLab
                     value, PrimitiveOptions), (choice, value) => choice.primitive = value + 1);
             if ((uses & CollisionPlan.Sets.Lod) != 0)
                 Setting(row, resolved.lod, value => UiFields.IntSlider("LOD",
-                    "Which of the part's LOD levels is its collider, as it is: every triangle of that mesh.",
+                    "Which of the part's levels is its collider, as it is, with every triangle of that mesh. A higher number is a lighter mesh.",
                     value, 0, Mathf.Max(1, (row.mesh ? row.facts.lods : 8) - 1)), (choice, value) => choice.lod = value);
             if ((uses & (CollisionPlan.Sets.MaxVertices | CollisionPlan.Sets.MaxTriangles)) != 0) DrawRowTuning(row, resolved, uses);
         }
@@ -889,7 +1150,7 @@ namespace SashaRX.UnityMeshLab
             int chosen = UiFields.Popup("Method", MethodTooltip, Mathf.Max(0, Array.IndexOf(methods, current)), names);
             if (!EditorGUI.EndChangeCheck()) return;
             var method = model && methods[chosen] == CollisionPlan.Method.Auto ? CollisionPlan.Method.Inherit : methods[chosen];
-            Change(() => CollisionPlan.Edit(plan, row.path).method = method);
+            Change("Collision Method of " + row.name, () => CollisionPlan.Edit(plan, row.path).method = method);
         }
 
         // One setting of the picked row: drawn at what the row comes to; a change makes it the row's own.
@@ -898,13 +1159,13 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.BeginChangeCheck();
             T now = draw(value);
             if (!EditorGUI.EndChangeCheck()) return;
-            Change(() => set(CollisionPlan.Edit(plan, row.path), now));
+            Change("Collision Settings of " + row.name, () => set(CollisionPlan.Edit(plan, row.path), now));
         }
 
         void DrawRowTuning(PartRow row, CollisionPlan.Resolved resolved, CollisionPlan.Sets uses)
         {
             const CollisionPlan.Sets tuned = CollisionPlan.Sets.MaxVertices | CollisionPlan.Sets.MaxTriangles;
-            void Reset() => Change(() =>
+            void Reset() => Change("Reset Collision Settings of " + row.name, () =>
             {
                 var own = CollisionPlan.Find(plan, row.path);
                 if (own == null) return;
@@ -914,11 +1175,11 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Tuning("Collision.PartTuning", (resolved.own & tuned) == 0, Reset)) return;
             if ((uses & CollisionPlan.Sets.MaxVertices) != 0)
                 Setting(row, resolved.maxVertices, value => UiFields.IntSlider("Corners per Hull",
-                    "Most corners of a convex shape that is not a box. A round part gets more faces with more corners; a box always has 8.",
+                    "The most corners of a convex shape that is not a box. More follow a round part closer, with more triangles; a box always has 8.",
                     value, 6, 64), (choice, value) => choice.maxVertices = value);
             if ((uses & CollisionPlan.Sets.MaxTriangles) != 0)
                 Setting(row, resolved.maxTriangles, value => UiFields.IntSlider("Max Triangles",
-                    "Proxy: most triangles of the part's collider, 0 for no limit. Over it the tolerance is raised, up to 2.25×, and the result says how far; a part that still needs more keeps them, and the result says so.",
+                    "The most triangles of this part's collider, 0 for no limit. Over it the collider may stand farther off, up to 2.25 times the tolerance, and the result says how far; a part that still needs more keeps them, and the result says so.",
                     value, 0, 4096), (choice, value) => choice.maxTriangles = value);
         }
 
@@ -927,11 +1188,11 @@ namespace SashaRX.UnityMeshLab
         {
             if (resolved.own != CollisionPlan.Sets.None)
             {
-                UiStatus.Note((model ? "Changed from the defaults: " : "Set on this row: ") + OwnWords(resolved.own) + ".");
-                if (UiActions.Button(model ? "Defaults" : "Reset to As Above",
-                    model ? "Give the model's row its defaults again: Auto at 2%. The rows below keep what they set."
+                UiStatus.Note((model ? "Set for the whole model: " : "Set on this row: ") + OwnWords(resolved.own) + ".");
+                if (UiActions.Button(model ? "Reset to Automatic" : "Reset to As Above",
+                    model ? "The whole model is made by Auto again, at 2%. The rows below keep what they set."
                         : "Drop everything this row sets: it is as the row above again."))
-                    Change(() => CollisionPlan.Reset(plan, row.path));
+                    Change("Reset Collision of " + row.name, () => CollisionPlan.Reset(plan, row.path));
             }
             if (!row.mesh)
             {
@@ -943,9 +1204,9 @@ namespace SashaRX.UnityMeshLab
             if (resolved.method == CollisionPlan.Method.Auto)
             {
                 if (row.facts.handMade)
-                    UiStatus.Note("Auto keeps the collision mesh made by hand that is in the model. Name a method to make another in its place: the one made by hand then leaves the FBX with the save.");
+                    UiStatus.Note($"The model already has a collision mesh ({ExistingOf(row.path)}). Auto keeps it. Choose a method to make a new one in its place.");
                 else if (row.facts.sizeShare < resolved.minDetail)
-                    UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, under Ignore Parts Under."));
+                    UiStatus.Note(FormattableString.Invariant($"Auto gives it no collider: it is {row.facts.sizeShare:0.#%} of the model's size, and parts under {resolved.minDetail:0.#%} are skipped."));
                 return;
             }
             string blocked = CollisionPlan.Decide(resolved, plan.target, row.facts).blocked;
@@ -959,13 +1220,13 @@ namespace SashaRX.UnityMeshLab
             var words = new List<string>();
             if ((own & CollisionPlan.Sets.Method) != 0) words.Add("method");
             if ((own & CollisionPlan.Sets.Tolerance) != 0) words.Add("tolerance");
-            if ((own & CollisionPlan.Sets.MinDetail) != 0) words.Add("ignore parts under");
+            if ((own & CollisionPlan.Sets.MinDetail) != 0) words.Add("what is skipped");
             if ((own & CollisionPlan.Sets.Resolution) != 0) words.Add("wrap cells");
             if ((own & CollisionPlan.Sets.Primitive) != 0) words.Add("shape");
             if ((own & CollisionPlan.Sets.Lod) != 0) words.Add("LOD");
             if ((own & CollisionPlan.Sets.MaxVertices) != 0) words.Add("corners per hull");
             if ((own & CollisionPlan.Sets.MaxTriangles) != 0) words.Add("max triangles");
-            if ((own & CollisionPlan.Sets.Elements) != 0) words.Add("elements");
+            if ((own & CollisionPlan.Sets.Elements) != 0) words.Add("pieces");
             if ((own & CollisionPlan.Sets.MaxShapes) != 0) words.Add("max shapes");
             return string.Join(", ", words);
         }
@@ -1011,8 +1272,8 @@ namespace SashaRX.UnityMeshLab
                     entry = first.entry, mesh = first.mesh, meshName = first.meshName, path = PartName(root, part.host),
                     host = part.host, row = settings, members = new List<PartMember>(),
                 };
-                source.node = new CollisionReport.Node { path = source.path, mesh = first.meshName };
-                var known = new CollisionPlan.Facts { handMade = true, lods = int.MaxValue, hullAir = -1 };
+                source.node = new CollisionReport.Node { path = source.path, mesh = first.meshName, metres = Metres(frame) };
+                var known = FactsOf(part.members, facts);
                 var size = new Bounds();
                 foreach (string member in part.members)
                     foreach (var piece in byRow[member])
@@ -1030,21 +1291,16 @@ namespace SashaRX.UnityMeshLab
                         if (source.members.Count > 0) size.Encapsulate(bounds);
                         else size = bounds;
                         source.members.Add(made);
-                        // A joined part has a hand-made mesh when every mesh of it has, and the LOD levels all of them have.
-                        var its = facts[member];
-                        known.handMade &= its.handMade;
-                        known.lods = Mathf.Min(known.lods, its.lods);
-                        // Each mesh row's share was measured against the model: the part's is its own box against the same.
-                        known.sizeShare = its.sizeShare > 0 ? its.sizeShare : known.sizeShare;
                     }
+                // A joined part's share of the model is its own box against the same.
                 if (part.members.Count > 1) known.sizeShare = modelSize > 0 ? size.size.magnitude / modelSize : 1f;
                 source.facts = known;
                 // Every reason but the hull's is known before a mesh is read: a part Auto leaves alone is not read at all.
                 source.decision = CollisionPlan.Decide(settings, plan.target, known);
                 if (source.decision.method == CollisionPlan.Method.Wrap && source.decision.blocked == null && !wrap)
                     source.decision.blocked = WrapUnavailable;
-                // A part kept as its hand-made mesh, or made of another level's mesh, is not taken apart: the
-                // elements are the source level's, and the hand-made mesh is the whole mesh's.
+                // A part kept as the collision mesh in the model, or made of another level's mesh, is not taken apart: the
+                // elements are the source level's, and the mesh kept is the whole mesh's.
                 bool whole = source.decision.method == CollisionPlan.Method.Keep || source.decision.method == CollisionPlan.Method.Lod;
                 foreach (var made in source.members) made.elements = !whole && CollisionPlan.LooksAtElements(plan, made.row);
                 parts.Add(source);
@@ -1060,10 +1316,17 @@ namespace SashaRX.UnityMeshLab
             var toPart = frame.worldToLocalMatrix * node.localToWorldMatrix;
             return new PartMember
             {
-                mesh = piece.mesh, sourceMesh = piece.mesh, entry = piece.entry, name = piece.meshName, node = own, row = row,
+                mesh = piece.mesh, sourceMesh = piece.mesh, entry = piece.entry, name = piece.meshName, node = own, metres = Metres(node), row = row,
                 path = PartName(root, row), toPart = toPart, mirrored = toPart.determinant < 0,
                 toModel = root.worldToLocalMatrix * node.localToWorldMatrix,
             };
+        }
+
+        // Metres in a unit of a node's frame, along its largest axis: a length of the result is said for the model as it stands.
+        static float Metres(Transform node)
+        {
+            var scale = node.lossyScale;
+            return Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
         }
 
         // The model's size: the diagonal of the box of its source meshes along its own axes.
@@ -1101,7 +1364,7 @@ namespace SashaRX.UnityMeshLab
         // The mesh of the part a source belongs to on another LOD level, with the node it lies on, or null.
         Mesh LodMesh(Source source, int level, ref Transform node)
         {
-            foreach (var entry in LodEntries(source))
+            foreach (var entry in LodEntries(source.entry))
             {
                 if (entry.lodIndex != level) continue;
                 node = entry.renderer.transform;
@@ -1447,13 +1710,13 @@ namespace SashaRX.UnityMeshLab
                 element = true, lods = 1, hullAir = -1,
                 sizeShare = modelSize > 0 ? SizeInModel(member.found.min[element], member.found.max[element], member.toModel) / modelSize : 1f,
             };
-            string path = member.path + " ▸ element " + (number + 1);
+            string path = member.path + " ▸ piece " + (number + 1);
             var source = new Source
             {
                 entry = member.entry, mesh = member.sourceMesh, meshName = member.name, path = path, host = row, row = settings,
                 members = new List<PartMember> { member }, owner = member, element = true, facts = facts,
                 decision = CollisionPlan.Decide(settings, target, facts),
-                node = new CollisionReport.Node { path = path, mesh = member.name },
+                node = new CollisionReport.Node { path = path, mesh = member.name, metres = member.metres },
             };
             // As on a mesh's row: a wrap is not built where the project turned its library off (read on the main thread).
             if (source.decision.method == CollisionPlan.Method.Wrap && source.decision.blocked == null && !wrap)
@@ -1544,6 +1807,8 @@ namespace SashaRX.UnityMeshLab
         {
             internal Transform source;
             internal CollisionPlan.Method method;
+            // The row of the tree it was made on.
+            internal string row;
             internal Vector3[] lines;
             // The same edges as a mesh of lines, made when the 3D view first draws the piece: the view keeps its ribbons by this mesh.
             internal Mesh wire;
@@ -1568,47 +1833,6 @@ namespace SashaRX.UnityMeshLab
         {
             var renderer = part.entry?.renderer;
             return renderer != null ? renderer.transform : null;
-        }
-
-        // The pieces in the Scene view, each in its method's colour. False when the result is not one of parts.
-        bool DrawPiecesInScene()
-        {
-            var pieces = PiecesShown;
-            // A preview that makes nothing is drawn as nothing: the result of the plan before is not drawn in its place.
-            if (pieces.Count == 0) return PreviewShown;
-            foreach (var piece in pieces)
-                using (new Handles.DrawingScope(CollisionPalette.Of(piece.method),
-                           piece.source != null ? piece.source.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix))
-                    Handles.DrawLines(piece.lines);
-            return true;
-        }
-
-        bool DrawPiecesIn3D(MeshViewport3D view)
-        {
-            var pieces = PiecesShown;
-            if (pieces.Count == 0) return PreviewShown;
-            for (int i = 0; i < pieces.Count; i++)
-                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(pieces[i].source), CollisionPalette.Of(pieces[i].method));
-            return true;
-        }
-
-        /// <summary>A piece's edges as the mesh of lines the 3D view draws: made once, the same until the result, or the preview, is given up.</summary>
-        internal Mesh ShownWire(int index)
-        {
-            var piece = PiecesShown[index];
-            if (!piece.wire) piece.wire = WireOf(piece.lines);
-            return piece.wire;
-        }
-
-        // Pairs of points as a mesh of lines: the 3D view builds a piece's ribbons once for it, not on every repaint.
-        static Mesh WireOf(Vector3[] lines)
-        {
-            var indices = new int[lines.Length];
-            for (int i = 0; i < indices.Length; i++) indices[i] = i;
-            var wire = new Mesh { name = "CollisionPiece_Wire", hideFlags = HideFlags.HideAndDontSave, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            wire.vertices = lines;
-            wire.SetIndices(indices, MeshTopology.Lines, 0);
-            return wire;
         }
 
         // The key to the views' colours: the methods the pieces drawn have a collider of.
@@ -1639,7 +1863,7 @@ namespace SashaRX.UnityMeshLab
             // Each piece's edges, for the views that colour a collider by its method.
             foreach (var piece in pieces)
             {
-                shown.Add(new Shown { source = PlaceOf(piece.part), method = piece.part.decision.method, lines = EdgesOf(piece) });
+                shown.Add(new Shown { source = PlaceOf(piece.part), method = piece.part.decision.method, row = piece.part.host, lines = EdgesOf(piece) });
                 yield return 1f;
             }
             yield return 1f;
@@ -1860,7 +2084,25 @@ namespace SashaRX.UnityMeshLab
                     if (member.node != null && !owners.Contains(member) && !failed.Contains(member)) clearedSources.Add((member.node, member.name));
             }
             RememberHandMade(parts);
+            RememberOtherLevels(parts);
             partRowsStale = true;
+        }
+
+        // Mesh Lab's own collision of the parts made now, or left with none, that an earlier generation made from
+        // another level: a part has one collision, whatever level it is made of.
+        void RememberOtherLevels(List<Source> parts)
+        {
+            if (ctx?.LodGroup == null) return;
+            var own = OwnUnder(ctx.LodGroup.transform);
+            if (own.Count == 0) return;
+            foreach (var part in parts)
+            {
+                if (part.element || CollisionReport.Failed(part.node) || part.node.built == CollisionReport.Built.Kept) continue;
+                foreach (var member in part.members)
+                    foreach (var entry in LodEntries(member.entry))
+                        if (entry.lodIndex != ctx.SourceLodIndex && entry.fbxMesh != null && HasOwn(entry, own))
+                            otherLevels.Add((entry.renderer.transform, entry.fbxMesh.name));
+            }
         }
 
         // The collision meshes made by hand a part of which has a collider made now or is named None. One whose
@@ -1888,7 +2130,7 @@ namespace SashaRX.UnityMeshLab
                 // Named None, on its row or one above: Auto's None for a part too small is no word on what was made by hand.
                 bool named = holds == null && part.node.built == CollisionReport.Built.None && part.row.method == CollisionPlan.Method.None;
                 if (holds == null && part.node.built == CollisionReport.Built.None && !named)
-                    holds = part.element ? "has an element with no collider" : "has no collider";
+                    holds = part.element ? "has a piece with no collider" : "has no collider";
                 foreach (var member in its)
                 {
                     if (!part.element && !members.Contains(member)) members.Add(member);
@@ -1992,7 +2234,7 @@ namespace SashaRX.UnityMeshLab
             elementsOf[row] = list;
         }
 
-        // ── Find Elements ──
+        // ── Find Pieces ──
 
         /// <summary>
         /// A job that finds the elements of the mesh on a row, so the tree can list them: the mesh read on the main
@@ -2009,9 +2251,11 @@ namespace SashaRX.UnityMeshLab
             if (members.Count == 0) return null;
             float modelSize = ModelSize(root, meshes);
             string error = null;
-            var job = new UiJob("Find elements");
+            string meshesRead = MeshesKey();
+            if (!Busy) jobMeshes = meshesRead;
+            var job = new UiJob("Find pieces");
             job.InSlices("Reading the mesh", () => ReadElements(members, failed => error = failed))
-               .OnWorker("Finding the elements", worker =>
+               .OnWorker("Finding the pieces", worker =>
                {
                    foreach (var member in members)
                    {
@@ -2021,13 +2265,15 @@ namespace SashaRX.UnityMeshLab
                });
             job.Then((outcome, failure) =>
             {
-                if (outcome == UiJobOutcome.Failed) UvtLog.Error("Finding the elements failed: " + failure);
+                if (outcome == UiJobOutcome.Failed) UvtLog.Error("Finding the mesh's pieces failed: " + failure);
                 if (outcome != UiJobOutcome.Done) return;
                 if (error != null || members.Any(member => member.found == null))
                 {
-                    UvtLog.Warn($"The elements of {members[0].name} were not found: {error ?? "the mesh was not read"}");
+                    UvtLog.Warn($"The pieces of {members[0].name} were not found: {error ?? "the mesh was not read"}");
                     return;
                 }
+                // Another model came meanwhile, whose rows these are not.
+                if (meshesRead != MeshesKey()) return;
                 RememberElements(row, members, modelSize);
                 openElements.Add(row);
                 partRowsStale = true;
@@ -2046,42 +2292,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The picked element's box, where its elements were found: what "Element 7" is, on the model.
-        bool PickedElement(out ElementList list, out int element)
-        {
-            list = null;
-            element = -1;
-            return mode == CollisionMode.Parts && CollisionPlan.IsElement(pickedRow, out string meshRow, out element) &&
-                   elementsOf.TryGetValue(meshRow, out list) && element < list.count;
-        }
-
-        void DrawPickedElementInScene()
-        {
-            if (!PickedElement(out var list, out int element)) return;
-            var matrix = list.node != null ? list.node.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix;
-            using (new Handles.DrawingScope(UiTheme.TreePicked(true), matrix))
-                Handles.DrawWireCube((list.min[element] + list.max[element]) * .5f, list.max[element] - list.min[element]);
-        }
-
-        readonly List<Vector3> elementBox = new List<Vector3>(24);
-
-        void DrawPickedElementIn3D(MeshViewport3D view)
-        {
-            if (!PickedElement(out var list, out int element)) return;
-            Vector3 min = list.min[element], max = list.max[element];
-            elementBox.Clear();
-            // The box's twelve edges: from each corner along each axis it is the low end of.
-            for (int corner = 0; corner < 8; corner++)
-                for (int axis = 0; axis < 3; axis++)
-                {
-                    if ((corner & (1 << axis)) != 0) continue;
-                    int far = corner | (1 << axis);
-                    elementBox.Add(new Vector3((corner & 1) != 0 ? max.x : min.x, (corner & 2) != 0 ? max.y : min.y, (corner & 4) != 0 ? max.z : min.z));
-                    elementBox.Add(new Vector3((far & 1) != 0 ? max.x : min.x, (far & 2) != 0 ? max.y : min.y, (far & 4) != 0 ? max.z : min.z));
-                }
-            view.DrawLines(elementBox, ctx.PreviewMatrix(list.node), UiTheme.TreePicked(true));
-        }
-
         /// <summary>How each result of the last generation is kept, in their order: a hull, or one mesh that is not convex.</summary>
         internal List<bool> ResultsKeptAsHulls =>
             lastResults.ConvertAll(result => (result.kept ?? generatedMode) == CollisionMode.ConvexDecomposition);
@@ -2092,7 +2302,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How many elements the last look at the mesh on a row found, or 0.</summary>
         internal int ElementsFound(string row) => elementsOf.TryGetValue(row ?? "", out var list) ? list.count : 0;
 
-        // The sources of this file the plan gives no collider of their own, by their place in the file.
         /// <summary>How many sources the last generation leaves with no collider of their own: their saved collision goes with the next save.</summary>
         internal int ClearedSources => clearedSources.Count;
 
@@ -2104,17 +2313,23 @@ namespace SashaRX.UnityMeshLab
 
         // Whether the last generation leaves something to save though it made no mesh: saved collision to take
         // away, or a mesh made by hand to take out of the file.
-        bool HasRemovals => clearedSources.Exists(cleared => cleared.node != null) || replacedHandMade.Exists(made => made.node != null);
+        bool HasRemovals => clearedSources.Exists(cleared => cleared.node != null) || otherLevels.Exists(other => other.node != null) || replacedHandMade.Exists(made => made.node != null);
+
+        // The FBX the mesh on a node is of, on whatever level, or null.
+        string FbxOf(Transform node)
+        {
+            var entry = node != null ? ctx.MeshEntries.FirstOrDefault(e => e.include && e.renderer != null && e.renderer.transform == node) : null;
+            string fbx = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+            return SidecarStore.IsFbxPath(fbx) ? fbx : null;
+        }
 
         // The files the last generation only takes something out of.
         IEnumerable<string> RemovalFiles()
         {
-            foreach (var (node, _) in clearedSources)
+            foreach (var (node, _) in clearedSources.Concat(otherLevels))
             {
-                if (node == null) continue;
-                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex && e.renderer != null && e.renderer.transform == node);
-                string fbx = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-                if (SidecarStore.IsFbxPath(fbx)) yield return fbx;
+                string fbx = FbxOf(node);
+                if (fbx != null) yield return fbx;
             }
             foreach (var (node, _, fbx) in replacedHandMade)
                 if (node != null && SidecarStore.IsFbxPath(fbx)) yield return fbx;
@@ -2128,7 +2343,7 @@ namespace SashaRX.UnityMeshLab
                 if (node == null || !string.Equals(fbx, prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
                 string path = HandMadePath(prepared.model, prepared.fbxPath, node);
                 if (path != null) prepared.handMade.Add(path);
-                else UvtLog.Warn($"[Collision] '{name}', made by hand, was not found in the imported FBX at its place in the scene; it stays in the file.");
+                else UvtLog.Warn($"[Collision] '{name}' was not found in the imported FBX at its place in the scene; it stays in the file.");
             }
         }
 
@@ -2145,14 +2360,12 @@ namespace SashaRX.UnityMeshLab
             return found != null && found != model.transform && found.name == node.name ? candidate : null;
         }
 
+        // The sources of this file whose saved collision goes, by their place in the file.
         void CollectCleared(PreparedCollisionSidecar prepared)
         {
-            foreach (var (node, meshName) in clearedSources)
+            foreach (var (node, meshName) in clearedSources.Concat(otherLevels))
             {
-                if (node == null) continue;
-                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex && e.renderer != null && e.renderer.transform == node);
-                string fbx = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-                if (!string.Equals(fbx, prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(FbxOf(node), prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
                 if (TryResolveSidecarPath(prepared.model, prepared.fbxPath, node, meshName, out string path))
                     prepared.cleared.Add((path, meshName));
             }

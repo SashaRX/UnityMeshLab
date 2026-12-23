@@ -20,6 +20,11 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CollisionMeshTool.cs",
             "Editor/Tools/CollisionMeshTool.Parts.cs",
             "Editor/Tools/CollisionMeshTool.Preview.cs",
+            "Editor/Tools/CollisionMeshTool.Result.cs",
+            "Editor/Tools/CollisionMeshTool.Scene.cs",
+            "Editor/Tools/CollisionMeshTool.Settings.cs",
+            "Editor/Tools/CollisionMeshToolPlans.cs",
+            "Editor/Tools/CollisionMeshToolState.cs",
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",
             "Editor/Tools/LightProbesLayout.cs",

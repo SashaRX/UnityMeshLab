@@ -1,0 +1,646 @@
+// CollisionMeshTool.Result.cs — what Generate made: of what, whether that still stands, where it was saved, and
+// what comes after the save.
+//
+// A result is made of a model's meshes at the settings and the plan of one moment. While all of that stands it can
+// be saved; once a setting, a method or the model changed, what is on screen is something else, and the save waits
+// for another Generate. It is dropped only when the meshes it was made of are gone: an Undo, a refresh or a click on
+// the same model leaves it. Under it stand the collision meshes the model has already, with what each still needs.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed partial class CollisionMeshTool : IUvToolSave, IUvToolUnsaved
+    {
+        /// <summary>What a result was made of, as it stood when its job began.</summary>
+        sealed class MadeOf
+        {
+            internal CollisionMode mode;
+            internal int level, group;
+            // The meshes it needs to be saved, the settings (a plan, or the mode's values), and all of the model it read.
+            internal string meshes, settings, model;
+            internal string name;
+        }
+
+        const string SettingsChangedWords = "The settings changed: press Generate first";
+        const string ModelChangedWords = "The model changed: press Generate first";
+
+        // Null for no result, and for one put here by hand (a test), which counts as unchanged.
+        MadeOf resultOf;
+        // Why the result is not what stands now, null while it is.
+        string resultChanged;
+        // Its meshes are in memory only: neither in the FBX nor in the sidecar.
+        bool unsaved;
+        // The model meshes the job in flight reads; null while the job is a save, which no refresh stops.
+        string jobMeshes;
+        // How the last save of this result ended, and what became of a result that had to go.
+        UiState saveState;
+        string saveWords, droppedWords;
+        // Whether the model's own FBX holds it, or only a new file it was exported to.
+        bool savedToFile, savedToNewFile;
+        // A save is on: its import tells the window of changed meshes, which are the result's own doing.
+        bool saving;
+
+        bool HasResult => generatedMeshes.Count > 0 || lastResults.Count > 0 || lastReport.Count > 0;
+
+        MadeOf Now() => new MadeOf
+        {
+            mode = mode, level = ctx.SourceLodIndex, group = ctx.LodGroup.GetInstanceID(), meshes = MeshesKey(), settings = SettingsKey(),
+            model = ModelKey(), name = ctx.LodGroup.name,
+        };
+
+        // The model and each entry's mesh, by identity: what a result is saved against. Not the level it is made from,
+        // which is a setting.
+        string MeshesKey()
+        {
+            if (ctx?.LodGroup == null) return null;
+            unchecked
+            {
+                int hash = ctx.LodGroup.GetInstanceID();
+                if (ctx.MeshEntries != null)
+                    foreach (var entry in ctx.MeshEntries)
+                    {
+                        var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+                        hash = hash * 31 + (mesh != null ? mesh.GetInstanceID() : 0);
+                        hash = hash * 31 + (entry.include ? 1 : 0) + entry.lodIndex * 2;
+                    }
+                return hash.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+
+        // What the generator is asked for, in the mode that is shown.
+        string SettingsKey()
+        {
+            if (mode == CollisionMode.Parts) return JsonUtility.ToJson(plan);
+            string keeps = KeepsExisting ? "|keep" : "";
+            if (mode == CollisionMode.Simplified)
+                return FormattableString.Invariant($"{simplifyTriangles}|{simplifyMaxError:R}|{simplifyFeatureAngle:R}|{openMeshes}") + keeps;
+            var s = ConvexSettings();
+            return FormattableString.Invariant($"{s.engine}|{s.openMeshes}|{s.concavity:R}|{s.maxHulls}|{s.resolution}|{s.maxVertsPerHull}|{s.minVolumePerHull:R}|{s.maxRecursionDepth}|") +
+                   FormattableString.Invariant($"{s.shrinkWrap}|{s.fillMode}|{s.minEdgeLength}|{s.findBestPlane}|{s.groupNearbyParts}|{s.partMergeDistance:R}|{s.partMergeAngle:R}|") +
+                   FormattableString.Invariant($"{s.prepareElements}|{s.boxFillThreshold:R}|{s.elementFitError:R}|{s.elementRemeshResolution}|{s.elementTargetTriangles}|") +
+                   FormattableString.Invariant($"{s.preferSimpleShapes}|{s.shapeFitError:R}|{s.projectionThicknessRatio:R}|{s.maxClosedGap:R}") + keeps;
+        }
+
+        // The model as the generator reads it. Parts are put together by where their nodes stand; in the other modes a
+        // mesh is made on its own, and only its contents count.
+        string ModelKey()
+        {
+            if (mode == CollisionMode.Parts) return PartsModelKey();
+            var key = new System.Text.StringBuilder(MeshesKey());
+            if (ctx.MeshEntries != null)
+                foreach (var entry in ctx.MeshEntries)
+                    key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
+            return key.ToString();
+        }
+
+        /// <summary>Holds the result against what stands now. Never from a pass of drawing: it reads the model.</summary>
+        void LookAtResult()
+        {
+            string words = null;
+            if (resultOf != null && ctx?.LodGroup != null && HasResult)
+            {
+                if (resultOf.mode != mode || resultOf.level != ctx.SourceLodIndex || resultOf.settings != SettingsKey()) words = SettingsChangedWords;
+                else if (resultOf.model != ModelKey()) words = ModelChangedWords;
+            }
+            if (words == resultChanged) return;
+            resultChanged = words;
+            Repaint();
+        }
+
+        // Seconds between two looks from the editor's update: a node moved in the scene raises no event of its own.
+        const double ResultLookSeconds = .25;
+        double resultNextLook;
+
+        void ResultStep()
+        {
+            KeepPlanWhenDue();
+            // A save that ended without its last word (its job failed) holds nothing back any more.
+            if (saving && !Busy && !UvProgress.IsActive && ctx?.Assets?.Saving != true) saving = false;
+            double now = EditorApplication.timeSinceStartup;
+            if (now < resultNextLook || !IsActive || Busy || saving) return;
+            resultNextLook = now + ResultLookSeconds;
+            if (resultOf != null) LookAtResult();
+        }
+
+        string seenModel;
+
+        /// <summary>
+        /// The window read its model again (another one, an Undo, a save): what was made of meshes that are no longer
+        /// the shown ones goes, the rest stays.
+        /// </summary>
+        void CheckModel()
+        {
+            if (saving) return;
+            string meshes = MeshesKey();
+            if (Busy && jobMeshes != null && jobMeshes != meshes) CancelJob();
+            string model = ctx?.LodGroup != null ? meshes + "/" + Stamps() : null;
+            if (model != seenModel)
+            {
+                seenModel = model;
+                StopPreview();
+                DropPreview();
+                previewStoppedKey = null;
+                previewNow = null;
+                ForgetElements();
+                partRowsStale = true;
+                droppedWords = null;
+                if (ctx?.LodGroup != removeOf) removeWords = null;
+            }
+            if (HasResult && (resultOf == null || resultOf.meshes != meshes)) DropResult();
+            LookAtResult();
+        }
+
+        // Whether any mesh of the model was edited in place, on any level.
+        string Stamps()
+        {
+            var stamps = new System.Text.StringBuilder();
+            if (ctx.MeshEntries != null)
+                foreach (var entry in ctx.MeshEntries)
+                    stamps.Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh)).Append('|');
+            return stamps.ToString();
+        }
+
+        // The result cannot stay. When it was not saved, the place where it stood says what became of it.
+        void DropResult()
+        {
+            string words = null;
+            if (unsaved && resultOf != null)
+                words = ctx?.LodGroup == null || ctx.LodGroup.GetInstanceID() != resultOf.group
+                    ? $"The colliders made for '{resultOf.name}' were dropped: another model is shown. Select '{resultOf.name}' and press Generate to make them again."
+                    : "The result was dropped: the model's meshes are not the ones it was made of any more. Press Generate to make it again.";
+            DestroyGeneratedMeshes();
+            droppedWords = words;
+            SceneView.RepaintAll();
+            Repaint();
+        }
+
+        // With the meshes goes everything said about them.
+        void ForgetResult()
+        {
+            resultOf = null;
+            resultChanged = null;
+            unsaved = false;
+            savedToFile = savedToNewFile = false;
+            saveWords = null;
+            droppedWords = null;
+        }
+
+        // ── What the window asks ──
+
+        string IUvToolSave.SaveNote => "Writes the collision meshes into the model's FBX as _COL objects. The rest of the file stays as it is. They become colliders in the next step, Make Colliders.";
+
+        string IUvToolSave.SaveBlockedBy
+        {
+            get
+            {
+                if (ctx?.LodGroup == null) return "Select a model with a LODGroup first";
+                if (!HasResult) return "Nothing to save yet: press Generate";
+                return resultChanged ?? (generatedMeshes.Count == 0 && !HasRemovals ? "Nothing to save: the result has no collider" : null);
+            }
+        }
+
+        string IUvToolUnsaved.Unsaved => unsaved ? "the colliders made" : null;
+
+        void IUvToolUnsaved.DropUnsaved()
+        {
+            CancelJob();
+            DestroyGeneratedMeshes();
+            SceneView.RepaintAll();
+            Repaint();
+        }
+
+        // ── The save's end ──
+
+        const string CancelledWords = "Not saved: the save was cancelled, no file was changed";
+
+        // Said in the log for whoever looks there, and in the tab, where the user pressed the button.
+        void Refuse(string words, string log)
+        {
+            saving = false;
+            UvtLog.Warn(log);
+            saveState = UiState.Error;
+            saveWords = "Not saved: " + words;
+            Repaint();
+        }
+
+        void SaveEnded(int version, int files)
+        {
+            saving = false;
+            // The result the save was of is gone: nothing here speaks of it.
+            if (version != resultVersion) return;
+            var end = ctx.Assets.LastToolSave;
+            var done = end.written.Concat(end.unfinished).Concat(end.upToDate).ToList();
+            if (end.cancelled && done.Count == 0)
+            {
+                saveState = UiState.NotRun;
+                saveWords = CancelledWords;
+            }
+            else if (done.Count == 0)
+            {
+                saveState = UiState.Error;
+                saveWords = "Not saved: the FBX was not written. The Console says why";
+            }
+            else
+            {
+                string time = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                saveState = done.Count < files || end.unfinished.Count > 0 ? UiState.Warning : UiState.Ok;
+                saveWords = end.written.Count + end.unfinished.Count == 0
+                    ? $"{Files(done)} already held this collision, {time}"
+                    : $"Saved into {Files(done)}, {time}";
+                if (end.unfinished.Count > 0) saveWords += $". An import setting of {Files(end.unfinished)} could not be set: the Console says which";
+                else if (done.Count < files) saveWords += $". {CountOf(files - done.Count, "file was", "files were")} not written: the Console says why";
+                unsaved = done.Count < files && unsaved;
+                var own = SidecarStore.FbxPaths(ctx.MeshEntries);
+                bool intoModel = done.Exists(path => own.Contains(path, StringComparer.OrdinalIgnoreCase));
+                savedToFile |= intoModel;
+                savedToNewFile = !intoModel;
+                KeepPlan();
+                // Saved with the collision, where the project keeps a sidecar: then it needs no file of its own.
+                CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(planModel), plan, SidecarStore.CollisionPlanOf(planModel));
+                StandsAsSaved();
+                // The import gives the model its new nodes a moment later: they are no change of it either.
+                Later(() => { if (version == resultVersion) StandsAsSaved(); });
+            }
+            existingStale = true;
+            Repaint();
+        }
+
+        // The save put the collision under the model: that is the result's own doing, not a change that makes it old.
+        void StandsAsSaved()
+        {
+            if (resultOf == null || ctx?.LodGroup == null || resultOf.group != ctx.LodGroup.GetInstanceID()) return;
+            partRowsStale = existingStale = true;
+            previewHierarchy++;
+            resultOf.meshes = MeshesKey();
+            if (resultOf.mode == mode && resultOf.settings == SettingsKey())
+            {
+                resultOf.model = ModelKey();
+                if (madeKey != null) previewNow = madeKey = PreviewKey();
+            }
+            seenModel = resultOf.meshes + "/" + Stamps();
+            LookAtResult();
+        }
+
+        static string Files(IEnumerable<string> paths)
+        {
+            var names = paths.Select(System.IO.Path.GetFileName).ToList();
+            return names.Count == 1 ? names[0] : names.Count + " files";
+        }
+
+        static string CountOf(int count, string one, string many) => count == 1 ? "1 " + one : count + " " + many;
+
+        // ── Drawing ──
+
+        void DrawResult() => UiSection.Draw("Result", () =>
+        {
+            if (resultChanged != null)
+                UiStatus.Line(UiState.Stale, "Of before the last change: it cannot be saved until you press Generate again.");
+            if (saveWords != null) UiStatus.Line(saveState, saveWords);
+            // The key of the views' colours stands with what they show: here for the result, over Generate for the preview.
+            if (!PreviewShown) DrawMethodKey();
+            foreach (var node in lastReport) DrawReportNode(node);
+            if (CollisionReport.Says(modelBudget))
+                UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
+            foreach (var made in handMadeReport) UiStatus.Line(UiState.Warning, CollisionReport.Line(made), made.name);
+            if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
+                && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
+                DrawDetails();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Copy Report", "Copy the lines above as text, for a message or a task."))
+                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport, handMadeReport, modelBudget);
+                if (UiActions.Button("Clear Result", "Drop the meshes Generate made. The scene and the FBX are not touched.", UiRole.Danger, JobBlockedBy))
+                    Later(() =>
+                    {
+                        DestroyGeneratedMeshes();
+                        SceneView.RepaintAll();
+                        Repaint();
+                    });
+            }
+            if (savedToFile) DrawMakeColliders();
+            else if (savedToNewFile)
+                UiStatus.Note("Next: put the new file's model into the scene, select it, and make colliders of its collision meshes. The model selected now has none in its own file: Overwrite FBX puts them there.");
+            else if (generatedMeshes.Count > 0)
+                UiStatus.Note("Next: 1. Overwrite FBX at the foot of this column puts these meshes into the file. 2. Make colliders of them: the button for it stands here after the save.");
+        });
+
+        // The tab makes meshes; the components on the model are Prepare's work, or Prefab Builder's.
+        void DrawMakeColliders()
+        {
+            UiStatus.Note("The file has the collision meshes now, but nothing collides with them yet: they need collider components.");
+            var off = MeshLabProjectSettings.Instance.disabledToolIds;
+            string blocked = off.Contains(PrepareId) && off.Contains(PrefabBuilderId)
+                ? "Prepare and Prefab Builder are turned off in Project Settings ▸ Mesh Lab" : null;
+            if (UiActions.Button("Make Colliders…",
+                    "Selects this model and opens the tab that makes collider components of its collision meshes: Prepare (its step Colliders) for a model one of the project's recipes is for, " +
+                    "by its name (SM_… at first), else Prefab Builder, where you add them by hand under Collision.", UiRole.Apply, blocked))
+                Later(MakeColliders);
+        }
+
+        const string PrepareId = "prepare", PrefabBuilderId = "prefab_builder";
+
+        void MakeColliders()
+        {
+            if (ctx?.LodGroup == null) return;
+            var model = ctx.LodGroup.gameObject;
+            Selection.activeGameObject = model;
+            var settings = MeshLabProjectSettings.Instance;
+            bool prepares = !settings.disabledToolIds.Contains(PrepareId) &&
+                (settings.disabledToolIds.Contains(PrefabBuilderId) || HasRecipe(model));
+            UvToolHub.OpenWithTool(prepares ? PrepareId : PrefabBuilderId);
+        }
+
+        static bool HasRecipe(GameObject model)
+        {
+            // As the tab itself takes a selected object: by the instance it is part of.
+            var target = PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(model)) ?? PrepareTarget.ForAsset(AssetDatabase.GetAssetPath(model));
+            return target != null && PrepareRecipes.Match(PrepareRecipes.Subjects(target), MeshLabProjectSettings.Instance.recipes).recipe != null;
+        }
+
+        static UiState ReportState(CollisionReport.Node node)
+        {
+            if (CollisionReport.Failed(node)) return UiState.Error;
+            if (CollisionReport.HasWarning(node)) return UiState.Warning;
+            return CollisionReport.Empty(node) && node.built != CollisionReport.Built.Apart ? UiState.Skipped : UiState.Ok;
+        }
+
+        static void DrawReportNode(CollisionReport.Node node)
+        {
+            UiStatus.Line(ReportState(node), CollisionReport.Headline(node), node.mesh);
+            foreach (var line in CollisionReport.Remarks(node)) UiStatus.Note(line);
+        }
+
+        void DrawDetails()
+        {
+            foreach (var r in lastResults)
+            {
+                GUILayout.Label(r.hierarchyPath ?? r.meshName, EditorStyles.miniBoldLabel);
+                if (r.shapeReports != null)
+                    foreach (var shape in r.shapeReports)
+                    {
+                        string fit = shape.sampledError >= 0 ? $"{shape.sampledError:P1}" : "n/a";
+                        GUILayout.Label(new GUIContent($"  Group {shape.groupIndex + 1}: {ShapeWords(shape.kind)}, up to {fit} of its size off", shape.detail), EditorStyles.miniLabel);
+                    }
+                if (r.elementReports == null) continue;
+                foreach (var element in r.elementReports)
+                {
+                    string fill = element.boxFill >= 0 ? $"fills {element.boxFill:P0} of its box" : "open or not valid as a solid";
+                    GUILayout.Label(new GUIContent(
+                        $"  Group {element.groupIndex + 1}, piece {element.elementIndex + 1}: {fill}, {PreparedWords(element.preparation)}, {element.sourceTriangles} → {element.preparedTriangles} tris",
+                        $"Size along its own axes: {element.principalSize}. Off by up to {element.sampledError:P2} of its size. {element.detail}"), EditorStyles.miniLabel);
+                }
+            }
+        }
+
+        static string ShapeWords(CollisionMeshBuilder.ShapeKind kind) => kind == CollisionMeshBuilder.ShapeKind.Box ? "a box"
+            : kind == CollisionMeshBuilder.ShapeKind.Projected ? "an extruded outline" : "cut in 3D";
+
+        static string PreparedWords(CollisionMeshBuilder.ElementPreparation preparation)
+        {
+            switch (preparation)
+            {
+                case CollisionMeshBuilder.ElementPreparation.Box: return "a box in its place";
+                case CollisionMeshBuilder.ElementPreparation.RemeshDecimate: return "rebuilt and simplified";
+                case CollisionMeshBuilder.ElementPreparation.Decimate: return "simplified";
+                default: return "as it is";
+            }
+        }
+
+        // ── The collision the model has ──
+
+        struct ExistingObject
+        {
+            internal string name, info;
+            internal bool collides;
+        }
+
+        // The collision objects under the model and in its file, read on an event, never while drawing.
+        readonly List<ExistingObject> existingObjects = new List<ExistingObject>();
+        int existingInFile;
+        // How the last Remove from FBX ended; for the model it was of.
+        LODGroup removeOf;
+        UiState removeState;
+        string removeWords;
+        bool existingStale = true;
+
+        void DrawExisting()
+        {
+            // Read between two passes of drawing, never inside one: the number of rows is the layout's.
+            if (existingStale && Event.current.type == EventType.Layout) ReadExisting();
+            if (existingObjects.Count == 0 && existingInFile == 0 && removeWords == null) return;
+            UiSection.Gap();
+            UiSection.Draw("Already in the Model", () =>
+            {
+                int without = existingObjects.Count(o => !o.collides);
+                if (existingObjects.Count > 0)
+                {
+                    UiStatus.Line(without > 0 ? UiState.Warning : UiState.Ok, CountOf(existingObjects.Count, "collision object in the scene", "collision objects in the scene") +
+                        (without == 0 ? ", with colliders" : without == existingObjects.Count ? ", no collider yet" : $", {without} with no collider yet"));
+                    if (UiSection.Fold("Collision.Existing", "Objects", false, $"{existingObjects.Count}"))
+                        foreach (var existing in existingObjects)
+                            GUILayout.Label(new GUIContent($"  {existing.name}: {existing.info}", existing.name), EditorStyles.miniLabel);
+                    if (without > 0 && !savedToFile) DrawMakeColliders();
+                }
+                else UiStatus.Line(UiState.NotRun, existingInFile == 0 ? "The model has no collision mesh"
+                    : $"None in the scene, {CountOf(existingInFile, "collision mesh", "collision meshes")} in the FBX");
+                if (removeWords != null) UiStatus.Line(removeState, removeWords);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    string asset = EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object" : null;
+                    if (UiActions.Button("Remove from Scene",
+                            $"Deletes {(existingObjects.Count == 1 ? "the collision object" : $"all {existingObjects.Count} collision objects")} under this model in the scene, also ones made by hand. The FBX keeps them. Undo brings them back.",
+                            UiRole.Danger, existingObjects.Count == 0 ? "There is no collision object under the model in the scene" : asset))
+                        Later(RemoveFromScene);
+                    if (UiActions.Button("Remove from FBX…",
+                            $"Takes {(existingInFile == 1 ? "the collision mesh" : $"all {existingInFile} collision meshes")} out of the model's FBX, also ones made by hand; it asks before the file is changed. " +
+                            "The file is written anew, so Undo does not bring them back. A Mesh Collider that uses one of them is left without a mesh.",
+                            UiRole.Danger, RemoveFromFileBlockedBy))
+                        Later(RemoveFromFile);
+                }
+            }, "The collision meshes this model has now, made here or by hand: objects whose names end in _COL.", "Collision.AlreadyInModel");
+        }
+
+        string RemoveFromFileBlockedBy
+        {
+            get
+            {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+                return existingInFile == 0 ? "The model's FBX has no collision mesh" : JobBlockedBy;
+#else
+                return "The FBX Exporter package is not installed";
+#endif
+            }
+        }
+
+        // Read once after the hierarchy changed (an event), not on every repaint.
+        void ReadExisting()
+        {
+            existingStale = false;
+            existingObjects.Clear();
+            existingInFile = 0;
+            if (ctx?.LodGroup == null) return;
+            // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
+            var users = new Dictionary<Mesh, string>();
+            foreach (var collider in PrepareTarget.InstanceRoot(ctx.LodGroup.gameObject).GetComponentsInChildren<MeshCollider>(true))
+                if (collider.sharedMesh != null && !users.ContainsKey(collider.sharedMesh)) users[collider.sharedMesh] = collider.name;
+            foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
+                existingObjects.Add(ExistingInfo(go, users));
+            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
+            {
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
+                if (model != null) existingInFile += FindExistingCollisionObjects(model.transform).Count;
+            }
+        }
+
+        // A collision object in words: its triangles, and the collider that is made of it.
+        static ExistingObject ExistingInfo(GameObject go, Dictionary<Mesh, string> users)
+        {
+            long triangles = 0;
+            int meshes = 0;
+            string user = null;
+            foreach (var filter in go.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null) continue;
+                meshes++;
+                triangles += TriangleCount(filter.sharedMesh);
+                if (user == null) users.TryGetValue(filter.sharedMesh, out user);
+            }
+            var kinds = new List<string>();
+            foreach (var collider in go.GetComponentsInChildren<Collider>(true))
+            {
+                var mesh = collider as MeshCollider;
+                if (mesh != null && mesh.sharedMesh == null) continue;
+                // A node whose mesh was taken off keeps its collider: its triangles are the collider's.
+                if (mesh != null && meshes == 0) triangles += TriangleCount(mesh.sharedMesh);
+                string kind = mesh != null ? mesh.convex ? "convex Mesh Collider" : "Mesh Collider" : ObjectNames.NicifyVariableName(collider.GetType().Name);
+                if (!kinds.Contains(kind)) kinds.Add(kind);
+            }
+            string size = triangles == 0 ? "" : FormattableString.Invariant($"{triangles:N0} tris") + (meshes > 1 ? $" in {meshes} meshes" : "") + ", ";
+            return new ExistingObject
+            {
+                name = go.name, collides = kinds.Count > 0 || user != null,
+                info = size + (kinds.Count > 0 ? string.Join(" and ", kinds) : user != null ? $"used by the Mesh Collider on '{user}'"
+                    : meshes > 0 ? "mesh, no collider yet" : "empty"),
+            };
+        }
+
+        // Counted from the submesh index counts: no copy of the triangle array.
+        static long TriangleCount(Mesh mesh)
+        {
+            long indices = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
+            return indices / 3;
+        }
+
+        void RemoveFromScene()
+        {
+            if (ctx.LodGroup == null) return;
+            if (EditorUtility.IsPersistent(ctx.LodGroup.gameObject)) return;
+
+            var existing = FindExistingCollisionObjects(ctx.LodGroup.transform);
+            if (existing.Count == 0)
+            {
+                UvtLog.Info("No collision objects found to remove.");
+                return;
+            }
+
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Remove Collision Meshes");
+            try
+            {
+                foreach (var go in existing)
+                    Undo.DestroyObjectImmediate(go);
+            }
+            finally { Undo.CollapseUndoOperations(undoGroup); }
+
+            existingStale = true;
+            UvtLog.Info($"Removed {existing.Count} collision object(s).");
+        }
+
+        /// <summary>
+        /// Every collision node out of the model's files, whoever made it, with the entries the sidecars hold of them.
+        /// The plan stays as it is: it says how to make collision, not whether there is some. The save asks as Overwrite
+        /// FBX does.
+        /// </summary>
+        void RemoveFromFile()
+        {
+            if (ctx?.LodGroup == null || RemoveFromFileBlockedBy != null) return;
+            var staged = new Dictionary<string, Uv2DataAsset>(StringComparer.OrdinalIgnoreCase);
+            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
+            {
+                var data = WithNoCollision(fbx);
+                if (data != null) staged[fbx] = data;
+            }
+            if (staged.Count == 0) return;
+            saving = true;
+            removeOf = ctx.LodGroup;
+            int version = resultVersion;
+            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, true, () => DestroyAll(staged.Values), written =>
+            {
+                saving = false;
+                existingStale = true;
+                var end = ctx.Assets.LastToolSave;
+                string time = DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+                removeState = written.Count == staged.Count ? UiState.Ok : end.cancelled ? UiState.NotRun : UiState.Error;
+                removeWords = written.Count == staged.Count ? $"Taken out of {Files(written)}, {time}"
+                    : end.cancelled ? "Not removed: the save was cancelled, no file was changed"
+                    : "Not every collision mesh was taken out of the FBX: the Console says why";
+                if (version == resultVersion)
+                {
+                    // What was made here is not in the file any more, if it was.
+                    if (savedToFile && written.Count > 0)
+                    {
+                        savedToFile = false;
+                        saveWords = null;
+                        unsaved = generatedMeshes.Count > 0;
+                    }
+                    StandsAsSaved();
+                }
+                CheckModel();
+                Repaint();
+            });
+        }
+
+        // The file's sidecar, staged with none of its collision and every collision node of the file to take out; null
+        // where the file has none. The caller owns it.
+        static Uv2DataAsset WithNoCollision(string fbx)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
+            if (model == null) return null;
+            var nodes = FindExistingCollisionObjects(model.transform);
+            if (nodes.Count == 0) return null;
+            var saved = SidecarStore.Load(fbx);
+            var data = saved != null ? UnityEngine.Object.Instantiate(saved) : ScriptableObject.CreateInstance<Uv2DataAsset>();
+            data.collisionEntries.Clear();
+            var removals = new CollisionRemovals();
+            foreach (var node in nodes) removals.handMade.Add(CollisionHierarchyAnalyzer.RelativePath(model.transform, node.transform));
+            data.collisionRemovals = removals;
+            return data;
+        }
+
+        static List<GameObject> FindExistingCollisionObjects(Transform root)
+        {
+            var result = new List<GameObject>();
+            var pending = new Stack<Transform>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var parent = pending.Pop();
+                for (int i = 0; i < parent.childCount; i++)
+                {
+                    var child = parent.GetChild(i);
+                    if (MeshNaming.IsCollision(child.name))
+                        result.Add(child.gameObject);
+                    else pending.Push(child);
+                }
+            }
+            return result;
+        }
+    }
+}

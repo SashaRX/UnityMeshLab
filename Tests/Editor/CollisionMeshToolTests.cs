@@ -22,11 +22,18 @@ namespace SashaRX.UnityMeshLab.Tests
         static void Call(object target, string name) => target.GetType().GetMethod(name, Private).Invoke(target, null);
         static T Field<T>(object target, string name) => (T)target.GetType().GetField(name, Private).GetValue(target);
 
+        CollisionTabPreferences preferences;
+
+        [SetUp]
+        public void SetUp() => preferences = new CollisionTabPreferences();
+
         [TearDown]
         public void Cleanup()
         {
             tool?.OnWindowClosing();
             tool = null;
+            preferences?.Dispose();
+            preferences = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
             foreach (var path in assets) AssetDatabase.DeleteAsset(path);

@@ -20,8 +20,14 @@ namespace SashaRX.UnityMeshLab.Tests
         readonly List<Object> owned = new List<Object>();
         CollisionMeshTool tool;
 
+        CollisionTabPreferences preferences;
+
         [SetUp]
-        public void SetUp() => Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+        public void SetUp()
+        {
+            preferences = new CollisionTabPreferences();
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+        }
 
         [TearDown]
         public void TearDown()
@@ -33,6 +39,8 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             tool?.OnWindowClosing();
             tool = null;
+            preferences?.Dispose();
+            preferences = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
         }
@@ -513,7 +521,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(1, Generated.Count);
             Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
-            StringAssert.Contains("Static", Report[0].error);
+            StringAssert.Contains("Stands Still", Report[0].error);
             Assert.AreEqual(CollisionReport.Built.Shape, Report[1].built, Report[1].error);
         }
 
@@ -755,9 +763,17 @@ namespace SashaRX.UnityMeshLab.Tests
             PreviewToEnd();
             Assert.IsNotNull(tool.PreviewOn(Block(0)));
             tool.OnRefresh();
-            Assert.IsNull(tool.PreviewOn(Block(0)), "another model: what was made for the old one goes");
+            Assert.IsNotNull(tool.PreviewOn(Block(0)), "the same meshes read again (an Undo elsewhere, a click on the model): what was made of them stays");
+            Assert.AreEqual(2, Generated.Count);
+
+            var other = Object.Instantiate(Ctx.MeshEntries[0].originalMesh);
+            owned.Add(other);
+            Ctx.MeshEntries[0].originalMesh = other;
+            tool.OnRefresh();
+            Assert.IsNull(tool.PreviewOn(Block(0)), "other meshes: what was made for the old ones goes");
             Assert.IsFalse(tool.PreviewBusy);
             Assert.IsEmpty(tool.ShownMethods);
+            Assert.IsEmpty(Generated);
         }
 
         [Test]

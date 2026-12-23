@@ -1,0 +1,345 @@
+// CollisionTabTests.cs — the Collision tab around its generators: what a kind of object sets and Undo gives back,
+// when a result may be saved and when it goes, which collision meshes of the model leave with a save, and the file
+// a model's plan is kept in. No FBX and no window: a LODGroup of boxes, the tab over it.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    /// <summary>The tab's settings as the developer left them, put aside for a test and given back after it.</summary>
+    internal sealed class CollisionTabPreferences : IDisposable
+    {
+        static readonly string Key = MeshLabWindowPreferences.Key("collision_mesh");
+        readonly string kept = EditorPrefs.GetString(Key, "");
+
+        internal CollisionTabPreferences() => EditorPrefs.DeleteKey(Key);
+
+        public void Dispose()
+        {
+            if (kept.Length > 0) EditorPrefs.SetString(Key, kept);
+            else EditorPrefs.DeleteKey(Key);
+        }
+    }
+
+    public class CollisionTabTests
+    {
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        readonly List<Object> owned = new List<Object>();
+        CollisionTabPreferences preferences;
+        CollisionMeshTool tool;
+        UvToolContext ctx;
+        string folder;
+
+        [SetUp]
+        public void SetUp()
+        {
+            preferences = new CollisionTabPreferences();
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            tool?.OnWindowClosing();
+            tool = null;
+            preferences?.Dispose();
+            preferences = null;
+            foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
+            owned.Clear();
+            if (folder != null && Directory.Exists(folder)) Directory.Delete(folder, true);
+            folder = null;
+        }
+
+        // A LODGroup of that many boxes side by side, one level, and the tab over it with its rows read.
+        void Model(int count)
+        {
+            var root = new GameObject("Blocks");
+            owned.Add(root);
+            ctx = new UvToolContext { LodGroup = root.AddComponent<LODGroup>() };
+            for (int i = 0; i < count; i++)
+            {
+                CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 2, out var positions, out var indices);
+                var mesh = new Mesh { name = "Block" + i + "_LOD0" };
+                mesh.SetVertices(positions);
+                mesh.SetTriangles(indices, 0);
+                owned.Add(mesh);
+                var node = Child(root.transform, mesh.name);
+                node.transform.localPosition = new Vector3(i * 3, 0, 0);
+                node.AddComponent<MeshFilter>().sharedMesh = mesh;
+                ctx.MeshEntries.Add(new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), originalMesh = mesh, include = true, lodIndex = 0 });
+            }
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+            tool.ReadRowsWhenStale();
+            Undo.IncrementCurrentGroup();
+        }
+
+        GameObject Child(Transform parent, string name)
+        {
+            var node = new GameObject(name);
+            owned.Add(node);
+            node.transform.SetParent(parent, false);
+            return node;
+        }
+
+        static string Block(int i) => CollisionHierarchyAnalyzer.PathPart("Block" + i + "_LOD0", 0);
+
+        List<Mesh> Generated => (List<Mesh>)typeof(CollisionMeshTool).GetField("generatedMeshes", Private).GetValue(tool);
+        List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);
+        string Blocked => ((IUvToolSave)tool).SaveBlockedBy;
+        string Unsaved => ((IUvToolUnsaved)tool).Unsaved;
+
+        void Generate() => CollisionGenerateJobTests.RunToEnd(tool.GenerateJob());
+
+        // The hierarchy changed: what the editor's event tells the tab.
+        void ReadRowsAgain()
+        {
+            typeof(CollisionMeshTool).GetField("partRowsStale", Private).SetValue(tool, true);
+            tool.ReadRowsWhenStale();
+        }
+
+        // ── Kinds and Undo ──
+
+        [Test]
+        public void AKindOfObjectIsOneStepOfUndo_AndSoIsTheWayBack()
+        {
+            Model(2);
+            Assert.AreEqual("", tool.CurrentKind(), "the tab starts on Automatic");
+            tool.ApplyKind("Dynamic Prop");
+            Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
+            Assert.AreEqual(CollisionPlan.Target.Dynamic, tool.plan.target);
+            Undo.IncrementCurrentGroup();
+
+            // Surface is another way to make it, not a plan: the plan stays for when the user comes back.
+            tool.ApplyKind("Surface");
+            Assert.AreEqual("Surface", tool.CurrentKind());
+            Undo.PerformUndo();
+            Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
+            Undo.PerformUndo();
+            Assert.AreEqual("", tool.CurrentKind());
+            Assert.AreEqual(CollisionPlan.Target.Static, tool.plan.target);
+            Undo.PerformRedo();
+            Assert.AreEqual("Dynamic Prop", tool.CurrentKind());
+
+            Undo.IncrementCurrentGroup();
+            tool.ApplyKind("");
+            Assert.IsFalse(CollisionPlan.SetsAnything(tool.plan), "Automatic is the plan that sets nothing");
+        }
+
+        [Test]
+        public void AKindLeavesTheRowsBelowAsTheyWere()
+        {
+            Model(2);
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None);
+            tool.ApplyKind("Architecture");
+            tool.ApplyKind("");
+            Assert.AreEqual("", tool.CurrentKind());
+            Assert.AreEqual(CollisionPlan.Method.None, CollisionPlan.Resolve(tool.plan, Block(1)).method);
+        }
+
+        [Test]
+        public void TheSettingsAreThereInTheNextWindow()
+        {
+            Model(1);
+            tool.ApplyKind("Surface");
+            tool.OnWindowClosing();
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+            Assert.AreEqual("Surface", tool.CurrentKind());
+        }
+
+        // ── The result ──
+
+        [Test]
+        public void WhatIsNotOfTheSettingsAnyMore_IsNotSaved()
+        {
+            Model(2);
+            StringAssert.Contains("press Generate", Blocked);
+            Assert.IsNull(Unsaved);
+            Generate();
+            Assert.IsNull(Blocked);
+            Assert.IsTrue(tool.CanExportFbx);
+            Assert.AreEqual("the colliders made", Unsaved);
+
+            Undo.IncrementCurrentGroup();
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Proxy);
+            StringAssert.Contains("settings changed", Blocked);
+            Assert.IsFalse(tool.CanExportFbx, "the screen shows another collision than the one made");
+            Assert.AreEqual(2, Generated.Count, "it stays all the same: an Undo brings it back");
+            Undo.PerformUndo();
+            Assert.IsNull(Blocked);
+            Assert.IsTrue(tool.CanExportFbx);
+
+            tool.ApplyKind("Surface");
+            StringAssert.Contains("settings changed", Blocked);
+            Generate();
+            Assert.IsNull(Blocked);
+        }
+
+        [Test]
+        public void APartMovedAfterGenerate_HoldsTheSave_OneSurfaceDoesNotMind()
+        {
+            Model(2);
+            Generate();
+            ctx.MeshEntries[1].renderer.transform.localPosition += Vector3.up;
+            tool.OnRefresh();
+            StringAssert.Contains("model changed", Blocked, "parts are put together by where their objects stand");
+
+            tool.ApplyKind("Surface");
+            Generate();
+            ctx.MeshEntries[1].renderer.transform.localPosition += Vector3.up;
+            tool.OnRefresh();
+            Assert.IsNull(Blocked, "each mesh is made on its own, in its own frame");
+        }
+
+        [Test]
+        public void TheSameModelReadAgainKeepsTheResult_OtherMeshesDropIt()
+        {
+            Model(2);
+            Generate();
+            tool.OnRefresh();
+            Assert.AreEqual(2, Generated.Count);
+            Assert.AreEqual("the colliders made", Unsaved);
+
+            var other = Object.Instantiate(ctx.MeshEntries[0].originalMesh);
+            owned.Add(other);
+            ctx.MeshEntries[0].originalMesh = other;
+            tool.OnRefresh();
+            Assert.IsEmpty(Generated);
+            Assert.IsNull(Unsaved);
+            StringAssert.Contains("press Generate", Blocked);
+        }
+
+        [Test]
+        public void LettingTheWorkGo_LeavesNothingUnsaved()
+        {
+            Model(1);
+            Generate();
+            ((IUvToolUnsaved)tool).DropUnsaved();
+            Assert.IsEmpty(Generated);
+            Assert.IsNull(Unsaved);
+        }
+
+        // ── The collision meshes in the model ──
+
+        [Test]
+        public void ACollisionMeshInTheModel_IsSaidBeforeTheSaveReplacesIt_AndCanBeKept()
+        {
+            Model(2);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            ReadRowsAgain();
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile, "Automatic keeps it");
+            Assert.IsEmpty(tool.LeavingWithTheSave);
+
+            tool.ApplyKind("Static Prop");
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            tool.KeepExisting();
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
+            Generate();
+            Assert.AreEqual(CollisionReport.Built.Kept, Report[0].built, Report[0].error);
+            Assert.AreEqual(CollisionReport.Built.Proxy, Report[1].built, Report[1].error);
+            Assert.IsEmpty(tool.ReplacedHandMade);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OneSurfaceTreatsItAsThePartsDo(bool keep)
+        {
+            Model(2);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            ReadRowsAgain();
+            tool.ApplyKind("Surface");
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            if (keep) tool.KeepExisting();
+            Generate();
+            Assert.AreEqual(keep ? CollisionReport.Built.Kept : CollisionReport.Built.Simplified, Report[0].built, Report[0].error);
+            Assert.AreEqual(keep ? 1 : 2, Generated.Count);
+            CollectionAssert.AreEqual(keep ? new string[0] : new[] { "Block0_COL" }, tool.ReplacedHandMade);
+        }
+
+        [Test]
+        public void WhatMeshLabSavedItself_IsNoCollisionMadeByHand()
+        {
+            Model(2);
+            string key = CollisionHierarchyAnalyzer.InstanceKey("Block0_LOD0", Block(0));
+            Child(ctx.LodGroup.transform, key + "_COL");
+            ReadRowsAgain();
+            Assert.IsEmpty(tool.StayingInTheFile);
+            Generate();
+            Assert.AreEqual(CollisionReport.Built.Shape, Report[0].built, "with no sidecar beside the file its name says whose it is: Auto makes the part again");
+            Assert.IsEmpty(tool.ReplacedHandMade);
+        }
+
+        [Test]
+        public void ASavedNodeSaysItsMeshByItsName()
+        {
+            string key = CollisionHierarchyAnalyzer.InstanceKey("Wall_LOD0", "Wall_LOD0[0]");
+            Assert.AreEqual("Wall_LOD0", CollisionHierarchyAnalyzer.InstanceMesh(key + "_COL"));
+            Assert.AreEqual("Wall_LOD0", CollisionHierarchyAnalyzer.InstanceMesh(key + "_COL_Hull12"));
+            Assert.IsNull(CollisionHierarchyAnalyzer.InstanceMesh("Wall_COL"));
+            Assert.IsNull(CollisionHierarchyAnalyzer.InstanceMesh("Wall_Instance12_COL"), "a name an artist can give");
+            Assert.IsNull(CollisionHierarchyAnalyzer.InstanceMesh(key), "no collision node");
+        }
+
+        // ── The tree and the scene ──
+
+        [Test]
+        public void AnObjectPickedInTheScenePicksItsRow()
+        {
+            Model(3);
+            tool.PickNode(ctx.MeshEntries[1].renderer.transform);
+            Assert.AreEqual(Block(1), tool.PickedRow);
+            var collision = Child(ctx.LodGroup.transform, "Block2_COL");
+            tool.PickNode(collision.transform);
+            Assert.AreEqual(Block(2), tool.PickedRow, "its collision mesh, the part of its name beside it");
+            var other = new GameObject("Elsewhere");
+            owned.Add(other);
+            tool.PickNode(other.transform);
+            Assert.AreEqual(Block(2), tool.PickedRow, "an object of another model picks nothing");
+        }
+
+        // ── The files ──
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        [TestCase(FbxExportIntent.Collision, "_collision")]
+        [TestCase(FbxExportIntent.UV2, "_uv")]
+        [TestCase(FbxExportIntent.VertexColors, "_vcolor")]
+        [TestCase(FbxExportIntent.Normals, "_normals")]
+        [TestCase(FbxExportIntent.None, "_new")]
+        public void ANewFileIsNamedAfterWhatItHolds(FbxExportIntent intent, string suffix) =>
+            Assert.AreEqual(suffix, MeshAssetOperations.NewFileSuffix(intent));
+#endif
+
+        [Test]
+        public void APlanIsKeptBesideTheSidecarsUntilThatSaysTheSame()
+        {
+            folder = Path.Combine(Path.GetTempPath(), "MeshLabCollisionPlans" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string file = Path.Combine(folder, "plan.json");
+            var plan = new CollisionPlan.Model();
+            CollisionPlan.Edit(plan, "Wall[0]").method = CollisionPlan.Method.Hull;
+
+            Assert.IsNull(CollisionMeshToolPlans.Load(file, null), "none yet");
+            CollisionMeshToolPlans.Save(file, plan, null);
+            var kept = CollisionMeshToolPlans.Load(file, null);
+            Assert.AreEqual(CollisionPlan.Method.Hull, CollisionPlan.Resolve(kept, "Wall[0]").method);
+
+            var saved = new CollisionPlan.Model { target = CollisionPlan.Target.Dynamic };
+            Assert.IsNull(CollisionMeshToolPlans.Load(file, saved), "the sidecar has another plan since: that one is the later word");
+
+            CollisionMeshToolPlans.Save(file, plan, saved);
+            Assert.IsNotNull(CollisionMeshToolPlans.Load(file, saved));
+            CollisionMeshToolPlans.Save(file, plan, plan);
+            Assert.IsFalse(File.Exists(file), "saved with the collision: no file of its own");
+            CollisionMeshToolPlans.Save(file, plan, null);
+            CollisionMeshToolPlans.Save(file, new CollisionPlan.Model(), null);
+            Assert.IsFalse(File.Exists(file), "a plan that sets nothing is none");
+        }
+    }
+}
