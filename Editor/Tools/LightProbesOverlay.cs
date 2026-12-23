@@ -41,6 +41,7 @@ namespace SashaRX.UnityMeshLab
             DrawInspectToggle();
             GUILayout.EndArea();
             Handles.EndGUI();
+            AskShownAgain();
         }
 
         // A probe's colour by what it is for, two to a row.
@@ -75,7 +76,8 @@ namespace SashaRX.UnityMeshLab
             using (new GUILayout.HorizontalScope())
             {
                 bool changed = UiActions.Chip(ref state.probesThroughWalls, "Through walls",
-                    "On: every probe, also those behind walls and floors. Off: only the probes no surface stands in front of; a click goes only to them",
+                    "On: every probe, also those behind walls and floors. Off: only the probes no surface stands in front of; a click goes only to them. "
+                    + "Dark probes, problem places and the selected probe are drawn over the geometry either way",
                     width: OverlayLayer);
                 const string distanceHelp = "Probes farther from the eye than this many metres are left out (a selected one stays). 0: at any distance";
                 UiFields.Label(state.probeDistance > 0f ? "Within" : "Any", distanceHelp, UiTheme.SmallLabelWidth);
@@ -87,7 +89,11 @@ namespace SashaRX.UnityMeshLab
                     changed = true;
                 }
                 if (changed)
+                {
+                    state.sightByHand = true;
                     SceneView.RepaintAll();
+                    RequestRepaint?.Invoke();
+                }
             }
         }
 

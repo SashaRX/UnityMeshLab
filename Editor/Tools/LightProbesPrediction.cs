@@ -540,12 +540,16 @@ namespace SashaRX.UnityMeshLab
                     Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .06f, EventType.Repaint);
                 }
             }
-            Handles.color = ProbePalette.Gap;
-            foreach (var gap in ShownGaps())
+            // What the list's Show flies to: seen through what stands in front of it, as a dark probe's mark is.
+            DrawOverSurfaces(tint =>
             {
-                Handles.DrawDottedLine(prediction.probes[gap.from].position, prediction.probes[gap.to].position, 3f);
-                Handles.SphereHandleCap(0, gap.at, Quaternion.identity, HandleUtility.GetHandleSize(gap.at) * .12f, EventType.Repaint);
-            }
+                Handles.color = tint(ProbePalette.Gap);
+                foreach (var gap in ShownGaps())
+                {
+                    Handles.DrawDottedLine(prediction.probes[gap.from].position, prediction.probes[gap.to].position, 3f);
+                    Handles.SphereHandleCap(0, gap.at, Quaternion.identity, HandleUtility.GetHandleSize(gap.at) * .12f, EventType.Repaint);
+                }
+            });
         }
     }
 }

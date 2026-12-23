@@ -42,6 +42,7 @@ namespace SashaRX.UnityMeshLab
                     DrawClassLegend();
                     GUILayout.FlexibleSpace();
                 }
+            DrawShown();
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
             if (SurfaceOf(result) != null)
                 UiSection.Draw("Rooms in the geometry", DrawFoundRooms, FoundRoomsHelp);

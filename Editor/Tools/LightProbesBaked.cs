@@ -319,6 +319,21 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The dark probe framed with its mark on, and selected where the draft holds it: a selected probe is drawn over the
+        // geometry and takes a click, so it can be moved right there.
+        void ShowDark(BakedProbeCheck.Finding finding)
+        {
+            state.showInScene = state.showDark = true;
+            int own = draft != null ? DraftIndexAt(finding.position) : -1;
+            if (own >= 0)
+            {
+                draftSelection.Clear();
+                draftSelection.Add(own);
+                state.showDraft = true;
+            }
+            Frame(finding.position);
+        }
+
         void DrawDarkRow(BakedProbeCheck.Finding finding)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -328,8 +343,9 @@ namespace SashaRX.UnityMeshLab
                 string room = darkRoom == null ? finding.room.label + ", " : "";
                 EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
                     EditorStyles.miniLabel);
-                if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
-                    Frame(finding.position);
+                if (UiActions.Row("Show", "Frame the probe in the Scene view: its mark is drawn over the model it is in. A probe the draft holds is selected in it.",
+                        UiTheme.RowButtonWidth))
+                    ShowDark(finding);
                 if (UiActions.Row("To Draft", "Select the probe in the draft, to move or delete it and write the group back. A draft that does not hold the probe "
                         + "is replaced by the probe's group (asked first).",
                         UiTheme.RowWideButtonWidth, UiRole.Neutral, CanTakeFinding(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "

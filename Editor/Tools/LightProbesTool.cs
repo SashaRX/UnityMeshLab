@@ -131,9 +131,10 @@ namespace SashaRX.UnityMeshLab
             // The Scene view's panel: the legend, what is drawn, the next problem place.
             public bool showOverlay = true, showProblemPoints = true, showAreas = true;
             // The Scene view's probes: only within this many metres of the eye (0: at any distance), and drawn through the
-            // scene's surfaces or only where no surface stands in front of them (LightProbesSight).
-            public float probeDistance = 40f;
-            public bool probesThroughWalls;
+            // scene's surfaces or only where no surface stands in front of them (LightProbesSight). A new result is shown whole
+            // unless the user set either of them by hand (ShowNewResult).
+            public float probeDistance;
+            public bool probesThroughWalls = true, sightByHand;
 
             public bool IsDefault()
             {
@@ -1095,6 +1096,7 @@ namespace SashaRX.UnityMeshLab
                 state.step = (int)Step.Calculate;
                 state.showDraft = false;
                 editDraft = false;
+                ShowNewResult();
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
@@ -1392,8 +1394,15 @@ namespace SashaRX.UnityMeshLab
             if (selected >= 0 && selected < candidates.Count)
             {
                 var probe = candidates[selected];
+                var color = ProbePalette.Class(ProbeResultSummary.ClassOf(probe.purpose, probe.reason));
+                DrawOverSurfaces(tint =>
+                {
+                    Handles.color = tint(color);
+                    Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .12f, EventType.Repaint);
+                    Handles.color = tint(ProbePalette.Marked);
+                    Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
+                });
                 Handles.color = ProbePalette.Marked;
-                Handles.DrawWireDisc(probe.position, Vector3.up, .15f, 2f);
                 Handles.Label(probe.position + Vector3.up * .2f, $"{ClassNames[(int)ProbeResultSummary.ClassOf(probe.purpose, probe.reason)]}\n{probe.reason}", EditorStyles.helpBox);
             }
         }
@@ -1420,25 +1429,25 @@ namespace SashaRX.UnityMeshLab
                 Handles.DrawWireDisc(candidate.position, drawing != null ? drawing.camera.transform.forward : Vector3.up, size * 1.5f, 2f);
             }
             Handles.color = color;
-            if (ProbeButton(candidate.position, size, sight.Clickable(candidate.position, size)))
+            if (ProbeButton(candidate.position, size, sight.Clickable(candidate.position, size, index == selected)))
             {
                 selected = index;
                 RequestRepaint?.Invoke();
             }
         }
 
-        // Only the problem points: outside the probes (orange) and above the behind-the-wall threshold (red).
-        static void DrawProblemPoints(ProbeLayoutReport layout, Sight sight)
+        // Only the problem points, over the geometry: outside the probes (orange) and above the behind-the-wall threshold (red).
+        static void DrawProblemPoints(ProbeLayoutReport layout, Sight sight) => DrawOverSurfaces(tint =>
         {
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             foreach (var point in layout.Points)
             {
                 if (!sight.Near(point.position) || !ProbeResultSummary.IsProblem(point, threshold))
                     continue;
-                Handles.color = point.inside ? ProbePalette.BehindWall : ProbePalette.Outside;
+                Handles.color = tint(point.inside ? ProbePalette.BehindWall : ProbePalette.Outside);
                 Handles.DotHandleCap(0, point.position, Quaternion.identity, HandleUtility.GetHandleSize(point.position) * .05f, EventType.Repaint);
             }
-        }
+        });
 
         void DrawReference()
         {
@@ -2230,14 +2239,18 @@ namespace SashaRX.UnityMeshLab
             if (dark == null || !state.showDark || Event.current.type != EventType.Repaint)
                 return;
             var forward = sv.camera.transform.forward;
-            foreach (var finding in ShownDark())
+            // Over the geometry: a dark probe is inside a model, under the floor or behind a wall more often than not.
+            DrawOverSurfaces(tint =>
             {
-                float size = HandleUtility.GetHandleSize(finding.position) * .14f;
-                Handles.color = ProbePalette.DarkCore;
-                Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
-                Handles.color = ProbePalette.Dark(finding.kind);
-                Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
-            }
+                foreach (var finding in ShownDark())
+                {
+                    float size = HandleUtility.GetHandleSize(finding.position) * .14f;
+                    Handles.color = tint(ProbePalette.DarkCore);
+                    Handles.SphereHandleCap(0, finding.position, Quaternion.identity, size, EventType.Repaint);
+                    Handles.color = tint(ProbePalette.Dark(finding.kind));
+                    Handles.DrawWireDisc(finding.position, forward, size * .9f, 3f);
+                }
+            });
         }
 
         // The baked probe positions cover every loaded scene.
@@ -2327,7 +2340,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 Handles.color = ProbePalette.Class(probeClass);
                 bool shift = e.shift;
-                if (ProbeButton(probe.position, size, sight.Clickable(probe.position, size)))
+                if (ProbeButton(probe.position, size, sight.Clickable(probe.position, size, isPicked || draftIssues.ContainsKey(i))))
                 {
                     if (!shift)
                         draftSelection.Clear();
@@ -2335,24 +2348,14 @@ namespace SashaRX.UnityMeshLab
                         draftSelection.Add(i);
                     RequestRepaint?.Invoke();
                 }
-                if (e.type != EventType.Repaint)
-                    continue;
-                if (probe.pinned)
+                if (e.type == EventType.Repaint && probe.pinned)
                 {
                     Handles.color = ProbePalette.Marked;
                     Handles.DrawWireCube(probe.position, Vector3.one * size * 1.3f);
                 }
-                if (draftIssues.ContainsKey(i))
-                {
-                    Handles.color = ProbePalette.Issue;
-                    Handles.DrawWireDisc(probe.position, forward, size * 1.2f, 3f);
-                }
-                if (picked != null ? picked.Contains(i) : draftSelection.Count == 1 && draftSelection[0] == i)
-                {
-                    Handles.color = ProbePalette.Marked;
-                    Handles.DrawWireDisc(probe.position, forward, size * 1.5f, 2f);
-                }
             }
+            if (e.type == EventType.Repaint && (draftIssues.Count > 0 || draftSelection.Count > 0))
+                DrawOverSurfaces(tint => DrawDraftMarks(tint, forward, view, sight));
 
             if (!editDraft)
                 return;
@@ -2369,6 +2372,32 @@ namespace SashaRX.UnityMeshLab
                 Undo.RecordObject(draft, "Move probes");
                 draft.Move(draftSelection, moved - center);
                 DraftChanged();
+            }
+        }
+
+        // The probes with a remark (a red ring) and the selected ones, each with its sphere: over the geometry, since a probe
+        // reported inside a model is not seen otherwise.
+        void DrawDraftMarks(Func<Color, Color> tint, Vector3 forward, InView view, Sight sight)
+        {
+            foreach (int index in draftIssues.Keys)
+            {
+                var probe = draft.probes[index];
+                if (sight.Near(probe.position) && !ClassHidden(ProbeResultSummary.ClassOf(probe.purpose, probe.reason)) && !ProbeHidden(probe.zone, probe.position))
+                    DrawDraftMark(probe, ProbePalette.Issue, 1.2f, 3f);
+            }
+            foreach (int index in draftSelection)
+                if (!ProbeHidden(draft.probes[index].zone, draft.probes[index].position))
+                    DrawDraftMark(draft.probes[index], ProbePalette.Marked, 1.5f, 2f);
+
+            void DrawDraftMark(ProbeDraftEntry probe, Color ring, float radius, float thickness)
+            {
+                float size = HandleUtility.GetHandleSize(probe.position) * .12f;
+                if (!view.Holds(probe.position, size * radius))
+                    return;
+                Handles.color = tint(ProbePalette.Class(ProbeResultSummary.ClassOf(probe.purpose, probe.reason)));
+                Handles.SphereHandleCap(0, probe.position, Quaternion.identity, size, EventType.Repaint);
+                Handles.color = tint(ring);
+                Handles.DrawWireDisc(probe.position, forward, size * radius, thickness);
             }
         }
 
