@@ -530,6 +530,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AStartAfterALightLevelLowersTheLimitsForThatRunOnly()
+        {
+            var ratios = LodGenerationTool.SteppedRatios(1, 3, 4);
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, 1), Is.EqualTo(ratios).Within(1e-6f));
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, .1f), Is.EqualTo(LodGenerationTool.SteppedRatios(.1f, 3, 4)).Within(2e-3f));
+            Assert.That(LodGenerationTool.LimitsAfter(ratios, .1f)[0], Is.EqualTo(.1f / 3).Within(1e-6f));
+            Assert.That(ratios[0], Is.EqualTo(1f / 3).Within(1e-6f), "the limits as set stay");
+            Assert.That(LodGenerationTool.LimitsAfter(new[] { .5f }, 1.4f)[0], Is.EqualTo(.5f), "a kept level heavier than the source lifts no limit");
+
+            // An older store: lowered for the last start, or set by hand.
+            Assert.That(LodGenerationTool.LimitsOfOlderStore(LodGenerationTool.SteppedRatios(.1f, 3, 4), 3, 2), Is.EqualTo(ratios).Within(1e-6f));
+            var byHand = new[] { .4f, .3f, .1f, .05f };
+            Assert.That(LodGenerationTool.LimitsOfOlderStore(byHand, 3, 3), Is.SameAs(byHand));
+        }
+
+        [Test]
         public void TheWordsOfARunNameItsLevels()
         {
             Assert.That(LodGenerationTool.LevelRange(1, 2), Is.EqualTo("LOD1–LOD2"));

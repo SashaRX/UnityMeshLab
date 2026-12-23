@@ -30,6 +30,10 @@ namespace SashaRX.UnityMeshLab
         // ── Settings ──
         int generateLodCount = 2;
         LodPipelineOps.CoreOptions core = LodPipelineOps.CoreOptions.Default;
+        /// <summary>
+        /// Each level's triangle limit as a share of the level the run starts after (<see cref="LimitsAfter"/>); of the
+        /// source while the model holds no other level.
+        /// </summary>
         float[] generateLodRatios = { 1f/3, 1f/9, 1f/27, 1f/81 };
         /// <summary>Each level's error in pixels at the height it starts to show.</summary>
         float[] generateLodPixelErrors = { 1, 1, 1, 1 };
@@ -168,6 +172,8 @@ namespace SashaRX.UnityMeshLab
         {
             public bool saved;
             public float[] generateLodRatios;
+            /// <summary>The limits are shares of the level a run starts after. An older store has them as the last start had lowered them.</summary>
+            public bool limitsAfterStart;
             /// <summary>Each level's pixel error; an older store has none and takes its core pixel error for every level.</summary>
             public float[] generateLodPixelErrors;
             /// <summary>Live preview was turned off: an older store has the field false, so it stores the switch inverted.</summary>
@@ -199,9 +205,11 @@ namespace SashaRX.UnityMeshLab
             preferencesRestored = true;
             var saved = LoadPreferences<SavedSettings>();
             if (!saved.saved) return;
-            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length)) generateLodRatios = saved.generateLodRatios;
             generateLodCount = Mathf.Clamp(saved.generateLodCount, 1, 4);
             generateReductionStep = MeshLabWindowPreferences.Clamp(saved.generateReductionStep, 2, 8, generateReductionStep);
+            if (ValidRatios(saved.generateLodRatios, generateLodRatios.Length))
+                generateLodRatios = saved.limitsAfterStart ? saved.generateLodRatios
+                    : LimitsOfOlderStore(saved.generateLodRatios, generateReductionStep, generateLodCount);
             if (saved.coreSaved) core = RestoredCore(saved);
             generateLodPixelErrors = RestoredPixelErrors(saved.generateLodPixelErrors, core.pixelError, generateLodPixelErrors.Length);
             livePreview = !saved.previewOff;
@@ -212,6 +220,13 @@ namespace SashaRX.UnityMeshLab
                 sourcePixelError = MeshLabWindowPreferences.Clamp(saved.sourcePixelError, MinPixelError, MaxPixelError, DefaultSourcePixelError);
             }
         }
+
+        /// <summary>
+        /// The limits of a store that kept them as the last start had lowered them: ones the step slider set, for a start
+        /// after a light level, are its own again; others stay as they are.
+        /// </summary>
+        internal static float[] LimitsOfOlderStore(float[] saved, float step, int count)
+            => count > 1 && saved[0] * step <= 1.01f && Evenly(saved, saved[0] * step, step, count) ? SteppedRatios(1, step, saved.Length) : saved;
 
         /// <summary>The levels' pixel errors as stored, each kept in the slider's range; missing ones take <paramref name="fallback"/>.</summary>
         internal static float[] RestoredPixelErrors(float[] saved, float fallback, int count)
@@ -255,7 +270,7 @@ namespace SashaRX.UnityMeshLab
             if (!preferencesRestored) return;
             SavePreferences(new SavedSettings {
                 saved = true,
-                generateLodRatios = generateLodRatios,
+                generateLodRatios = generateLodRatios, limitsAfterStart = true,
                 generateLodCount = generateLodCount,
                 generateReductionStep = generateReductionStep,
                 generateLodPixelErrors = generateLodPixelErrors,
@@ -583,28 +598,31 @@ namespace SashaRX.UnityMeshLab
         // ── The new levels ──
 
         /// <summary>
-        /// Each limit below the last kept level's and below the one before it. Run whether or not
-        /// the box is open: a folded box must not leave the limits of another group's baseline.
+        /// Each limit below the one before it. Run whether or not the box is open: a folded box must not leave limits
+        /// out of order.
         /// </summary>
         void NormalizeRatios()
         {
-            float lastRatio = baselineLastRatio;
-            if (lastRatio < 1f)
-                for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
-                    if (generateLodRatios[i] >= lastRatio && lastRatio > 0.01f)
-                        generateLodRatios[i] = lastRatio / Mathf.Pow(generateReductionStep, i + 1);
             for (int i = 0; i < generateLodCount && i < generateLodRatios.Length; i++)
             {
-                float maxRatio = MaxRatio(i, lastRatio);
-                if (generateLodRatios[i] > maxRatio) generateLodRatios[i] = maxRatio / generateReductionStep;
+                float maxRatio = i == 0 ? .99f : generateLodRatios[i - 1] * .99f;
+                // A limit dragged to its slider's end is the most allowed, give or take the rounding of its percent.
+                if (generateLodRatios[i] > maxRatio * 1.0001f) generateLodRatios[i] = maxRatio / generateReductionStep;
             }
         }
 
-        float MaxRatio(int i, float lastRatio)
-        {
-            float maxRatio = i == 0 ? lastRatio * 0.99f : generateLodRatios[i - 1] * 0.99f;
-            return maxRatio < 0.001f ? 0.001f : maxRatio;
-        }
+        const float MinLimit = .001f;
+
+        /// <summary>
+        /// The limits of a run as shares of the source: <paramref name="ratios"/> are shares of the level it starts
+        /// after, which keeps <paramref name="lastRatio"/> of the source. So a start after a light level lowers them
+        /// for that run only, and an earlier start has them back.
+        /// </summary>
+        internal static float[] LimitsAfter(float[] ratios, float lastRatio)
+            => Array.ConvertAll(ratios, ratio => Mathf.Clamp(ratio * Share(lastRatio), MinLimit, 1));
+
+        // A level heavier than the source sets no limit above it.
+        static float Share(float lastRatio) => Mathf.Clamp(lastRatio, MinLimit, 1);
 
         void DrawNewLevels()
         {
@@ -660,10 +678,9 @@ namespace SashaRX.UnityMeshLab
             if (!Mathf.Approximately(step, generateReductionStep))
             {
                 generateReductionStep = step;
-                generateLodRatios = SteppedRatios(baselineLastRatio, step, 4);
-                NormalizeRatios();
+                generateLodRatios = SteppedRatios(1, step, 4);
             }
-            if (!Evenly(generateLodRatios, baselineLastRatio, generateReductionStep, generateLodCount))
+            if (!Evenly(generateLodRatios, 1, generateReductionStep, generateLodCount))
                 UiStatus.Note("The limits below are set level by level. Moving this slider sets them all.");
         }
 
@@ -679,10 +696,15 @@ namespace SashaRX.UnityMeshLab
         void DrawLevelFields(int i)
         {
             int lod = baselineStartLod + i;
+            var limits = LimitsAfter(generateLodRatios, baselineLastRatio);
             bool changed = PercentSlider($"LOD{lod} triangle limit, %",
                 $"The most triangles LOD{lod} may keep, in percent of LOD{Context.SourceLodIndex}'s. The level stops earlier where its pixel error allows no more.",
-                ref generateLodRatios[i], .001f, MaxRatio(i, baselineLastRatio));
-            if (changed) NormalizeRatios();
+                ref limits[i], MinLimit, Mathf.Max(MinLimit, (i == 0 ? Share(baselineLastRatio) : limits[i - 1]) * .99f));
+            if (changed)
+            {
+                generateLodRatios[i] = limits[i] / Share(baselineLastRatio);
+                NormalizeRatios();
+            }
             float pixels = UiFields.Slider($"LOD{lod} pixel error",
                 $"How far LOD{lod} may stand off the surface, in pixels of a screen {core.screenHeight} pixels high (Fine-tuning > Screen height), at the size " +
                 "the model has when the level takes over. One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
@@ -691,7 +713,7 @@ namespace SashaRX.UnityMeshLab
             generateLodPixelErrors[i] = pixels;
             // What the user tunes is what the view shows.
             if (changed) previewShown = i;
-            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * generateLodRatios[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
+            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * limits[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
             DrawPreviewLine(i);
         }
 
@@ -927,7 +949,7 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = generateLodRatios, firstGeneratedLod = startLod, core = core,
+            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), firstGeneratedLod = startLod, core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
