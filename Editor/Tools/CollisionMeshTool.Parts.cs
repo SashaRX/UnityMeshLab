@@ -30,6 +30,8 @@ namespace SashaRX.UnityMeshLab
         // The model the plan is of (its FBX, empty for a model with none; null before the first read), and the
         // plans of the other models seen since the window opened.
         string planModel;
+        // Whether that model has a sidecar, which takes the plan at the save whatever Sidecar UV2 Mode says. Read with the rows.
+        bool planHasSidecar;
         readonly Dictionary<string, CollisionPlan.Model> sessionPlans = new Dictionary<string, CollisionPlan.Model>(StringComparer.OrdinalIgnoreCase);
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
@@ -193,6 +195,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var source in sources)
                 if (sourceWithNoFile == null && FileOf(source.entry) == null) sourceWithNoFile = source.meshName;
             LoadPlan(sources);
+            planHasSidecar = planModel.Length > 0 && SidecarStore.Exists(planModel);
             var facts = ReadFacts(root, sources);
             ReadInTheModel(root, sources);
             var meshNodes = new HashSet<Transform>();

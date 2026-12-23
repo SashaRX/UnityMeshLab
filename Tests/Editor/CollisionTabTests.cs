@@ -134,6 +134,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheTabSaysWhereItsChoicesAreKept_OnceThereIsOne()
+        {
+            Model(1);
+            Assert.IsNull(tool.KeptWhere, "Automatic: there is nothing to keep");
+            tool.ApplyKind("Architecture");
+            StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
+            tool.ApplyKind("Surface");
+            StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
+        }
+
+        [Test]
         public void AKindLeavesTheRowsBelowAsTheyWere()
         {
             Model(2);

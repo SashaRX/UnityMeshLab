@@ -391,6 +391,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(KindWords(current));
             if (mode == CollisionMode.Parts) DrawTarget();
             DrawLevel();
+            UiStatus.Note(KeptWhere);
         }, "Choose what the object is: that sets how its collision is made. Everything below can stay as it is.");
 
         // The kind the settings are, "" for Automatic, null for settings of the user's own.
@@ -408,6 +409,23 @@ namespace SashaRX.UnityMeshLab
                 return mode == CollisionMode.ConvexDecomposition ? "Cut into convex pieces, by the settings below. Press a kind of object to leave them."
                     : "Your own settings, from below. Press a kind of object to start from it again.";
             return kind.Length == 0 ? AutomaticSays : Array.Find(CollisionPresets.All, p => p.name == kind).says;
+        }
+
+        /// <summary>
+        /// Where the choices of this tab are kept, so that nobody counts on the rest of the team having them; null while
+        /// nothing is chosen for the model.
+        /// </summary>
+        internal string KeptWhere
+        {
+            get
+            {
+                if (mode != CollisionMode.Parts) return "These settings are kept on this computer, the same for every model of this project.";
+                if (!CollisionPlan.SetsAnything(plan)) return null;
+                if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
+                return planHasSidecar || PostprocessorDefineManager.IsEnabled()
+                    ? "What you choose for this model is written beside its FBX (_uv2data.asset) when you save its collision, for everyone in the project. Until then it is on this computer only."
+                    : "What you choose for this model is kept on this computer only. Turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab to keep it beside the FBX, for everyone in the project.";
+            }
         }
 
         // A kind of object sets the model's row (the rows below keep what they set); Surface is the One Surface mode.
