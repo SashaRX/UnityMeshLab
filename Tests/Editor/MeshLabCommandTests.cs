@@ -214,8 +214,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var answer = Asked(command, arguments);
 
             Assert.AreEqual("refused", answer["state"], Said(answer));
-            Assert.AreEqual(false, answer["ok"]);
-            StringAssert.Contains(reason, (string)answer["error"]);
+            Assert.That(answer["ok"], Is.False);
+            StringAssert.Contains(reason,(string)answer["error"]);
             Assert.IsNull(UiJob.Current, "nothing was started");
         }
 
@@ -251,7 +251,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var over = JsonText.ParseObject(MeshLabAgent.Status(run.Id));
             Assert.AreEqual("done", over["state"]);
-            Assert.AreEqual(true, over["ok"]);
+            Assert.That(over["ok"], Is.True);
             Assert.AreEqual(1L, ResultOf(over)["n"]);
             Assert.AreEqual("done with it", CommandRuns.Record(run.Id)["summary"], "its record outlives it");
             Assert.IsNull(CommandRuns.Current);
@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var over = JsonText.ParseObject(MeshLabAgent.Status(run.Id));
             Assert.AreEqual("cancelled", over["state"]);
-            Assert.AreEqual(false, over["ok"]);
+            Assert.That(over["ok"], Is.False);
             Assert.AreEqual("came half way", over["summary"]);
         }
 
@@ -368,8 +368,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
 
             Assert.AreEqual("done", applied["state"], Said(applied));
-            Assert.AreEqual(true, applied["ok"], Said(applied));
-            Assert.AreEqual("applied", Rows(ResultOf(applied)["models"]).Single()["outcome"]);
+            Assert.That(applied["ok"], Is.True, Said(applied));
+            Assert.AreEqual("applied",Rows(ResultOf(applied)["models"]).Single()["outcome"]);
             Assert.AreEqual(1, crate.GetComponentsInChildren<Collider>(true).Length);
             StringAssert.Contains("not saved", (string)applied["next"]);
         }
@@ -422,7 +422,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
 
-            Assert.AreEqual(true, applied["ok"], Said(applied));
+            Assert.That(applied["ok"], Is.True, Said(applied));
             CollectionAssert.Contains(Rows(ResultOf(applied)["files"]).Select(f => f["file"]).ToList(), path, Said(applied));
             Assert.AreEqual(1, AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<Collider>(true).Length);
             string copies = (string)((Dictionary<string, object>)ResultOf(applied)["copies"])["folder"];

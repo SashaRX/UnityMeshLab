@@ -21,8 +21,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("a\"b\\c\nA", read["text"]);
             Assert.AreEqual(-12L, read["whole"]);
             Assert.AreEqual(150.0, read["part"]);
-            Assert.AreEqual(true, read["yes"]);
-            Assert.AreEqual(false, read["no"]);
+            Assert.That(read["yes"], Is.True);
+            Assert.That(read["no"], Is.False);
             Assert.IsNull(read["none"]);
             var list = (List<object>)read["list"];
             Assert.AreEqual(1L, list[0]);

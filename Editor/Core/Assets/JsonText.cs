@@ -53,10 +53,10 @@ namespace SashaRX.UnityMeshLab
                 if (at >= text.Length) throw Wrong("a value is missing");
                 if (depth > MaxDepth) throw Wrong($"more than {MaxDepth} arrays and objects stand in one another");
                 char c = text[at];
-                if (c == '{') return Object(depth);
-                if (c == '[') return Array(depth);
+                if (c == '{') return ReadObject(depth);
+                if (c == '[') return ReadArray(depth);
                 if (c == '"') return String();
-                if (c == '-' || c >= '0' && c <= '9') return Number();
+                if (c == '-' || c >= '0' && c <= '9') return ReadNumber();
                 if (Word("true")) return true;
                 if (Word("false")) return false;
                 if (Word("null")) return null;
@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                 if (at < text.Length) throw Wrong("there is text after the value");
             }
 
-            Dictionary<string, object> Object(int depth)
+            Dictionary<string, object> ReadObject(int depth)
             {
                 var result = new Dictionary<string, object>(StringComparer.Ordinal);
                 at++;
@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            List<object> Array(int depth)
+            List<object> ReadArray(int depth)
             {
                 var result = new List<object>();
                 at++;
@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 throw Wrong($"'\\{c}' is no escape of a string (a backslash is written \\\\)");
             }
 
-            object Number()
+            object ReadNumber()
             {
                 int from = at;
                 if (text[at] == '-') at++;

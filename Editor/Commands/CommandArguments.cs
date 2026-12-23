@@ -65,7 +65,7 @@ namespace SashaRX.UnityMeshLab
                     read = value;
                     return null;
                 case CommandValue.Whole:
-                    if (value is double d && d == Math.Floor(d) && Math.Abs(d) < int.MaxValue) value = (long)d;
+                    if (value is double d && d.Equals(Math.Floor(d)) &&Math.Abs(d) < int.MaxValue) value = (long)d;
                     if (!(value is long whole)) return $"is {Kind(value)}: it takes a whole number";
                     long least = Math.Max(parameter.Least, int.MinValue), most = Math.Min(parameter.Most, int.MaxValue);
                     if (whole < least || whole > most) return FormattableString.Invariant($"is {whole}: it takes {least} to {most}");
