@@ -221,7 +221,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (go, lodIndex, rendererCount, triangleCount) in cachedSetupDetectedLods)
                     UiStatus.Line(UiState.NotRun,
                         $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)");
-                if (!UiActions.Button("Add LOD Group", "Create a LODGroup from these LOD objects, to continue. With Undo.",
+                if (!UiActions.Button("Create LODGroup", "Create a LODGroup from these LOD objects, to continue. With Undo.",
                         UiRole.Apply, PipelineBusy)) return;
                 var lodGroup = LodGroupUtility.CreateLodGroupStatic(siblings);
                 ctx.Refresh(lodGroup);
@@ -241,7 +241,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (meshes == 0)
             {
-                UiStatus.Message(UiState.Warning, "No LOD siblings detected, but child renderers found. Add LOD Group gathers " +
+                UiStatus.Message(UiState.Warning, "The objects under it form no LODGroup yet. Create LODGroup gathers " +
                     "them into one LODGroup: names ending _LOD{N} go to LOD N, the rest of a chain to LOD0, a mesh with fewer LODs " +
                     "than the group (none, or a chain that ends early) stays out of it or fills the levels it misses, by the switch below; LODGroups below are replaced, their levels kept.");
                 DrawAddLodGroupByNameButton(selected);
@@ -259,7 +259,7 @@ namespace SashaRX.UnityMeshLab
         void DrawAddLodGroupByNameButton(GameObject selected)
         {
             AddLodGroupOptions.DrawCheck();
-            if (!UiActions.Button("Add LOD Group",
+            if (!UiActions.Button("Create LODGroup",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest of a chain to LOD0, a mesh with fewer LODs than the group stays out of it or fills the levels it misses (the switch); LODGroups below are " +
                     "replaced, their levels kept. With Undo.", UiRole.Apply, PipelineBusy)) return;
@@ -304,7 +304,7 @@ namespace SashaRX.UnityMeshLab
             if (takes && siblings != null && siblings.Count > 0)
             {
                 UiStatus.Message(UiState.Warning, "LOD objects found next to it. Add a LODGroup, so that they take the lightmap UV too.");
-                if (UiActions.Button("Add LOD Group",
+                if (UiActions.Button("Create LODGroup",
                         "Create a LODGroup from the LOD objects found next to the selection; they then take the new lightmap UV too. With Undo.",
                         UiRole.Apply, PipelineBusy) && MayDropResult())
                 {
@@ -376,7 +376,7 @@ namespace SashaRX.UnityMeshLab
             ctx.Refresh(lodGroup);
             OnRefresh();
             RequestRepaint?.Invoke();
-            // The hierarchy changed under this draw: end it, as every other Add LOD Group here does.
+            // The hierarchy changed under this draw: end it, as every other Create LODGroup here does.
             GUIUtility.ExitGUI();
         }
 

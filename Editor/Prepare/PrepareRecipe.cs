@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         public int lodCount = ModelLods.DefaultCount;
 
         /// <summary>
-        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline and applied (the UV2
+        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made and applied (the UV2
         /// step). Off until it is turned on: it changes what the model imports.
         /// </summary>
         public bool uv2;

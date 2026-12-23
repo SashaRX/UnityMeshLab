@@ -1,6 +1,6 @@
 // LodChainLevels.cs — which levels of a new LODGroup each LOD chain goes into, when the
 // chains are of different lengths: Frame_LOD0/1/2 beside Slat_LOD0/1, or a mesh with no
-// LODs at all. Pure data, the rule Add LOD Group (LodHierarchy.CreateByName) follows.
+// LODs at all. Pure data, the rule Create LODGroup (LodHierarchy.CreateByName) follows.
 using System.Collections.Generic;
 using System.Linq;
 

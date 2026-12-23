@@ -230,7 +230,7 @@ namespace SashaRX.UnityMeshLab
                 if (filter.sharedMesh == null || MeshNaming.IsCollision(filter.name) || filter.GetComponent<MeshRenderer>() == null) continue;
                 if (filter.transform == root)
                 {
-                    refusal = $"its mesh is on the model's root ('{asset.name}'), which stands for the file: levels are written beside a node under it. Make the mesh a node of its own first (reStruct)";
+                    refusal = $"its mesh is on the model's root ('{asset.name}'), which stands for the file: levels are written beside a node under it. Turn on Preserve Hierarchy in the FBX's import settings, which makes the mesh a node of its own";
                     return null;
                 }
                 int level = MeshNaming.LodIndex(filter.name);

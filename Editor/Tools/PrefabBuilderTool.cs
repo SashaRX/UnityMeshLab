@@ -1268,9 +1268,9 @@ namespace SashaRX.UnityMeshLab
             var offset = colObjects.Where(c => c != null && MeshNaming.IsCollision(c.name) && c.GetComponent<MeshFilter>() != null
                 && LodHierarchy.OffsetFromRoot(root, c.transform) != null).ToList();
             if (offset.Count == 0) return;
-            string way = sidecar ? "or place it at the root through the sidecar (the FBX is left as it is)." : "or bake the offset into the FBX.";
-            UiStatus.Message(UiState.Warning, $"{string.Join(", ", offset.Select(c => c.name))} sit{(offset.Count == 1 ? "s" : "")} off the root's placement: "
-                + "its mesh on the root's MeshCollider would land elsewhere. Give the collision node its own collider (Cleanup does), " + way);
+            string way = sidecar ? "or move it to the model's origin with the button below (the FBX is left as it is)." : "or move it to the model's origin in the FBX with the button below.";
+            UiStatus.Message(UiState.Warning, $"{string.Join(", ", offset.Select(c => c.name))} sit{(offset.Count == 1 ? "s" : "")} away from the model's origin: "
+                + "on the root's MeshCollider such a mesh would land elsewhere. Give the collision node its own collider (Cleanup does), " + way);
             if (fbxPath != null) DrawCollisionPlacementButton(fbxPath, sidecar);
         }
 
@@ -1287,17 +1287,17 @@ namespace SashaRX.UnityMeshLab
         {
             if (sidecar)
             {
-                if (UiActions.Button("Place Collision at Root (Sidecar)",
-                        "Lists each such collision node in the sidecar: every import puts it at the root's placement, its mesh where it lies. "
-                        + "The FBX is left as it is.", UiRole.Apply))
+                if (UiActions.Button("Move Collision to Model Origin on Import",
+                        "Puts each such collision object at the model's origin on every import, its mesh where it lies. "
+                        + "The FBX file is left as it is; the list is kept beside it.", UiRole.Apply))
                     CollisionRootPlacement.PlaceInSidecar(fbxPath);
                 return;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (UiActions.Button("Bake Collision Offsets into FBX",
-                    "Writes each such collision node at the root's placement, its mesh where it lies, in the FBX itself (no mesh copies). "
-                    + "The edited file is imported once and checked before it replaces the original.", UiRole.Overwrite))
-                FbxCollisionPlacement.BakeOffsets(fbxPath);
+            if (UiActions.Button("Move Collision to Model Origin in FBX",
+                    "Puts each such collision object at the model's origin in the FBX itself, its mesh where it lies. Asks before it replaces the file, "
+                    + "and checks the new one with a trial import first.", UiRole.Overwrite))
+                foreach (string path in FbxCollisionPlacement.Approved(new List<string> { fbxPath })) FbxCollisionPlacement.BakeOffsets(path);
 #endif
         }
 
@@ -1308,8 +1308,8 @@ namespace SashaRX.UnityMeshLab
             if (placed.Count == 0) return;
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiStatus.Line(UiState.Ok, $"At the root by the sidecar: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}");
-                if (UiActions.Row("Clear", "Drops them from the sidecar and reimports the model: they are back where the FBX puts them.",
+                UiStatus.Line(UiState.Ok, $"Moved to the model's origin on import: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}");
+                if (UiActions.Row("Put Back", "Takes them off the list and imports the model again: they are back where the FBX puts them.",
                         UiTheme.RowButtonWidth, UiRole.Danger))
                     CollisionRootPlacement.ClearSidecar(fbxPath);
             }
