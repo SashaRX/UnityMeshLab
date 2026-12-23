@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(part == "Baking", Field(job, "hasCancellationBarrier"), "a batch on its way is waited for");
             foreach (string held in new[] { "slots", "gpuBvh", "dirBuf" })
                 Assert.IsNull(Field(job, held), held + " is given back");
-            Assert.AreEqual(false, Field(job, "reloadLocked"), "scripts may reload again");
+            Assert.IsFalse((bool)Field(job, "reloadLocked"), "scripts may reload again");
         }
     }
 }

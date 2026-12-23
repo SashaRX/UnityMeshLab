@@ -220,7 +220,7 @@ namespace SashaRX.UnityMeshLab
                 if (geometry.Targets.Count == 0)
                     throw new InvalidOperationException("The meshes to bake are gone.");
                 phase = Phase.Building;
-                worker = Task.Run(BuildTree);
+                worker = Task.Run(BuildTree, stop.Token);
             }
 
             // ── The tree, on a worker ──
@@ -520,7 +520,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 traced = geometry.ByMesh(answers);
                 phase = Phase.Correcting;
-                worker = Task.Run(() => CorrectFaces(answers));
+                worker = Task.Run(() => CorrectFaces(answers), stop.Token);
             }
 
             // On a worker, which frees the tree it builds: Embree (meshlab-rays) when the plugin loads, else TriangleBvh.

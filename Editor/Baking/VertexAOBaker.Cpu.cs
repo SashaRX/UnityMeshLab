@@ -61,7 +61,8 @@ namespace SashaRX.UnityMeshLab
                 VertexAOSettings settings)
             {
                 var reading = Reading(targets, occluders, settings, out var bake);
-                while (reading.MoveNext()) { }
+                bool more = true;
+                while (more) more = reading.MoveNext();
                 return bake;
             }
 
