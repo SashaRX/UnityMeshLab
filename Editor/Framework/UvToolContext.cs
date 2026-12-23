@@ -92,10 +92,16 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// What the tabs hold of the model that no file has yet, in words ("the new lightmap UVs (UV2 Transfer)"), for a
-        /// question asked before the model is read again or <paramref name="next"/> takes its place: the work of a tab that
-        /// goes on where the model goes is no part of it. Null when nothing would be lost.
+        /// question asked before <paramref name="next"/> takes the model's place: the work of a tab that goes on where the
+        /// model goes is no part of it. Null when nothing would be lost.
         /// </summary>
         internal string UnsavedWork(GameObject next = null) => NamesUnsaved?.Invoke(next);
+
+        /// <summary>
+        /// The work no file has yet that may go when <paramref name="files"/>, FBX files of the model, are imported again: also
+        /// a tab's on another object made of them. For a question on a click: it looks through that object's meshes.
+        /// </summary>
+        internal string UnsavedIn(IReadOnlyList<string> files) => NamesUnsavedIn?.Invoke(files);
 
         /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: the tabs let go of it, and of nothing else.</summary>
         internal void DropUnsavedWork(GameObject next) => DropsUnsaved?.Invoke(next);
@@ -105,6 +111,7 @@ namespace SashaRX.UnityMeshLab
 
         // Set by the window, which knows the tabs; null where a context has none (batch, tests).
         internal Func<GameObject, string> NamesUnsaved;
+        internal Func<IReadOnlyList<string>, string> NamesUnsavedIn;
         internal Action<GameObject> DropsUnsaved;
 
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
