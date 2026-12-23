@@ -119,7 +119,7 @@ namespace SashaRX.UnityMeshLab
             // ─── Visual-defect counters (added for sweep visibility) ───
             // Captures failure modes that the existing solid-pipeline metrics
             // (shellsRejected, overlapShellPairs, coverage) miss but the user
-            // sees on the rendered atlas. See TRANSFER_BENCHMARK.md.
+            // sees on the rendered atlas. See Documentation~/Dev/Transfer/BENCHMARK.md.
             /// <summary>Pairs of target shells whose quantised UV2 fingerprint hash matches.
             /// Non-zero = two distinct 3D instances bake onto the same atlas region
             /// (lightmap data shared between unrelated geometry).</summary>
@@ -984,7 +984,7 @@ namespace SashaRX.UnityMeshLab
         /// Sync entry point — reads mesh data on the calling thread (must be
         /// the editor main thread) then runs the transfer algorithm inline.
         /// Used by tests and any synchronous caller. Interactive UI paths
-        /// should call <see cref="TransferAsync"/> so the editor main thread
+        /// should call <see cref="TransferAsyncWithDiagnostics"/> so the editor main thread
         /// is free during the algorithm's heavy compute.
         /// </summary>
         public static TransferResult Transfer(Mesh targetMesh, Mesh sourceMesh,
@@ -1023,6 +1023,7 @@ namespace SashaRX.UnityMeshLab
         /// body forward to Unity's Progress API; the calls are wrapped in
         /// try/catch so a non-main-thread Progress.Report no-op cleanly.
         /// </summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Task<TransferResult> TransferAsync(Mesh targetMesh, Mesh sourceMesh,
             List<OverlapSourceHint> previousLodHints = null,
             List<CrossLodMatchHint> previousLodMatchHints = null,
@@ -4505,8 +4506,7 @@ namespace SashaRX.UnityMeshLab
 
             // ── Per-target Transfer summary (TransferDiag category) ──
             // Single concise line + histogram per target LOD so the user can
-            // run the identity sanity test and per-LOD ratio sweep from
-            // TRANSFER_LOD_QUALITY_PLAN.md without trawling verbose logs.
+            // compare the LODs of a run without trawling verbose logs.
             // Emitted at Info level under UvtLog.Category.TransferDiag so the
             // existing Log filters toggle lets the user gate it independently
             // of the noisy per-shell Match/Topology output.
@@ -5804,6 +5804,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Legacy overload
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static TransferResult Transfer(Mesh targetMesh, SourceShellInfo[] sourceInfos)
         {
             return new TransferResult { uv2 = new Vector2[targetMesh.vertexCount], verticesTotal = targetMesh.vertexCount };

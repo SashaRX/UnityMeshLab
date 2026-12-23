@@ -66,8 +66,30 @@ namespace SashaRX.UnityMeshLab
             using (var hash = System.Security.Cryptography.SHA256.Create())
             {
                 var bytes = hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(path));
-                return meshName + "_Instance" + System.BitConverter.ToString(bytes, 0, 8).Replace("-", "");
+                return meshName + InstanceMark + System.BitConverter.ToString(bytes, 0, 8).Replace("-", "");
             }
+        }
+
+        const string InstanceMark = "_Instance";
+        const int InstanceDigits = 16;
+
+        /// <summary>
+        /// The mesh a saved collision node is of, read back from the name <see cref="InstanceKey"/> gave it
+        /// ("Wall_LOD0_Instance3FA9…_COL", or a hull below it); null for a node named by anyone else. With no
+        /// sidecar beside the file this name is all that tells the collision Mesh Lab made from one made by hand.
+        /// </summary>
+        internal static string InstanceMesh(string nodeName)
+        {
+            if (!MeshNaming.IsCollision(nodeName)) return null;
+            string key = MeshNaming.StripCollision(nodeName);
+            int mark = key.LastIndexOf(InstanceMark, System.StringComparison.Ordinal);
+            if (mark <= 0) return null;
+            int from = mark + InstanceMark.Length;
+            if (key.Length < from + InstanceDigits) return null;
+            for (int i = from; i < from + InstanceDigits; i++)
+                if (!(key[i] >= '0' && key[i] <= '9' || key[i] >= 'A' && key[i] <= 'F')) return null;
+            // A number after it is what a 3D program gives a copy of the node.
+            return key.Length == from + InstanceDigits || key[from + InstanceDigits] == '.' ? key.Substring(0, mark) : null;
         }
 
         internal sealed class Source

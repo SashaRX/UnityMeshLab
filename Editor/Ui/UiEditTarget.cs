@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
         internal static void Draw(EditTargetChain chain, EditTargetLink changed = null, string operation = null)
         {
             if (chain == null || chain.IsEmpty) return;
-            if (!UiSection.Fold(FoldKey, Title, false, chain.Summary)) return;
+            if (!UiSection.Fold(FoldKey, Title, false, chain.Names)) return;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
                 foreach (var link in chain.Links) Row(link, link == changed, operation);
@@ -36,7 +36,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The level <paramref name="operation"/> writes to, as a row by its button: "Writes to" and
         /// the level, a popup of the levels it may write to when there are several (the pick is kept
-        /// per operation). Returns the level it writes to now; null when the chain has none it can.
+        /// per operation). A prefab that the edit saves at once stands in a warning under it. Returns the
+        /// level it writes to now; null when the chain has none it can.
         /// </summary>
         internal static EditTargetLink Operation(EditTargetChain chain, EditOperation operation)
         {
@@ -48,23 +49,43 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             string tooltip = $"{operation.Name} writes to {Describe(target)}.\n{KindTooltip(target)}"
-                + (target.Level == EditLevel.Prefab && !target.OpenInPrefabMode ? "\nThe prefab is saved: Undo does not take it back." : "");
+                + (SavesPrefab(target) ? "\nThe prefab is saved: Undo does not take it back." : "");
             if (choices.Count == 1)
             {
                 UiStatus.Line(UiState.Ok, $"{operation.Name} → {Describe(target)}", tooltip);
+                WarnSaved(target);
                 return target;
             }
             var options = new string[choices.Count];
             for (int i = 0; i < choices.Count; i++) options[i] = Describe(choices[i]);
             int current = choices.IndexOf(target);
-            int picked = UiFields.Popup(operation.Name + " to", tooltip, current, options);
+            // The guide names the popup by the operation: the whole label stands in no string of the code.
+            int picked = UiFields.Popup(operation.Name + " to", tooltip, current, options, operation.Name);
             if (picked != current && picked >= 0 && picked < choices.Count)
             {
                 EditTargetChoice.Keep(operation, EditTargetChoice.PickOf(choices, choices[picked]));
                 target = choices[picked];
             }
+            WarnSaved(target);
             return target;
         }
+
+        // Said where the button is, not only in the popup's tooltip: Ctrl+Z after the press brings nothing back.
+        static void WarnSaved(EditTargetLink target)
+        {
+            if (SavesPrefab(target))
+                UiStatus.Line(UiState.Warning, $"Changes {target.Name} at once. No Undo.",
+                    "Every copy of the prefab changes. Choose Instance to change only the object in the scene, with Undo.");
+        }
+
+        /// <summary>An edit at this level saves a prefab file, which Undo does not take back; one open in Prefab Mode is edited with Undo.</summary>
+        internal static bool SavesPrefab(EditTargetLink target)
+            => target != null && target.Level == EditLevel.Prefab && !target.OpenInPrefabMode;
+
+        /// <summary>How an edit at this level can be taken back, the last sentence of its button's tooltip.</summary>
+        internal static string UndoWords(EditTargetLink target) => SavesPrefab(target)
+            ? $"Saves {target.Name}: every copy of it changes, and Ctrl+Z does not bring it back."
+            : "One Undo step.";
 
         /// <summary>A level in a few words: "Instance (2 overrides)", "Variant Barrier_Red.prefab", "Model Barrier.fbx".</summary>
         internal static string Describe(EditTargetLink link)

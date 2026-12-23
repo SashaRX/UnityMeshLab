@@ -52,6 +52,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether any instance could not be kept in place.</summary>
         internal bool Refused => refusals.Count > 0;
 
+        /// <summary>The prefab assets <see cref="Applying"/> may save, once <see cref="Scanning"/> is over.</summary>
+        internal IEnumerable<string> PrefabFiles => prefabs.Select(p => p.Key);
+
+        /// <summary>The files of the open scenes with an object to set back in place. Main thread.</summary>
+        internal List<string> SceneFiles() => scene.Select(e => e.target).OfType<Component>().Where(c => c != null)
+            .Select(c => c.gameObject.scene.path).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.Ordinal).ToList();
+
         // A collision mesh whose MeshColliders stand on another node than its own: its points take the shift
         // that keeps them with those colliders (in its own space), not its node's.
         readonly Dictionary<Mesh, Vector3> colliderOffsets = new Dictionary<Mesh, Vector3>();
@@ -104,18 +111,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The instances of <paramref name="model"/> (at <paramref name="fbxPath"/>) before its pivot moves to
-        /// <paramref name="pivot"/> (root space), with the values that keep each in place. All at once: a
-        /// tab reads them in steps through <see cref="Begin"/> and <see cref="Scanning"/>.
+        /// <paramref name="pivot"/> (root space), none read yet: <see cref="Scanning"/> reads them, with the values that
+        /// keep each in place.
         /// </summary>
-        internal static PivotConsumers Scan(GameObject model, string fbxPath, Vector3 pivot, Transform reference = null)
-        {
-            var consumers = Begin(model, fbxPath, pivot, reference);
-            var steps = consumers.Scanning();
-            while (steps.MoveNext()) { /* each step does its work */ }
-            return consumers;
-        }
-
-        /// <summary>The consumers of a pivot move, none read yet: <see cref="Scanning"/> reads them.</summary>
         internal static PivotConsumers Begin(GameObject model, string fbxPath, Vector3 pivot, Transform reference)
             => new PivotConsumers
             {
@@ -683,22 +681,13 @@ namespace SashaRX.UnityMeshLab
             => PrefabUtility.GetCorrespondingObjectFromOriginalSource(instanceRoot) == model;
 
         /// <summary>
-        /// Keeps every instance where it was after the pivot moved: sets the values worked out by Scan.
-        /// Returns the scene roots moved, the prefab assets saved, the added objects and components
-        /// moved back and the prefab assets whose save failed.
+        /// What <see cref="Applying"/> did, once it is over: the scene roots moved, the prefab assets saved, the added
+        /// objects and components moved back and the prefab assets whose save failed.
         /// </summary>
-        internal (int scene, int prefabs, int added, List<string> unsaved) Apply()
-        {
-            var steps = Applying();
-            while (steps.MoveNext()) { /* each step does its work */ }
-            return Applied;
-        }
-
-        /// <summary>What <see cref="Applying"/> did, once it is over: as <see cref="Apply"/> returns it.</summary>
         internal (int scene, int prefabs, int added, List<string> unsaved) Applied { get; private set; } = (0, 0, 0, new List<string>());
 
         /// <summary>
-        /// <see cref="Apply"/> in steps a <c>UiJob</c> runs a few a frame: a prefab asset a step (a base
+        /// Keeps every instance where it was after the pivot moved, in steps a <c>UiJob</c> runs a few a frame: a prefab asset a step (a base
         /// before what is built on it), then the scene objects. Yields the share done.
         /// </summary>
         internal IEnumerator<float> Applying()

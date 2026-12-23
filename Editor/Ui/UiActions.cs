@@ -5,6 +5,8 @@
 //   Row      18 px mini: a button in a list or table row.
 //   Chip     18 px mini toggle: what a list shows; Segments: one of several.
 //
+// Every one of them is a place the guide can point at (UiLandmarks), by its words.
+//
 // A button that cannot be pressed says why: pass the reason instead of a bare
 // `enabled` and it becomes the tooltip (and, under the primary action, a line of text).
 using System;
@@ -35,16 +37,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The tab's main action. <paramref name="blockedBy"/> is what the user has to do
         /// first ("Select a LODGroup"): the button is off and the text stands under it.
+        /// <paramref name="role"/>: <see cref="UiRole.Overwrite"/> for a main action that replaces the user's files.
+        /// <paramref name="landmark"/>: the name the guide knows the button by where the words on it change with the
+        /// settings ("Generate" of "Generate LOD1–LOD3"); the words themselves when it is not given.
         /// </summary>
-        internal static bool Primary(string label, string tooltip, string blockedBy = null)
+        internal static bool Primary(string label, string tooltip, string blockedBy = null, UiRole role = UiRole.Primary, string landmark = null)
         {
             bool blocked = !string.IsNullOrEmpty(blockedBy);
             bool pressed;
             using (new EditorGUI.DisabledScope(blocked))
-            using (new TintScope(UiRole.Primary))
+            using (new TintScope(role))
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip);
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
-            return Pressed(pressed && !blocked, label);
+            return Pressed(pressed && !blocked, label, landmark);
         }
 
         /// <summary>A section's action.</summary>
@@ -53,7 +59,7 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
             using (new TintScope(role))
-                return Pressed(GUILayout.Button(Content(label, tooltip, blockedBy), WithHeight(options, UiTheme.ActionHeight)), label);
+                return Pressed(Marked(GUILayout.Button(Content(label, tooltip, blockedBy), WithHeight(options, UiTheme.ActionHeight)), label, tooltip), label);
         }
 
         /// <summary>A button in a list or table row.</summary>
@@ -61,18 +67,26 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(blockedBy)))
             using (new TintScope(role))
-                return Pressed(GUILayout.Button(Content(label, tooltip, blockedBy), EditorStyles.miniButton,
-                    GUILayout.Width(width), GUILayout.Height(UiTheme.RowButtonHeight)), label);
+                return Pressed(Marked(GUILayout.Button(Content(label, tooltip, blockedBy), EditorStyles.miniButton,
+                    GUILayout.Width(width), GUILayout.Height(UiTheme.RowButtonHeight)), label, tooltip), label);
         }
 
-        // A press told to the hold meter: a hold that follows is named after the button.
-        static bool Pressed(bool pressed, string label)
+        // A press told to the hold meter (a hold that follows is named after the button) and to the guide.
+        static bool Pressed(bool pressed, string label, string landmark = null)
         {
-            if (pressed) UiHoldMeter.Pressed(label);
+            if (!pressed) return false;
+            UiHoldMeter.Pressed(label);
+            UiLandmarks.Pressed(landmark ?? label);
+            return true;
+        }
+
+        // The button just drawn as a place the guide can point at; its press handed on.
+        static bool Marked(bool pressed, string label, string tooltip)
+        {
+            UiLandmarks.MarkLast(label, tooltip);
             return pressed;
         }
 
-        /// <summary>The tooltip of a button: why it is off when it is, what it does otherwise.</summary>
         /// <summary>
         /// A small toggle in the row over a list: a state the list shows, a layer of the
         /// Scene view. With a <paramref name="state"/> its text is in that state's colour, as
@@ -86,8 +100,10 @@ namespace SashaRX.UnityMeshLab
             bool now = GUILayout.Toggle(on, UiContent.Temp(label, tooltip), EditorStyles.miniButton,
                 GUILayout.Height(UiTheme.RowButtonHeight), width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(false));
             GUI.contentColor = previous;
+            UiLandmarks.MarkLast(label, tooltip);
             if (now == on) return false;
             on = now;
+            UiLandmarks.Pressed(label);
             return true;
         }
 
@@ -135,6 +151,8 @@ namespace SashaRX.UnityMeshLab
                     if (GUILayout.Toggle(on, Content(options[i].text, options[i].tooltip, blocked), SegmentStyle(i, options.Length),
                             GUILayout.Height(UiTheme.RowButtonHeight), GUILayout.ExpandWidth(false)) != on)
                         pressed = i;
+                UiLandmarks.MarkLast(options[i].text, options[i].tooltip);
+                if (pressed == i) UiLandmarks.Pressed(options[i].text);
             }
             return pressed;
         }
@@ -146,7 +164,15 @@ namespace SashaRX.UnityMeshLab
             return index == count - 1 ? EditorStyles.miniButtonRight : EditorStyles.miniButtonMid;
         }
 
-        internal static string Tooltip(string tooltip, string blockedBy) => string.IsNullOrEmpty(blockedBy) ? tooltip : blockedBy;
+        /// <summary>
+        /// The tooltip of a button: what it does, and while it is off, why, first. Both stand there: a user who meets the
+        /// button for the first time while it is off still wants to know what it is for.
+        /// </summary>
+        internal static string Tooltip(string tooltip, string blockedBy)
+        {
+            if (string.IsNullOrEmpty(blockedBy)) return tooltip;
+            return string.IsNullOrEmpty(tooltip) || tooltip == blockedBy ? blockedBy : blockedBy + "\n\n" + tooltip;
+        }
 
         static GUIContent Content(string label, string tooltip, string blockedBy) => UiContent.Temp(label, Tooltip(tooltip, blockedBy));
 

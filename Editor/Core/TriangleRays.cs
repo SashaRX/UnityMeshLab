@@ -5,7 +5,7 @@
 // threads at once. Alpha-tested holes (TriangleAlphaClip) open the occlusion test as they open TriangleBvh.Occluded; the
 // closest hit ignores them, as TriangleBvh.Raycast does. Answers agree with TriangleBvh's up to ties (a ray through a shared edge may name the other
 // triangle) and the last bits of a distance; a caller that needs TriangleBvh's own answer bit for bit keeps a TriangleBvh.
-// Why and how fast: Documentation~/EMBREE_RAYS.md.
+// Why and how fast: Documentation~/Dev/Native/EMBREE_RAYS.md.
 
 using System;
 using System.Runtime.InteropServices;

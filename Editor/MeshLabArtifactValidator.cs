@@ -252,13 +252,14 @@ namespace SashaRX.UnityMeshLab
 
         // ── Menu integration ──────────────────────────────────────────────────
 
-        const string MenuPath = "Tools/Mesh Lab/Validators/Check Imported MeshLab Artifacts";
+        internal const string MenuPath = "Tools/Mesh Lab/Check Meshes Edited Outside Unity";
 
         [MenuItem(MenuPath, true)]
         static bool ValidateSelectionMenuValidate() =>
             CollectMeshes(Selection.objects).Count > 0;
 
-        [MenuItem(MenuPath, false, 200)]
+        // Next to Validate Models: the other check of what is selected.
+        [MenuItem(MenuPath, false, 23)]
         static void ValidateSelectionMenu()
         {
             var meshes = CollectMeshes(Selection.objects);
@@ -268,14 +269,33 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            int issueCount = 0;
+            int issueCount = 0, unreadable = 0;
             foreach (var (mesh, label) in meshes)
             {
                 var r = ValidateAndLog(mesh, label);
-                if (r != null && r.HasIssues) issueCount++;
+                if (r == null) continue;
+                if (r.notReadable) unreadable++;
+                else if (r.HasIssues) issueCount++;
             }
-            UvtLog.Info($"[MeshLabValidator] Checked {meshes.Count} mesh(es), {issueCount} with issues.");
+            UvtLog.Info($"[MeshLabValidator] Checked {meshes.Count - unreadable} mesh(es), {issueCount} with issues, {unreadable} not readable.");
+            UiDialogs.Ask("Check Meshes Edited Outside Unity", CheckedWords(meshes.Count - unreadable, issueCount, unreadable), "OK");
         }
+
+        /// <summary>What the check of a selection found, in the words of its dialog.</summary>
+        internal static string CheckedWords(int looked, int withIssues, int unreadable)
+        {
+            string words = "";
+            if (looked > 0)
+                words = withIssues == 0
+                    ? $"Checked {Meshes(looked)}: no merged UV seams, no lost normals, no broken lightmap UVs."
+                    : $"Checked {Meshes(looked)}: {withIssues} may have been damaged by another program's export (merged UV seams, " +
+                      "lost normals, broken lightmap UVs). The Console names each with its problem.";
+            if (unreadable == 0) return words;
+            return (words.Length > 0 ? words + "\n\n" : "") + Meshes(unreadable) +
+                   " could not be checked: turn on Read/Write in the model's import settings.";
+        }
+
+        static string Meshes(int count) => count == 1 ? "1 mesh" : count + " meshes";
 
         static List<(Mesh mesh, string label)> CollectMeshes(Object[] objects)
         {

@@ -1,7 +1,7 @@
 # LOD generator
 
-The LOD Gen tab and Prefab Builder's Build make every level with the LOD core
-(`Editor/Lod/`). It replaced the research reducer (loop removal, candidate
+The LOD Gen tab makes every level with the LOD core (`Editor/Lod/`), and LOD Setup's
+Remake makes one level again with it. It replaced the research reducer (loop removal, candidate
 selection, screen guides, small-part removal, attribute correction), whose code,
 tests and measurement notes were removed in the rebuild (December 2026).
 
@@ -9,14 +9,14 @@ tests and measurement notes were removed in the rebuild (December 2026).
 
 * **From the source.** Each level is reduced from LOD0, never from the level
   before, so its error is measured against the source and does not add up.
-* **Its error from the screen.** A level may move the surface by *Pixel error*
-  (1 by default) pixels of a *Screen height* (1080) screen, at the height where
+* **Its error from the screen.** A level may move the surface by its *pixel error*
+  (1 by default) in pixels of a *Screen height* (1080) screen, at the height where
   the level starts to show (the transition height of the level before it). The
   error is an absolute distance in the mesh's units (`LodChainSettings`).
-* **Its ratio a ceiling.** The ratio slider is the most triangles a level keeps.
-  The level stops earlier where its error allows no more. When the ratio needs
-  more than the error, the level may go up to *Allowance* (2×) past it, and
-  stops there.
+* **Its ratio a ceiling.** The *triangle limit* slider is the most triangles a level
+  keeps, in percent of the source's. The level stops earlier where its error allows
+  no more. When the limit needs more than the error, the level may go up to *Extra
+  error* (2×) past it, and stops there.
 * **Measured.** Each result is measured against the source (Hausdorff distance,
   `LodDistance`); a result over its tolerance is re-run tighter, in a few runs a
   level.
@@ -40,8 +40,22 @@ tab is shown.
    and every mesh made destroyed.
 
 Nothing is made before the last stage, so a cancelled run leaves the group as it was.
-Prefab Builder's Build runs the same stages in one call; its per-level ↻ makes one
-level's meshes again in place, as a job (`LodPipelineOps.RegenerateLevelJob`).
+LOD Setup's Remake… on a level makes that level's meshes again in place, as a job
+(`LodPipelineOps.RegenerateLevelJob`).
+
+## Levels made again
+
+A run replaces the levels the tab made before. Once Overwrite FBX has written them they
+belong to the model, and *Start at* chooses the first level to make: the free one after
+them, or one of theirs, which the run then replaces. After a run the tab starts at the
+same level again for that LODGroup while the window is open; after scripts compile it
+starts at the free level, and the note under *Start at* says how to make the others again.
+A level whose object holds something that stays (the LODGroup, a part of a kept level)
+below it in the Hierarchy is refused: replacing it would take that away too.
+
+A generated level's mesh is in no file until a save. In a prefab (Prefab Mode, or an
+instance whose changes can be applied) the Result box says so: saving or applying the
+prefab before Overwrite FBX would leave the levels without meshes.
 
 ## What holds a level
 
@@ -50,13 +64,13 @@ that held it above its ceiling (`LodReport`):
 
 | Feature | Kept as |
 | --- | --- |
-| Shape edges (faces meeting above *Shape angle*, 35°) | Protected: collapse only along the edge |
+| Hard edges (faces meeting above *Hard edge angle*, 35°; shape edges in the code) | Protected: collapse only along the edge |
 | UV0 seams, vertex-colour seams, submesh borders | Protected |
-| UV2 seams | Protected with *UV2 seams = Keep*; *Free* lets them go (run UV2 Transfer per level) |
+| UV2 seams | Protected with *Lightmap seams = Keep*; *Free* lets them go (run UV2 Transfer per level) |
 | Corners where shape edges meet | Locked on LOD1 |
 | Open borders | Collapse only along themselves |
 
-From *Free shape edges from* (LOD1) on, a level held above its ceiling by shape
+From *Hard edges may go* (LOD1) on, a level held above its ceiling by shape
 edges alone is run again without them and without its corner locks; it is taken
 when lighter and still within its error.
 
@@ -68,23 +82,25 @@ shape edge), so on a model with many islands one kind let go alone often takes
 nothing away; the report then names the kinds that hold the level together and
 how many triangles it would have without them ("Held by texture (UV0) seams and
 lightmap (UV2) seams together, where they meet: without them about 140 tris").
-Only the lightmap seams are the user's to let go (*UV2 seams = Free*, then UV2
+Only the lightmap seams are the user's to let go (*Lightmap seams = Free*, then UV2
 Transfer per level).
 
-With *Reach ratio* on (the default), a level still more than 1.5× its ceiling is
+With *If still too heavy = Give Up Seams* (the default), a level still more than 1.5× its ceiling is
 taken nearer before it is asked: one more thing let go a try at a time, in the
 order of what it costs — small parts pruned (a level before LOD2 keeps them
 otherwise), vertex-colour seams, UV2 seams, UV0 seams (the texture may stretch
-across them), then shape edges where *Free shape edges from* allows. What one try
+across them), then hard edges where *Hard edges may go* allows. What one try
 let go stays let go for the next, since seams of two kinds hold only together where
 they meet; the level takes the last try that made it at least 5% lighter within its
 allowance, and the report lists what it let go and how many triangles it had
-keeping them all ("To come near its target it let go small parts …, lightmap (UV2)
+keeping them all ("To come near its limit it let go small parts …, lightmap (UV2)
 seams (run UV2 Transfer for this level); keeping them it had 4,362 tris").
 Material borders always stay. A pruned piece counts in the measured error as at
 most its own radius: gone, it changes the picture by its size, not by its distance
 from the rest. Where the surface itself holds the level after that, the report
-says so and that only a larger pixel error or a later transition makes it lighter.
+says so and that only a larger pixel error or a lower switching height makes it lighter.
+A level that let its lightmap seams go carries a warning: its lightmap UVs are made again
+with UV2 Transfer before baking.
 
 ## Prefab instances
 
@@ -110,10 +126,10 @@ square to the level's normals. `LodReducer.NativeReady` refuses an older binary.
 | `Editor/Lod/LodFeatures.cs` | Shape edges, seams, borders, corners |
 | `Editor/Lod/LodReducer.cs` | One run of the native simplifier |
 | `Editor/Lod/LodChain.cs` | The levels: error, ceilings, retries, freed shape edges |
-| `Editor/Lod/LodMeasure.cs`, `LodDistance.cs` | Measures against the source |
+| `Editor/Lod/LodDistance.cs` | Measures against the source |
 | `Editor/Lod/LodReport.cs` | A level's note and state in words |
 | `Editor/LodPipelineOps.cs` | Generate in stages (`Run`: Plan, Read, Reduce, Commit), as a job or in one call |
 | `Editor/Tools/LodGenerationTool.cs` | The LOD Gen tab, on `MeshLabTab` and `Editor/Ui` |
 
-Tests: `LodChainTests`, `LodMeasureTests` (pure, on `LodTestShapes`),
+Tests: `LodChainTests`, `LodMeasureTests` (pure, on `LodTestShapes`, with `LodMeasure`),
 `LodCoreGenerateTests` and `LodGenerationToolTests` (in Unity).

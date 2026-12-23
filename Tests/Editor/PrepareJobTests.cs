@@ -1,5 +1,5 @@
 // PrepareJobTests.cs — a prepare run over several targets as a job (PrepareJob), as the Prepare tab, the
-// Prepare menu items and Run on Import run it: a target after another, a step with its change in steps
+// Prepare menu items and Run on First Import run it: a target after another, a step with its change in steps
 // giving the editor its frames, an error in one target's turn leaving the others to go on, a cancel
 // reporting the target in flight as far as it came, and the run in one line for the log.
 using System;
@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab.Tests
             public string Name => FixStep.StepName;
             public string Purpose => "";
             public string SkipReason(PrepareContext context) => null;
-            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
             public void Apply(PrepareContext context, PrepareReport report)
             {
                 using var steps = ApplySteps(context, report);
@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     UiJob.RestOfFrame();
                     yield return .6f;
                     record.made.Add("fix " + context.Target.Name);
-                    report.Add(PrepareLevel.Changed, "'Seat'", "Lightmap UV", "clamped");
+                    report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
                     over = true;
                 }
                 finally
@@ -243,13 +243,13 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var run = PrepareJob.Targets(Targets(record, null, "Bench", "Table"), true, results.Add))
                 while (run.MoveNext()) { }
 
-            Assert.AreEqual("[Prepare] Apply from the menu: 2 targets, 2 with changes, 0 not applied",
+            Assert.AreEqual("[Prepare] Apply from the menu: 2 scene objects, 2 changed.",
                 PrepareRunner.RunLine("Apply from the menu", 2, UiJobOutcome.Done, results, false));
-            Assert.AreEqual("[Prepare] Apply from the menu, cancelled: 2 of 5 targets, 2 with changes, 0 not applied; the rest were not reached",
+            Assert.AreEqual("[Prepare] Apply from the menu, cancelled: 2 of 5 scene objects done, 3 not reached, 2 changed.",
                 PrepareRunner.RunLine("Apply from the menu", 5, UiJobOutcome.Cancelled, results, false));
-            Assert.AreEqual("[Prepare] Run on Import: 2 of 3 targets, 2 with changes, 0 not applied; the rest gave no result (see the lines above)",
-                PrepareRunner.RunLine("Run on Import", 3, UiJobOutcome.Done, results, false));
-            Assert.AreEqual("[Prepare] Preview from the menu, stopped by an error: 0 of 1 target, 0 with changes, 0 blocked; the rest were not reached",
+            Assert.AreEqual("[Prepare] Run on First Import: 2 of 3 scene objects done, 1 without a result, 2 changed. See the lines above for the rest.",
+                PrepareRunner.RunLine("Run on First Import", 3, UiJobOutcome.Done, results, false));
+            Assert.AreEqual("[Prepare] Preview from the menu, stopped by an error: 0 of 1 object done, 1 not reached. Nothing has been changed.",
                 PrepareRunner.RunLine("Preview from the menu", 1, UiJobOutcome.Failed, new List<PrepareResult>(), true));
         }
     }

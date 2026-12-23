@@ -35,6 +35,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>The colour of a collider that is not the picked row's: seen behind it, not in its way.</summary>
+        internal static Color Faded(CollisionPlan.Method method)
+        {
+            var colour = Of(method);
+            colour.a = .2f;
+            return colour;
+        }
+
         /// <summary>What a collider in the method's colour is, for the key.</summary>
         internal static string Says(CollisionPlan.Method method)
         {
@@ -42,10 +50,10 @@ namespace SashaRX.UnityMeshLab
             {
                 case CollisionPlan.Method.Wrap: return "A shell wrapped around the part: one mesh, not convex.";
                 case CollisionPlan.Method.Lod: return "One of the part's LOD meshes as it is.";
-                case CollisionPlan.Method.Compound: return "A few convex shapes of the part's elements, a hull or a box each.";
+                case CollisionPlan.Method.Compound: return "A few convex shapes of the part's own pieces, a hull or a box each.";
                 case CollisionPlan.Method.Hull: return "The part's convex hull.";
                 case CollisionPlan.Method.Primitive: return "A box, a capsule or a sphere around the part.";
-                default: return "The part's own elements as one mesh: boxes and hulls where they follow it, simplified surfaces where none does.";
+                default: return "The part's own pieces as one mesh: boxes and hulls where they follow it, simplified surfaces where none does.";
             }
         }
     }

@@ -320,6 +320,12 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(window); }
         }
 
+        [TestCase(300f, UiTheme.SidebarWidth, TestName = "A sidebar never dragged takes the new default")]
+        [TestCase(301f, 301f, TestName = "A sidebar the user set stays")]
+        [TestCase(420f, 420f, TestName = "A sidebar dragged wider stays")]
+        [TestCase(float.NaN, UiTheme.SidebarWidth, TestName = "A broken width is the default")]
+        public void TheSidebarsWidthComesBack(float saved, float shown) => Assert.AreEqual(shown, UvToolHub.SidebarWidthOf(saved), .001f);
+
         const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
         // The hubs, their shown tabs, the packer panels and the stored packer settings, for a failure's message.
         static string PackerState(UvToolHub tested)

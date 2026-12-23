@@ -22,11 +22,18 @@ namespace SashaRX.UnityMeshLab.Tests
         static void Call(object target, string name) => target.GetType().GetMethod(name, Private).Invoke(target, null);
         static T Field<T>(object target, string name) => (T)target.GetType().GetField(name, Private).GetValue(target);
 
+        CollisionTabPreferences preferences;
+
+        [SetUp]
+        public void SetUp() => preferences = new CollisionTabPreferences();
+
         [TearDown]
         public void Cleanup()
         {
             tool?.OnWindowClosing();
             tool = null;
+            preferences?.Dispose();
+            preferences = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
             foreach (var path in assets) AssetDatabase.DeleteAsset(path);
@@ -66,6 +73,8 @@ namespace SashaRX.UnityMeshLab.Tests
             ctx.MeshEntries.Add(new MeshEntry { renderer = renderer, originalMesh = Tetrahedron(), include = true, lodIndex = 0 });
             tool = new CollisionMeshTool();
             tool.OnActivate(ctx, null);
+            // The collision alone, as surfaces: what most tests here look at.
+            typeof(CollisionMeshTool).GetField("previewSource", Private).SetValue(tool, false);
             var mode = typeof(CollisionMeshTool).GetField("generatedMode", Private);
             mode.SetValue(tool, Enum.ToObject(mode.FieldType, convex ? 1 : 0));
             var info = typeof(CollisionMeshTool).GetNestedType("GeneratedCollisionInfo", BindingFlags.NonPublic);
@@ -135,16 +144,12 @@ namespace SashaRX.UnityMeshLab.Tests
             using var viewport = new MeshViewport3D();
             var ribbons = Field<PreviewLines>(viewport, "lineRibbons");
             var sources = new[] { generated, preview };
-            var wires = new Mesh[sources.Length];
             var lineMeshes = new Mesh[sources.Length];
             double deadline = EditorApplication.timeSinceStartup + 10;
             for (int i = 0; i < sources.Length; ++i)
             {
-                while (!wires[i] && EditorApplication.timeSinceStartup < deadline)
-                { wires[i] = viewport.WireOf(sources[i]); yield return null; }
-                Assert.IsTrue(wires[i]);
                 while (!lineMeshes[i] && EditorApplication.timeSinceStartup < deadline)
-                { lineMeshes[i] = ribbons.Get(wires[i]); yield return null; }
+                { lineMeshes[i] = ribbons.Get(sources[i], false); yield return null; }
                 Assert.IsTrue(lineMeshes[i]);
             }
             Call(tool, "DestroyGeneratedMeshes");
@@ -152,10 +157,8 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < sources.Length; ++i)
             {
                 Assert.IsFalse(sources[i]);
-                Assert.IsFalse(wires[i], "wire caches must be released before their collision source dies");
-                Assert.IsFalse(lineMeshes[i], "uploaded wire ribbons must be released too");
+                Assert.IsFalse(lineMeshes[i], "uploaded wire ribbons must be released before their collision source dies");
             }
-            Assert.AreEqual(0, Field<IDictionary>(viewport, "wireCache").Count);
             Assert.AreEqual(0, Field<IDictionary>(ribbons, "entries").Count);
         }
 

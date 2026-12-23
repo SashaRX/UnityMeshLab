@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, remarks.Count);
             StringAssert.Contains("1%", remarks[0]);
             StringAssert.Contains("2 joined", remarks[1]);
-            StringAssert.Contains("0.4", remarks[2]);
+            StringAssert.Contains("An opening of 40 cm is closed", remarks[2]);
             Assert.IsTrue(CollisionReport.HasWarning(node));
             Assert.IsFalse(CollisionReport.Failed(node));
         }
@@ -38,7 +38,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Wall: simplified mesh, 800 → 12 tris", CollisionReport.Headline(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(1, remarks.Count);
-            StringAssert.Contains("asked for 0.01", remarks[0]);
+            StringAssert.StartsWith("Fit: at most 8 mm (0.4% of the size), 1 mm on average; asked for 1 cm", remarks[0]);
             Assert.IsFalse(CollisionReport.HasWarning(node));
         }
 
@@ -134,6 +134,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(surface, 0);
             var preset = CollisionPresets.All[surface];
             Assert.AreEqual("Surface", preset.name);
+            Assert.AreEqual("Ground / Shell", preset.Shown, "the window has a group of tabs called Surface");
             Assert.AreEqual(CollisionSimplifier.DefaultTriangles, preset.simplified.targetTriangles);
             Assert.AreEqual(CollisionSimplifier.BudgetMaxError, preset.simplified.maxError);
             Assert.AreEqual(CollisionSimplifier.DefaultFeatureAngle, preset.simplified.featureAngle);
@@ -195,7 +196,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 shape = "hull", corners = 14, air = .25f, size = 2,
             };
             Assert.AreEqual("Chair_LOD0: hull of 14 corners, 5,200 → 24 tris", CollisionReport.Headline(node));
-            CollectionAssert.AreEqual(new[] { "Stands up to 0.25 units from the model (12.5% of its size): one convex shape closes what is hollow or bent in it" },
+            CollectionAssert.AreEqual(new[] { "Stands up to 25 cm from the model (12.5% of its size): one convex shape closes what is hollow or bent in it" },
                 CollisionReport.Remarks(node));
             Assert.IsFalse(CollisionReport.HasWarning(node));
             node.shape = "capsule";
@@ -210,7 +211,7 @@ namespace SashaRX.UnityMeshLab.Tests
             node.modelLimit = 400;
             node.raisedTo = .045f;
             Assert.IsTrue(CollisionReport.HasWarning(node));
-            Assert.AreEqual("Tolerance raised to fit the model's limit of 400 triangles: a part stands up to 0.045 units from the model, 1.5× the tolerance",
+            Assert.AreEqual("Tolerance raised to fit the model's limit of 400 triangles: a piece stands up to 4.5 cm from the model, 1.5× the tolerance",
                 CollisionReport.Remarks(node)[1]);
         }
 
@@ -268,15 +269,15 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AProxySaysItsPartsAndTheToleranceAskedFor()
         {
             var node = Proxy();
-            Assert.AreEqual("Chair_LOD0: proxy of 9 parts (6 boxes, 1 hull, 2 surfaces), 5,200 → 132 tris", CollisionReport.Headline(node));
+            Assert.AreEqual("Chair_LOD0: proxy of 9 pieces (6 boxes, 1 hull, 2 surfaces), 5,200 → 132 tris", CollisionReport.Headline(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(1, remarks.Count);
-            StringAssert.StartsWith("Fit: at most 0.02 units", remarks[0]);
-            StringAssert.EndsWith("; tolerance 0.03", remarks[0]);
+            StringAssert.StartsWith("Fit: at most 2 cm (1% of the size), 5 mm on average", remarks[0]);
+            StringAssert.EndsWith("; tolerance 3 cm", remarks[0]);
             Assert.IsFalse(CollisionReport.HasWarning(node));
             node.boxes = 1;
             node.hulls = node.surfaces = 0;
-            Assert.AreEqual("Chair_LOD0: proxy of 1 part (1 box), 5,200 → 132 tris", CollisionReport.Headline(node));
+            Assert.AreEqual("Chair_LOD0: proxy of 1 piece (1 box), 5,200 → 132 tris", CollisionReport.Headline(node));
         }
 
         [Test]
@@ -288,8 +289,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(CollisionReport.HasWarning(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(3, remarks.Count);
-            Assert.AreEqual("3 parts smaller than 0.08 units left out", remarks[1]);
-            Assert.AreEqual("1 part inside another part's shape left out", remarks[2]);
+            Assert.AreEqual("3 pieces smaller than 8 cm left out", remarks[1]);
+            Assert.AreEqual("1 piece inside another piece's shape left out", remarks[2]);
         }
 
         [Test]
@@ -301,7 +302,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(CollisionReport.HasWarning(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(2, remarks.Count);
-            Assert.AreEqual("Tolerance raised to fit Max Triangles of 150: a part stands up to 0.045 units from the model, 1.5× the tolerance", remarks[1]);
+            Assert.AreEqual("Tolerance raised to fit Max Triangles of 150: a piece stands up to 4.5 cm from the model, 1.5× the tolerance", remarks[1]);
             node.triangleLimit = 100;
             node.raisedTo = .0675f;
             node.overLimit = true;
@@ -318,7 +319,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ru-RU");
                 StringAssert.EndsWith("1,200 → 60 tris", CollisionReport.Headline(Hulls()));
-                StringAssert.StartsWith("Fit: at most 0.02 units (1% of the size)", CollisionReport.Remarks(Hulls())[0]);
+                StringAssert.StartsWith("Fit: at most 2 cm (1% of the size)", CollisionReport.Remarks(Hulls())[0]);
             }
             finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
         }
@@ -330,12 +331,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(CollisionReport.Engines(node), "V-HACD asked for: no line.");
             node.coacdParts = 4;
             node.notClosedParts = 1;
-            Assert.AreEqual("CoACD: 4 parts; V-HACD: 1 part not closed (open edges or holes)", CollisionReport.Engines(node));
+            Assert.AreEqual("Cut by planes: 4 groups; by voxels: 1 group, not closed (open edges or holes)", CollisionReport.Engines(node));
             CollectionAssert.Contains(CollisionReport.Remarks(node), CollisionReport.Engines(node));
             node.overBudgetParts = 2;
-            StringAssert.EndsWith("; V-HACD: 2 parts of pieces apart, more than Max Hulls", CollisionReport.Engines(node));
+            StringAssert.EndsWith("; by voxels: 2 groups, of more separate pieces than Max Hulls", CollisionReport.Engines(node));
             node.coacdUnavailable = true;
-            StringAssert.Contains("V-HACD decomposed every part", CollisionReport.Engines(node));
+            StringAssert.Contains("every group of pieces was cut by voxels", CollisionReport.Engines(node));
+            StringAssert.EndsWith(NativeLibraryWords.Update, CollisionReport.Engines(node), "what to do about it");
         }
 
         [Test]
@@ -397,7 +399,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Rubble: wrap of 2 pieces, 5,000 → 340 tris", CollisionReport.Headline(node));
             var remarks = CollisionReport.Remarks(node);
             Assert.AreEqual(1, remarks.Count);
-            StringAssert.StartsWith("Cells of 0.05 units", remarks[0]);
+            StringAssert.StartsWith("Cells of 5 cm", remarks[0]);
             StringAssert.EndsWith("; 3 pieces smaller than the detail left out", remarks[0]);
             Assert.IsFalse(CollisionReport.HasWarning(node));
         }
@@ -417,22 +419,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void AMeshTakenApart_SaysSo_AndAnElementKeptInOneMeshSaysThat()
+        public void AMeshTakenApart_SaysSo_AndAPieceKeptInOneMeshSaysThat()
         {
             var apart = new CollisionReport.Node { path = "Chair", built = CollisionReport.Built.Apart, apart = 7 };
-            Assert.AreEqual("Chair: its 7 elements are parts of their own", CollisionReport.Headline(apart));
+            Assert.AreEqual("Chair: its 7 pieces are parts of their own", CollisionReport.Headline(apart));
             Assert.IsTrue(CollisionReport.Empty(apart));
             Assert.IsEmpty(CollisionReport.Remarks(apart));
 
             var rest = new CollisionReport.Node { path = "Chair", built = CollisionReport.Built.Proxy, apart = 2, sourceTriangles = 500, resultTriangles = 60, tolerance = .02f, raisedTo = .02f };
-            StringAssert.Contains("2 of its elements are parts of their own", string.Join("\n", CollisionReport.Remarks(rest)));
+            StringAssert.Contains("2 of its pieces are parts of their own", string.Join("\n", CollisionReport.Remarks(rest)));
 
             var element = new CollisionReport.Node
             {
-                path = "Chair ▸ element 3", built = CollisionReport.Built.Shape, shape = "box", corners = 8, sourceTriangles = 12, resultTriangles = 12,
+                path = "Chair ▸ piece 3", built = CollisionReport.Built.Shape, shape = "box", corners = 8, sourceTriangles = 12, resultTriangles = 12,
                 size = 1f, inOneMesh = true,
             };
-            StringAssert.StartsWith("Chair ▸ element 3: box", CollisionReport.Headline(element));
+            StringAssert.StartsWith("Chair ▸ piece 3: box", CollisionReport.Headline(element));
             StringAssert.Contains("Kept in one mesh", string.Join("\n", CollisionReport.Remarks(element)));
         }
 
@@ -449,12 +451,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(CollisionReport.Empty(node));
             string said = string.Join("\n", CollisionReport.Remarks(node));
             StringAssert.DoesNotContain("Max Shapes", said);
-            StringAssert.Contains("2 elements smaller than 0.04 units left out", said);
-            StringAssert.Contains("1 element inside another's shape left to it", said);
+            StringAssert.Contains("2 pieces smaller than 4 cm left out", said);
+            StringAssert.Contains("1 piece inside another's shape left to it", said);
 
-            node.joinedAt = .0675f;
+            node.joinedAt = .066f;
             Assert.IsTrue(CollisionReport.Joined(node));
-            StringAssert.Contains("Elements joined to fit Max Shapes of 8: a shape stands up to 0.0675 units from the part, 3.4× the tolerance",
+            StringAssert.Contains("Pieces joined to fit Max Shapes of 8: a shape stands up to 6.6 cm from the part, 3.3× the tolerance",
                 string.Join("\n", CollisionReport.Remarks(node)));
 
             var one = new CollisionReport.Node { path = "Crate", built = CollisionReport.Built.Compound, boxes = 1, sourceTriangles = 12, resultTriangles = 12 };
@@ -464,11 +466,11 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void APartWithNothingMade_SaysWhichAndWhy_AndCountsNoTriangles()
         {
-            var kept = new CollisionReport.Node { path = "Body[0]", built = CollisionReport.Built.Kept, why = "a collision mesh made by hand is in the model", sourceTriangles = 900 };
+            var kept = new CollisionReport.Node { path = "Body[0]", built = CollisionReport.Built.Kept, why = "the model already has a collision mesh for it", sourceTriangles = 900 };
             var none = new CollisionReport.Node { path = "Bolt[0]", built = CollisionReport.Built.None, sourceTriangles = 40 };
             var lod = new CollisionReport.Node { path = "Seat[0]", built = CollisionReport.Built.Lod, lod = 2, sourceTriangles = 900, resultTriangles = 120 };
-            Assert.AreEqual("Body[0]: the hand-made collision mesh is kept", CollisionReport.Headline(kept));
-            CollectionAssert.AreEqual(new[] { "Auto: a collision mesh made by hand is in the model" }, CollisionReport.Remarks(kept));
+            Assert.AreEqual("Body[0]: the collision mesh already in the model is kept", CollisionReport.Headline(kept));
+            CollectionAssert.AreEqual(new[] { "Auto: the model already has a collision mesh for it" }, CollisionReport.Remarks(kept));
             Assert.AreEqual("Bolt[0]: no collider", CollisionReport.Headline(none));
             Assert.IsEmpty(CollisionReport.Remarks(none));
             Assert.AreEqual("Seat[0]: LOD2 as it is, 900 → 120 tris", CollisionReport.Headline(lod));
@@ -480,14 +482,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ACollisionMeshMadeByHand_IsSaidToLeaveWithTheSave_OrWhyItStays()
+        public void ACollisionMeshAlreadyInTheModel_IsSaidToLeaveWithTheSave_OrWhyItStays()
         {
             var leaves = new CollisionReport.HandMade { name = "Chair_COL" };
-            StringAssert.Contains("'Chair_COL', made by hand, leaves the FBX with the save", CollisionReport.Line(leaves));
-            StringAssert.Contains("Prepare", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+            StringAssert.Contains("'Chair_COL', already in the model, leaves the FBX with the save", CollisionReport.Line(leaves));
+            StringAssert.Contains("Make Colliders", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+
+            string forNothing = CollisionReport.Line(new CollisionReport.HandMade { name = "Chair_COL", nothingMade = true });
+            StringAssert.Contains("leaves the FBX with the save, and nothing is made in its place", forNothing);
+            StringAssert.DoesNotContain("takes its place", forNothing);
+            StringAssert.DoesNotContain("made here", CollisionReport.Line(new CollisionReport.HandMade { name = "Chair_COL", nothingMade = true, stays = true, holds = "Socket" }));
 
             var shared = new CollisionReport.HandMade { name = "Table_COL", stays = true, part = "Legs", why = "has no collider" };
-            Assert.AreEqual("'Table_COL', made by hand, stays in the FBX beside the collision made here: it is also the collision of Legs, which has no collider",
+            Assert.AreEqual("'Table_COL', already in the model, stays in the FBX beside the collision made here: it is also the collision of Legs, which has no collider",
                 CollisionReport.Line(shared));
 
             var holds = new CollisionReport.HandMade { name = "Crate_COL", stays = true, holds = "Socket" };
@@ -499,7 +506,33 @@ namespace SashaRX.UnityMeshLab.Tests
             string text = CollisionReport.Text(new[] { node }, new[] { leaves, shared });
             StringAssert.Contains("Chair_COL", text);
             StringAssert.Contains("Table_COL", text);
-            StringAssert.DoesNotContain("made by hand", CollisionReport.Text(new[] { node }));
+            StringAssert.DoesNotContain("already in the model", CollisionReport.Text(new[] { node }));
+        }
+
+        [Test]
+        public void ALengthIsSaidInTheUnitAPersonReadsItIn()
+        {
+            Assert.AreEqual("0 mm", CollisionReport.Length(0));
+            Assert.AreEqual("under 0.1 mm", CollisionReport.Length(.00001f));
+            Assert.AreEqual("0.4 mm", CollisionReport.Length(.0004f));
+            Assert.AreEqual("9.5 mm", CollisionReport.Length(.0095f));
+            Assert.AreEqual("1 cm", CollisionReport.Length(.01f));
+            Assert.AreEqual("2.1 cm", CollisionReport.Length(.0213f));
+            Assert.AreEqual("99 cm", CollisionReport.Length(.99f));
+            Assert.AreEqual("1 m", CollisionReport.Length(1f));
+            Assert.AreEqual("12.5 m", CollisionReport.Length(12.5f));
+        }
+
+        [Test]
+        public void ANodeScaledInTheScene_SaysItsLengthsAsTheyLieThere()
+        {
+            // A mesh drawn in centimetres on a node scaled to a hundredth: its units are no metres.
+            var node = new CollisionReport.Node
+            {
+                mesh = "Crate", built = CollisionReport.Built.Shape, shape = "box", corners = 8, sourceTriangles = 12, resultTriangles = 12,
+                air = 2, size = 100, metres = .01f,
+            };
+            StringAssert.StartsWith("Stands up to 2 cm from the model (2% of its size)", CollisionReport.Remarks(node)[0]);
         }
 
         [Test]
@@ -508,7 +541,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("As Above", CollisionReport.Method(CollisionPlan.Method.Inherit));
             Assert.AreEqual("Auto", CollisionReport.Method(CollisionPlan.Method.Auto));
             Assert.AreEqual("LOD", CollisionReport.Method(CollisionPlan.Method.Lod));
-            Assert.AreEqual("Keep Hand-made", CollisionReport.Method(CollisionPlan.Method.Keep));
+            Assert.AreEqual("Keep Existing", CollisionReport.Method(CollisionPlan.Method.Keep));
             Assert.AreEqual("Join", CollisionReport.Method(CollisionPlan.Method.Join));
         }
     }

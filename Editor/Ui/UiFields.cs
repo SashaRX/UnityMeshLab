@@ -49,8 +49,13 @@ namespace SashaRX.UnityMeshLab
 
         internal static void EndColumn(float outer) => column = outer;
 
-        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth) =>
+        /// <param name="landmark">The name the guide knows the setting by where its label is put together from parts; null for the label.</param>
+        internal static void Label(string label, string tooltip, float width = UiTheme.LabelWidth, string landmark = null)
+        {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
+            // The guide points at the setting with its field, not at the words alone.
+            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth);
+        }
 
         internal static float Float(string label, string tooltip, float value)
         {
@@ -109,10 +114,44 @@ namespace SashaRX.UnityMeshLab
                 float text = GUI.skin.label.CalcSize(content).x;
                 float width = CheckLabelWidthIn(column, text);
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
+                UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
                 value = Box(value);
                 GUILayout.FlexibleSpace();
             }
             return value;
+        }
+
+        /// <summary>
+        /// A box to tick with its name to the right of it, <paramref name="width"/> px in all: for a row that is something
+        /// to leave in or out (a step of a run) with words of its own after the name, where <see cref="Check"/> is a setting.
+        /// </summary>
+        internal static bool Tick(string label, string tooltip, bool value, float width)
+        {
+            bool now = EditorGUILayout.ToggleLeft(UiContent.Temp(label, tooltip), value, GUILayout.Width(width));
+            UiLandmarks.MarkLast(label, tooltip);
+            if (now != value) UiLandmarks.Pressed(label);
+            return now;
+        }
+
+        /// <summary>
+        /// The box of a row of a list, which has no words of its own: <paramref name="name"/> is what the guide calls it.
+        /// <paramref name="mixed"/>: some of what it stands for is in and some is not; a click then takes all of it in.
+        /// True only when it was clicked: a box showing a mixed value reads as off when it is merely drawn.
+        /// </summary>
+        internal static bool RowTick(ref bool on, string name, string tooltip, bool mixed = false)
+        {
+            EditorGUI.BeginChangeCheck();
+            EditorGUI.showMixedValue = mixed;
+            bool now = Box(on && !mixed);
+            EditorGUI.showMixedValue = false;
+            bool clicked = EditorGUI.EndChangeCheck();
+            // A box without words shows no tooltip of its own: an empty label over it does.
+            GUI.Label(GUILayoutUtility.GetLastRect(), UiContent.Temp("", tooltip));
+            UiLandmarks.MarkLast(name, tooltip);
+            if (!clicked) return false;
+            on = mixed || now;
+            UiLandmarks.Pressed(name);
+            return true;
         }
 
         /// <summary>
@@ -215,11 +254,12 @@ namespace SashaRX.UnityMeshLab
             return value;
         }
 
-        internal static int Popup(string label, string tooltip, int index, string[] options)
+        /// <param name="landmark">As in <see cref="Label"/>.</param>
+        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
+                Label(label, tooltip, landmark: landmark);
                 index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
                 GUILayout.FlexibleSpace();
             }
@@ -267,9 +307,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
-        internal static string Search(string text) =>
-            EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
+        internal static string Search(string text, string tooltip = "Shows only the rows whose name holds these words. Empty: all of them.")
+        {
+            text = EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
                 GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
+            UiLandmarks.MarkLast("Search", tooltip);
+            return text;
+        }
 
         internal static int Layers(string label, string tooltip, int mask)
         {

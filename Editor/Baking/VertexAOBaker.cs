@@ -35,11 +35,14 @@ namespace SashaRX.UnityMeshLab
     public class VertexAOSettings
     {
         public int sampleCount    = 256;
+        // Nothing reads it: the GPU traces rays. It stays for the code that sets it.
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int depthResolution = 512;
         public float maxRadius    = 10f;
         public float intensity    = 1.0f;
         public bool groundPlane   = true;
         public float groundOffset = 0.01f;
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public bool faceAreaCorrection = false;
         public bool backfaceCulling = true;
         public bool useGPU        = true;
@@ -99,6 +102,7 @@ namespace SashaRX.UnityMeshLab
         /// Apply face-area correction as a post-pass on already-baked AO values.
         /// Builds a BVH once and corrects dark vertices on large triangles.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Dictionary<Mesh, float[]> ApplyFaceAreaCorrection(
             Dictionary<Mesh, float[]> rawAO,
             List<(Mesh mesh, Matrix4x4 transform)> meshes,
@@ -169,6 +173,7 @@ namespace SashaRX.UnityMeshLab
 
         // ── Face-area AO correction ──
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static float[] FaceAreaCorrection(
             float[] ao, Mesh mesh, Matrix4x4 xform,
             TriangleBvh bvh, Vector3[] directions, float maxDist,

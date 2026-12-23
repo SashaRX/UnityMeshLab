@@ -9,7 +9,7 @@ namespace SashaRX.UnityMeshLab
     /// Per-renderer mesh state shared across all tools.
     /// Created by <see cref="UvToolContext.Refresh"/> when a LODGroup is selected.
     /// Working meshes are destroyed by <see cref="UvToolHub.OnDisable"/> and
-    /// <c>LightmapTransferTool.ResetPipelineState</c>.
+    /// <c>UvTransferWorkflow.ResetWorkingCopies</c>.
     /// </summary>
     public class MeshEntry
     {
@@ -83,11 +83,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public Texture previewTexture;
 
-        /// <summary>Pipeline step flag — true after UV0 false-seam welding. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after UV0 false-seam welding. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasWelded;
-        /// <summary>Pipeline step flag — true after edge-seam welding. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after edge-seam welding. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasEdgeWelded;
-        /// <summary>Pipeline step flag — true after symmetry-split. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after symmetry-split. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasSymmetrySplit;
 
         /// <summary>
@@ -111,7 +111,24 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Experimental reverse atlas ancestry, valid for the current result only.</summary>
         internal string reverseTransferJson;
 
-        /// <summary>Intermediate transfer solver state. Set during Transfer, cleared on reset.</summary>
+        /// <summary>The entry holds a new UV2 no file has yet: packed, or from the source LOD.</summary>
+        internal bool HasNewUv2 => repackedMesh != null || transferredMesh != null;
+
+        /// <summary>
+        /// The run that made the new UV2, a later run the higher number: a file keeps one mesh for all its copies, and of
+        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>).
+        /// </summary>
+        internal int uv2Run;
+
+        /// <summary>
+        /// Whether a save of the model takes this mesh: it is ticked, or it holds something no file has yet. A save ends
+        /// by releasing every working mesh, so a result left out of it because its mesh was unticked after it was made
+        /// would be lost with nobody told.
+        /// </summary>
+        internal bool TakenBySave => include || HasNewUv2 || writtenChannels != FbxExportIntent.None;
+
+        /// <summary>The state of a transfer solver that is gone; always null.</summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public TargetTransferState transferState;
 
         // ── Pipeline diagnostic outputs (cleared on reset) ──

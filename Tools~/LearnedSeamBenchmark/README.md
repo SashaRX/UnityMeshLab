@@ -148,7 +148,7 @@ and other derived numerical fields remain separate, recomputable processing.
 ## First local training cycle
 
 The geometry-method comparison is closed; its captures, quality scans and renders
-remain the baseline in [the final report](../../Documentation~/UV_GEOMETRY_EXPERIMENT_FINAL.md).
+remain the baseline in [the final report](../../Documentation~/Dev/Uv/SEAM_RESEARCH.md).
 `train.py` is a small FP32 edge-label baseline, not a text LLM or an automatic
 UV system. It uses only the two verified geometry features already prepared.
 SG, source projection features, topology repair and seam-chain/patch decoding

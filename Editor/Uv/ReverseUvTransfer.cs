@@ -41,11 +41,7 @@ namespace SashaRX.UnityMeshLab
             internal bool nativeFootprintSearch = true;
             internal bool reuseOccupancySnapshots = true;
             internal bool burstFootprintRaster = true;
-            // Opt-in: exact, but no corpus gain and slower on Kamaz exclusive (EXPERIMENTS.md).
-            internal bool parallelFamilyValidation = false;
             internal ReverseUvOccupancySearch.Api footprintSearchApi;
-            internal ReverseUvQueryBackend.Mode queryBackend=ReverseUvQueryBackend.Mode.Auto;
-            internal ReverseUvQueryBackend.Api queryApi;
             public bool rotateCharts = true, rotateChartsToAxis;
             internal float seedDensity;
             internal bool repackFinalAtlas;
@@ -762,9 +758,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (targets.Length == 0) return;
             using var projectionTiming = options.performance?.Measure("Face projection", targets[0].lod);
-            using var batch=new ProjectionBatch(charts,options,token);
             var projector = new FaceProjector(donor, charts, options, token);
-            var counters = projector.ProjectInParallel(targets, ref queries) ?? projector.ProjectInOrder(targets, batch, ref queries);
+            var counters = projector.ProjectInParallel(targets, ref queries) ?? projector.ProjectInOrder(targets, ref queries);
             options.performance?.Record("Chart bounds tested", 0, counters.candidates, targets[0].lod);
             options.performance?.Record("Parent footprint coverage", counters.footprintTicks, counters.footprintCalls, targets[0].lod);
         }

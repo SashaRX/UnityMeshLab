@@ -1,8 +1,8 @@
 # Structural collision generation
 
-The Collision tab starts its convex mode with **Structural: Boxes + Profiles**.
-Use **Detailed** for the original whole-mesh V-HACD route, or **Coarse Parts** for
-element preparation followed by V-HACD.
+The Collision tab starts its *Cut into Convex Pieces* way with **Structural**: boxes and profiles
+where they follow, the rest cut. Use **Detailed** for the whole mesh cut in one go, or **Coarse
+Pieces** for nearby pieces prepared, grouped and cut without the simple shapes.
 
 Structural generation follows the selected source LOD hierarchy in child order.
 Each renderer node is an independent boundary, including separate instances of a

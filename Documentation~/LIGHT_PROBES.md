@@ -1,34 +1,40 @@
 # Light Probes
 
 Open **Tools → Mesh Lab → Open Mesh Lab → Light Probes**. The tab calculates where
-light probes belong in an interior, lets you edit the result, and writes it to a
-`LightProbeGroup`. Calculating and editing change nothing in the scene: the only
-change is **Write**, one Undo step.
+light probes belong in a level's rooms and on its open ground, lets you edit the
+result, and writes it to a Light Probe Group. Calculating and editing change
+nothing in the scene. What changes it, each in one Undo step: **Write**, and in
+the **Groups** step a group's tick and **Remove Duplicates**.
 
-The tab works in steps, the buttons at its top: **Areas** (optional: which parts
+The tab works in steps, the column at its left: **Areas** (optional: which parts
 of the scene are street, rooms or left out, the volume the calculation stays in,
-and what the scene's structure says about its rooms), **Calculate** the rooms and the open
-space, take the result into the **Draft** and edit it in the Scene view, **Write**
-the draft to a group, and **After Bake** **Find Dark Probes** points at the probes
-that came out black. A panel in the Scene view holds the legend, the toggles for
-links, problem places and dark probes, and **Next problem ›**.
+and which rooms the hierarchy and the geometry show), **Calculate** the rooms and
+the open ground, **Draft** (take the result, edit it in the Scene view, write it
+to a group), and **After a Bake** (which probes came out dark, which are not
+needed, where one is missing). **Groups** lists the scene's groups. A panel in the
+Scene view holds the legend, the toggles for links, problem places and dark
+probes, and **Next problem ›**; **Scene Panel** in the header takes it off and
+leaves the probes drawn, **Show in Scene** beside it turns all of the tab's
+drawing off.
 
 ## What the calculation needs from a scene
 
-A scene is read by its **Scene Rules** (the button over the steps, at the right, or
-**Edit → Project Settings → Mesh Lab**). One set of rules serves the whole project:
+A scene is read by its **Scene Rules** (the button in the header, or
+**Edit → Project Settings → Mesh Lab → Scene Rules**). One set of rules serves
+the whole project:
 
 | Rule | Default | Meaning |
 |---|---|---|
-| Zone prefix | `Area_` | An object whose name starts with it, with renderers under it, is a room |
-| Architecture containers | `StaticModules` | Children of a room holding its walls, floors, ceilings |
-| Object containers | `StaticModules`, `StaticProps`, `DynamicProps` | Children of a room holding what stands in it |
-| Glass words | `glass` | A material with one of these in its name is glass |
-| Transparent is glass | on | A transparent material is glass too |
-| Ignored namespaces | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
-| Probe at centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers, or two at the sides of a leaf in the bake (below) |
-| Reference root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
-| Player layer | 3 | Colliders that collide with this layer stop the player |
+| Room Name Prefix | `Area_` | An object whose name starts with it, with renderers under it, is a room |
+| Open Ground Container | `OutdoorArea` | An object named as a room under (or itself) one of this name is the street, not a room |
+| Shell Container | `StaticModules` | Children of a room holding its walls, floors, ceilings |
+| Object Container | `StaticModules`, `StaticProps`, `DynamicProps` | Children of a room holding what stands in it |
+| Glass Word | `glass` | A material with one of these in its name is glass |
+| Transparent Is Glass | on | A transparent material is glass too |
+| Ignored Namespace | `MagicLightProbes` | Objects carrying components of these namespaces are skipped |
+| Probe at Centre | none | An object carrying a component of one of these types (class name, or with its namespace) gets a probe at the centre of its moving renderers, or two at the sides of a leaf in the bake (below) |
+| Reference Root | `Probs` | Hand-placed probes under an object of this name are compared with the result |
+| Player Layer | 3 | Colliders that collide with this layer stop the player |
 
 A room is the object, not its name. Where buildings repeat a module's room
 names, each room is known by its path in the Hierarchy
@@ -80,19 +86,22 @@ its probe at the centre.
 
 **Calculate** is for enclosed rooms. A room open to the outside is reported as
 not enclosed (see below) and gets fewer useful probes. The ground outside the
-rooms has its own calculation, **Open Space** (below).
+rooms is the other half of the same calculation, the **open ground** (Open
+Space, below).
 
 ## Areas
 
 An area is a part of the open scene picked by hand, kept per scene under
-`Library/MeshLab/ProbeAreas` (never in the scene or in git). **+ Street**,
-**+ Rooms**, **+ Exclude** and **+ Volume** add one; each picks the union of:
+`Library/MeshLab/ProbeAreas` (never in the scene or in git). **Street**,
+**Rooms**, **Exclude** and **Volume** under **New area** add one of the objects
+selected in the Hierarchy, or an empty one with none selected; each picks the
+union of:
 
-* objects dragged in from the Hierarchy (found again after a rename or a move; a
-  lost one is listed as missing),
+* objects from the Hierarchy (**Add Selected**; found again after a rename or a
+  move; a lost one is listed as missing),
 * a rule: name prefix, tag and layer, every field that is set must match; the
   highest matching object is picked with all under it,
-* boxes, drawn and moved in the Scene view.
+* boxes (**Add Box**), moved and sized in the Scene view with **Edit** on.
 
 | Kind | What it does |
 |---|---|
@@ -107,7 +116,7 @@ scene rules alone apply.
 ### The calculation's volume
 
 A **Volume** area bounds the whole calculation: draw one box over the part of
-the level that matters, or drag in the object that holds it (its box is the box
+the level that matters, or add the object that holds it (its box is the box
 around its renderers and colliders). Several boxes and objects make one volume.
 While a Volume area is on:
 
@@ -128,11 +137,12 @@ Areas step warns about it. Add a box or a geometry-bearing object before
 calculating, or switch the Volume off.
 With no Volume area the whole scene is calculated, as before.
 
-### Scene structure
+### Rooms from the hierarchy
 
-**Analyse Structure** reads the open scene's hierarchy and says which objects
-are rooms, with nothing listed by hand and no project's names built in. It goes
-by three things a level's hierarchy shows whatever its naming:
+**Look for Rooms** in the fold **Rooms from the hierarchy** of step 1 reads the
+open scene's hierarchy and says which objects are rooms, with nothing listed by
+hand and no project's names built in; **Look Again** reads it anew. It goes by
+four things a level's hierarchy shows whatever its naming:
 
 * **contents**: a room holds its shell, at least three walls and floors (or one
   shell cast as one mesh) standing over half of its own footprint, in a box at
@@ -148,7 +158,7 @@ by three things a level's hierarchy shows whatever its naming:
   one room and things outside it (a level with its one building and its ground)
   is read through to that room;
 * **names**: a folder named like the rooms beside it (`Area_3` next to `Area_0`
-  and `Area_1`) is a room even when its walls are filed elsewhere.
+  and `Area_1`) is a room even when its walls are filed elsewhere;
 * **colliders**: a room it reads by its contents holds at least one collider
   that stops the player, on its meshes or in a folder under it. Meshes with
   nothing to stand on or bump into (background blocks, trees, billboards) are
@@ -158,30 +168,34 @@ by three things a level's hierarchy shows whatever its naming:
 The rooms the project's rules and the areas already name stay as they are. The
 section then shows how many rooms are named and how many it read itself (their
 boxes are drawn in the Scene view while **Show** is on), the start of a name
-most rooms share when it is not the project's zone prefix, and what the rooms
+most rooms share when it is not the project's Room Name Prefix, and what the rooms
 keep their contents under: each name their folders repeat, with what it mostly
 holds (walls and floors, props, nothing baked).
 
-**Take These Rooms** adds one Rooms area named *Rooms by structure* with **By
-structure** ticked: the rooms the structure reads become rooms of the
-calculation, read again at every calculation, so a room added to the scene
-later is taken too. What the rooms keep their walls and floors under is then
-read as their shell whatever it is named, beside the containers the project's
-rules name, and the list of problems below follows at once, without **Analyse
-Again**. Any Rooms area can have **By structure** ticked; switch the area off
-or delete it to go back to the rules alone.
+**Take These Rooms** adds one Rooms area named *Rooms from the hierarchy* with
+the rule **Rooms from the hierarchy** ticked: the rooms the hierarchy shows
+become rooms of the calculation, read again at every calculation, so a room
+added to the scene later is taken too. It is the switch **Rooms from the
+hierarchy** of step 2, on by default: the first **Calculate** in a scene adds the
+area by itself, once. Switched off or deleted it is not added again; after an Undo
+of the adding the next **Calculate** adds it again. (An area of a version before
+this one keeps its old name, *Rooms by structure*.) What the rooms keep their
+walls and floors under is then read as their shell whatever it is named, beside
+the containers the project's rules name, and the list of problems below follows
+at once, without **Look Again**. Any Rooms area can have the rule ticked; switch
+the area off or delete it to go back to the rules alone.
 
-A room the structure reads and the room list has not decided yet goes into the
+A room the hierarchy shows and the room list has not decided yet goes into the
 next **Calculate**, and that calculation decides it by the room's own space
 analysis: a room with a place the player reaches under its own air is ticked
 when the run ends, one with none (a box the player gets to only over its roof
 or a ledge) is no room. It gives its probes up before the open space is read,
 stays unticked, and its box is the open space's; the run's notes name it. A run
 that is cancelled or fails decides nothing. Ticking such a room in the list
-calculates it as a room from then on, and a room of the structure left
+calculates it as a room from then on, and a room of the hierarchy left
 unticked is always the open space's.
 
-Under the summary the section lists what is wrong with the structure for a
+Under the summary the section lists what is wrong with the hierarchy for a
 calculation, each with **Select** for the objects it is about:
 
 | Problem | Meaning |
@@ -195,8 +209,8 @@ calculation, each with **Select** for the objects it is about:
 | Objects in a room's box and filed outside the room | A room's furniture and walls are read from under the room |
 | Outside the calculation's volume | Rooms a Volume area leaves out |
 
-The analysis changes nothing in the scene and nothing in the calculation until
-its rooms are taken.
+Looking for them changes nothing in the scene and nothing in the calculation
+until the rooms are taken.
 
 ## The tab
 
@@ -207,23 +221,25 @@ and Calculate has its button right under it. (Rooms and Open Space were two
 steps; a tab saved on Open Space opens on Calculate.) The chosen step fills the right side: its name, a line
 on what it does, its big action button, a few plain settings and the rest under
 **Fine-tuning** (a fold with **Defaults**; **(changed)** when it differs). A tab
-narrower than 760 px shows the steps as a row of tabs instead. While a
-calculation runs, its bar and **Cancel** stand over the steps.
+too narrow for them shows the steps as a row of tabs instead. While a
+calculation runs, its bar and **Cancel** stand in the strip at the bottom of the
+Mesh Lab window. It goes on while another tab is shown, and one started while
+that strip holds another tab's work waits for its end; only closing the window
+stops it.
 
 Under the header a line beginning **Next:** says what to do now, by what the
 tab holds: Calculate (again when the scene changed), take the result into the
-draft, write the draft to a LightProbeGroup, bake the lighting in Unity, check
+draft, write the draft to a Light Probe Group, bake the lighting in Unity, check
 the bake, refine the draft from it. The button beside it opens the step that is
-done in; for a result not yet taken it takes it at once. Whether the draft is
-written is known for the session only: a draft of a session before counts as
-written until it changes.
+done in; for a result not yet taken it is **Take Result** and takes it at once.
+Whether the draft is written is read from its group: the same probes in the same
+places.
 
 If Refine finishes without changing the draft, Next stops suggesting it for
 the same inputs. It can suggest Refine again after the draft, measurement,
 findings, selected room, thresholds or relevant scene geometry/areas change.
 The hint reuses that completed result; drawing the header does not plan a
-refinement. Undo and Redo still mark the draft as needing Write, including
-when only a LightProbeGroup was restored.
+refinement.
 
 ## Calculate
 
@@ -232,56 +248,62 @@ ground outside them (**Open ground**, below), as one run with one progress bar,
 one **Cancel** and one result (`ProbeRun.Calculation`). The open ground is
 checked with the rooms' new probes and with the draft's probes of the rooms not
 calculated now, as Unity will join them. With no room ticked, the button is
-**Calculate Open Space** and only the open ground is calculated. Cancelled in
-the open ground, the rooms' result stands (cut short, with a note). **Take
-Result into the Draft** brings both halves in, each replacing only its own
+**Calculate Rooms Found + Open Ground** while **Rooms from the hierarchy** or
+**Rooms from the geometry** is there to find some, and **Calculate Open Ground**
+with both off: then only the open ground is calculated. Cancelled in
+the open ground, the rooms' result stands (cut short, with a note) when no result
+stood before the run; else that one comes back. **Take
+Result** brings both halves in, each replacing only its own
 generated probes, and **Save Report** writes the rooms' report and then the
-open ground's. A street area's own **Calculate Open Space** (step 1), the
-right click **Calculate Only This Room** and the found rooms keep their runs.
+open ground's. A street area's own **Calculate This Street** (step 1), the
+right click **Calculate Only This Room** and **Calculate These Rooms** of the
+found rooms keep their runs.
 
-Tick the rooms in the list (Search, **All shown**, **None**, and **Only rooms with
-hand-placed probes** narrow it) and press **Calculate**. The list is a tree like the
-Hierarchy: each room under the objects that hold it. A group's tick ticks every room
-under it (mixed when only some are ticked); folded groups are remembered, and a search
-unfolds everything it keeps. Drag the line under the list to make it taller or shorter;
-the height is kept between sessions. The editor is not blocked;
-the status line names the stage, and **Cancel** stops the run. Rooms too large for
-one voxel grid are calculated one at a time and put together. A room too large
-for one grid alone (over 40 000 000 cells at **Voxel size**) is calculated at
-the coarsest cell that fits, rounded up to the centimetre, up to 0.25 m, the
-same in each pass, and the notes say so (on Level_Plan the Market's hall at
-0.06 m, the Univer's at 0.13 m; both were skipped before). Past 0.25 m it is
-not calculated and the note says why (a background or a whole level filed as a
-room).
+Tick the rooms in the list (Search, **All shown**, **None**; the chips of **Show
+only** narrow it: **No probes**, **Problems**, **Not calculated** and **By hand**,
+the rooms with hand-placed probes) and press **Calculate**. The list is a tree
+like the Hierarchy: each room under the objects that hold it. A group's tick
+ticks every room under it (mixed when only some are ticked); folded groups are
+remembered, and a search unfolds everything it keeps. Drag the line under the
+list to make it taller or shorter; the height is kept between sessions. The
+editor is not blocked; the header names the stage, and **Cancel** stops the run.
+Rooms too large for one voxel grid are calculated one at a time and put
+together. A room too large for one grid alone (over 40 000 000 cells at **Cell
+size**) is calculated at the coarsest cell that fits, rounded up to the
+centimetre, up to 0.25 m, the same in each pass, and the notes say so (on
+Level_Plan the Market's hall at 0.06 m, the Univer's at 0.13 m; both were
+skipped before). Past 0.25 m it is not calculated and the note says why (a
+background or a whole level filed as a room).
 
-Settings. **Player** and **Glass blocks light**, the open ground's **Ground** and
-**Density** are on view; the rest is under one **Fine-tuning**, the rooms'
-sections first, then the open ground's (below). Each group has a picture drawn
-from its values, with a blue handle to drag each measure by; a line under a
-setting says what more or less of it does, and its tooltip holds the detail.
+Settings. **Player** with **Glass blocks light**, **Rooms** (what finds them),
+**Open ground** and **Open ground density** are on view; the rest is under one
+**Fine-tuning**, the rooms' sections first, then the open ground's (below). Each
+group has a picture drawn from its values, with a blue handle to drag each
+measure by; a line under a setting says what more or less of it does, and its
+tooltip holds the detail.
 
 **The player and the scene**
 
-* **Player pose**: Prone, Crouch, Stand or Custom radius and height. It decides
-  where the player can get; prone gets into the most places.
-* **Glass separates light**: on, a glazed opening is a wall to the layout and
+* **Lowest player pose**: Lying, Crouching, Standing or Custom radius and height.
+  It decides where the player can get; lying gets into the most places.
+* **Glass blocks light**: on, a glazed opening is a wall to the layout and
   gets no probes on its outer side. Off, for clear windows the light goes
   through: probes on both sides are blended across it. Either way a window
   whose glass never breaks or opens (no moving object of the rules) is a wall
   like a door that never opens, and gets no probes on its jambs; a pane that
   opens in play keeps them.
 
-**Rooms (Calculate)**
+**Rooms**
 
-* **Voxel size, m**: precision of the space calculation. Half the size is about
-  eight times slower.
-* **Margin around rooms, m**: how far past a room's box the space is looked at.
-* **Small objects as boxes, up to m**: objects smaller than this are taken as
+* **Cell size, m**: the voxel, the precision of the space calculation. Half the
+  size is about eight times slower.
+* **Look around rooms, m**: how far past a room's box the space is looked at.
+* **Small objects as boxes, m**: objects smaller than this are taken as
   their boxes.
-* **Min probe distance, m**: probes of one room in line of sight closer than this
-  are redundant.
-* **Redundancy threshold**: how much the light at the places the player can be at
-  may change when a probe is removed.
+* **Min probe distance, m**: of two probes of one room in line of sight closer
+  than this one is unneeded.
+* **Openness off by less**: a probe is unneeded when the others tell how open its
+  place is to within this. 0: none is.
 * **Fill every, m** (3 by default; 0: off): volume fill. The corners, openings
   and furniture put probes along the walls and round objects; the open middle
   of a room gets a probe wherever a place is further than this from every other
@@ -309,10 +331,11 @@ setting says what more or less of it does, and its tooltip holds the detail.
   same switch prefers the brightest active Bakery Direct Light as the single
   sun, with an approximate angular width from Shadow Spread; otherwise the
   Unity sun is used. The Bakery sun skips the reference root and ignored objects.
-  **Defaults** of Fine-tuning leave the switch as it is. Bakery Sky Light has no local probe and its cubemap is not
-  sampled by this visibility solver.
+  **Defaults** of Fine-tuning turn the switch on again. Bakery Sky Light has no local
+  probe and its cubemap is not sampled by this visibility solver.
 
-**Open ground (in Calculate)**: on view, **Ground** (below) and **Density**:
+**Open ground**: on view, what of it is calculated (below) and **Open ground
+density**:
 *Sparse*, *Balanced* (the defaults), *Dense* and *Maximum* set the places allowed
 to fail (15, 8, 4, 2 %) and how far apart new pairs and crossings stand (2 / 1.5,
 1.5 / 0.75, 1 / 0.5, 0.75 / 0.5 m) for the placement by rounds, where other
@@ -320,21 +343,26 @@ values read as Custom, and for the placement by structure (the default) how far
 apart its probes stand: 1.5, 1, 0.7 and 0.5 times the spacings below (turns,
 edges, the rim, the support of large volumes, the shadow's slanted side;
 `ProbeDensity`). The distance under which two probes are one stays. Under
-**Fine-tuning**, only with **Placement** at *By rounds (old)*, in the order of its steps:
+**Fine-tuning**, only with **Placement** at *By rounds (old)* (**Placement** itself
+is on view with Show Debug UI on, or while the old way is chosen), in the order of
+its steps:
 
-1. *Start*: **Largest gap, m** (no two probes of the open ground further
-   apart) and **Where light changes** (probes at the edge of what is overhead
+1. *Start*: **Grid step, m** (no two probes of the open ground further
+   apart) and **Extra where light changes** (probes at the edge of what is overhead
    and by the ways into rooms).
-2. *Goal*: **Places allowed to fail, %** and **Most probes** (0: no budget).
-3. *When a place fails*: **Sun error allowed** (0.25) and **Sky error
-   allowed** (0.15), the blend of the probes against the light found by rays.
-4. *Rounds*: **Most rounds**; **Pairs of later rounds apart, m** (1.5): a pair
+2. *Goal*: **Allowed wrong places, %** and **Probe limit (0: none)**.
+3. *Wrong place*: **Sun tolerance** (0.25) and **Sky tolerance** (0.15), the
+   blend of the probes against the light found by rays.
+4. *Rounds*: **Max rounds**; **New pairs at least, m** (1.5): a pair
    a round adds stands this far across from the pairs of the rounds before;
-   **Passes across the sun's shadow** (1) and **Crossings of the shadow apart,
-   m** (0.75), see below.
-5. *Clean-up*: **Take out probes no place needs** and **Worse a failing place
-   may get** (0.1).
-6. *Merge*: **Merge closer than, m** (1.25). Last, when every probe is placed
+   **Pairs from, × tolerance** (2): a place gets a pair only when it is off by
+   this many times the tolerance.
+5. *Shadow edges*: **Along the edge, m** (6) and **Under a cover's edge, m** (3),
+   the probes put before the rounds; **Passes** across the sun's shadow (1) and
+   **Crossings at least, m** (0.75), see below.
+6. *Clean-up*: **Remove unneeded** and **Removal tolerance** (0.1), how much
+   worse a failing place may get.
+7. *Merge*: **Merge closer than, m** (1.25). Last, when every probe is placed
    (the passes across the sun's shadow too), two probes or pairs put for
    different places that ended up closer than this across, on one level,
    become one at their middle when no place that passed fails for it and no
@@ -347,12 +375,15 @@ edges, the rim, the support of large volumes, the shadow's slanted side;
 The open ground is Calculate's second half: the probes outside the rooms over
 the ground the player can stand on. It reads the scene by the same rules.
 
-* **Ground** says what is calculated: **Streets** (the Street areas, the default
-  when there are any), **Everything outside rooms** (the box around the colliders
+* The box **Open ground** says what is calculated: **Streets** (the Street areas,
+  the default when there are any), **Outside rooms** (the box around the colliders
   that stop the player and are filed under no room, streets or not) or
-  **Selected objects** (the box around the colliders of the objects selected in
+  **Selection** (the box around the colliders of the objects selected in
   the Hierarchy, so a part of a large scene can be calculated alone). A selection
-  never narrows the run unless Selected objects is chosen.
+  never narrows the run unless **Selection** is chosen. A choice with nothing to
+  take (**Selection** and nothing selected, **Streets** and no Street area) falls
+  back to the streets, or to everything outside the rooms, and a line under the
+  buttons says so.
 * The rooms in the region are left to **Calculate**: no probe of the open space
   is put inside a room's box. A room that is selected (or holds a selected
   object) is taken as open space, for a yard filed as a room.
@@ -374,17 +405,16 @@ the ground the player can stand on. It reads the scene by the same rules.
   or a ledge is a piece of its own, and one smaller than that tenth gets no
   probes (a roof larger than it is kept); a note counts what was left out.
 * A street filed like a room (an object named as a zone, `Area_0_0` under
-  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Light
-  Probes: Scene ▸ **Open Ground Container** names the objects whose zones are
+  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Scene
+  Rules ▸ **Open Ground Container** names the objects whose zones are
   streets. Such a zone is not offered as a room either.
-* A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
-  the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
-  would stand inside a model moves to the nearest free place of its cell.
-
-* Where the light changes within a step the lattice is made finer, a node every
-  2 m: on both sides of the edge of what is overhead (a canopy, a roof, a
-  bridge, a crown; anything seen within 30 m straight up), and on the doorstep
-  of a room, where the rooms' own probes begin. A note counts both.
+* By rounds, the start is sparse: no two neighbours of one level further apart
+  than **Grid step** (12 m), each place with a probe 0.5 m over the ground and one
+  2.5 m over it, lower under a canopy, per floor. A probe that would stand inside a
+  model moves to the nearest free place by it. Where the light changes (**Extra
+  where light changes**) probes stand about 6 m apart: on both sides of the edge of
+  what is overhead (a canopy, an arcade, a bridge), and by the ways into rooms,
+  where the rooms' own probes begin.
 
 The result is drawn like the rooms' one and goes into the draft with **Take
 Result**. The draft keeps the two apart: a new lattice replaces the lattice, a
@@ -478,10 +508,11 @@ support among them, on their side of the wall, the most-blamed probes first,
 48 at a time, each probe tried once. A support a place of the street, a room's
 point by its opening or a point round the rooms that passed fails for goes
 back, and a round that leaves no fewer points failing goes back whole. The
-supports are pinned and count in the budget. **Compose** in the settings turns
-it off. On Level_Plan with the street at most 2,868 probes: 166 supports, the
-rooms' failing points from 2.45 % to 1.88 %, every point from 4.46 % to 4.08 %,
-the west vestibule's point from 0.129 to none through the ceiling.
+supports are pinned and count in the budget. `ProbeOutdoorSettings.Compose`
+turns it off (in code, not in the tab). On Level_Plan with the street at most
+2,868 probes: 166 supports, the rooms' failing points from 2.45 % to 1.88 %,
+every point from 4.46 % to 4.08 %, the west vestibule's point from 0.129 to none
+through the ceiling.
 
 #### Inspect a point
 
@@ -506,7 +537,7 @@ share the classes.
 | Orange | Corners | Wall corners and protrusions of a room; the outer and inner corners of buildings in the open space |
 | Blue | Props | Over furniture, low beside it and at its edges |
 | White | Fill | The space between the other probes: the open middle of a large room (**Fill every, m**), the open ground between the places where the light changes, its rim, and what the checks add (coverage, isolation, a place outside the probes or lit through a wall) |
-| Green | Light | Where the light changes: both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side; the pool of light of a baked lamp (**Probes at lamps**); in the open space the edge of a cover, the edge of the sun's shadow and the way into a room |
+| Green | Light | Where the light changes: both sides of a door; a window without glass (or with glass, when glass does not separate light) also gets a pair on its outer face, and a door into a part of the scene filed under no room gets its room side; the pool of light of a baked lamp (**Unity lamps**, **Bakery lights**); in the open space the edge of a cover, the edge of the sun's shadow and the way into a room |
 | Magenta | By hand | Placed by hand |
 | Cyan | Moving | At the centre of a moving object, or at a side of its leaf in the bake (Probe at Centre) |
 
@@ -563,18 +594,19 @@ light and the probe occlusion it holds that its neighbours do not predict, so
 the probe at the edge of a shadow is the one that stays.
 
 Click a probe to read why it is there and how it was checked. **Links** draws the
-lines between the probes Unity blends light between, as a `LightProbeGroup` shows
-them. **Hand-placed** compares with the probes under the reference root: a circle
+lines between the probes Unity blends light between, as a Light Probe Group shows
+them. **Hand-placed** compares with the probes under the Reference Root: a circle
 is a hand-placed probe, a cross is one with no calculated probe near it.
 
-**Problems** lists, by room, the places the player can be at that are outside
-the probes or get light from behind a wall; **Show ›** walks the camera through a
-room's places. Room remarks follow: a room that is not enclosed, glazed openings,
-door leaves taken as walls, and the ways out into a part of the scene filed under
-no room (a stairwell, a corridor without a zone). A probe is never put outside
-its own room's box: a corner found further out is turned down. A room the calculation could not
-start in (no floor of its own with room over it inside its box) gets no probes and a
-note saying so: its floor is usually filed under another room, or has no collider.
+**Places to look at** lists, by room, the places the player can be at that are
+outside the probes or get light from behind a wall; **Show ›** walks the camera
+through a room's places. **Notes of the calculation** follow: a room that is not
+enclosed, glazed openings, door leaves taken as walls, and the ways out into a
+part of the scene filed under no room (a stairwell, a corridor without a zone).
+A probe is never put outside its own room's box: a corner found further out is
+turned down. A room the calculation could not start in (no floor of its own with
+room over it inside its box) gets no probes and a note saying so: its floor is
+usually filed under another room, or has no collider.
 
 If the scene's geometry, colliders or hierarchy change during or after the
 calculation, a warning says the result is out of date and **Take Result** is
@@ -618,14 +650,17 @@ scene under `Library/` and survives closing the editor.
 * **Take Result** puts the calculated probes into the draft. Probes you added,
   moved or pinned stay, and a place you deleted a probe from stays empty. Two
   probes of the result closer than 0.1 m come in once.
-* **Load** brings in the probes of the `LightProbeGroup` selected in the
+* **Load Group** brings in the probes of the Light Probe Group selected in the
   Hierarchy, to edit them and write them back (asked first when the draft holds
   probes). A group carries no rooms and no purposes, so its probes stand as
   placed by hand. The next **Take Result** replaces them where the calculation
   worked, in the rooms it calculated and on the open ground outside every room,
   and leaves those in the rooms left unticked and every pinned one; the
   Calculate step says so while the draft holds such probes.
-* **Clear** empties the draft (Undo brings it back).
+* **Pin All** pins every probe of the draft, so that a later **Take Result** keeps
+  them all.
+* **Clear** empties the draft (Undo brings it back, also after another tab was shown, while the
+  scene and the window stay open).
 
 With **Editing in Scene** on: click selects a probe, Shift+click adds to the
 selection, the arrows move it, Ctrl+click on a surface puts a new probe 15 cm off
@@ -649,15 +684,16 @@ were at the press: edit the draft and it is gone.
 
 ### Write
 
-**Write to** is the `LightProbeGroup` whose probes the draft replaces; empty
-makes a new group at the root of the scene. The draft is what the group holds
+**Group** in the box **Write to** is the Light Probe Group whose probes the draft
+replaces; empty makes a new group at the root of the scene (**Create a Light Probe
+Group and Write**). The draft is what the group holds
 after the write: when it does not hold some of the group's probes (probes added
 at the gaps after a bake into a draft that never loaded the group), the panel
 says how many the write takes away. Load the group into the draft first to keep
 them, or write the draft as a new group beside it. Writing is one Undo step. Other probe
 groups of the scene are listed with a warning: they stay and are blended with
-the new one, and the tab does not touch them, so switch off or delete the ones
-no longer needed yourself.
+the new one, and a write never changes them. Untick the ones no longer needed in
+the **Groups** step: a bake then leaves them out.
 
 ## After a bake
 
@@ -666,13 +702,14 @@ much darker than their neighbours, usually a probe inside a model or behind a
 wall. A dark probe is one whose average light (the constant term of its
 spherical harmonics, as luminance) is at most 0.001, or is lower than the median
 of its neighbours (the probes it shares a tetrahedron edge with, the ones Unity
-blends it with) divided by **Darker than neighbours, times** (5 by default; the
-slider changes the list at once, without reading the bake again).
+blends it with) divided by **Dark: times darker** (5 by default, under
+**Fine-tuning**; the slider changes the list at once, without reading the bake
+again).
 
 Three kinds are told apart, each with its own ring colour in the Scene view and
-picked by **Kind**: **exactly 0 0 0** (magenta: every coefficient is zero,
-nothing reached the probe or it was never baked), **black** (red: almost no
-light, but not nothing) and **darker than neighbours** (orange: lit, but many
+picked by **Kind**: **No light data** (magenta: every coefficient is zero,
+nothing reached the probe or it was never baked), **Black** (red: almost no
+light, but not nothing) and **Darker than neighbours** (orange: lit, but many
 times darker than the probes around it).
 
 **Room** narrows the list and the marks to the dark probes inside one room's box
@@ -682,8 +719,8 @@ findings. **Show** frames one. **To Draft** selects the probe in the draft, to
 move or delete it and write the group back; a draft that does not hold the probe
 is replaced by the probe's group, asked first.
 
-After a group is written, the tab warns that the baked probes are the ones from
-before the write, until the next bake. The mark is kept only while the editor
+After a write that changed a group, the tab warns that the baked probes are the
+ones from before it, until the next bake. The mark is kept only while the editor
 runs: after a restart or a script reload there is no warning, though the bake
 is still the old one.
 
@@ -727,25 +764,27 @@ casts no shadows.
   `moving.tsv` (the Probe at Centre probes, centres and leaf sides, and why an
   object got none).
 
-### Interpolation
+### Missing and unneeded probes
 
-**Measure Interpolation** asks of every baked probe how well the others tell its
-light. The probe is taken out and its light at its own place interpolated from
-the others the way Unity lights a moving object there: over the tetrahedron of
-the remaining probes that holds the place. The difference against its own baked
-light, over the whole sphere (32 directions, as luminance) and divided by how
-bright the place is (at least 0.02), is its error; the probe occlusion is
-compared too when the bake has it (Shadowmask contains baked shadows of Mixed
-lights, including Point lights; an occlusion change alone does not identify the sun). The probes are coloured so that
-no two of a colour are neighbours, and each colour is taken out at once: their
-holes in the tetrahedralization do not touch, so one tetrahedralization of the
-rest per colour (a few dozen for a level) predicts each probe as if it alone
-were gone.
+**Find Missing and Unneeded Probes** asks of every baked probe how well the
+others tell its light. The probe is taken out and its light at its own place
+interpolated from the others the way Unity lights a moving object there: over
+the tetrahedron of the remaining probes that holds the place. The difference
+against its own baked light, over the whole sphere (32 directions, as luminance)
+and divided by how bright the place is (at least 0.02), is its error; the probe
+occlusion is compared too when the bake has it (Shadowmask contains baked
+shadows of Mixed lights, including Point lights; an occlusion change alone does
+not identify the sun). The probes are coloured so that no two of a colour are
+neighbours, and each colour is taken out at once: their holes in the
+tetrahedralization do not touch, so one tetrahedralization of the rest per
+colour (a few dozen for a level) predicts each probe as if it alone were gone.
 
-* **Missing a probe over** (1 by default): a probe predicted worse than this,
+The thresholds are under **Fine-tuning**:
+
+* **Missing: light off by** (1 by default): a probe predicted worse than this,
   or whose occlusion is off by a half, stands where the light changes faster
   than the probes follow. It is marked red. An edge from it to a neighbour whose
-  light differs as much, at least **Gaps longer than** long (3 m), with no
+  light differs as much, at least **Missing: farther than** long (3 m), with no
   collider between the two, is a **gap**: a green point at its middle, where a
   probe is missing. Through a wall a probe in the middle would mend nothing,
   so such edges are left out, and so are edges whose middle has no floor (a
@@ -760,22 +799,21 @@ were gone.
   threshold. Missing or ambiguous source metadata stays **Shadowmask**.
   The gap's displayed difference is the RMS luminance difference divided by
   the mean brightness of its two ends (at least 0.02), or the largest absolute
-  occlusion-channel difference scaled by **Missing a probe over** / 0.5,
+  occlusion-channel difference scaled by **Missing: light off by** / 0.5,
   whichever is larger. Source attribution changes neither this score nor placement.
 * On a baked level of 6 800 probes the error's median was 0.25 and its 90th
   percentile 0.8; nearly every gap over 3 m crossed the sun's shadow on open
-  ground. With Open Space optimized, such edges are what its target of failing
-  places leaves: a lower **Open space: places allowed to fail** puts probes on
-  both sides of more of them before the bake.
-* **Redundant under** (0.05 by default): a probe predicted better than this
+  ground. A denser **Open ground density** puts probes on both sides of more of
+  them before the bake.
+* **Unneeded: off by less** (0.05 by default): a probe predicted better than this
   gives no light the others do not give already. It is marked grey. The light's
   colour counts as well as its brightness: a probe by a warm lamp among probes
   in white light of the same brightness holds what they do not (the shares of
   red, green and blue of its mean light differ from the predicted ones by more
-  than 0.03) and is not redundant; neither is one whose probe occlusion the
+  than 0.03) and is not unneeded; neither is one whose probe occlusion the
   others miss. A dark place has no colour to tell.
 * A probe on the hull of the others has nothing to predict it and is never
-  redundant; a dark probe (see above) is not a change of light, and the probes
+  unneeded; a dark probe (see above) is not a change of light, and the probes
   it weighs on by more than a quarter are not called short of a probe.
 
 Every probe the others predict has a **value**, 0 to 1: what it holds that they
@@ -796,7 +834,7 @@ What they did is kept with the draft, so Undo gives it back with the probes
 and another room may follow; a probe or a gap is never taken twice from one
 measurement, and a probe next to one taken out stays for the next:
 
-* **Take Redundant Out of the Draft** deletes the redundant probes no two of
+* **Take N Unneeded Out of the Draft** deletes the unneeded probes no two of
   which share a tetrahedron, the one that holds the least first (its value:
   the light, the probe occlusion and the colour the others do not predict,
   each against its threshold, the largest of the three). Each was measured with the probes around it in
@@ -804,8 +842,9 @@ measurement, and a probe next to one taken out stays for the next:
   next measurement. A pinned probe stays, and so does a baked probe the draft
   does not hold (further than 0.1 m from every probe of it). A recalculation
   leaves their places empty, as after Delete.
-* **Add at the Gaps to the Draft** adds a pinned probe in the middle of each
-  gap listed, in the room of the probe the gap starts at.
+* **Add N Missing to the Draft** adds a pinned probe in the middle of each
+  gap listed, in the room of the probe the gap starts at. It is off while the
+  draft is not the group that was baked (see Refine the draft).
 
 Write the draft and bake, then measure again: probes move from where the light
 is told already to where it changes, a round per bake. The measurement is
@@ -815,8 +854,11 @@ groups that are on hold another number of probes than the bake.
 ### Refine the draft
 
 **Refine the Draft from the Bake** does both checks' work on the draft in one
-step and one Undo step. It measures the bake first when **Measure
-Interpolation** was not run on it, then reads what the baked probes hold:
+step and one Undo step. The draft must hold the probes that were baked: with an
+empty draft, or one that holds fewer than half of them, the button is off and says
+to open the baked group in the draft first (**Edit** in the Groups step, or
+**Load Group** in step 3). It measures the bake first when **Find Missing and
+Unneeded Probes** was not run on it, then reads what the baked probes hold:
 
 * A **dark probe** (all zero or black; one only darker than its neighbours
   counts when it stands inside geometry, otherwise it is a lit probe in a
@@ -836,22 +878,22 @@ Interpolation** was not run on it, then reads what the baked probes hold:
   no place the next nearest is tried. With no place at all, a probe inside
   geometry is deleted from the draft and a probe in the open stays where it is
   and is counted in the message.
-* The **redundant probes** that can go at once are deleted, as **Take
-  Redundant Out of the Draft** does, except the neighbours of a dark probe
+* The **unneeded probes** that can go at once are deleted, as **Take N
+  Unneeded Out of the Draft** does, except the neighbours of a dark probe
   that was moved or deleted: their error was measured with that probe in
   place, so they wait for the next bake.
-* A pinned probe is added at each **gap**, as **Add at the Gaps to the Draft**
+* A pinned probe is added at each **gap**, as **Add N Missing to the Draft**
   does, unless the draft has a probe at that place already or a dark probe of
   the same step is moved to within 0.5 m of it.
 
 Inside geometry means a collider at the place (a sphere of 0.05 m) and, where
 the last Calculate measured its whole set, the rendered geometry it read as
 well: a model with no collider holds a probe too. The thresholds are the ones
-set in **Interpolation**, and a room chosen there narrows the refinement to
-that room. Pinned probes and baked probes the draft does not hold are left
-alone, and what was taken from a measurement is kept with the draft, so a
-second press on the same bake changes nothing, also for a dark probe put back
-by hand where the bake had it (pin it, or bake again).
+under **Fine-tuning**, and a room chosen in **Missing and unneeded probes** narrows
+the refinement to that room. Pinned probes and baked probes the draft does not
+hold are left alone, and what was taken from a measurement is kept with the
+draft, so a second press on the same bake changes nothing, also for a dark probe
+put back by hand where the bake had it (pin it, or bake again).
 
 Where the last Calculate measured its whole set by the common measure, the
 draft is measured the same way before and after the change and both are shown
@@ -873,7 +915,7 @@ what is left, a round per bake.
 
 ## Debug view
 
-With **Project Settings → Mesh Lab → Developer → Show Debug UI** on, the result
+With **Project Settings → Mesh Lab → Debug → Show Debug UI** on, the result
 gains **Debug: the voxel grid, every candidate, the run's numbers**: a slice of
 the voxel grid at a chosen layer (geometry, free space, where the player can be,
 not enclosed, openings), the candidates the run rejected with their reasons, and
@@ -881,7 +923,8 @@ the problem places. A run made room by room has no one grid to show.
 
 ### The air's structure (Open Space)
 
-**Open ground: 0 Placement → From the air's structure** (on by default) places
+**Open ground → Placement → By structure** (on by default; the setting is on view
+with Show Debug UI on, or while the old way is chosen) places
 the open ground's probes from the structure of its air instead of the check's
 rounds:
 
@@ -941,7 +984,9 @@ The set is then cleared from the colliders and measured once. **The referee**
 gives a probe only to a heavy error: a player's place outside the probes, or
 one taking more than half its light from behind a wall: an outside place a
 pair, low and high over its floor, a leaking one a probe at the place itself,
-no two within 4 m. The set is then measured whole with the final pass. The settings 1 to 7 of the open ground (the rounds and their merge) are not used.
+no two within 4 m. The set is then measured whole with the final pass. The
+settings 1 to 7 of the open ground (the rounds and their merge) are not used and
+not on view.
 
 With Show Debug UI on, **Air layers in Scene view** in the Debug fold draws one
 layer under the result, the cells round the view's pivot, each in its light's
@@ -951,7 +996,8 @@ read and what the last pass moved and merged.
 
 ### The air's structure (rooms)
 
-**Rooms: placement → From the air's structure** (on by default) places a
+**Rooms: 2 Place the probes → Placement → By structure** (on by default; on view
+as the open ground's is) places a
 room's probes the same way, in place of the candidate generator's corners,
 openings, furniture and fill:
 
@@ -1006,8 +1052,8 @@ openings, furniture and fill:
    and filed under the room it stands in; the air past a door is the
    neighbour's.
 
-The thinning and the tetrahedra after it are as before. Off: the candidate
-generator.
+The thinning and the tetrahedra after it are as before. *By candidates (old)*:
+the candidate generator.
 
 ## Speed: rays in Burst
 
@@ -1046,7 +1092,7 @@ rest.
   everywhere.
 * A result is of the scene at the moment of Calculate; the checks of the draft
   go by the same geometry until the next one.
-* The structure analysis goes by the boxes of the meshes, not by their
+* Reading rooms from the hierarchy goes by the boxes of the meshes, not by their
   triangles: a room built of small pieces only (no piece 1.8 m tall or 1.5 m
   long), or one whose floor is filed under another object, reads as no room,
   and a prop the size of a wall counts as one. It reads active objects down to

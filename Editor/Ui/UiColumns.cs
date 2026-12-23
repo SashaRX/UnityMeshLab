@@ -15,7 +15,8 @@
 //
 // The settings column scrolls by itself, up and down only; the result pane owns its
 // own scrolling (a list draws only the rows in view), so in a wide window it is not
-// wrapped.
+// wrapped. A tab whose settings are long hands its main action as the column's footer:
+// it stands under the scrolling part and is never scrolled out of view.
 using System;
 using UnityEditor;
 using UnityEngine;
@@ -34,6 +35,32 @@ namespace SashaRX.UnityMeshLab
         /// window): it has no height of its own to fill, so a list in it takes a fixed one.
         /// </summary>
         internal static bool ResultStacked { get; private set; }
+
+        // The part of the window a tab is drawn in while something else stands beside it (the guide); 0: all of it.
+        static float BodyWidth { get; set; }
+
+        /// <summary>
+        /// The width a full-window tab has to lay itself out in: the window's, less what stands beside the tab. A tab
+        /// reads this and never <see cref="EditorGUIUtility.currentViewWidth"/>.
+        /// </summary>
+        internal static float WindowWidth => BodyWidth > 0f ? BodyWidth : EditorGUIUtility.currentViewWidth;
+
+        /// <summary>The tab drawn inside has this much of the window's width.</summary>
+        internal static BodyScope Body(float width)
+        {
+            var outer = new BodyScope(BodyWidth);
+            BodyWidth = width;
+            return outer;
+        }
+
+        internal readonly struct BodyScope : IDisposable
+        {
+            readonly float outer;
+
+            internal BodyScope(float outer) => this.outer = outer;
+
+            public void Dispose() => BodyWidth = outer;
+        }
 
         /// <summary>The result pane's width in a window, beside a settings column this wide or under it.</summary>
         internal static float ResultWidthFor(float windowWidth, float settingsWidth) =>
@@ -59,24 +86,34 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="scroll"/> is the tab's to keep.
         /// </summary>
         internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result) =>
-            Draw(key, ref scroll, settings, result, EditorGUIUtility.currentViewWidth);
+            Draw(key, ref scroll, settings, result, WindowWidth);
+
+        /// <summary>
+        /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, with <paramref name="footer"/> (the tab's main
+        /// action) under the settings, in view however far they are scrolled; in a narrow window it follows them.
+        /// </summary>
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, Action footer) =>
+            Draw(key, ref scroll, settings, result, WindowWidth, footer);
 
         /// <summary>
         /// As <see cref="Draw(string, ref Vector2, Action, Action)"/>, in a part of the window
         /// <paramref name="window"/> wide: a step's content beside the list of steps (UiSteps).
         /// </summary>
-        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, float window)
+        internal static void Draw(string key, ref Vector2 scroll, Action settings, Action result, float window, Action footer = null)
         {
             if (Stacked(window))
             {
                 scroll = BeginColumn(scroll);
                 Settings(settings, window);
+                if (footer != null) Settings(footer, window);
                 UiSection.Gap();
                 Result(result, ResultWidthFor(window, window), true);
                 EditorGUILayout.EndScrollView();
                 return;
             }
             float width = SettingsWidthFor(UiSizes.Get(key, UiTheme.SettingsWidth), window);
+            // The first line of either pane stands clear of the row of tabs or of the toolbar over it.
+            GUILayout.Space(UiTheme.PaneTopGap);
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
@@ -84,6 +121,7 @@ namespace SashaRX.UnityMeshLab
                     scroll = BeginColumn(scroll);
                     Settings(settings, width);
                     EditorGUILayout.EndScrollView();
+                    if (footer != null) Settings(footer, width);
                 }
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
                 if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);

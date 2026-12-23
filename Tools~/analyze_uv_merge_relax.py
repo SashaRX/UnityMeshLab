@@ -1,5 +1,5 @@
 """Collect UV merge/relax phase CSVs and plot final per-triangle stretch.
-Usage: python Tools~/analyze_uv_merge_relax.py SCRATCH_PROJECT Documentation~
+Usage: python Tools~/analyze_uv_merge_relax.py SCRATCH_PROJECT OUTPUT_DIRECTORY
 Requires numpy and matplotlib for the standalone UV heatmap.
 """
 import csv

@@ -348,7 +348,7 @@ Unity's FBX Exporter at all (`Editor/Assets/FbxChannelWrite.cs`):
   below 0.125, checks finite/integer/range validity and a common mesh ordinal,
   and bounds every decoded corner against the source document's corner count.
   The tag format supports up to 4096 meshes and fewer than 2^24 corners per mesh;
-  larger documents refuse before saving. See `REPRO_FBX_CORNER_COMPRESSION.md`.
+  larger documents refuse before saving. Why: [section 13](#13-why-the-corner-tags-have-two-digits-kamaz_typhoon).
 * A new UV seam, colour discontinuity or hard edge inside a quad/n-gon triggers
   a local split using the tagged import's exact triangles. Its boundary and
   paired internal edges are audited; adjacent polygons stay intact. Existing
@@ -450,7 +450,7 @@ The hub's `All` save adds or replaces geometry in the same document
 * Nothing is renamed, moved or normalised; a node is removed only when a new
   one takes its name next to the same source (same parent; a same-named node
   in another branch is left alone; a replaced node with children is refused). Hierarchy
-  normalisation stays the explicit Prefab Builder action (the LOD-rebuild path).
+  normalisation stays the explicit LOD Setup action (the LOD-rebuild path).
 * A renderer whose materials differ from the ones its mesh's node gives it
   (Cleanup's material fixes; compared with the prefab source renderer, or for a
   renderer that is no prefab instance with the model's renderer of its name, or
@@ -505,6 +505,13 @@ The hub's `All` save adds or replaces geometry in the same document
 | `All` | LOD-rebuild scenario — every aspect changed |
 | `None` | No-op (logged + early-return) |
 
+A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and
+tangent flags. An intent with anything else in it is refused in the log, nothing written;
+only outside code can ask for one. `ExportFbxPublic` sends an intent with `Hierarchy` or
+`LodGroup` (and `All`) to the full save instead, so it refuses only `Materials` or
+`Collision` without those two; `ExportIsolatedChannelsToFbx` and `ExportToolEntries`
+have no other path and refuse all four.
+
 ### Per-tool intent recipe
 
 | Tool | Intent it produces |
@@ -526,7 +533,7 @@ The hub's `All` save adds or replaces geometry in the same document
 2. **Write to `*.fbx.tmp` first**, then `File.Replace` for
    atomicity. The core handles this — never call
    `ModelExporter.ExportObjects` directly on the source path.
-3. **Pre-export preflight runs inside the core**, not at
+3. **Checks before the write run inside the core**, not at
    call sites. Every caller benefits automatically.
 4. **`.meta` survives the round-trip** via temp backup and
    conditional restore — the core handles this too.
@@ -542,26 +549,12 @@ their index buffer, and the FBX exporter writes whatever topology the
 serialized mesh has — so the clone that reaches `ModelExporter` must be
 imported with `keepQuads = true`:
 
-* **Channel re-save (UV / vertex colours)** — quads and n-gons stay as
+* **Channel re-save (UV / vertex colours / normals / tangents)** — quads and n-gons stay as
   authored except polygons with new internal seams. Those are split locally;
   `keepQuads` is not touched
   (a save that writes UV1 does switch `generateSecondaryUV` off, see above).
-* **Isolated core (normals / tangents / hierarchy / materials intents)** —
-  Phase 1 enables `keepQuads` on the source importer
-  (alongside `isReadable`) before the clone is loaded. `keepQuads` only
-  reshapes the index buffer (4 indices per quad instead of two triangles);
-  vertex order and count are untouched, so the snapshot/clone
-  vertex-count contract holds. The value persists after export (like
-  `generateSecondaryUV = off`) — restoring `false` would triangulate the
-  just-written quad FBX on the next import.
-* **Variant exports** (`ExportVertexColorsToFbxAs`) — the source importer
-  must end the export unchanged, so `keepQuads` is toggled on only for the
-  clone reimport and restored by `FbxExport.ImporterRestoreScope` at method exit —
-  success, every early return and failure alike, a throwing Phase 1 reimport
-  included: the scope is created before Phase 1 and told about each change
-  before the reimport that applies it (the same scope puts `isReadable` back
-  for source re-saves). The new variant file's own importer
-  gets `keepQuads` pinned in Phase 4 so its project view matches the file.
+* **Variant exports** (`ExportVertexColorsToFbxAs`) — written the same way into
+  the new file; the source importer is not changed.
 * **Wide LOD-rebuild path** — already locks `keepQuads` via
   `PrepareImportSettings(lockForFbxOverwrite: true)` before export. Its
   export meshes take topology from the tool's computed result meshes, so
@@ -586,7 +579,7 @@ texture outputs through their texture controls.
 | Tool | Result selected by the footer | FBX write |
 |---|---|---|
 | UV Transfer, LOD Gen, Cleanup | Current included context entries | Shared document save, including UVs, geometry, LODs and collision |
-| Prefab Builder | Same context, freshly validated | Same complete document save |
+| LOD Setup | Same context, freshly validated | Same complete document save |
 | Baking | Computed AO/channel copies or meshes the Colours stack was applied to | Shared selected-channel save; Apply is optional for AO |
 | Collision | Generated collision grouped by source FBX, plus context entries | Sidecar capture followed by shared document save |
 | Foliage | Captured normals/tangents and selected submesh masks | Shared channel writer with shading-selection adapter |
@@ -637,3 +630,63 @@ shared routing, UV1/vertex AO without Apply, source/new export, cancellation,
 preserved channels, independent contexts, multi-FBX collision, Remesh
 maps/materials/GUID/unpacked references, frozen source paths, and failed-writer rollback. Results:
 `_results~/unified-tool-save-20261012/tests-integrated/results.xml`.
+
+## 13. Why the corner tags have two digits: Kamaz_Typhoon
+
+Status: fixed on 2026-10-09. The tag's format and its limits hold for every change to the channel write (section 12).
+
+### Observed failure
+
+Unity 6000.2.6f2, package commit `a795d96`, source importer Mesh Compression Low.
+`Kamaz_Typhoon_LOD0` failed channel export because its corner tags could not be
+decoded. The exporter refused before saving, preserving the original FBX.
+
+The old tag was `(corner, -(meshOrdinal + 1))`. This mesh has 33,744 FBX corners.
+The tagged import's maximum integer error was 0.00390625 at Low, Medium and High,
+exceeding the old 0.002 guard. The earlier 132-corner metal_beam test did not cover
+this range.
+
+### Change
+
+Use `(corner % 4096, -(ordinal * 4096 + corner / 4096 + 1))`. Only the temporary
+tagged document receives these values; source UV0 and importer settings stay
+unchanged. Each varying component's range is bounded by 4095, independently of
+the full corner count. Decode only finite values within 0.125 of an integer,
+validate the low digit and ordinal, and reject a corner outside the source mesh's
+corner count. Allocate the corner table using that source count, including
+corners discarded by the importer.
+
+The format supports 4096 meshes and fewer than 2^24 corners per mesh. Invalid
+tags still refuse the whole write; this does not bypass face-matching guards.
+
+### Verification, 2026-10-09
+
+Actual Unity EditMode run: 102/102 FBX channel, structure and export tests passed.
+The new regression uses a 96x96 quad grid (36,864 corners), checks every written
+UV1 corner, exact source UV0, control points, polygon loops, source bytes and
+importer metadata. It covers compression Off/Low/Medium/High and triangulated
+High import. Both reference-assembly C# builds also passed.
+
+On a copy of the user's Kamaz FBX with all 15 LOD meshes loaded, channel export
+passed at Off, Low and Medium. All 63,658 LOD corners received the expected
+UV1 values; source UV0, control points, polygon loops, source bytes and importer
+metadata were preserved. The live FBX and metadata hashes remained unchanged.
+The real-asset probe used a different constant UV1 value per mesh; the grid
+regression checks corner-specific values.
+
+At High, the same asset is still safely refused: one body LOD0 corner has no
+matching face in the working mesh. This is a separate face-correspondence
+failure, not a tag-decoding failure, and was not bypassed by this fix.
+
+Evidence is local and ignored: `_results~/kamaz-fbx-20261009/` (`tags.log`,
+`write-full.log`, `fbx-tests.xml`, `compile-final.log`). Original FBX SHA256:
+`A157DCF543D60A66BD9FCF07EBAE96B56EEFCF14F52E18385FC3E622085BD48B`.
+
+### Transfer warning remains separate
+
+The supplied log also reports 30 collapsed/sliver target shells. This change
+only fixes corner transport during export; it does not repair those UVs.
+A current-state capture from the live project completed, but contained no
+repacked/transferred meshes or historical pairs. It cannot reproduce that run;
+arm Capture Next Transfer Run before repeating the pipeline to retain its exact
+inputs, settings, hints and outputs.

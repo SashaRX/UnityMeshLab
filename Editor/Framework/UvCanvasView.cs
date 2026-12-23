@@ -37,6 +37,7 @@ namespace SashaRX.UnityMeshLab
 
         // Constants & Palette
         public const float UV_LO = -4f, UV_HI = 5f;
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public const int BATCH = 4000;
         public const int MAX_TRI = 500000;
 
@@ -158,7 +159,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// When non-zero, validation fill/overlay draws only triangles whose TriIssue
         /// intersects this mask. When zero (default) every triangle is drawn.
-        /// Toggle bits via the Validation Overlay UI in LightmapTransferTool.
+        /// Set by UV2 Transfer's Quality box (Show only in the canvas).
         /// </summary>
         public TransferValidator.TriIssue ValidationFilterMask = TransferValidator.TriIssue.None;
 
@@ -262,7 +263,7 @@ namespace SashaRX.UnityMeshLab
         {
             disposed = false;
             geometry.Ready = () => RequestRepaint?.Invoke();
-            shellColors.Ready = () => { ++PreviewRevision; PreviewReady?.Invoke(); RequestRepaint?.Invoke(); };
+            shellColors.Ready = () => { PreviewReady?.Invoke(); RequestRepaint?.Invoke(); };
             SetPreviewUpdates(PollPreviewJobs, true);
             VertexChannels.Changed += InvalidateInspection;
             VertexChannels.ManyChanged += InvalidateInspections;
@@ -462,12 +463,7 @@ namespace SashaRX.UnityMeshLab
                         else if (hasFill)
                             FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
 
-                        HashSet<int> bdr = ShowBorder ? entry.transferState?.borderPrimitiveIds : null;
-                        if (ShowBorder)
-                        {
-                            if (bdr != null && bdr.Count > 0) GlBdr(cx,cy,sz, uvs,tri,fN,uN, bdr);
-                            else GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
-                        }
+                        if (ShowBorder) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
                         if (ShowWireframe) GlWr(cx,cy,sz, uvs,tri,fN,uN);
                     }
 
@@ -499,6 +495,7 @@ namespace SashaRX.UnityMeshLab
         /// viewer over the model. Wire is left to the 3D view (true 3D lines). Returns
         /// the texture (reusing target when its size fits) or null when GL is unavailable.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public RenderTexture RenderUvLayer(UvToolContext ctx, Mesh mesh, MeshEntry entry, RenderTexture target, int size)
             => RenderUvLayer(ctx, mesh, entry, target, size, true);
 
@@ -570,12 +567,7 @@ namespace SashaRX.UnityMeshLab
             else if (!CheckerEnabled && AttributeFillVisible) GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
             else if (CurrentPreviewMode == PreviewMode.Shells3D) GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
             else if (hasFill) FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
-            if (ShowBorder && drawBorders)
-            {
-                HashSet<int> bdr = entry?.transferState?.borderPrimitiveIds;
-                if (bdr != null && bdr.Count > 0) GlBdr(cx, cy, sz, uvs, tri, fN, uN, bdr);
-                else GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
-            }
+            if (ShowBorder && drawBorders) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
         }
 
         /// <summary>The spot-mode info panel for a hit found in the 3D canvas.</summary>
@@ -1118,6 +1110,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void GlBdr(float ox, float oy, float sz, Vector2[] uv, int[] t, int fN, int uN, HashSet<int> bp)
         {
             Color c=new Color(1f,.3f,0f,.35f);
@@ -1170,6 +1163,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void GlOutlineShell(float ox, float oy, float sz, Vector2[] uv, int[] t, int uN, PreviewShellData cache, int shellId, Color color)
             => GlOutlineShell(ox, oy, sz, uv, t, uN, cache, shellId, color, null, null);
 
@@ -1315,7 +1309,6 @@ namespace SashaRX.UnityMeshLab
         PreviewRequest activePreview;
         int previewGeneration;
         bool disposed;
-        internal int PreviewRevision { get; private set; }
 
         void QueuePreview(UvToolContext ctx, Mesh mesh, int channel)
         {
@@ -1357,7 +1350,6 @@ namespace SashaRX.UnityMeshLab
                     ctx.PreviewBvhCache[meshId] = result.bvh;
                     if (request.channel == 0) ctx.Uv0ShellMapCache[meshId] = (result.vertexShells, result.descriptors);
                     foreach (var color in result.colors) ctx.ShellColorKeyCache[((long)meshId << 32) | (uint)color.Key] = color.Value;
-                    ++PreviewRevision;
                     RefreshUvSpot();
                     PreviewReady?.Invoke();
                     RequestRepaint?.Invoke();
@@ -1521,6 +1513,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Barycentrics of p in the UV triangle abc, true when p is inside (with a small tolerance).</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static bool TryBarycentric(Vector2 p, Vector2 a, Vector2 b, Vector2 c, out Vector3 bary)
         {
             if (!MeshGeometry.Barycentric(p, a, b, c, out bary)) { bary = default; return false; }
@@ -1626,17 +1619,17 @@ namespace SashaRX.UnityMeshLab
             var lines = new List<string>();
             bool pinned = SelectedShellDebug != null;
             lines.Add(pinned ? "[Pinned]" : "[Hover]");
-            lines.Add($"Shell #{hit.shellId}  ch={hit.uvChannel}");
+            lines.Add($"UV island {hit.shellId}, channel UV{hit.uvChannel}");
             lines.Add($"UV: ({hit.hoverUv.x:F4}, {hit.hoverUv.y:F4})");
             lines.Add($"Tile: ({hit.tileU}, {hit.tileV})");
             lines.Add($"Local: ({hit.localUv.x:F4}, {hit.localUv.y:F4})");
             if (hit.shell != null)
             {
-                lines.Add($"Faces: {hit.shell.faceIndices.Count}");
-                lines.Add($"Verts: {hit.shell.vertexIndices.Count}");
+                lines.Add($"Triangles: {hit.shell.faceIndices.Count}");
+                lines.Add($"Vertices: {hit.shell.vertexIndices.Count}");
             }
             if (hit.mesh != null) lines.Add($"Mesh: {hit.mesh.name}");
-            if (hit.entry?.renderer != null) lines.Add($"Obj: {hit.entry.renderer.name}");
+            if (hit.entry?.renderer != null) lines.Add($"Object: {hit.entry.renderer.name}");
 
             float lineH = 14f, padX = 6f, padY = 4f;
             float maxW = 0f;

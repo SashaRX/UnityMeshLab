@@ -136,9 +136,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (var pixel in pixels.GetPixels()) if (pixel.r > .1f) ++boundaryPixels;
                 Assert.Greater(boundaryPixels, 20, "the cached UV boundary must remain visible");
 
-                var border = Render(() => canvas.GlBdr(0, 0, 32, uv, triangles, 1, 3, new HashSet<int> { 0 }));
-                Assert.Greater(border.r, border.g + .1f, "transfer-border faces remain orange");
-                Assert.Less(Render(() => canvas.GlBdr(0, 0, 32, uv, triangles, 1, 3, new HashSet<int>())).r, .01f);
                 var matched = Render(() => canvas.GlFillShellMatch(0, 0, 32, uv, triangles, 1, 3, new[] { 0, 0, 0 }));
                 var unmatched = Render(() => canvas.GlFillShellMatch(0, 0, 32, uv, triangles, 1, 3, new[] { -1, -1, -1 }));
                 Assert.Greater(Mathf.Abs(matched.r - matched.g), .05f, "matched shells use their palette colour");

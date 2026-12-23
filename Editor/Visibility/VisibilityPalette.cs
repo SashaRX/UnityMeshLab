@@ -1,6 +1,6 @@
 // VisibilityPalette.cs — the colours of the Visibility tab. An object's state is
 // one of the interface's states (never seen is an error, mostly hidden a warning,
-// visible is fine), so the list, the wire boxes and the fill take the theme's
+// visible is fine, too far to tell was not judged), so the list, the wire boxes and the fill take the theme's
 // colour for it. What only the Scene view draws (places, the eyes that saw the
 // selected object) has its colour here, in one place.
 using UnityEngine;
@@ -31,11 +31,19 @@ namespace SashaRX.UnityMeshLab
             _ => UiState.Ok,
         };
 
+        /// <summary>An object's state as the tab shows it: one too far from every place to tell was not judged.</summary>
+        internal static UiState Ui(VisibilityResult result) =>
+            result.state == VisibilityState.Hidden && result.tooFar ? UiState.NotRun : Ui(result.state);
+
         internal static Color Of(VisibilityState state) => UiTheme.StateColor(Ui(state));
 
-        internal static Color Fill(VisibilityState state, bool throughWalls)
+        internal static Color Of(VisibilityResult result) => UiTheme.StateColor(Ui(result));
+
+        internal static Color Fill(VisibilityState state, bool throughWalls) => Fill(Ui(state), throughWalls);
+
+        internal static Color Fill(UiState state, bool throughWalls)
         {
-            var colour = Of(state);
+            var colour = UiTheme.StateColor(state);
             colour.a = throughWalls ? FillThroughWallsAlpha : FillAlpha;
             return colour;
         }

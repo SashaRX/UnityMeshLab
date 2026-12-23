@@ -17,13 +17,25 @@ namespace SashaRX.UnityMeshLab
         private Task<Color32[]> pixelAllocation;
         private Task<SourceLease> leaseTask;
         private SourceLease lease;
-        private Task validation;
+        // The last look at the file, and the image itself: a look at all its pixels is none for the editor's thread.
+        private Task<TexturePackingImage> validation;
         private readonly string sourcePath;
         private UnityWebRequest request;
         private Texture2D texture;
         private Color32[] pixels;
         private int offset;
         private bool disposed;
+        private (long length, DateTime written)? streamStamp;
+
+        /// <summary>The file as it was when it was opened, by its length and time; null until then. Read it once the load is over.</summary>
+        internal (long length, DateTime written)? Stamp => lease?.Stamp ?? streamStamp;
+
+        /// <summary>A file's length and the time it was written, to tell a changed one without reading it; null where there is none.</summary>
+        internal static (long length, DateTime written)? StampOf(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc) : ((long, DateTime)?)null;
+        }
 
         public TexturePackingLoad(string path)
         {
@@ -48,12 +60,14 @@ namespace SashaRX.UnityMeshLab
             catch { Dispose(); throw; }
         }
 
-        private static TexturePackingImage ReadStreamImage(string path, CancellationToken token)
+        private TexturePackingImage ReadStreamImage(string path, CancellationToken token)
         {
             using (var source = new SourceLease(path, token))
             {
+                streamStamp = source.Stamp;
                 var image = TexturePackingImage.DecodeStream(path, source.Input, token);
                 source.Validate(token);
+                _ = image.Opaque;
                 return image;
             }
         }
@@ -68,6 +82,8 @@ namespace SashaRX.UnityMeshLab
             private readonly DateTime created;
             private readonly TexturePackingFiles.FileIdentity identity;
             private readonly byte[] contentHash;
+
+            public (long length, DateTime written) Stamp => (length, written);
 
             public SourceLease(string path, CancellationToken token)
             {
@@ -165,12 +181,17 @@ namespace SashaRX.UnityMeshLab
             {
                 var token = cancellation.Token;
                 var source = lease;
-                validation = Task.Run(() => source.Validate(token), token);
+                var read = new TexturePackingImage(texture.width, texture.height, pixels);
+                validation = Task.Run(() =>
+                {
+                    source.Validate(token);
+                    _ = read.Opaque;
+                    return read;
+                }, token);
                 return false;
             }
             if (!validation.IsCompleted) return false;
-            validation.GetAwaiter().GetResult();
-            image = new TexturePackingImage(texture.width, texture.height, pixels);
+            image = validation.GetAwaiter().GetResult();
             return true;
         }
 

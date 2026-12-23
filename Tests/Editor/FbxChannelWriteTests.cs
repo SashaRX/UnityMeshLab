@@ -851,6 +851,80 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The UV2 kept beside the FBX reaches the file from a model imported with Read/Write off too: with it unwritten,
+        // taking it out of the sidecar next would lose it.
+        [Test]
+        public void Write_TakesTheUv2KeptBesideTheFbx_WithReadWriteOff()
+        {
+            string assetFolder = "Assets/MeshLabKeptUv2_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", Path.GetFileName(assetFolder));
+            Mesh transferred = null;
+            bool previousSidecarMode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                string source = assetFolder + "/source.fbx";
+                using (var document = FbxSourceDocument.Load(WriteSource(true)))
+                {
+                    var mesh = document.Meshes[0];
+                    var topology = new FbxLayerChannels.Topology(mesh);
+                    FbxLayerChannels.WriteUv(mesh, 1, topology,
+                        Enumerable.Repeat(0.1, topology.CornerCount * 2).ToArray(),
+                        Enumerable.Repeat(true, topology.CornerCount).ToArray());
+                    document.Save(Path.GetFullPath(source));
+                }
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.generateSecondaryUV = false;
+                importer.meshCompression = ModelImporterMeshCompression.Off;
+                importer.SaveAndReimport();
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single();
+                transferred = UnityEngine.Object.Instantiate(imported);
+                transferred.uv2 = transferred.vertices.Select(TransferredUv).ToArray();
+                Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = imported, originalMesh = imported, transferredMesh = transferred },
+                    transferred, false, default, out var kept));
+                PostprocessorDefineManager.SetEnabled(true);
+                SidecarStore.SaveEntries(source, new[] { kept });
+                importer.isReadable = false;
+                importer.SaveAndReimport();
+
+                MeshEntry Untouched()
+                {
+                    var mesh = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single();
+                    Assert.IsFalse(mesh.isReadable, "the model stays imported with Read/Write off");
+                    return new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                }
+                Assert.IsTrue(FbxChannelWrite.MayWriteChannels(source, new[] { Untouched() }, FbxExportIntent.UV1), "the file does not have the UV2 yet");
+                Assert.IsTrue(FbxChannelWrite.Write(source, new[] { Untouched() }, FbxExportIntent.UV1, source, null));
+
+                // Another UV2 beside the FBX comes in the same mesh object: the save before it is no reason to skip this one.
+                kept.uv2 = kept.uv2.Select(uv => uv + Vector2.one * 0.01f).ToArray();
+                SidecarStore.SaveEntries(source, new[] { kept });
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                Assert.IsTrue(FbxChannelWrite.MayWriteChannels(source, new[] { Untouched() }, FbxExportIntent.UV1), "a new UV2 is a new edit");
+                Assert.IsTrue(FbxChannelWrite.Write(source, new[] { Untouched() }, FbxExportIntent.UV1, source, null));
+
+                SidecarStore.ClearUv2Entries(new[] { source });
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                var saved = MeshAccess.Readable(Untouched().fbxMesh, out bool isCopy);
+                try
+                {
+                    var vertices = saved.vertices;
+                    var uv2 = saved.uv2;
+                    Assert.AreEqual(vertices.Length, uv2.Length, "written lightmap channel");
+                    for (int v = 0; v < vertices.Length; v++)
+                        Assert.That(Vector2.Distance(TransferredUv(vertices[v]) + Vector2.one * 0.01f, uv2[v]), Is.LessThan(1e-5f), $"vertex {v}");
+                }
+                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(saved); }
+            }
+            finally
+            {
+                if (transferred != null) UnityEngine.Object.DestroyImmediate(transferred);
+                PostprocessorDefineManager.SetEnabled(previousSidecarMode);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
         [TestCase(false, false, false)] [TestCase(false, false, true)]
         [TestCase(false, true, false)] [TestCase(false, true, true)]
         [TestCase(true, false, false)] [TestCase(true, false, true)]

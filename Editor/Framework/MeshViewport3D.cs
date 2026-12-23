@@ -103,7 +103,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         PreviewRenderUtility utility;
-        Material surface, flat, wire, points;
+        Material surface, flat, wire;
         Material wireXRay, overlaySurface, overlayXRay;
         Material pointDots, pointDotsXRay;
         Material materialChannels, translucentChannels, translucentSurface;
@@ -121,14 +121,6 @@ namespace SashaRX.UnityMeshLab
         readonly Queue<EncodingRequest> encodingQueue = new Queue<EncodingRequest>();
         readonly UiPreviewScheduler.Work encodingWork;
         internal int PendingEncodings => pendingEncodings.Count;
-        sealed class WirePreview
-        {
-            public Mesh mesh;
-            public int vertexCount;
-            public readonly PreviewWork<WireData> work = new PreviewWork<WireData>("[3D] Wire preview");
-        }
-        sealed class WireData { public Vector3[] vertices; public List<int> indices; public string name; }
-        readonly Dictionary<int, WirePreview> wireCache = new Dictionary<int, WirePreview>();
         readonly PreviewLines lineRibbons = new PreviewLines();
         readonly PreviewPoints pointSprites = new PreviewPoints();
         readonly List<Mesh> frameMeshes = new List<Mesh>();   // transient meshes built for this frame
@@ -431,6 +423,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Draws a mesh with the given material and a per-draw texture/tint pair
         /// (the UV layer: texture + white, a shell highlight: white texture + colour).</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void DrawTextured(Mesh mesh, Matrix4x4 matrix, Material material, Texture texture, Color tint, int uvChannel)
             => DrawTextured(mesh, matrix, material, texture, tint, uvChannel, new Vector4(1, 1, 0, 0));
 
@@ -561,6 +554,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Draws per-segment coloured lines: pairs[i*2..i*2+1] in colors[i].</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void DrawLines(IList<Vector3> pairs, IList<Color> colors, Matrix4x4 matrix)
         {
             if (!drawing || pairs == null || pairs.Count < 2) return;
@@ -740,6 +734,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>A material of the viewport's own shader: flat colour, optional
         /// headlight, drawn on top of coincident geometry.</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public Material FlatMaterial(Color color, bool lit)
         {
             if (!EnsureResources()) return null;
@@ -838,7 +833,7 @@ namespace SashaRX.UnityMeshLab
         bool EnsureResources()
         {
             if (utility == null) utility = new PreviewRenderUtility { cameraFieldOfView = 30f };
-            if (surface && flat && wire && points && overlaySurface && materialChannels) return true;
+            if (surface && flat && wire && overlaySurface && materialChannels) return true;
             var shader = Shader.Find("Hidden/MeshLab/RemeshPreview");
             var lineShader = Shader.Find("Hidden/MeshLab/PreviewLines");
             var overlayShader = Shader.Find("Hidden/MeshLab/ViewportOverlay");
@@ -869,8 +864,6 @@ namespace SashaRX.UnityMeshLab
             pointDotsXRay = new Material(pointShader) { hideFlags = HideFlags.HideAndDontSave };
             pointDotsXRay.SetFloat("_ZTest", (float)CompareFunction.Always);
             pointDotsXRay.renderQueue = 3040;
-            points = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            points.SetFloat("_Lit", 0); points.SetFloat(UseVertexColorId, 1); points.SetFloat("_DepthOffset", -3);
             return true;
         }
 
@@ -1045,34 +1038,6 @@ namespace SashaRX.UnityMeshLab
 
         static byte Byte(float signed) => (byte)Mathf.Clamp(Mathf.RoundToInt((signed * 0.5f + 0.5f) * 255f), 0, 255);
 
-        internal Mesh WireOf(Mesh mesh)
-        {
-            int key = mesh.GetInstanceID();
-            if (wireCache.TryGetValue(key, out var cached)) {
-                if (cached.vertexCount == mesh.vertexCount) return cached.mesh;
-                cached.work.Dispose();
-                if (cached.mesh) Object.DestroyImmediate(cached.mesh);
-            }
-            var preview = new WirePreview { vertexCount = mesh.vertexCount };
-            wireCache[key] = preview;
-            preview.work.Enqueue(() => {
-                if (!mesh) return token => null;
-                var vertices = mesh.vertices;
-                string name = mesh.name + "_Wire";
-                SnapshotIndices(mesh, out var submeshes, out var topology);
-                return token => new WireData { name = name, vertices = vertices,
-                    indices = EdgeIndices(submeshes, topology, token) };
-            }, data => {
-                if (!mesh || data == null) return;
-                var edges = new Mesh { name = data.name, hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
-                preview.mesh = edges;
-                edges.vertices = data.vertices;
-                edges.SetIndices(data.indices, MeshTopology.Lines, 0);
-                RequestRepaint?.Invoke();
-            });
-            return null;
-        }
-
         /// <summary>Unique line-list edges across submeshes. Triangle submeshes above 1M faces are skipped.</summary>
         public static List<int> EdgeIndices(Mesh mesh)
         {
@@ -1137,11 +1102,7 @@ namespace SashaRX.UnityMeshLab
             // A model of thousands of meshes caches thousands of clones: they go a few a tick (UiDestroyLater), the
             // window's frame that dropped them is not held for it.
             foreach (var mesh in encodedCache.Values) UiDestroyLater.Destroy(mesh);
-            foreach (var preview in wireCache.Values) {
-                preview.work.Dispose();
-                UiDestroyLater.Destroy(preview.mesh);
-            }
-            encodedCache.Clear(); wireCache.Clear();
+            encodedCache.Clear();
         }
 
         /// <summary>Drops the cached encodings of one mesh (its colours or UVs were written),
@@ -1151,12 +1112,6 @@ namespace SashaRX.UnityMeshLab
             if (!mesh) return;
             lineRibbons.Remove(mesh);
             pointSprites.Remove(mesh);
-            if (wireCache.TryGetValue(mesh.GetInstanceID(), out var preview)) {
-                preview.work.Dispose();
-                lineRibbons.Remove(preview.mesh);
-                if (preview.mesh) Object.DestroyImmediate(preview.mesh);
-                wireCache.Remove(mesh.GetInstanceID());
-            }
             long id = (long)mesh.GetInstanceID() << 8;
             for (int mode = 0; mode < ShadingNames.Length; ++mode) {
                 long key = id | (byte)mode;
@@ -1175,15 +1130,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var mesh in meshes) if (!ReferenceEquals(mesh, null)) gone.Add(mesh.GetInstanceID());
             lineRibbons.Remove(gone);
             pointSprites.Remove(gone);
-            var dropped = new List<int>();
-            foreach (var item in wireCache) if (gone.Contains(item.Key)) dropped.Add(item.Key);
-            foreach (int key in dropped) {
-                var preview = wireCache[key];
-                preview.work.Dispose();
-                lineRibbons.Remove(preview.mesh);
-                UiDestroyLater.Destroy(preview.mesh);
-                wireCache.Remove(key);
-            }
             var encoded = new List<long>();
             foreach (var item in encodedCache) if (gone.Contains((int)(item.Key >> 8))) encoded.Add(item.Key);
             foreach (long key in encoded) {
@@ -1208,7 +1154,6 @@ namespace SashaRX.UnityMeshLab
             if (surface) Object.DestroyImmediate(surface);
             if (flat) Object.DestroyImmediate(flat);
             if (wire) Object.DestroyImmediate(wire);
-            if (points) Object.DestroyImmediate(points);
             if (wireXRay) Object.DestroyImmediate(wireXRay);
             if (overlaySurface) Object.DestroyImmediate(overlaySurface);
             if (overlayXRay) Object.DestroyImmediate(overlayXRay);
@@ -1220,7 +1165,7 @@ namespace SashaRX.UnityMeshLab
             materialChannels = translucentChannels = translucentSurface = null;
             pointDots = pointDotsXRay = null;
             wireXRay = overlaySurface = overlayXRay = null;
-            surface = flat = wire = points = null;
+            surface = flat = wire = null;
         }
     }
 }

@@ -27,7 +27,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The name the target (or its model) must have: '*' stands for any run of characters,
-        /// '?' for one; several patterns separated by ';'; empty matches any name. Case is ignored.
+        /// '?' for one; several patterns separated by ';'; empty matches any name, unless the folder is
+        /// empty too: a recipe with neither takes nothing yet (<see cref="TakesNothing"/>). Case is ignored.
         /// </summary>
         public string namePattern = "SM_*";
 
@@ -53,8 +54,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The farthest outside [0,1] the Fix step clamps a lightmap UV from, in UV units; farther is left for a repack.</summary>
         public float fixLightmapClamp = FixStep.DefaultMaxClamp;
 
-        /// <summary>What the Fix step's scene cleanup takes out of the model's FBX (FbxSceneCleanup); everything by default.</summary>
-        public FbxSceneFaults fixScene = FbxSceneFaults.All;
+        /// <summary>
+        /// What the Fix step's scene cleanup takes out of the model's FBX (FbxSceneCleanup). Hidden objects and animation
+        /// are left until they are asked for: an artist may keep a helper hidden, and an animation just exported is
+        /// used by nothing yet.
+        /// </summary>
+        public FbxSceneFaults fixScene = DefaultCleanup;
+
+        internal const FbxSceneFaults DefaultCleanup = FbxSceneFaults.CamerasAndLights | FbxSceneFaults.EmptyDummies | FbxSceneFaults.EmbeddedMedia;
 
         public bool preset = true;
 
@@ -76,7 +83,7 @@ namespace SashaRX.UnityMeshLab
         public int lodCount = ModelLods.DefaultCount;
 
         /// <summary>
-        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline and applied (the UV2
+        /// Whether a model whose lightmap UV UV2 Transfer has not made gets it made and applied (the UV2
         /// step). Off until it is turned on: it changes what the model imports.
         /// </summary>
         public bool uv2;
@@ -112,6 +119,47 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The recipe the project starts with: SM_ models through every step.</summary>
         internal static PrepareRecipe StaticMeshes() => new PrepareRecipe();
 
+        /// <summary>
+        /// Whether the recipe names no model at all: neither a name nor a folder. It then takes none, since an empty field
+        /// is one not filled in yet; '*' as the name takes every model.
+        /// </summary>
+        internal bool TakesNothing => string.IsNullOrWhiteSpace(namePattern) && string.IsNullOrWhiteSpace(folderPattern);
+
+        /// <summary>Whether the recipe has the step of this name on.</summary>
+        internal bool Has(string step)
+        {
+            switch (step)
+            {
+                case ValidateStep.StepName: return validate;
+                case FixStep.StepName: return fix;
+                case PresetStep.StepName: return preset;
+                case MaterialStep.StepName: return materials;
+                case LodStep.StepName: return lods;
+                case Uv2Step.StepName: return uv2;
+                case CollisionStep.StepName: return collision;
+                case ColliderStep.StepName: return colliders;
+                case PrefabStep.StepName: return prefab;
+                default: return false;
+            }
+        }
+
+        /// <summary>Turns the step of this name on or off.</summary>
+        internal void Turn(string step, bool on)
+        {
+            switch (step)
+            {
+                case ValidateStep.StepName: validate = on; break;
+                case FixStep.StepName: fix = on; break;
+                case PresetStep.StepName: preset = on; break;
+                case MaterialStep.StepName: materials = on; break;
+                case LodStep.StepName: lods = on; break;
+                case Uv2Step.StepName: uv2 = on; break;
+                case CollisionStep.StepName: collision = on; break;
+                case ColliderStep.StepName: colliders = on; break;
+                case PrefabStep.StepName: prefab = on; break;
+            }
+        }
+
         /// <summary>The recipe's chain, a step it turns off skipped with the reason.</summary>
         internal List<IPrepareStep> Steps()
         {
@@ -137,13 +185,27 @@ namespace SashaRX.UnityMeshLab
             return step;
         }
 
+        /// <summary>
+        /// A copy of the recipe that takes only the models of <paramref name="folder"/> and under it, by the same name
+        /// pattern, named after the folder.
+        /// </summary>
+        internal PrepareRecipe ForFolder(string folder)
+        {
+            var copy = UnityEngine.JsonUtility.FromJson<PrepareRecipe>(UnityEngine.JsonUtility.ToJson(this));
+            copy.importerPreset = importerPreset;
+            copy.name = PrepareRecipes.FolderName(folder);
+            copy.folderPattern = folder;
+            return copy;
+        }
+
         /// <summary>Whether a name and a folder (an asset's, without a trailing '/') match the recipe's patterns.</summary>
         internal bool Matches(string targetName, string folder)
-            => PrepareRecipes.NameMatches(namePattern, targetName) && PrepareRecipes.FolderMatches(folderPattern, folder);
+            => !TakesNothing && PrepareRecipes.NameMatches(namePattern, targetName) && PrepareRecipes.FolderMatches(folderPattern, folder);
 
         internal string Patterns()
         {
-            string names = string.IsNullOrWhiteSpace(namePattern) ? "any name" : $"'{namePattern.Trim()}'";
+            if (TakesNothing) return "no model: Name and Folder are empty";
+            string names = string.IsNullOrWhiteSpace(namePattern) || namePattern.Trim() == "*" ? "any name" : $"'{namePattern.Trim()}'";
             return string.IsNullOrWhiteSpace(folderPattern) ? names : $"{names} in '{folderPattern.Trim()}'";
         }
     }
@@ -253,6 +315,56 @@ namespace SashaRX.UnityMeshLab
             if (model != null && model != target.AssetPath)
                 subjects.Add(new Subject("its model", Path.GetFileNameWithoutExtension(model), FolderOf(model)));
             return subjects;
+        }
+
+        /// <summary>The folder a recipe for the target would name: its model's, else its own; empty for one in no folder.</summary>
+        internal static string FolderFor(PrepareTarget target) => FolderOf(target.ModelPath ?? target.AssetPath);
+
+        /// <summary>What a recipe for a folder is called: the folder's own name.</summary>
+        internal static string FolderName(string folder) => Path.GetFileName((folder ?? "").TrimEnd('/'));
+
+        /// <summary>
+        /// <paramref name="folder"/>, when a recipe of its own would take from <paramref name="recipe"/> what that one takes
+        /// by the name alone; null when that one is for a folder already, when the folder is no more than the whole project,
+        /// or when it is another of the <paramref name="subjects"/> the recipe matches by.
+        /// </summary>
+        internal static string OwnFolder(PrepareRecipe recipe, string folder, IReadOnlyList<Subject> subjects)
+        {
+            if (recipe == null || !string.IsNullOrWhiteSpace(recipe.folderPattern)) return null;
+            if (string.IsNullOrEmpty(folder) || folder == "Assets") return null;
+            return subjects.Any(s => s.Folder == folder && recipe.Matches(s.Name, s.Folder)) ? folder : null;
+        }
+
+        internal const string SeveralFolders = "The selected models lie in several folders, and none of these folders holds all the others (Assets itself does not count). "
+            + "A recipe of their own is for one folder and the folders inside it: select the models of one such folder.";
+        internal const string SeveralRecipes = "The selected models take different recipes, and a recipe of their own is a copy of one. Select models that take one recipe.";
+
+        /// <summary>
+        /// One recipe of their own for several models: the recipe to copy and the folder to make the copy for, one that holds
+        /// every one of them; with the reason when there is no such folder. All null when none of the models can have one.
+        /// </summary>
+        internal static (PrepareRecipe general, string folder, string problem) OwnForAll(
+            IReadOnlyList<(PrepareRecipe recipe, string folder, IReadOnlyList<Subject> subjects)> models)
+        {
+            var offers = models.Select(m => (m.recipe, folder: OwnFolder(m.recipe, m.folder, m.subjects))).Where(o => o.folder != null).ToList();
+            if (offers.Count == 0) return (null, null, null);
+            var general = offers[0].recipe;
+            if (models.Any(m => m.recipe != general)) return (general, null, SeveralRecipes);
+            // As the copy will match: a subject of the model in the folder or under it.
+            string shared = offers.Select(o => o.folder).Distinct().FirstOrDefault(folder =>
+                models.All(m => m.subjects.Any(s => FolderMatches(folder, s.Folder) && general.Matches(s.Name, s.Folder))));
+            return (general, shared, shared == null ? SeveralFolders : null);
+        }
+
+        /// <summary>
+        /// Puts a copy of <paramref name="general"/> for the models of <paramref name="folder"/> before it in
+        /// <paramref name="recipes"/>: the first recipe that matches takes a model.
+        /// </summary>
+        internal static PrepareRecipe AddOwn(List<PrepareRecipe> recipes, string folder, PrepareRecipe general)
+        {
+            var own = general.ForFolder(folder);
+            recipes.Insert(Math.Max(0, recipes.IndexOf(general)), own);
+            return own;
         }
 
         static string FolderOf(string path) => string.IsNullOrEmpty(path) ? "" : (Path.GetDirectoryName(path) ?? "").Replace('\\', '/');

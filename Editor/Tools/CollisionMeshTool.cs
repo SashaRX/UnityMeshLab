@@ -1,10 +1,11 @@
 // CollisionMeshTool.cs — the Collision tab: collision meshes for the selected model.
-// Three modes: Parts (the model as a tree of its parts, a method per row: a proxy of the part's own
-// elements, a shell wrapped around it, one convex shape, a LOD, nothing; CollisionMeshTool.Parts.cs),
-// Simplified (one non-convex MeshCollider that follows the whole surface) and Convex Decomposition
-// (convex hulls by CoACD / V-HACD). Generation is a UiJob: the meshes are read in slices, the
-// calculation runs on a worker, every mesh is made at the end, and the result replaces the last one
-// only when the job is done.
+// Three ways to make them: Per Part (the model as a tree of its parts, a method per row: a proxy of the part's own
+// pieces, a shell wrapped around it, one convex shape, a LOD, nothing; CollisionMeshTool.Parts.cs), One Surface
+// (one mesh per source mesh that follows the whole surface) and Cut into Convex Pieces (convex hulls by CoACD /
+// V-HACD). Generation is a UiJob: the meshes are read in slices, the calculation runs on a worker, every mesh is
+// made at the end, and the result replaces the last one only when the job is done. What is kept of the user's
+// choices and their Undo is in CollisionMeshTool.Settings.cs, the result and its save's words in
+// CollisionMeshTool.Result.cs, the link to the scene and what the views draw in CollisionMeshTool.Scene.cs.
 
 using System;
 using System.Collections.Generic;
@@ -24,8 +25,14 @@ namespace SashaRX.UnityMeshLab
         public override string ToolId => "collision_mesh";
         public override int ToolOrder => 40;
 
+        // First in the menu its two rarer siblings stand in, a line apart from them: whoever looks for collision there
+        // looks for this tab.
+        [MenuItem("Tools/Mesh Lab/Collision/Open Collision Tab", false, 29)]
+        static void OpenTab() => UvToolHub.OpenWithTool("collision_mesh");
+
         // ── Mode ──
-        // The values of Simplified and ConvexDecomposition are the sidecar's (one mesh, hulls): never renumbered.
+        // The values of Simplified (shown as One Surface) and ConvexDecomposition (Convex Pieces) are the sidecar's
+        // (one mesh, hulls): never renumbered.
         // A part of the plan is kept as one or the other by what it is (GeneratedCollisionInfo.kept).
         enum CollisionMode { Simplified = 0, ConvexDecomposition = 1, Parts = 2 }
         CollisionMode mode = CollisionMode.Parts;
@@ -34,23 +41,13 @@ namespace SashaRX.UnityMeshLab
         static readonly CollisionMode[] ModeOrder = { CollisionMode.Parts, CollisionMode.Simplified, CollisionMode.ConvexDecomposition };
         static readonly GUIContent[] ModeOptions =
         {
-            new GUIContent("Parts", "The model as a tree of its parts, a method per row: a proxy of the part's own elements (none of them cut), a shell wrapped around it, a few convex shapes of its elements, one convex shape, a box, a capsule or a sphere, one of its LODs, its hand-made mesh, nothing, or joined with its neighbours. A row sets only what it wants different from the row above; Auto decides by what the part is."),
-            new GUIContent("Simplified", "One non-convex MeshCollider that follows the model's whole surface to a triangle budget: walls, floors, stairs, ground, a building's shell."),
-            new GUIContent("Convex Decomp", "Convex hulls (_COL_Hull{N}) by CoACD or V-HACD, each a convex collider: for an object that moves and that one shape does not follow."),
+            new GUIContent("Per Part", "Every part of the model gets its own collision mesh, by its own method: a mesh of its pieces, one convex shape, a box, one of its LODs, nothing. Kinds of object above set the method for the whole model; the tree below changes it for single parts. The one to start with."),
+            new GUIContent("One Surface", "Each mesh becomes one simplified surface with about as many triangles as you ask for: ground, a terrain piece, a building's shell. No settings per part. Only for what stands still."),
+            new GUIContent("Cut into Convex Pieces", "Each mesh is cut into convex pieces (hulls), across its own pieces where it must. For an object that moves and is one connected, bent or hollow mesh. Slow, and where an object is made of separate pieces Dynamic Prop follows it better: it never cuts one."),
         };
 
-        static readonly GUIContent[] EngineOptions =
-        {
-            new GUIContent("CoACD", "Cuts the model by planes where it is concave: hulls follow the shape and keep its openings. A part still not closed after the open-mesh setting below (open edges, holes) is decomposed by V-HACD instead; the result says how many."),
-            new GUIContent("V-HACD", "Voxelises the model and splits the voxels: takes any mesh, but small openings may be filled."),
-        };
-
-        static readonly GUIContent[] OpenMeshOptions =
-        {
-            new GUIContent("Close Holes", "A piece that is not closed (no underside, a hole) gets a flat cap on each hole first: the simplification works on a solid, CoACD takes it and the missing underside is not read as an opening. A sheet without thickness (a plane, a fence card) stays a sheet. A hole a flat cap cannot close leaves the piece open (V-HACD for hulls)."),
-            new GUIContent("Remesh", "Close Holes, and a piece the caps cannot close is voxel-remeshed into a closed solid, on cells small enough to keep Keep Openings Wider Than open (hulls) and to stay within Max Error (simplified). Needing over 256 cells across, the piece stays open and the result says why. Slower."),
-            new GUIContent("Leave Open", "A piece that is not closed is used as it is: simplified with its border kept, or given by CoACD to V-HACD."),
-        };
+        static readonly string[] EngineOptions = { "By Planes", "By Voxels" };
+        static readonly string[] OpenMeshOptions = { "Close Holes", "Rebuild Solid", "Leave Open" };
 
         // ── Simplified settings ──
         // Fraction of the bounds diagonal, and the turn in degrees that makes a shape edge.
@@ -59,7 +56,9 @@ namespace SashaRX.UnityMeshLab
         readonly CollisionSimplifiedEstimate estimate = new CollisionSimplifiedEstimate();
         float simplifyFeatureAngle = CollisionSimplifier.DefaultFeatureAngle;
 
-        // ── Convex decomposition settings: the Structural preset to start with ──
+        // ── Convex pieces' settings: the Structural preset to start with ──
+        // The preset last pressed, whose values "(changed)" and Defaults go by.
+        int convexPreset = StructuralPreset;
         CollisionMeshBuilder.ConvexEngine convexEngine = CollisionMeshBuilder.ConvexEngine.CoACD;
         float convexConcavity       = CollisionCoacd.DefaultConcavity;
         CollisionMeshBuilder.OpenMeshes openMeshes = CollisionMeshBuilder.OpenMeshes.CloseHoles;
@@ -96,11 +95,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
         readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
         readonly List<int[]> previewEdges = new List<int[]>();
-        bool previewSource;
-
-        // The collision objects already under the model, read on an event, never while drawing.
-        readonly List<(string name, string info)> existingObjects = new List<(string name, string info)>();
-        bool existingStale = true;
+        // The 3D view shows the model with its collision over it, or the collision alone. It starts on the model: a model
+        // gone from the view once Generate is over reads as a model lost.
+        bool previewSource = true;
 
         struct GeneratedCollisionInfo
         {
@@ -126,12 +123,18 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             ctx = Context;
+            ReadPreferences();
+            WatchSettings();
             existingStale = true;
             partRowsStale = true;
-            ForgetElements();
+            previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
+            SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
+            Updates(ResultStep, true);
+            // What was made is held against the model as it is now: another tab may have changed it.
+            CheckModel();
         }
 
         // The editor's update is static: the tab joins and leaves it here, never twice.
@@ -141,25 +144,39 @@ namespace SashaRX.UnityMeshLab
             if (on) EditorApplication.update += step;
         }
 
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
+        }
+
         // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
         // generation in flight goes on.
         protected override void OnDeactivating()
         {
-            EditorApplication.hierarchyChanged -= MarkExistingStale;
-            Updates(EstimateStep, false);
-            Updates(PreviewStep, false);
-            estimate.Stop();
+            StopWatching();
+            KeepPlan();
             StopPreview();
             DropPreviewWires();
             DestroyPreviewMeshes();
         }
 
-        protected override void OnClosing()
+        void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
+            SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
+            Updates(ResultStep, false);
             estimate.Stop();
+        }
+
+        protected override void OnClosing()
+        {
+            StopWatching();
+            KeepPlan();
+            ForgetUndo();
             StopPreview();
             DropPreview();
             // The parts kept for the window's models go with it.
@@ -167,24 +184,22 @@ namespace SashaRX.UnityMeshLab
             DestroyGeneratedMeshes();
         }
 
-        // Another model: what was made for the old one goes, a generation for it too.
+        // The window read its model again: another one, or this one after an Undo, an edit in another tab or a save.
         public override void OnRefresh()
         {
-            estimate.SetSources(null, Array.Empty<(Mesh, string)>());
+            estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
             refreshCount++;
-            CancelJob();
-            StopPreview();
-            DropPreview();
-            previewStoppedKey = null;
-            previewNow = null;
-            DestroyGeneratedMeshes();
             existingStale = true;
             partRowsStale = true;
-            ForgetElements();
+            previewHierarchy++;
+            // Behind another tab this is called as the reading begins, before there is anything to compare: looked at
+            // once it is over, or when the tab is shown again.
+            if (IsActive || resultOf == null) CheckModel();
+            else Later(CheckModel);
         }
 
-        // The Simplified estimate follows the model and the settings while the tab shows Simplified and nothing runs.
+        // The estimate of One Surface follows the model and the settings while the tab shows it and nothing runs.
         void EstimateStep()
         {
             if (!IsActive || mode != CollisionMode.Simplified || JobBlockedBy != null || ctx?.LodGroup == null) return;
@@ -192,32 +207,20 @@ namespace SashaRX.UnityMeshLab
             if (key != estimateSourceKey)
             {
                 estimateSourceKey = key;
-                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName)));
+                estimate.SetSources(key, SourceMeshes().ConvertAll(source => (source.mesh, source.meshName, source.node.metres)));
             }
             if (estimate.Step(SimplifiedSettings())) Repaint();
         }
 
         string estimateSourceKey;
 
-        // What the source meshes are: the model, its source LOD, and each entry's mesh and whether it is included,
-        // so a refresh of the same model, an entry turned off in another tab or a mesh replaced reads them again.
-        string EstimateSourceKey()
-        {
-            unchecked
-            {
-                int hash = ctx.LodGroup.GetInstanceID() * 31 + ctx.SourceLodIndex;
-                if (ctx.MeshEntries != null)
-                    foreach (var entry in ctx.MeshEntries)
-                    {
-                        var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
-                        hash = hash * 31 + (mesh != null ? mesh.GetInstanceID() : 0);
-                        hash = hash * 31 + (entry.include ? 1 : 0) + entry.lodIndex * 2;
-                    }
-                return hash.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/" + refreshCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            }
-        }
+        // What the source meshes are: the model, the level they are of, and each entry's mesh and whether it is
+        // included, so an entry turned off in another tab or a mesh replaced reads them again; and each refresh counts,
+        // for a mesh changed in place. The model's scale too: the estimate says how far off in metres of the scene.
+        string EstimateSourceKey() => SourcesKey() + FormattableString.Invariant($"/{refreshCount}/{Metres(ctx.LodGroup.transform)}");
 
-        // Each refresh (another model, an undo on this one) counts: the sources are read again.
+        string SourcesKey() => MeshesKey() + "/" + ctx.SourceLodIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         int refreshCount;
 
         void MarkExistingStale()
@@ -247,6 +250,7 @@ namespace SashaRX.UnityMeshLab
             lastReport.Clear();
             resultVersion++;
             ForgetParts();
+            ForgetResult();
         }
 
         static void DestroyCachedMesh(Mesh mesh)
@@ -264,99 +268,325 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx == null || ctx.LodGroup == null)
             {
-                UiEmptyState.Draw("No model selected",
-                    "Select a LODGroup in the UV2 Transfer tab: the collision meshes are made for its source LOD.");
+                DrawNoModel();
                 return;
+            }
+            // Read between two passes of drawing, never inside one. The line over Generate needs them in every mode.
+            if (Event.current.type == EventType.Layout)
+            {
+                ReadRowsWhenStale();
+                if (existingStale) ReadExisting();
             }
 
             UiSection.Gap();
-            DrawPresets();
+            DrawKind();
             UiSection.Gap();
-            mode = ModeOrder[UiActions.Segments(Array.IndexOf(ModeOrder, mode), ModeOptions)];
+            DrawWay();
             UiSection.Gap();
             if (mode == CollisionMode.Parts) DrawParts();
             else if (mode == CollisionMode.Simplified) DrawSimplifiedSettings();
             else DrawConvexSettings();
 
             UiSection.Gap();
-            if (mode == CollisionMode.Parts) DrawPreviewLine();
-            if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy))
-                Later(StartGenerate);
+            DrawGenerate();
 
             if (lastReport.Count > 0)
             {
                 UiSection.Gap();
                 DrawResult();
             }
-
-            UiSection.Gap();
-            DrawExisting();
-
-            if (mode == CollisionMode.ConvexDecomposition)
+            else if (droppedWords != null)
             {
                 UiSection.Gap();
-                DrawConvexTuning();
+                UiStatus.Message(UiState.Warning, droppedWords);
+            }
+
+            DrawExisting();
+        }
+
+        // Nothing selected, or an object the tab cannot take yet: which of the two, and the way on.
+        void DrawNoModel()
+        {
+            // The object is looked at between two passes of drawing: the button must be there in both or in none.
+            if (Event.current.type == EventType.Layout) ReadLoneObject();
+            if (loneObject == null)
+            {
+                UiEmptyState.Draw("No model selected",
+                    "Click a model in the Scene or the Hierarchy. It comes from an FBX file and has a LODGroup: the collision meshes are made of one of its levels and written into that file.");
+                return;
+            }
+            if (loneGroups > 0)
+            {
+                UiEmptyState.Draw($"'{loneObject.name}' is more than one model",
+                    $"There {(loneGroups == 1 ? "is a model with a LODGroup" : $"are {loneGroups} models with LODGroups")} below it. Click one of them in the Hierarchy.");
+                return;
+            }
+            if (UiEmptyState.Draw($"'{loneObject.name}' has no LODGroup",
+                    "Collision is made for a model with a LODGroup, also when it has only one level.",
+                    $"Add LODGroup to '{loneObject.name}'",
+                    "Adds a LODGroup to the object in the scene. Meshes named _LOD0, _LOD1 become its levels; with no such names everything is one level, drawn at every distance. Undo takes it off again.", ctx.ModelKeptBy))
+                Later(AddLodGroup);
+        }
+
+        // The object the window shows, or that is selected, with no LODGroup on or above it; and how many are below it.
+        GameObject loneObject;
+        int loneGroups, loneSeen;
+
+        void ReadLoneObject()
+        {
+            var selected = Selection.activeGameObject;
+            if (selected == null || EditorUtility.IsPersistent(selected) || !selected.scene.IsValid()) selected = ctx?.ShownRoot;
+            int seen = selected != null ? selected.GetInstanceID() : 0;
+            if (seen == loneSeen && (loneObject == null || loneObject.GetComponentInParent<LODGroup>() == null)) return;
+            loneSeen = seen;
+            bool lone = selected != null && selected.GetComponentInParent<LODGroup>() == null && selected.GetComponentInChildren<MeshRenderer>(true) != null;
+            loneObject = lone ? selected : null;
+            loneGroups = lone ? selected.GetComponentsInChildren<LODGroup>(true).Length : 0;
+        }
+
+        void AddLodGroup()
+        {
+            if (loneObject == null || loneObject.GetComponentInParent<LODGroup>() != null) return;
+            var made = LodHierarchy.CreateByName(loneObject, true, out int levels, out _, out _);
+            loneSeen = 0;
+            if (made == null)
+            {
+                UvtLog.Warn($"[Collision] '{loneObject.name}' has no mesh a LODGroup could show.");
+                return;
+            }
+            UvtLog.Info($"[Collision] Added a LODGroup to '{loneObject.name}' with {CountOf(levels, "level", "levels")}.");
+            ctx.Refresh(made);
+            OnRefresh();
+            Repaint();
+        }
+
+        // ── What is it? ──
+
+        // The kinds of object in rows that fit the column: what stands still first, what moves last. The empty name is
+        // Automatic, the plan that sets nothing.
+        static readonly string[][] KindRows =
+        {
+            new[] { "", "Static Prop", "Architecture" }, new[] { "Rubble", "Surface" }, new[] { "Dynamic Prop", "Dynamic Simple" },
+        };
+
+        const string AutomaticName = "Automatic";
+        const string AutomaticSays = "Each part by what it is: a small one gets no collider, a convex one a single shape, any other a mesh of its own pieces.";
+
+        static readonly GUIContent[][] KindOptions = Array.ConvertAll(KindRows, row => Array.ConvertAll(row, KindOption));
+
+        static GUIContent KindOption(string name)
+        {
+            if (name.Length == 0)
+                return new GUIContent(AutomaticName, AutomaticSays + " A collision mesh the model already has is kept. What the tab starts with; press it to go back to it.");
+            var preset = Array.Find(CollisionPresets.All, p => p.name == name);
+            return new GUIContent(preset.Shown, preset.tooltip + " Replaces a collision mesh already in the model.");
+        }
+
+        void DrawKind() => UiSection.Draw("What Is It?", () =>
+        {
+            string current = CurrentKind();
+            for (int r = 0; r < KindRows.Length; r++)
+            {
+                int pressed;
+                using (new EditorGUILayout.HorizontalScope())
+                    pressed = UiActions.SegmentPressed(Array.IndexOf(KindRows[r], current), KindOptions[r]);
+                if (pressed < 0) continue;
+                string name = KindRows[r][pressed];
+                // After this pass of drawing: a kind changes the mode and the plan, and with them what is drawn below.
+                Later(() => ApplyKind(name));
+            }
+            UiStatus.Note(KindWords(current));
+            if (mode == CollisionMode.Parts) DrawTarget();
+            DrawLevel();
+            UiStatus.Note(KeptWhere);
+        }, "Choose what the object is: that sets how its collision is made. Everything below can stay as it is.");
+
+        // The kind the settings are, "" for Automatic, null for settings of the user's own.
+        internal string CurrentKind()
+        {
+            if (mode == CollisionMode.ConvexDecomposition) return null;
+            if (mode == CollisionMode.Parts && CollisionPlan.Resolve(plan, "").own == CollisionPlan.Sets.None) return "";
+            int at = mode == CollisionMode.Parts ? CollisionPresets.Matching(plan) : CollisionPresets.Matching(SimplifiedSettings());
+            return at >= 0 ? CollisionPresets.All[at].name : null;
+        }
+
+        string KindWords(string kind)
+        {
+            if (kind == null)
+                return mode == CollisionMode.ConvexDecomposition ? "Cut into convex pieces, by the settings below. Press a kind of object to leave them."
+                    : "Your own settings, from below. Press a kind of object to start from it again.";
+            return kind.Length == 0 ? AutomaticSays : Array.Find(CollisionPresets.All, p => p.name == kind).says;
+        }
+
+        /// <summary>
+        /// Where the choices of this tab are kept, so that nobody counts on the rest of the team having them; null while
+        /// nothing is chosen for the model.
+        /// </summary>
+        internal string KeptWhere
+        {
+            get
+            {
+                // The way is one of the settings, which are the project's: the next model opens in it, and has to say so.
+                if (mode != CollisionMode.Parts)
+                    return $"{ModeOptions[Array.IndexOf(ModeOrder, mode)].text} and its settings are kept for the whole project, on this computer, not with the model: " +
+                        "every model you pick opens this way until you press another kind of object above.";
+                if (!CollisionPlan.SetsAnything(plan)) return null;
+                if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
+                return planHasSidecar || PostprocessorDefineManager.IsEnabled()
+                    ? "What you choose for this model is written beside its FBX (_uv2data.asset) when you save its collision, for everyone in the project. Until then it is on this computer only."
+                    : "What you choose for this model is kept on this computer only. Turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab to keep it beside the FBX, for everyone in the project.";
             }
         }
 
-        static readonly GUIContent[] PresetOptions = Array.ConvertAll(CollisionPresets.All, p => new GUIContent(p.name, p.tooltip));
-
-        void DrawPresets()
-        {
-            int current = mode == CollisionMode.Parts ? CollisionPresets.Matching(plan)
-                : mode == CollisionMode.Simplified ? CollisionPresets.Matching(SimplifiedSettings()) : -1;
-            int pressed;
-            using (new EditorGUILayout.HorizontalScope())
-                pressed = UiActions.SegmentPressed(current, PresetOptions);
-            // After this pass of drawing: a preset changes the mode and the plan, and with them what is drawn below.
-            if (pressed >= 0) Later(() => ApplyPreset(CollisionPresets.All[pressed]));
-        }
-
-        // A preset of the plan sets the model's row (the rows below keep what they set); Surface is the Simplified mode.
-        void ApplyPreset(CollisionPresets.Preset preset)
+        // A kind of object sets the model's row (the rows below keep what they set); Surface is the One Surface mode.
+        internal void ApplyKind(string name)
         {
             // The plan of the model shown now: one picked while another mode was drawn has not been read yet.
             if (ctx?.LodGroup != null) LoadPlan(SourceMeshes());
-            if (CollisionPresets.Apply(preset, plan))
+            var preset = name.Length > 0 ? Array.Find(CollisionPresets.All, p => p.name == name) : null;
+            // The Edit menu shows the step's name, and a slash in a menu can open a submenu.
+            string step = "Collision: " + (preset != null ? preset.Shown.Replace(" / ", " or ") : AutomaticName);
+            if (preset != null && !preset.OfPlan)
             {
-                mode = CollisionMode.Parts;
-                PlanChanged();
-                Repaint();
+                EditSettings(step, () =>
+                {
+                    mode = CollisionMode.Simplified;
+                    simplifyTriangles = preset.simplified.targetTriangles;
+                    simplifyMaxError = preset.simplified.maxError;
+                    simplifyFeatureAngle = preset.simplified.featureAngle;
+                });
                 return;
             }
-            mode = CollisionMode.Simplified;
-            simplifyTriangles = preset.simplified.targetTriangles;
-            simplifyMaxError = preset.simplified.maxError;
-            simplifyFeatureAngle = preset.simplified.featureAngle;
+            EditSettings(step, () => mode = CollisionMode.Parts);
+            EditPlan(step, () =>
+            {
+                if (preset != null) CollisionPresets.Apply(preset, plan);
+                else
+                {
+                    CollisionPlan.Reset(plan, "");
+                    plan.target = CollisionPlan.Target.Static;
+                }
+            });
             Repaint();
+        }
+
+        // The level of the model the meshes are made of: the one level UV2 Transfer works from too.
+        void DrawLevel()
+        {
+            var levels = LevelNames();
+            if (levels.Length < 2) return;
+            int now;
+            string blocked = LevelBlockedBy;
+            using (new EditorGUI.DisabledScope(blocked != null))
+                now = UiFields.Popup("Made From", UiActions.Tooltip(
+                    "The level of the model the collision is made of, with its triangles. LOD0 follows the model closest; a lighter level is quicker and often enough. " +
+                    "It is the same choice as Source LOD in UV2 Transfer. Methods set on single parts belong to the level they were set on.", blocked),
+                    Mathf.Clamp(ctx.SourceLodIndex, 0, levels.Length - 1), levels);
+            if (blocked == null && now != ctx.SourceLodIndex && now < levels.Length) Later(() => MakeFrom(now));
+        }
+
+        // The level is the window's, not this tab's: a run of UV2 Transfer behind the tab reads it for every level it makes.
+        string LevelBlockedBy => JobBlockedBy ?? (ctx?.Assets?.Saving == true ? "Wait for the save to finish." : null);
+
+        internal void MakeFrom(int level)
+        {
+            // A run may have begun since the click.
+            if (LevelBlockedBy != null) return;
+            ctx.SourceLodIndex = level;
+            ctx.PreviewLod = level;
+            partRowsStale = true;
+            LookAtResult();
+            Repaint();
+            SceneView.RepaintAll();
+        }
+
+        string[] levelNames = Array.Empty<string>();
+        string levelsOf;
+
+        // Counted once for the meshes that are shown, from their index counts.
+        string[] LevelNames()
+        {
+            string key = MeshesKey();
+            if (key == levelsOf) return levelNames;
+            levelsOf = key;
+            var triangles = new long[Mathf.Max(1, ctx.LodCount)];
+            foreach (var entry in ctx.MeshEntries)
+            {
+                var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
+                if (mesh != null && entry.include && entry.lodIndex >= 0 && entry.lodIndex < triangles.Length) triangles[entry.lodIndex] += TriangleCount(mesh);
+            }
+            levelNames = new string[triangles.Length];
+            for (int i = 0; i < levelNames.Length; i++) levelNames[i] = FormattableString.Invariant($"LOD{i}: {triangles[i]:N0} tris");
+            return levelNames;
+        }
+
+        string LevelWords => "the level it is made from (LOD" + ctx.SourceLodIndex.ToString(System.Globalization.CultureInfo.InvariantCulture) + ")";
+
+        // ── How to make it ──
+
+        void DrawWay()
+        {
+            int current = Array.IndexOf(ModeOrder, mode);
+            if (!UiSection.Fold("Collision.Way", "How to Make It", false, ModeOptions[current].text)) return;
+            int pressed;
+            using (new EditorGUILayout.HorizontalScope())
+                pressed = UiActions.SegmentPressed(current, ModeOptions);
+            if (pressed >= 0 && pressed != current) Later(() => EditSettings("Collision: " + ModeOptions[pressed].text, () => mode = ModeOrder[pressed]));
+        }
+
+        // The preview, what the save will replace, and the button.
+        void DrawGenerate()
+        {
+            if (mode == CollisionMode.Parts) DrawPreviewLine();
+            DrawReplaced();
+            if (sourceWithNoFile != null)
+                UiStatus.Line(UiState.Warning, $"'{sourceWithNoFile}' comes from no FBX file: its collision can be made and looked at here, but not saved.",
+                    "Collision is saved into the model's own FBX. To keep it, put the mesh into an FBX file first and use the model from that file.");
+            if (resultChanged != null) UiStatus.Line(UiState.Stale, "Changed since Generate. Press Generate to keep this version for the save.");
+            if (UiActions.Primary("Generate", GenerateTooltip, JobBlockedBy)) Later(StartGenerate);
         }
 
         CollisionSimplifier.Settings SimplifiedSettings() =>
             new CollisionSimplifier.Settings { targetTriangles = simplifyTriangles, maxError = simplifyMaxError, featureAngle = simplifyFeatureAngle, openMeshes = openMeshes };
 
         string GenerateTooltip => mode == CollisionMode.Parts
-            ? "Make each part's collider as its row says, and keep it for the save. A part already built of the same geometry and settings (by the live preview, or by a Generate before) is taken as it is. Runs in the background; Cancel in the strip below."
+            ? "Make the collision meshes as shown and keep them for the save. Quick after the preview: what it has built is not built again. Nothing is written until you save. Runs in the background; Cancel is at the bottom of the window."
             : mode == CollisionMode.Simplified
-            ? "Make one simplified collision mesh per source mesh of the source LOD. Runs in the background; Cancel in the strip below."
-            : "Make convex hulls per source mesh of the source LOD. Each mesh is decomposed in turn; Cancel stops between two meshes.";
+            ? $"Make one simplified collision mesh for each mesh of {LevelWords} and keep them for the save. Nothing is written until you save. Runs in the background; Cancel is at the bottom of the window."
+            : $"Cut each mesh of {LevelWords} into convex pieces and keep them for the save. Nothing is written until you save. It can take minutes; Cancel, at the bottom of the window, stops it between two meshes.";
 
-        void DrawSimplifiedSettings() => UiSection.Draw("Simplified", () =>
+        // Settings drawn straight on their values: a change is one step of Undo, written down as it is made.
+        void Settings(string step, Action draw)
+        {
+            EditorGUI.BeginChangeCheck();
+            draw();
+            if (EditorGUI.EndChangeCheck()) EditSettings(step);
+        }
+
+        void DrawOpenMeshes() => openMeshes = (CollisionMeshBuilder.OpenMeshes)UiFields.Popup("Open Meshes",
+            "What to do with a piece that is not closed: a wall with no back, a crate with no underside, a hole. " +
+            "Close Holes: each hole gets a flat cap, which is right for most props; a sheet without thickness (a fence card) stays a sheet. " +
+            "Rebuild Solid: also a piece the caps cannot close is rebuilt as a closed solid; slower, and small detail is lost. " +
+            "Leave Open: used as it is, for a mesh that is meant to be open.",
+            (int)openMeshes, OpenMeshOptions);
+
+        void DrawSimplifiedSettings() => UiSection.Draw("One Surface", () => Settings("One Surface Settings", () =>
         {
             simplifyTriangles = UiFields.IntSlider("Triangles per Mesh",
-                "How many triangles each collision mesh should have. The simplification stops there, or earlier where it would stand farther from the model than Max Error (Fine-tuning): the line below says what the settings make, before Generate.",
+                "About how many triangles each collision mesh gets. Fewer is cheaper for physics, more follows the model closer. A mesh gets fewer where that is enough, and stops above it where it would stand too far from the model (Max Error). The line below says what comes out.",
                 simplifyTriangles, 16, 4096);
             DrawEstimate();
             if (UiSection.Tuning("Collision.SimplifiedTuning", SimplifiedTuningIsDefault, ResetSimplifiedTuning))
             {
                 simplifyMaxError = UiFields.Slider("Max Error (%)",
-                    "The farthest the collider may stand from the model, as a percentage of its bounds diagonal (1% is 2 cm on a 2 m block). It stops the simplification before the triangle budget where the shape needs more triangles.",
+                    "The farthest the collision may stand from the model, in percent of its size (1% is 2 cm on 2 m). Smaller follows the model closer, with more triangles than asked for where the shape needs them.",
                     simplifyMaxError * 100f, 0.05f, 5f) / 100f;
                 simplifyFeatureAngle = UiFields.Slider("Shape Edge Angle",
-                    "Degrees. Where neighbouring faces turn by more, the edge is a shape edge (outline, kink, cut-out contour) the simplification keeps; open edges always stay. Smaller: more edges kept, more triangles for the same error.",
+                    "Degrees. An edge where the surface turns by more than this is kept: a corner, a step, a cut-out. Smaller keeps softer bends too, with more triangles.",
                     simplifyFeatureAngle, 5f, 90f);
-                openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
+                DrawOpenMeshes();
             }
-        }, "One non-convex MeshCollider of about the triangles asked for, its shape edges kept.");
+        }), "Each mesh as one simplified surface: ground, walls, floors, stairs, a building's shell. For a Mesh Collider that is not convex, so only for what stands still.");
 
         bool SimplifiedTuningIsDefault =>
             Mathf.Approximately(simplifyMaxError, CollisionSimplifier.BudgetMaxError) &&
@@ -382,96 +612,120 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(estimate.Busy ? UiState.Stale : state, text);
         }
 
-        void DrawConvexSettings() => UiSection.Draw("Convex hulls", () =>
+        // In the order drawn. The first two follow a shape by cutting it, the last keeps simple shapes where they fit.
+        const int StructuralPreset = 2;
+        static readonly Func<CollisionMeshBuilder.ConvexDecompSettings>[] ConvexPresets =
         {
+            () => CollisionMeshBuilder.ConvexDecompSettings.Default, () => CollisionMeshBuilder.ConvexDecompSettings.CoarseParts,
+            () => CollisionMeshBuilder.ConvexDecompSettings.Structural,
+        };
+        static readonly GUIContent[] ConvexPresetOptions =
+        {
+            new GUIContent("Detailed", "The whole mesh in one go, without grouping: up to 16 hulls of up to 64 corners. Follows the shape closest, and costs physics the most."),
+            new GUIContent("Coarse Pieces", "Pieces near each other are taken together, small gaps closed, structures that stand apart kept apart: up to 8 hulls of up to 16 corners. For a bench, a rack, a cart."),
+            new GUIContent("Structural", "As Coarse Pieces, but a group a box or an extruded outline follows is that simple shape, and only the rest is cut. The cheapest for physics; the one to start with."),
+        };
+
+        void DrawConvexSettings() => UiSection.Draw("Convex Pieces", () => Settings("Convex Pieces Settings", () =>
+        {
+            int pressed;
             using (new EditorGUILayout.HorizontalScope())
-            {
-                if (UiActions.Button("Detailed", "Whole-mesh decomposition with the original V-HACD settings: 16 hulls of up to 64 vertices."))
-                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Default);
-                if (UiActions.Button("Coarse Parts", "Group nearby similarly oriented pieces, close small gaps and keep independent structures apart: 8 hulls of up to 16 vertices."))
-                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.CoarseParts);
-                if (UiActions.Button("Structural", "Coarse Parts that keeps a fitted box or an extruded profile as the final shape where it fits, and decomposes in 3D only the rest."))
-                    ApplyConvexPreset(CollisionMeshBuilder.ConvexDecompSettings.Structural);
-            }
+                pressed = UiActions.SegmentPressed(convexPreset, ConvexPresetOptions);
+            if (pressed >= 0)
+                Later(() => EditSettings("Convex Pieces: " + ConvexPresetOptions[pressed].text, () =>
+                {
+                    convexPreset = pressed;
+                    ApplyConvexPreset(ConvexPresets[pressed]());
+                }));
             convexMaxHulls = UiFields.IntSlider("Max Hulls",
-                "Most hulls per source mesh, shared between its part groups. Fewer hulls than groups: the nearest groups share a hull. More hulls keep more detail and cost more at run time.",
+                "The most convex pieces (hulls) for each mesh. More follow the shape closer and cost physics more; for a prop that moves 4 to 8 are usual. With fewer hulls than separate pieces the nearest pieces share one.",
                 convexMaxHulls, 1, 64);
-            convexEngine = (CollisionMeshBuilder.ConvexEngine)UiActions.Segments((int)convexEngine, EngineOptions);
-            openMeshes = (CollisionMeshBuilder.OpenMeshes)UiActions.Segments((int)openMeshes, OpenMeshOptions);
+            convexEngine = (CollisionMeshBuilder.ConvexEngine)UiFields.Popup("Cutting Method",
+                "By Planes: cuts the mesh where it bends inwards; keeps its openings and follows it closer (CoACD). A piece that is not closed is still cut by voxels, and the result says so. " +
+                "By Voxels: fills the mesh with small cubes and splits those; takes any mesh, but may close small openings (V-HACD).",
+                (int)convexEngine, EngineOptions);
+            DrawOpenMeshes();
             convexMaxClosedGap = Mathf.Max(0, UiFields.Float("Keep Openings Wider Than",
-                "Model units (metres for a model at scale). A doorway, a window or a cavity wider than this is not closed by a box, a profile, an element's replacement or a hull: hulls that bridge it are split further. With too few Max Hulls the result says which opening stays closed. 0 turns the limit off.",
+                "Metres, for a model at scale. A doorway, a window or a gap wider than this stays open: a hull that would close it is cut further. With too few Max Hulls it may still be closed, and the result says so. 0: any opening may be closed.",
                 convexMaxClosedGap));
             convexSimpleShapes = UiFields.Check("Prefer Simple Shapes",
-                "Fit a box or an extruded profile to a part group before decomposing it. Prepare's Colliders step makes a box along its node's axes a BoxCollider.",
+                "Where a box or an extruded outline follows a group of pieces, take that instead of cutting the group. Cheaper, and a box can become a Box Collider.",
                 convexSimpleShapes);
-            convexGroupParts = UiFields.Check("Group Nearby Parts",
-                "Decompose groups of nearby, similarly oriented pieces on their own, sharing Max Hulls between them. Off: the whole mesh in one decomposition.",
+            convexGroupParts = UiFields.Check("Group Nearby Pieces",
+                "Take pieces that lie near each other and point the same way together, each group cut on its own. Off: the whole mesh is cut in one go.",
                 convexGroupParts);
             bool available = ElementPreparationAvailable();
-            if (!available) convexPrepareElements = false;
             using (new EditorGUI.DisabledScope(!available))
-                convexPrepareElements = UiFields.Check("Prepare Elements",
+            {
+                bool prepare = UiFields.Check("Prepare Pieces",
                     available
-                        ? "Fit boxes to dense elements and remesh the others before decomposing. Open surfaces may be closed."
-                        : "Turn on the Remesh and Simplification modules in Project Settings to prepare elements.",
-                    convexPrepareElements);
-        }, "Convex colliders, also for dynamic and kinematic objects.");
+                        ? "Simplify each piece before it is cut: a box in the place of a piece that is almost one, the others rebuilt with few triangles. Quicker and cleaner on dense meshes; an open surface may be closed."
+                        : "Needs the Remesh and Simplification libraries, which are turned off in Project Settings ▸ Mesh Lab.",
+                    available && convexPrepareElements);
+                if (available) convexPrepareElements = prepare;
+            }
+            DrawConvexTuning();
+        }), "Each mesh as a few convex shapes, cut where one is not enough. For an object with a Rigidbody, and for one that stands still.");
 
         void DrawConvexTuning()
         {
             if (!UiSection.Tuning("Collision.Tuning", TuningIsDefault, ResetTuning)) return;
-            UiSection.Draw(null, () =>
+            if (convexSimpleShapes)
             {
-                if (convexSimpleShapes)
-                {
-                    convexShapeFit = UiFields.Slider("Shape Fit (%)", "How far a box or a profile may stand from its group, relative to the group's oriented bounds diagonal. Larger: more groups take a simple shape.", convexShapeFit * 100, .01f, 10) / 100;
-                    convexProjectionThickness = UiFields.Slider("Profile Thickness (%)", "Thickest group, relative to its smaller extent in the plane, that is extruded as a profile.", convexProjectionThickness * 100, 1, 100) / 100;
-                }
-                if (convexGroupParts)
-                {
-                    convexPartGap = UiFields.Slider("Part Gap (%)", "Join disconnected pieces nearer than this percentage of the bounds diagonal. 0 keeps every piece apart.", convexPartGap * 100f, 0f, 10f) / 100f;
-                    convexPartAngle = UiFields.Slider("Part Angle", "Largest angle between the principal planes of pieces that join. Larger: structures join across corners.", convexPartAngle, 0f, 90f);
-                }
-                if (convexPrepareElements)
-                {
-                    convexBoxFill = UiFields.Slider("Box Fill (%)", "Least share of its oriented box an element fills to be replaced by that box. Open or invalid volumes never take a box.", convexBoxFill * 100, 50, 100) / 100;
-                    convexElementFit = UiFields.Slider("Element Fit (%)", "How far a prepared element may stand from the source, relative to its bounds diagonal.", convexElementFit * 100, .01f, 10) / 100;
-                    convexElementResolution = UiFields.IntSlider("Element Voxels", "Voxels across an element when it is remeshed. More: finer, slower.", convexElementResolution, 16, 256);
-                    convexElementTriangles = UiFields.IntSlider("Element Tris", "Triangles an element is decimated to before decomposition; not the hull's budget.", convexElementTriangles, 12, 4096);
-                }
-                if (convexEngine == CollisionMeshBuilder.ConvexEngine.CoACD)
-                    convexConcavity = UiFields.Slider("Concavity", "CoACD: the deepest concavity a hull may still cover, relative to the part's size. Smaller: more hulls that follow the shape more closely. The V-HACD settings below take the parts that are not closed.", convexConcavity, CollisionCoacd.MinConcavity, .5f);
-                convexVolumeError = UiFields.Slider("Volume Error (%)", "Allowed difference between a hull and the voxels it covers, relative to their volume. Larger: splitting stops earlier and more detail is closed.", convexVolumeError, .1f, 100f);
-                convexResolution = Mathf.Clamp(UiFields.Int("Resolution", "Voxels of the whole decomposition (10,000-1,000,000). More: more precise, slower.", convexResolution), 10000, 1000000);
-                convexMaxVertsPerHull = UiFields.IntSlider("Max Verts/Hull", "Unity allows a convex collider 255 triangles; 128 vertices keep a closed hull within it (2V - 4).", convexMaxVertsPerHull, 8, CollisionMeshBuilder.MaxConvexVertices);
-                convexFillMode = UiFields.Popup("Fill Mode", "Inside and outside. Flood Fill: closed meshes. Surface Only: hollow, for thin shells. Raycast Fill: meshes with holes.", convexFillMode, FillModeNames);
-                convexMaxRecursionDepth = UiFields.IntSlider("Max Recursion", "Depth of recursive splitting, at most 10 to bound memory and time. Deeper: finer, slower.", convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
-                convexMinEdgeLength = UiFields.IntSlider("Min Edge Length", "Stop splitting a patch whose voxel edge is shorter. Smaller: more detail.", convexMinEdgeLength, 1, 8);
-                convexShrinkWrap = UiFields.Check("Shrink Wrap", "Move the hulls' voxel corners back onto the model's surface for a tighter fit.", convexShrinkWrap);
-                convexFindBestPlane = UiFields.Check("Find Best Plane", "Search for the best split plane instead of the axis-aligned ones. Slower, sometimes better.", convexFindBestPlane);
-            });
+                TuningTitle("Simple shapes");
+                convexShapeFit = UiFields.Slider("Shape Fit (%)", "How far a box or an outline may stand from its group, in percent of the group's size. Larger: more groups become a simple shape, and follow the model less.", convexShapeFit * 100, .01f, 10) / 100;
+                convexProjectionThickness = UiFields.Slider("Outline Thickness (%)", "How thick a group may be, in percent of its shorter side, to be taken as an extruded outline (a board, a plate, a bracket).", convexProjectionThickness * 100, 1, 100) / 100;
+            }
+            if (convexGroupParts)
+            {
+                TuningTitle("Grouping");
+                convexPartGap = UiFields.Slider("Group Gap (%)", "Pieces nearer to each other than this, in percent of the mesh's size, go into one group. 0 keeps every piece apart.", convexPartGap * 100f, 0f, 10f) / 100f;
+                convexPartAngle = UiFields.Slider("Group Angle", "Degrees. How differently two pieces may lie and still go into one group. Larger: groups reach around corners.", convexPartAngle, 0f, 90f);
+            }
+            if (convexPrepareElements && ElementPreparationAvailable())
+            {
+                TuningTitle("Preparing pieces");
+                convexBoxFill = UiFields.Slider("Box Fill (%)", "A piece that fills at least this much of its box is replaced by the box. Lower: more boxes, less exact. A piece that is not closed never is.", convexBoxFill * 100, 50, 100) / 100;
+                convexElementFit = UiFields.Slider("Piece Fit (%)", "How far a prepared piece may stand from the model, in percent of its size. Larger: simpler pieces.", convexElementFit * 100, .01f, 10) / 100;
+                convexElementResolution = UiFields.IntSlider("Piece Voxels", "The detail a piece is rebuilt with: small cubes across it. More: closer to the model, and slower.", convexElementResolution, 16, 256);
+                convexElementTriangles = UiFields.IntSlider("Piece Triangles", "Triangles a piece is simplified to before it is cut. It is not the triangle count of the collider.", convexElementTriangles, 12, 4096);
+            }
+            TuningTitle("Cutting");
+            if (convexEngine == CollisionMeshBuilder.ConvexEngine.CoACD)
+                convexConcavity = UiFields.Slider("Concavity", "By Planes: how deep a hollow one hull may close, relative to the size. Smaller: more hulls that follow the shape closer.", convexConcavity, CollisionCoacd.MinConcavity, .5f);
+            convexMaxVertsPerHull = UiFields.IntSlider("Corners per Hull", "The most corners of one hull. More follow round shapes closer and cost physics more. Unity takes a convex collider of up to 255 triangles, which 128 corners stay within.", convexMaxVertsPerHull, 8, CollisionMeshBuilder.MaxConvexVertices);
+            TuningTitle(convexEngine == CollisionMeshBuilder.ConvexEngine.CoACD ? "By Voxels (for what is not closed)" : "By Voxels");
+            convexVolumeError = UiFields.Slider("Volume Error (%)", "How much a hull's volume may differ from what it covers. Larger: cutting stops earlier, with fewer hulls and more detail closed.", convexVolumeError, .1f, 100f);
+            convexResolution = Mathf.Clamp(UiFields.Int("Voxels", "Small cubes the whole mesh is filled with, 10,000 to 1,000,000. More: more exact, and slower.", convexResolution), 10000, 1000000);
+            convexFillMode = UiFields.Popup("Inside Is", "How the inside of a mesh is told from the outside. Flood Fill: for closed meshes. Surface Only: the mesh is a hollow shell. Raycast Fill: for meshes with holes.", convexFillMode, FillModeNames);
+            convexMaxRecursionDepth = UiFields.IntSlider("Cuts in a Row", "How many times a piece may be cut again. It starts at the most there is. Fewer: quicker, less memory, and coarser hulls.", convexMaxRecursionDepth, 1, CollisionMeshBuilder.MaxConvexRecursionDepth);
+            convexMinEdgeLength = UiFields.IntSlider("Smallest Cut (voxels)", "A piece narrower than this many voxels is not cut again. Smaller: more detail.", convexMinEdgeLength, 1, 8);
+            convexShrinkWrap = UiFields.Check("Shrink to the Surface", "Move the hulls' corners from the voxels back onto the model's surface. A closer fit; turn it off only if hulls come out spiky.", convexShrinkWrap);
+            convexFindBestPlane = UiFields.Check("Search for the Best Cut", "Try more places for each cut than the middle. Slower, sometimes a better fit.", convexFindBestPlane);
         }
+
+        static void TuningTitle(string title) => GUILayout.Label(title, EditorStyles.miniBoldLabel);
 
         static readonly string[] FillModeNames = { "Flood Fill", "Surface Only", "Raycast Fill" };
 
-        static readonly CollisionMeshBuilder.ConvexDecompSettings TuningDefaults = CollisionMeshBuilder.ConvexDecompSettings.Structural;
+        bool TuningIsDefault => SameTuning(ConvexPresets[convexPreset]());
 
-        bool TuningIsDefault =>
-            Same(convexShapeFit, TuningDefaults.shapeFitError) && Same(convexProjectionThickness, TuningDefaults.projectionThicknessRatio) &&
-            Same(convexPartGap, TuningDefaults.partMergeDistance) && Same(convexPartAngle, TuningDefaults.partMergeAngle) &&
-            Same(convexBoxFill, TuningDefaults.boxFillThreshold) && Same(convexElementFit, TuningDefaults.elementFitError) &&
-            convexElementResolution == TuningDefaults.elementRemeshResolution && convexElementTriangles == TuningDefaults.elementTargetTriangles &&
-            Same(convexConcavity, TuningDefaults.concavity) &&
-            Same(convexVolumeError, TuningDefaults.minVolumePerHull) && convexResolution == TuningDefaults.resolution &&
-            convexMaxVertsPerHull == TuningDefaults.maxVertsPerHull && convexFillMode == TuningDefaults.fillMode &&
-            convexMaxRecursionDepth == TuningDefaults.maxRecursionDepth && convexMinEdgeLength == TuningDefaults.minEdgeLength &&
-            convexShrinkWrap == TuningDefaults.shrinkWrap && convexFindBestPlane == TuningDefaults.findBestPlane;
+        bool SameTuning(CollisionMeshBuilder.ConvexDecompSettings d) =>
+            Same(convexShapeFit, d.shapeFitError) && Same(convexProjectionThickness, d.projectionThicknessRatio) &&
+            Same(convexPartGap, d.partMergeDistance) && Same(convexPartAngle, d.partMergeAngle) &&
+            Same(convexBoxFill, d.boxFillThreshold) && Same(convexElementFit, d.elementFitError) &&
+            convexElementResolution == d.elementRemeshResolution && convexElementTriangles == d.elementTargetTriangles &&
+            Same(convexConcavity, d.concavity) &&
+            Same(convexVolumeError, d.minVolumePerHull) && convexResolution == d.resolution &&
+            convexMaxVertsPerHull == d.maxVertsPerHull && convexFillMode == d.fillMode &&
+            convexMaxRecursionDepth == d.maxRecursionDepth && convexMinEdgeLength == d.minEdgeLength &&
+            convexShrinkWrap == d.shrinkWrap && convexFindBestPlane == d.findBestPlane;
 
         static bool Same(float a, float b) => Mathf.Approximately(a, b);
 
         void ResetTuning()
         {
-            var d = TuningDefaults;
+            var d = ConvexPresets[convexPreset]();
             convexShapeFit = d.shapeFitError; convexProjectionThickness = d.projectionThicknessRatio;
             convexPartGap = d.partMergeDistance; convexPartAngle = d.partMergeAngle;
             convexBoxFill = d.boxFillThreshold; convexElementFit = d.elementFitError;
@@ -481,105 +735,6 @@ namespace SashaRX.UnityMeshLab
             convexMaxVertsPerHull = d.maxVertsPerHull; convexFillMode = d.fillMode;
             convexMaxRecursionDepth = d.maxRecursionDepth; convexMinEdgeLength = d.minEdgeLength;
             convexShrinkWrap = d.shrinkWrap; convexFindBestPlane = d.findBestPlane;
-        }
-
-        void DrawResult() => UiSection.Draw("Result", () =>
-        {
-            // The key of the views' colours stands with what they show: here for the result, over Generate for the preview.
-            if (!PreviewShown) DrawMethodKey();
-            foreach (var node in lastReport) DrawReportNode(node);
-            if (CollisionReport.Says(modelBudget))
-                UiStatus.Line(modelBudget.Over ? UiState.Warning : UiState.Ok, CollisionReport.Line(modelBudget));
-            foreach (var made in handMadeReport) UiStatus.Line(UiState.Warning, CollisionReport.Line(made), made.name);
-            if (lastResults.Any(r => r.elementReports != null && r.elementReports.Count > 0 || r.shapeReports != null)
-                && UiSection.Fold("Collision.Details", "Shape analysis", false, "boxes, profiles, hulls per group"))
-                DrawDetails();
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (UiActions.Button("Copy Report", "Copy the result of every source node as text."))
-                    EditorGUIUtility.systemCopyBuffer = CollisionReport.Text(lastReport, handMadeReport, modelBudget);
-                if (UiActions.Button("Clear Result", "Drop the generated meshes. The scene and the FBX are not touched.", UiRole.Danger))
-                {
-                    DestroyGeneratedMeshes();
-                    SceneView.RepaintAll();
-                    Repaint();
-                }
-            }
-            UiStatus.Note("Save into the FBX with the footer below: Overwrite FBX or Export New FBX.");
-        });
-
-        static UiState ReportState(CollisionReport.Node node)
-        {
-            if (CollisionReport.Failed(node)) return UiState.Error;
-            return CollisionReport.HasWarning(node) ? UiState.Warning : UiState.Ok;
-        }
-
-        static void DrawReportNode(CollisionReport.Node node)
-        {
-            UiStatus.Line(ReportState(node), CollisionReport.Headline(node), node.mesh);
-            foreach (var line in CollisionReport.Remarks(node)) UiStatus.Note(line);
-        }
-
-        void DrawDetails()
-        {
-            foreach (var r in lastResults)
-            {
-                GUILayout.Label(r.hierarchyPath ?? r.meshName, EditorStyles.miniBoldLabel);
-                if (r.shapeReports != null)
-                    foreach (var shape in r.shapeReports)
-                    {
-                        string fit = shape.sampledError >= 0 ? $"{shape.sampledError:P1}" : "n/a";
-                        GUILayout.Label(new GUIContent($"  G{shape.groupIndex}: {shape.kind}, fit {fit}", shape.detail), EditorStyles.miniLabel);
-                    }
-                if (r.elementReports == null) continue;
-                foreach (var element in r.elementReports)
-                {
-                    string fill = element.boxFill >= 0 ? $"{element.boxFill:P0}" : "open/invalid";
-                    GUILayout.Label(new GUIContent(
-                        $"  G{element.groupIndex} E{element.elementIndex}: fill {fill}, {element.preparation}, {element.sourceTriangles} -> {element.preparedTriangles} tris",
-                        $"Principal size: {element.principalSize}. Sampled fit error: {element.sampledError:P2}. {element.detail}"), EditorStyles.miniLabel);
-                }
-            }
-        }
-
-        void DrawExisting()
-        {
-            if (existingStale) ReadExisting();
-            if (existingObjects.Count == 0) return;
-            if (UiSection.Fold("Collision.Existing", "In the scene", false, $"{existingObjects.Count} collision objects"))
-                foreach (var (name, info) in existingObjects)
-                    GUILayout.Label($"  {name} ({info})", EditorStyles.miniLabel);
-            string blocked = EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object" : null;
-            if (UiActions.Button("Remove from Scene", "Delete the collision objects under the model, with Undo.", UiRole.Danger, blocked))
-                Later(RemoveFromScene);
-        }
-
-        // Read once after the hierarchy changed (an event), not on every repaint.
-        void ReadExisting()
-        {
-            existingStale = false;
-            existingObjects.Clear();
-            if (ctx?.LodGroup == null) return;
-            foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
-            {
-                existingObjects.Add((go.name, ExistingInfo(go)));
-            }
-        }
-
-        static string ExistingInfo(GameObject go)
-        {
-            var mc = go.GetComponent<MeshCollider>();
-            if (mc != null && mc.sharedMesh != null)
-                return $"{TriangleCount(mc.sharedMesh)} tris, convex={mc.convex}";
-            return go.GetComponent<BoxCollider>() != null ? "BoxCollider" : "container";
-        }
-
-        // Counted from the submesh index counts: no copy of the triangle array.
-        static long TriangleCount(Mesh mesh)
-        {
-            long indices = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
-            return indices / 3;
         }
 
         // ── Generate ──
@@ -601,7 +756,7 @@ namespace SashaRX.UnityMeshLab
             convexGroupParts = settings.groupNearbyParts;
             convexPartGap = settings.partMergeDistance;
             convexPartAngle = settings.partMergeAngle;
-            convexPrepareElements = settings.prepareElements && ElementPreparationAvailable();
+            convexPrepareElements = settings.prepareElements;
             convexBoxFill = settings.boxFillThreshold;
             convexElementFit = settings.elementFitError;
             convexElementResolution = settings.elementRemeshResolution;
@@ -611,7 +766,7 @@ namespace SashaRX.UnityMeshLab
             convexProjectionThickness = settings.projectionThicknessRatio;
         }
 
-        /// <summary>A source mesh of the source LOD as the job reads it.</summary>
+        /// <summary>A mesh of the level collision is made from, as the job reads it.</summary>
         sealed class Source
         {
             internal MeshEntry entry;
@@ -651,7 +806,8 @@ namespace SashaRX.UnityMeshLab
         void StartGenerate()
         {
             var job = GenerateJob();
-            if (job != null) Run(job);
+            // Nothing to make collision from: a lesson that waits for the meshes does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
         }
 
         /// <summary>
@@ -674,6 +830,9 @@ namespace SashaRX.UnityMeshLab
             var startedMode = mode;
             // A part of the plan says itself how it is kept; the other modes keep every result alike.
             var keptAs = startedMode == CollisionMode.Parts ? CollisionMode.Simplified : startedMode;
+            // What the result will be of: the model, the settings and the level as they stand now.
+            var madeFrom = Now();
+            if (!Busy) jobMeshes = madeFrom.meshes;
             var job = new UiJob("Generate collision");
             if (startedMode == CollisionMode.Parts)
             {
@@ -705,10 +864,13 @@ namespace SashaRX.UnityMeshLab
                     previewNow = madeOf;
                     modelBudget = budget;
                     shownPieces.AddRange(shown);
+                    TakeResult(madeFrom);
                 });
                 return job;
             }
-            else if (startedMode == CollisionMode.Simplified)
+            // Every mesh is a part of its own here; one whose collision made by hand is to stay is left alone.
+            MakeEachItsPart(sources);
+            if (startedMode == CollisionMode.Simplified)
             {
                 var settings = SimplifiedSettings();
                 job.InSlices("Reading meshes", () => ReadSources(sources))
@@ -724,11 +886,38 @@ namespace SashaRX.UnityMeshLab
                    .InSlices("Making hulls", () => MakeConvex(sources, made, infos))
                    .OnWorker("Measuring the fit", worker => MeasureHulls(sources, settings.openMeshes, worker), stallSeconds: 0); // reports per source only
             }
-            job.Then((outcome, error) => Finish(outcome, error, keptAs, made, infos, sources));
+            job.Then((outcome, error) =>
+            {
+                Finish(outcome, error, keptAs, made, infos, sources);
+                if (outcome != UiJobOutcome.Done) return;
+                RememberHandMade(sources);
+                RememberOtherLevels(sources);
+                TakeResult(madeFrom);
+            });
             return job;
         }
 
-        /// <summary>The source LOD's meshes, one source each, as Generate and the estimate take them.</summary>
+        void TakeResult(MadeOf from)
+        {
+            resultOf = from;
+            LookAtResult();
+        }
+
+        void MakeEachItsPart(List<Source> sources)
+        {
+            var root = ctx.LodGroup.transform;
+            var facts = KeepsExisting ? ReadFacts(root, sources) : null;
+            foreach (var source in sources)
+            {
+                string row = RowPath(root, source);
+                source.members = new List<PartMember> { MemberOf(root, source, row, NodeOf(root, source) ?? root) };
+                if (facts != null && facts[row].handMade) source.node.built = CollisionReport.Built.Kept;
+            }
+        }
+
+        static bool IsKept(Source source) => source.node.built == CollisionReport.Built.Kept;
+
+        /// <summary>The meshes of the level collision is made from, one source each, as Generate and the estimate take them.</summary>
         List<Source> SourceMeshes()
         {
             var sources = new List<Source>();
@@ -740,7 +929,8 @@ namespace SashaRX.UnityMeshLab
                 // Working geometry may carry _wc; persistence keeps the imported source's name.
                 string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;
                 sources.Add(new Source { entry = source.entry, mesh = mesh, path = source.path, meshName = meshName,
-                    node = new CollisionReport.Node { path = source.path, mesh = meshName } });
+                    node = new CollisionReport.Node { path = source.path, mesh = meshName,
+                        metres = Metres(source.entry.renderer != null ? source.entry.renderer.transform : ctx.LodGroup.transform) } });
             }
             return sources;
         }
@@ -750,6 +940,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
+                if (IsKept(source)) continue;
                 Mesh readable = null;
                 bool isCopy = false;
                 try
@@ -789,6 +980,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
+                if (IsKept(source)) continue;
                 var result = source.simplified;
                 string error = source.error ?? result.error;
                 var node = source.node;
@@ -846,7 +1038,6 @@ namespace SashaRX.UnityMeshLab
             maxClosedGap = convexMaxClosedGap
         };
 
-        // One source mesh a step on the main thread: the decomposition makes Unity meshes.
         // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until it
         // ends, and the next job's waits for it on its worker.
         static readonly object DecomposeGate = new object();
@@ -879,6 +1070,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < sources.Count; i++)
             {
                 var source = sources[i];
+                if (IsKept(source)) continue;
                 var result = source.error == null
                     ? source.convex
                     : new CollisionMeshBuilder.ConvexDecompResult { error = source.error };
@@ -992,7 +1184,7 @@ namespace SashaRX.UnityMeshLab
         {
             string name = source.path ?? source.mesh.name;
             if (result.elementReports != null && result.elementReports.Count > 0)
-                UvtLog.Info($"Collision elements for {source.mesh.name}: {ElementSummary(result.elementReports)}");
+                UvtLog.Info($"Collision pieces for {source.mesh.name}: {ElementSummary(result.elementReports)}");
             if (result.closedOpening > 0)
                 UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
@@ -1016,8 +1208,9 @@ namespace SashaRX.UnityMeshLab
             generatedMeshes.AddRange(made);
             lastResults.AddRange(infos);
             foreach (var source in sources) lastReport.Add(source.node);
+            unsaved = generatedMeshes.Count > 0;
             if (lastResults.Count > 0)
-                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collider mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
+                UvtLog.Info($"Collision generation complete: {lastResults.Count} source mesh(es), {generatedMeshes.Count} collision mesh(es), {lastResults.Sum(r => r.resultTriCount):N0} triangles.");
             Repaint();
             SceneView.RepaintAll();
         }
@@ -1031,7 +1224,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string ElementSummary(List<CollisionMeshBuilder.ElementReport> reports) =>
-            $"{reports.Count} elements: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
+            $"{reports.Count} pieces: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.RemeshDecimate)} remesh, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Decimate)} decimate, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Source)} original; " +
@@ -1049,14 +1242,27 @@ namespace SashaRX.UnityMeshLab
 
         // ── Sidecar persistence ──
 
-        // A generation that made no mesh is saved too where it leaves something to take away: every part None.
-        public bool CanExportFbx => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive
+        // A generation that made no mesh is saved too where it leaves something to take away: every part None. One that
+        // is no longer what the settings and the model make is not saved: what is on screen is something else.
+        public bool CanExportFbx => ResultStands && NoFileWords == null;
+
+        /// <summary>Whether there is a result to save as the settings and the model stand, whatever file its meshes are of.</summary>
+        internal bool ResultStands => ctx?.LodGroup != null && !Busy && !UvProgress.IsActive && resultChanged == null
             && (generatedMeshes.Count > 0 ? lastResults.Count > 0 : HasRemovals) && generatedMeshes.All(mesh => mesh != null)
             && lastResults.Sum(result => result.hullCount) == generatedMeshes.Count;
+
         public void ExportFbx(bool overwriteSource)
         {
+            LookAtResult();
             if (!CanExportFbx) return;
-            if (!TryStartSidecars(out var prepared)) return;
+            saving = true;
+            jobMeshes = null;
+            saveWords = null;
+            if (!TryStartSidecars(out var prepared))
+            {
+                saving = false;
+                return;
+            }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             // Where the save itself runs in the call (batch mode, a tool that chooses the paths and reads the result
             // right after, another job holding the editor), so does the read before it.
@@ -1084,14 +1290,22 @@ namespace SashaRX.UnityMeshLab
             {
                 if (outcome == UiJobOutcome.Failed) UvtLog.Error("[Collision] The FBX could not be read; nothing was saved: " + error);
                 else if (outcome != UiJobOutcome.Done) UvtLog.Info("[Collision] Save cancelled while the FBX was read; nothing was saved.");
-                if (outcome != UiJobOutcome.Done) return;
+                if (outcome != UiJobOutcome.Done)
+                {
+                    saving = false;
+                    saveState = outcome == UiJobOutcome.Failed ? UiState.Error : UiState.NotRun;
+                    saveWords = outcome == UiJobOutcome.Failed ? "Not saved: the FBX could not be read. The Console says why" : CancelledWords;
+                    Repaint();
+                    return;
+                }
                 Later(() =>
                 {
+                    LookAtResult();
                     if (version == resultVersion && CanExportFbx) SaveStaged(prepared, overwriteSource);
-                    else UvtLog.Warn("[Collision] The result changed while its FBX was read; nothing was saved.");
+                    else Refuse("the result changed while the FBX was read", "[Collision] The result changed while its FBX was read; nothing was saved.");
                 });
             });
-            if (!Run(job)) UvtLog.Warn("[Collision] Another operation is running; nothing was saved.");
+            if (!Run(job)) Refuse("another operation is running", "[Collision] Another operation is running; nothing was saved.");
 #else
             SaveStaged(prepared, overwriteSource);
 #endif
@@ -1100,10 +1314,14 @@ namespace SashaRX.UnityMeshLab
         void SaveStaged(List<PreparedCollisionSidecar> prepared, bool overwriteSource)
         {
             var staged = Stage(prepared);
-            if (staged == null) return;
+            if (staged == null)
+            {
+                saving = false;
+                return;
+            }
+            int version = resultVersion;
             // The save takes the staged sidecars over: they are destroyed when its last file is written.
-            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, overwriteSource,
-                () => { foreach (var data in staged.Values.Where(d => d != null)) UnityEngine.Object.DestroyImmediate(data); });
+            ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, overwriteSource, () => DestroyAll(staged.Values), _ => SaveEnded(version, prepared.Count));
         }
 
         // Counts the results the tab has held: a save prepared for one is not made of another.
@@ -1175,12 +1393,10 @@ namespace SashaRX.UnityMeshLab
             int offset = 0;
             foreach (var result in lastResults)
             {
-                var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
-                    (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
-                string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
-                if (!SidecarStore.IsFbxPath(path))
+                string path = FileOf(result);
+                if (path == null)
                 {
-                    UvtLog.Warn("[Collision] Cannot identify source FBX for " + result.meshName + "; sidecars were not changed.");
+                    Refuse($"the mesh '{result.meshName}' comes from no FBX file", "[Collision] Cannot identify source FBX for " + result.meshName + "; sidecars were not changed.");
                     return false;
                 }
                 if (!groups.TryGetValue(path, out var group))
@@ -1190,6 +1406,20 @@ namespace SashaRX.UnityMeshLab
                 offset += result.hullCount;
             }
             return true;
+        }
+
+        // The FBX the source mesh of a result is in, or null.
+        string FileOf(GeneratedCollisionInfo result)
+        {
+            var entry = ctx.MeshEntries.FirstOrDefault(e => e.include && e.lodIndex == ctx.SourceLodIndex &&
+                (result.sourceTransform != null ? e.renderer?.transform == result.sourceTransform : e.fbxMesh?.name == result.meshName));
+            return FileOf(entry);
+        }
+
+        static string FileOf(MeshEntry entry)
+        {
+            string path = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
+            return SidecarStore.IsFbxPath(path) ? path : null;
         }
 
         sealed class PreparedCollisionSidecar
@@ -1231,7 +1461,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (prepared.refusal != null)
             {
-                UvtLog.Warn($"[Collision] {prepared.refusal}; sidecar was not changed.");
+                Refuse($"{System.IO.Path.GetFileName(prepared.fbxPath)} refused it: {prepared.refusal}", $"[Collision] {prepared.refusal}; sidecar was not changed.");
                 return false;
             }
             int meshIndex = 0;
@@ -1254,7 +1484,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!TryResolveSidecarPath(prepared.model, prepared.fbxPath, result.sourceTransform, result.meshName, out var path))
                 {
-                    UvtLog.Warn($"[Collision] Cannot identify source instance '{result.meshName}' in the imported FBX; sidecar was not changed.");
+                    Refuse($"the mesh '{result.meshName}' was not found at its place in {System.IO.Path.GetFileName(prepared.fbxPath)}. Was the object renamed or moved under another one?",
+                        $"[Collision] Cannot identify source instance '{result.meshName}' in the imported FBX; sidecar was not changed.");
                     return false;
                 }
                 if (result.sourceTransform != null) paths[result.sourceTransform] = path;
@@ -1262,13 +1493,14 @@ namespace SashaRX.UnityMeshLab
             return SourcePathsAreUnique(results, paths);
         }
 
-        static bool SourcePathsAreUnique(List<GeneratedCollisionInfo> results, Dictionary<Transform, string> paths)
+        bool SourcePathsAreUnique(List<GeneratedCollisionInfo> results, Dictionary<Transform, string> paths)
         {
             foreach (var result in results)
                 if (result.sourceTransform != null && string.IsNullOrEmpty(paths[result.sourceTransform]) &&
                     results.Count(r => r.meshName == result.meshName) > 1)
                 {
-                    UvtLog.Warn($"[Collision] Multiple scene instances of '{result.meshName}' have no unique FBX hierarchy identity; sidecar was not changed.");
+                    Refuse($"the model has '{result.meshName}' more than once, and which of them is which in the FBX cannot be told",
+                        $"[Collision] Multiple scene instances of '{result.meshName}' have no unique FBX hierarchy identity; sidecar was not changed.");
                     return false;
                 }
             return true;
@@ -1315,7 +1547,14 @@ namespace SashaRX.UnityMeshLab
         void UpdateCollisionEntries(Uv2DataAsset data, PreparedCollisionSidecar prepared)
         {
             var obsoleteKeys = PruneMissingCollisionSources(data, prepared.model, prepared.fbxPath);
-            foreach (var (path, meshName) in prepared.cleared) RemoveCollisionEntries(data, path, meshName, obsoleteKeys);
+            // With no sidecar beside the file an earlier save's nodes are known by their names alone.
+            var inFile = prepared.model != null ? FindExistingCollisionObjects(prepared.model.transform) : new List<GameObject>();
+            foreach (var (path, meshName) in prepared.cleared)
+            {
+                RemoveCollisionEntries(data, path, meshName, obsoleteKeys);
+                string key = CollisionHierarchyAnalyzer.InstanceKey(meshName, path);
+                if (!string.IsNullOrEmpty(path) && inFile.Exists(node => MeshNaming.IsCollisionOf(node.name, key))) obsoleteKeys.Add(key);
+            }
             foreach (var entry in prepared.entries) ReplaceCollisionEntry(data, entry, obsoleteKeys);
             // The first entry written takes the keys whose nodes leave the file. With no entry to take them (a save
             // that only removes) they go with the save itself, as the meshes made by hand do.
@@ -1422,6 +1661,7 @@ namespace SashaRX.UnityMeshLab
             if (!knownRoot && !MatchesWholeModel(model)) return obsolete;
             string scope = knownRoot ? CollisionHierarchyAnalyzer.RelativePath(importedRoot.root, importedRoot) : ".";
             var livePaths = new HashSet<string>(StringComparer.Ordinal);
+            var liveKeys = new List<string>();
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (MeshNaming.IsCollision(renderer.name)) continue;
@@ -1429,7 +1669,9 @@ namespace SashaRX.UnityMeshLab
                 var original = PrefabUtility.GetCorrespondingObjectFromOriginalSource(node);
                 string path = original != null ? CollisionHierarchyAnalyzer.RelativePath(original.root, original)
                     : CollisionHierarchyAnalyzer.RelativePath(root, node);
-                if (!string.IsNullOrEmpty(path)) livePaths.Add(path);
+                if (string.IsNullOrEmpty(path)) continue;
+                livePaths.Add(path);
+                liveKeys.Add(CollisionHierarchyAnalyzer.InstanceKey(SourceMeshName(renderer), path));
             }
             for (int i = data.collisionEntries.Count - 1; i >= 0; i--)
             {
@@ -1440,6 +1682,15 @@ namespace SashaRX.UnityMeshLab
                 CollectReplacedCollisionKeys(entry, obsolete);
                 data.collisionEntries.RemoveAt(i);
             }
+            // A node Mesh Lab saved for an object the model no longer has, by its name alone where no sidecar knows it.
+            // Only where the whole file is looked at: part of it says nothing of the rest.
+            if (scope != "." || model == null) return obsolete;
+            foreach (var node in FindExistingCollisionObjects(model.transform))
+                if (CollisionHierarchyAnalyzer.InstanceMesh(node.name) != null && !liveKeys.Exists(key => MeshNaming.IsCollisionOf(node.name, key)))
+                {
+                    string key = MeshNaming.StripCollision(node.name);
+                    if (!data.collisionEntries.Exists(entry => entry != null && entry.meshGroupKey == key)) obsolete.Add(key);
+                }
             return obsolete;
         }
 
@@ -1449,144 +1700,6 @@ namespace SashaRX.UnityMeshLab
             if (entry.replacedMeshGroupKeys == null) return;
             foreach (string key in entry.replacedMeshGroupKeys)
                 if (!string.IsNullOrEmpty(key)) keys.Add(key);
-        }
-
-        /// <summary>
-        /// The saved collision meshes for FBX export, one list per entry (meshName,
-        /// meshes, isConvex). Forwards to <see cref="SidecarStore.CollisionMeshes"/>; the
-        /// caller owns and destroys the meshes.
-        /// </summary>
-        public static List<(string meshName, List<Mesh> meshes, bool isConvex)> GetCollisionMeshesFromSidecar(string fbxPath)
-            => SidecarStore.CollisionMeshes(fbxPath);
-
-        void RemoveFromScene()
-        {
-            if (ctx.LodGroup == null) return;
-            if (EditorUtility.IsPersistent(ctx.LodGroup.gameObject)) return;
-
-            var existing = FindExistingCollisionObjects(ctx.LodGroup.transform);
-            if (existing.Count == 0)
-            {
-                UvtLog.Info("No collision objects found to remove.");
-                return;
-            }
-
-            Undo.IncrementCurrentGroup();
-            int undoGroup = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName("Remove Collision Meshes");
-            try
-            {
-                foreach (var go in existing)
-                    Undo.DestroyObjectImmediate(go);
-            }
-            finally { Undo.CollapseUndoOperations(undoGroup); }
-
-            existingStale = true;
-            UvtLog.Info($"Removed {existing.Count} collision object(s).");
-        }
-
-        static List<GameObject> FindExistingCollisionObjects(Transform root)
-        {
-            var result = new List<GameObject>();
-            var pending = new Stack<Transform>();
-            pending.Push(root);
-            while (pending.Count > 0)
-            {
-                var parent = pending.Pop();
-                for (int i = 0; i < parent.childCount; i++)
-                {
-                    var child = parent.GetChild(i);
-                    if (MeshNaming.IsCollision(child.name))
-                        result.Add(child.gameObject);
-                    else pending.Push(child);
-                }
-            }
-            return result;
-        }
-
-        // ── Scene view: wireframe preview ──
-
-        void EnsurePreviewMeshes()
-        {
-            if (previewMeshes.Count == generatedMeshes.Count) return;
-            foreach (var mesh in generatedMeshes)
-            {
-                var copy = UnityEngine.Object.Instantiate(mesh);
-                copy.hideFlags = HideFlags.HideAndDontSave;
-                copy.RecalculateNormals();
-                previewMeshes.Add(copy);
-                previewVertices.Add(mesh.vertices);
-                previewEdges.Add(MeshViewport3D.EdgeIndices(mesh).ToArray());
-            }
-        }
-
-        // The hub's LOD row shows the model's level pressed under the collision's wire, not the hulls alone.
-        public void OnPreviewLodPicked(int lod)
-        {
-            previewSource = true;
-        }
-
-        public bool Get3DContent(List<MeshViewport3D.Item> items)
-        {
-            if (ctx?.LodGroup == null) return false;
-            // Under the preview's lines stands the source LOD, before the first Generate too: the result's surfaces
-            // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
-            bool preview = PreviewShown;
-            if (generatedMeshes.Count == 0 && !preview) return false;
-            EnsurePreviewMeshes();
-            if (previewSource || preview)
-            {
-                // The level the hub's LOD row shows (the source LOD by default), so the row switches this view too.
-                foreach (var entry in ctx.MeshEntries)
-                    if (entry.include && entry.lodIndex == ctx.PreviewLod)
-                        items.Add(new MeshViewport3D.Item(entry.originalMesh ?? entry.fbxMesh,
-                            ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null),
-                            entry.renderer != null ? entry.renderer.sharedMaterials : null));
-            }
-            else
-            {
-                int i = 0;
-                foreach (var result in lastResults)
-                    for (int h = 0; h < result.hullCount; ++h, ++i)
-                        items.Add(new MeshViewport3D.Item(previewMeshes[i], PreviewMatrix(result)));
-            }
-            return true;
-        }
-
-        public void OnDraw3D(MeshViewport3D view)
-        {
-            if (ctx?.LodGroup == null) return;
-            // A result of parts is drawn piece by piece, each in its method's colour; the other modes' hull by hull.
-            if (!DrawPiecesIn3D(view))
-            {
-                int i = 0;
-                foreach (var result in lastResults)
-                    for (int h = 0; h < result.hullCount; ++h, ++i)
-                        view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
-            }
-            DrawPickedElementIn3D(view);
-        }
-
-        public override void OnSceneGUI(SceneView sv)
-        {
-            if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
-            DrawPickedElementInScene();
-            if (DrawPiecesInScene()) return;
-            if (generatedMeshes.Count == 0) return;
-            EnsurePreviewMeshes();
-            int i = 0;
-            foreach (var result in lastResults)
-                for (int h = 0; h < result.hullCount; ++h, ++i)
-                    using (new Handles.DrawingScope(UvCanvasView.pal[i % UvCanvasView.pal.Length], SourceMatrix(result)))
-                        Handles.DrawLines(previewVertices[i], previewEdges[i]);
-        }
-
-        // ── Toolbar ──
-
-        public override void OnDrawToolbarExtra()
-        {
-            previewSource = GUILayout.Toggle(previewSource, new GUIContent("Source + collision wire",
-                "Show the surface of the LOD picked in the LOD row with the collision edges, or the generated collision surface and edges."), EditorStyles.toolbarButton);
         }
     }
 }

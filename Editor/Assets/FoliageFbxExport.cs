@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -21,6 +22,34 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// Why new normals of this mesh cannot be saved into its FBX, for the user; null when they can.
+        /// <paramref name="tangents"/>: the result has tangents of its own. Known before anything is calculated.
+        /// </summary>
+        internal static string Problem(Mesh mesh, bool tangents)
+        {
+            string path = AssetDatabase.GetAssetPath(mesh);
+            if (string.IsNullOrEmpty(path))
+                return $"'{mesh.name}' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX." +
+                    // Apply to Scene made it in an earlier session: which mesh it was made from is no longer known.
+                    (mesh.name.EndsWith(FoliageTargetSnapshot.ResultSuffix, StringComparison.Ordinal)
+                        ? " An earlier Apply to Scene made it: put the model's own mesh back into the Mesh Filter first." : "");
+            string file = Path.GetFileName(path);
+            if (!SidecarStore.IsFbxPath(path) || !(AssetImporter.GetAtPath(path) is ModelImporter importer))
+                return $"'{mesh.name}' comes from {file}, which is no FBX, so its normals cannot be saved into one.";
+            if (importer.importNormals != ModelImporterNormals.Import)
+                return $"{file} takes no normals from the file (Normals = {importer.importNormals}), so new ones saved there would not be seen. " +
+                    "Set Normals = Import in the model's import settings.";
+            if (tangents && importer.importTangents == ModelImporterTangents.None)
+                return $"{file} is imported without tangents (Tangents = None). Turn {FoliageNormalsWords.RecalculateTangents} off, " +
+                    "or choose another Tangents setting in the model's import settings.";
+            return null;
+        }
+
+        /// <summary>
+        /// Writes the results into the FBX files they came from: all of them or none. A file that cannot be written or
+        /// imported stops the save, and those written before it are put back.
+        /// </summary>
         internal static string[] Overwrite(IReadOnlyList<FoliageTargetSnapshot> targets,
             Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
         {
@@ -39,26 +68,26 @@ namespace SashaRX.UnityMeshLab
                     null, null, shadingSelection: group.selection, validationOnly: true))
                     throw new InvalidOperationException($"Foliage FBX preflight failed for '{group.source}'. No source was overwritten.");
             }
-            var paths = new List<string>();
+            // It holds the files' copies only: each file is imported on its own.
+            using var copies = new ModelImportBatch();
             EditorApplication.LockReloadAssemblies();
             try
             {
-                foreach (var group in prepared)
+                // Every copy is made before the first write: one that cannot be stops the save with nothing changed.
+                var sources = prepared.Select(group => new OverwrittenSource
                 {
-                    var selection = group.selection;
-                    selection.allowSourceOverwrite = true;
-                    var relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray();
-                    var importer = selection.importAsset;
-                    bool importAttempted = false;
-                    selection.importAsset = (path, options) => { importAttempted = true; importer(path, options); };
-                    bool written;
-                    try { written = FbxExport.WriteChannels(group.source, group.entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, null, selection); }
-                    catch (FbxExport.PostCommitException ex) { UvtLog.Error("[FBX Export] " + ex.Message); written = false; }
-                    finally { if (importAttempted) RelinkSourceMeshes(group.source, relinks); }
-                    if (!written) throw new InvalidOperationException($"Foliage FBX overwrite did not complete for '{group.source}'. If import failed after writing, fix the import and reimport this FBX; see the Mesh Lab log.");
-                    paths.Add(group.source);
+                    before = copies.Keep(group.source),
+                    relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray(),
+                    selection = group.selection,
+                    importer = group.selection.importAsset,
+                }).ToArray();
+                for (int i = 0; i < prepared.Length; i++)
+                {
+                    if (OverwriteSource(prepared[i].source, prepared[i].entries, sources[i])) continue;
+                    var left = sources.Take(i + 1).Where(source => !PutBack(source)).Select(source => Path.GetFileName(source.before.path)).ToArray();
+                    throw new InvalidOperationException(FoliageNormalsWords.OverwriteStopped(Path.GetFileName(prepared[i].source), left));
                 }
-                return paths.ToArray();
+                return prepared.Select(group => group.source).ToArray();
             }
             finally { EditorApplication.UnlockReloadAssemblies(); }
 #else
@@ -92,6 +121,49 @@ namespace SashaRX.UnityMeshLab
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // A file an overwrite writes: as it was before, the scene's objects that show its meshes, and how it is imported.
+        sealed class OverwrittenSource
+        {
+            internal ModelImportBatch.Kept before;
+            internal (MeshFilter filter, string name)[] relinks;
+            internal FbxExport.ShadingSelection selection;
+            internal Action<string, ImportAssetOptions> importer;
+        }
+
+        static bool OverwriteSource(string path, List<MeshEntry> entries, OverwrittenSource source)
+        {
+            bool importAttempted = false;
+            source.selection.importAsset = (imported, options) => { importAttempted = true; source.importer(imported, options); };
+            try
+            {
+                bool written = FbxExport.WriteChannels(path, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, source.selection);
+                if (importAttempted) RelinkSourceMeshes(path, source.relinks);
+                return written;
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error("[FBX Export] " + ex.Message);
+                return false;
+            }
+        }
+
+        // The file as it was before the save, and what the scene shows of it; false when it holds the save still.
+        static bool PutBack(OverwrittenSource source)
+        {
+            string path = source.before.path;
+            if (ModelImportBatch.Untouched(source.before)) return true;
+            if (!ModelImportBatch.PutBack(source.before)) return false;
+            foreach (var error in source.selection.mediaOwnership.Rollback())
+                UvtLog.Warn($"[Foliage] A texture that the stopped save had taken out of '{path}' could not be removed: {error.Message}");
+            try
+            {
+                source.importer(path, ImportAssetOptions.ForceUpdate);
+                RelinkSourceMeshes(path, source.relinks);
+            }
+            catch (Exception ex) { UvtLog.Warn($"[Foliage] '{path}' is as it was before the save, but importing it again failed: {ex.Message}. Reimport it once the cause is fixed."); }
+            return true;
+        }
+
         static Dictionary<string, List<FoliageTargetSnapshot>> GroupSources(IReadOnlyList<FoliageTargetSnapshot> targets)
         {
             var groups = new Dictionary<string, List<FoliageTargetSnapshot>>(StringComparer.OrdinalIgnoreCase);
@@ -111,13 +183,9 @@ namespace SashaRX.UnityMeshLab
 
         static void ValidateSource(FoliageTargetSnapshot target, string source)
         {
-            if (!SidecarStore.IsFbxPath(source) || !(AssetImporter.GetAtPath(source) is ModelImporter importer))
-                throw new InvalidOperationException($"'{target.source.name}' is not an imported FBX mesh. Preserving its original FBX data requires an FBX source.");
-            if (importer.importNormals != ModelImporterNormals.Import)
-                throw new InvalidOperationException($"'{source}' calculates normals on import. Foliage FBX export requires source Normals = Import to preserve excluded shading; recapture after changing that setting.");
-            if (importer.importTangents == ModelImporterTangents.None && target.working.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent))
-                throw new InvalidOperationException($"'{source}' uses Tangents = None and would discard the result's tangent frame. Disable Recalculate tangents and rebuild, or enable source tangent import and recapture before exporting.");
-            if (importer.meshCompression != ModelImporterMeshCompression.Off)
+            string problem = Problem(target.source, target.working && target.working.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent));
+            if (problem != null) throw new InvalidOperationException(problem);
+            if (((ModelImporter)AssetImporter.GetAtPath(source)).meshCompression != ModelImporterMeshCompression.Off)
                 UvtLog.Warn($"[Foliage] '{source}' uses lossy Mesh Compression. The FBX document preserves excluded normals, UVs and colours exactly; its Unity importer can quantize them on reimport. Disable Mesh Compression on the output FBX for uncompressed shading.");
         }
 
@@ -131,7 +199,7 @@ namespace SashaRX.UnityMeshLab
             paths.Add(output);
             ownership.Add(selection.mediaOwnership);
             bool written;
-            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, null, selection); }
+            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, selection); }
             catch (FbxExport.PostCommitException ex)
             {
                 // The output is committed and owns its media: the failed-save cleanup leaves it
@@ -160,7 +228,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void RelinkSourceMeshes(string source, (UnityEngine.MeshFilter filter, string name)[] relinks)
+        static void RelinkSourceMeshes(string source, (MeshFilter filter, string name)[] relinks)
         {
             var meshes = AssetDatabase.LoadAllAssetsAtPath(source).OfType<UnityEngine.Mesh>().ToArray();
             foreach (var (filter, name) in relinks)

@@ -14,13 +14,13 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
-        const string StructureHelp = "Read the open scene's hierarchy: an object is a room when the project's rules name it, when it holds what a room "
+        const string StructureHelp = "Read the open scene's hierarchy: an object is a room when Scene Rules name it, when it holds what a room "
             + "is made of (walls, floors, a shell) and stands apart from its neighbours, or when its name continues the names of the rooms beside "
-            + "it. Nothing is listed by hand and no project's names are built in. Nothing in the scene is changed";
-        const string TakeStructureHelp = "Add a Rooms area that takes the rooms read from the structure. They are read again at every calculation, so "
-            + "a room added to the scene later is taken too. Switch the area off or delete it to go back to the rules alone";
-        const string StructureRuleHelp = "Ticked: the area also takes every object the scene's structure reads as a room and the project's rules do "
-            + "not name (the Scene structure section shows them). Read again at every calculation";
+            + "it. Also says what is wrong with the hierarchy for a calculation. Nothing in the scene is changed";
+        const string TakeStructureHelp = "Turn on Rooms from the hierarchy (step 2): a Rooms area takes these rooms. They are read again at every calculation, so "
+            + "a room added to the scene later is taken too. Switch the area off or delete it to leave them out";
+        const string StructureRuleHelp = "Ticked: the area also takes every object the hierarchy shows as a room and Scene Rules do "
+            + "not name. Read again at every calculation";
         const string StructureAreaName = ProbeAreaSet.StructureAreaName;
         // Problems and containers listed; the rest are counted.
         const int StructureProblemsListed = 12, StructureContainersListed = 6;
@@ -42,13 +42,13 @@ namespace SashaRX.UnityMeshLab
             bool taken = StructureRoomsTaken(set);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button(report == null ? "Analyse Structure" : "Analyse Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
+                if (UiActions.Button(report == null ? "Look for Rooms" : "Look Again", StructureHelp, UiRole.Check, null, GUILayout.ExpandWidth(false)))
                     Later(() => AfterAreaRead(AnalyseStructure));
                 if (CanTakeStructureRooms(report, taken)
                     && UiActions.Button("Take These Rooms", TakeStructureHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))
                     Later(TakeStructureRooms);
                 GUILayout.FlexibleSpace();
-                if (report != null && UiActions.Chip(ref showStructure, "Show", "Draw the boxes of the rooms read from the structure in the Scene view"))
+                if (report != null && UiActions.Chip(ref showStructure, "Show", "Draw the boxes of the rooms read from the hierarchy in the Scene view"))
                     SceneView.RepaintAll();
             }
             if (report == null)
@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUILayout.VerticalScope())
-                    UiStatus.Line(problem.severity == ProbeStructureSeverity.Warning ? UiState.Warning : UiState.NotRun, problem.text);
+                    UiStatus.Line(problem.severity == ProbeStructureSeverity.Warning ? UiState.Warning : UiState.NotRun, OnScreen(problem.text));
                 if (problem.nodes.Count > 0 && UiActions.Row("Select", "Select the objects in the Hierarchy and frame the first", UiTheme.RowButtonWidth))
                     SelectStructureNodes(problem.nodes);
             }
@@ -99,7 +99,7 @@ namespace SashaRX.UnityMeshLab
                 return "";
             if (takenAtCalculation)
                 return " (calculated as rooms from the next calculation)";
-            return " (not calculated: no Rooms area reads the structure)";
+            return " (not calculated: Rooms from the hierarchy is off in step 2)";
         }
 
         // The rooms in a line: how many, who names them, and what holds them.
@@ -107,9 +107,9 @@ namespace SashaRX.UnityMeshLab
         {
             var parts = new List<string>();
             if (report.Named > 0)
-                parts.Add($"{report.Named} named by the rules and the areas");
+                parts.Add($"{report.Named} named by Scene Rules and the areas");
             if (report.Found > 0)
-                parts.Add($"{report.Found} read from the structure" + FoundRoomsWords(taken, takenAtCalculation));
+                parts.Add($"{report.Found} read from the hierarchy" + FoundRoomsWords(taken, takenAtCalculation));
             string text = $"{RoomCount(report.Rooms.Count)}: {string.Join(", ", parts)}.";
             if (report.Groups.Count > 0)
                 text += $" {MeshValidation.Plural(report.Groups.Count, "object holds", "objects hold")} rooms (a level, a building, a floor).";
@@ -124,8 +124,8 @@ namespace SashaRX.UnityMeshLab
         {
             var notes = new List<string>();
             if (!string.IsNullOrEmpty(report.Prefix) && report.Prefix != zonePrefix)
-                notes.Add($"Most rooms' names start with \"{report.Prefix}\"; the project's zone prefix is "
-                    + (string.IsNullOrEmpty(zonePrefix) ? "empty" : $"\"{zonePrefix}\"") + " (Project Settings ▸ Mesh Lab).");
+                notes.Add($"Most rooms' names start with \"{report.Prefix}\"; the Room Name Prefix is "
+                    + (string.IsNullOrEmpty(zonePrefix) ? "empty" : $"\"{zonePrefix}\"") + " (Scene Rules).");
             if (report.Containers.Count > 0)
             {
                 var listed = report.Containers.Take(StructureContainersListed)
@@ -173,24 +173,24 @@ namespace SashaRX.UnityMeshLab
                     reading = new ProbeSceneStructureReading(scene, ProjectRules.WithAreas(listed));
                     return reading.Steps();
                 })
-                .InSlices("Analysing the structure", () => Analysis());
+                .InSlices("Reading the hierarchy for rooms", () => Analysis());
             job.Then((outcome, error) =>
             {
                 if (outcome == UiJobOutcome.Failed)
-                    SetStatus("The scene's structure: " + error?.Message, true);
+                    SetStatus("Rooms from the hierarchy: " + error?.Message, true);
                 // Another scene opened meanwhile: the report is not of the scene on screen.
                 if (outcome != UiJobOutcome.Done || report == null || scene != SceneManager.GetActiveScene())
                     return;
                 // The areas edited meanwhile: the report is of the areas as they were.
                 if (!ReferenceEquals(set, areas) || set.version != version)
                 {
-                    SetStatus("The areas changed during the analysis: analyse the structure again.", false);
+                    SetStatus("The areas changed meanwhile: look for the rooms again.", false);
                     return;
                 }
                 // An object read was deleted, moved or renamed meanwhile: the report would be of the hierarchy as it was.
                 if (!reading.Result.StillAsRead())
                 {
-                    SetStatus("The hierarchy changed during the analysis: analyse the structure again.", false);
+                    SetStatus("The hierarchy changed meanwhile: look for the rooms again.", false);
                     return;
                 }
                 structureRead = reading.Result;
@@ -199,12 +199,12 @@ namespace SashaRX.UnityMeshLab
                 structure = report;
                 structureOf = scene;
                 int warnings = structure.Problems.Count(problem => problem.severity == ProbeStructureSeverity.Warning);
-                SetStatus($"The scene's structure: {RoomCount(structure.Rooms.Count)}, "
+                SetStatus($"The hierarchy shows {RoomCount(structure.Rooms.Count)}, "
                     + $"{MeshValidation.Plural(warnings, "problem", "problems")} to look at.", false);
                 RequestRepaint?.Invoke();
             });
             if (!Run(job))
-                SetStatus(JobBlockedBy ?? "The structure could not be analysed now.", true);
+                SetStatus(JobBlockedBy ?? "The hierarchy could not be read now.", true);
 
             IEnumerator<float> Analysis()
             {
@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
             int version = set.version;
             var scene = SceneManager.GetActiveScene();
             ProbeStructureReport report = null;
-            var job = new UiJob(ToolName).InSlices("Analysing the structure",
+            var job = new UiJob(ToolName).InSlices("Reading the hierarchy for rooms",
                 () => AsTakenSteps(read, shown, structureSettings, structurePlayer, analysed => report = analysed));
             job.Then((outcome, error) =>
             {
@@ -261,9 +261,9 @@ namespace SashaRX.UnityMeshLab
                 then(done);
                 // The rooms stay taken either way; the status says the report did not follow.
                 if (outcome == UiJobOutcome.Failed)
-                    SetStatus("The rooms read from the structure are taken; analysing them again failed: " + error?.Message, true);
+                    SetStatus("The rooms read from the hierarchy are taken; looking at them again failed: " + error?.Message, true);
                 else if (!done)
-                    SetStatus("The rooms read from the structure are taken; the report is out of date: analyse the structure again.", false);
+                    SetStatus("The rooms read from the hierarchy are taken; what is listed is out of date: look for the rooms again.", false);
                 RequestRepaint?.Invoke();
             });
             if (Run(job))
@@ -271,11 +271,35 @@ namespace SashaRX.UnityMeshLab
             // Not analysed as taken: the report on screen would show the walls' container as a problem it no longer is.
             structure = null;
             then(false);
-            SetStatus("The rooms read from the structure are taken; " + (JobBlockedBy ?? "the report could not be analysed again now."), false);
+            SetStatus("The rooms read from the hierarchy are taken; " + (JobBlockedBy ?? "they could not be looked at again now."), false);
         }
 
         internal static bool StructureRoomsTaken(ProbeAreaSet set) =>
             set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure);
+
+        // The Calculate step's switch Rooms from the hierarchy: the Rooms area that reads them put in or switched on; switched
+        // off, an area that takes something else as well keeps that and only stops reading the hierarchy.
+        internal void TakeRoomsFromHierarchy(bool take)
+        {
+            var set = Areas();
+            // Asked for once, on or off: the first calculation does not decide it again.
+            set.TakeStructureByDefault();
+            var reading = set.areas.Where(area => area.kind == ProbeAreaKind.Rooms && area.structure).ToList();
+            if (take && reading.Count == 0)
+                set.areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+            else if (take)
+                reading[0].enabled = true;
+            else
+                foreach (var area in reading)
+                {
+                    if (area.objects.Count > 0 || area.boxes.Count > 0 || area.HasRule)
+                        area.structure = false;
+                    else
+                        area.enabled = false;
+                }
+            areaRows = null;
+            AreasChanged(take ? "Take the rooms read from the hierarchy" : "Leave out the rooms read from the hierarchy");
+        }
 
         // One Rooms area that reads the rooms from the structure; the areas already there are kept.
         internal void TakeStructureRooms()
@@ -292,7 +316,7 @@ namespace SashaRX.UnityMeshLab
             else
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
-            AreasChanged();
+            AreasChanged("Take the rooms read from the hierarchy");
             int taken = set.version;
             // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
             // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.
@@ -302,7 +326,7 @@ namespace SashaRX.UnityMeshLab
                     // The areas edited again while the start waited (the structure area switched off, say): taken no longer.
                     if (!ReferenceEquals(set, areas) || set.version != taken || !StructureRoomsTaken(set))
                     {
-                        SetStatus("The areas changed before the report could follow: analyse the structure again.", false);
+                        SetStatus("The areas changed before the list could follow: look for the rooms again.", false);
                         return;
                     }
                     AnalyseStructureAsTaken(done =>
@@ -318,7 +342,7 @@ namespace SashaRX.UnityMeshLab
         void SayTaken()
         {
             int found = StructureReport?.Found ?? 0;
-            SetStatus($"The rooms read from the structure are taken: {RoomCount(found)} more in the Calculate step's room list.", false);
+            SetStatus($"The rooms read from the hierarchy are taken: {RoomCount(found)} more in the Calculate step's room list.", false);
         }
 
         // The rooms the structure reads and no rule names, as boxes with their names: what Take These Rooms would add.
@@ -346,7 +370,7 @@ namespace SashaRX.UnityMeshLab
                 .Where(transform => transform != null).Select(transform => (Object)transform.gameObject).ToArray();
             if (objects.Length == 0)
             {
-                SetStatus("The objects are no longer in the scene: analyse the structure again.", true);
+                SetStatus("The objects are no longer in the scene: look for the rooms again.", true);
                 return;
             }
             Selection.objects = objects;

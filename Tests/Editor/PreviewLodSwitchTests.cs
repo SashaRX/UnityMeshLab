@@ -2614,7 +2614,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 && System.Environment.GetEnvironmentVariable("MESHLAB_TRANSFER_USER_SETTINGS")!="1")
                 Assert.Ignore("Current-project transfer diagnostics are not configured.");
             using var nativeSearch=NativeFootprintTestLibrary.OpenFromEnvironment();
-            using var nativeQuery=NativeQueryTestLibrary.OpenFromEnvironment();
             using var burstCompiler=System.Environment.GetEnvironmentVariable("MESHLAB_REQUIRE_BURST_RASTER")=="1"
                 ?ReverseUvRasterAcceleration.beginTestScope?.Invoke():null;
             using var nativePacking=System.Environment.GetEnvironmentVariable("MESHLAB_COMBINED_NATIVE")=="1"
@@ -2742,9 +2741,6 @@ namespace SashaRX.UnityMeshLab.Tests
                             reuseOccupancySnapshots = System.Environment.GetEnvironmentVariable("MESHLAB_DISABLE_OCCUPANCY_SNAPSHOT_REUSE") != "1",
                             burstFootprintRaster = System.Environment.GetEnvironmentVariable("MESHLAB_DISABLE_BURST_RASTER") != "1",
                             footprintSearchApi = nativeSearch?.api,
-                            queryApi=nativeQuery?.api,
-                            queryBackend=System.Environment.GetEnvironmentVariable("MESHLAB_QUERY_BACKEND")=="legacy"
-                                ?ReverseUvQueryBackend.Mode.Legacy:ReverseUvQueryBackend.Mode.Auto,
                             seedResolution = useForward ? forward.atlasWidth : 256, padding = 2, boundaryToleranceTexels = tolerance,
                             preserveProjectedOverlap = overlap, projectionReach = .05f, cutNarrowJunctions = true,
                             rotateCharts = true, rotateChartsToAxis = true, splitDonorSeams = true,
@@ -3405,25 +3401,44 @@ namespace SashaRX.UnityMeshLab.Tests
             var inputWindow = OpenSpotInputWindow();
             try {
                 yield return null;
-                foreach (var eventType in new[] { EventType.MouseMove, EventType.MouseDown }) {
+                foreach (var eventType in new[] { EventType.MouseMove, EventType.MouseDown, EventType.MouseUp }) {
                     Set(viewport, "currentRect", new Rect(0, 0, 1, 1));
                     bool handled = false;
                     inputWindow.Input = input => {
                         if (input.type != eventType) return;
                         handled = true;
                         Call(hub, "HandleViewportSpot", rect, input);
-                        if (eventType == EventType.MouseDown)
-                            Assert.That(input.type, Is.EqualTo(EventType.Used), "selection precedes camera orbit input");
+                        Assert.That(input.type, Is.EqualTo(eventType), "the press and its release are left to the view, which turns by a drag");
                     };
                     inputWindow.SendEvent(new Event { type = eventType, mousePosition = rect.center, button = 0, clickCount = 1 });
                     Assert.That(handled, Is.True, "input must reach an actual OnGUI callback");
                     Assert.That(canvas.HasHoveredShell, Is.True, "Spot must use the rect of this input event");
                     Assert.That(canvas.HoverHitValid, Is.True);
                     Assert.That(canvas.HoveredShell.meshEntry, Is.SameAs(entries[0]));
-                    Assert.That(canvas.HasSelectedShell, Is.EqualTo(eventType == EventType.MouseDown));
+                    Assert.That(canvas.HasSelectedShell, Is.EqualTo(eventType == EventType.MouseUp), "a click is over where the button comes up");
                 }
             }
             finally { inputWindow.Close(); }
+        }
+
+        [Test]
+        public void ADragThatTurnsTheViewPicksNoIsland()
+        {
+            Open(Group(lod1HasUv1: true, out _, out _));
+            var rect = new Rect(20, 30, 200, 100);
+            bool Click(Vector2 from, Vector2 to, int button = 0, bool alt = false)
+            {
+                var modifiers = alt ? EventModifiers.Alt : EventModifiers.None;
+                Assert.That(Call(hub, "SpotClick", rect, new Event { type = EventType.MouseDown, mousePosition = from, button = button, modifiers = modifiers }),
+                    Is.False, "the press alone picks nothing");
+                return (bool)Call(hub, "SpotClick", rect, new Event { type = EventType.MouseUp, mousePosition = to, button = button, modifiers = modifiers });
+            }
+            Assert.That(Click(rect.center, rect.center), Is.True);
+            Assert.That(Click(rect.center, rect.center + new Vector2(2, 2)), Is.True, "a hand is never quite still");
+            Assert.That(Click(rect.center, rect.center + new Vector2(30, 0)), Is.False, "a drag turns the view");
+            Assert.That(Click(rect.center, rect.center, alt: true), Is.False, "Alt turns the view");
+            Assert.That(Click(rect.center, rect.center, button: 1), Is.False);
+            Assert.That(Click(new Vector2(5, 5), rect.center), Is.False, "a press outside the view is no click in it");
         }
 
         [Test]
@@ -3455,10 +3470,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return null;
                 bool handled = false;
                 inputWindow.Input = input => {
-                    if (input.type != EventType.MouseDown) return;
-                    handled = true; Call(hub, "HandleViewportSpot", rect, input);
+                    if (input.type != EventType.MouseDown && input.type != EventType.MouseUp) return;
+                    handled = input.type == EventType.MouseUp; Call(hub, "HandleViewportSpot", rect, input);
                 };
-                inputWindow.SendEvent(new Event { type = EventType.MouseDown, mousePosition = rect.center, button = 0, clickCount = 1 });
+                foreach (var eventType in new[] { EventType.MouseDown, EventType.MouseUp })
+                    inputWindow.SendEvent(new Event { type = eventType, mousePosition = rect.center, button = 0, clickCount = 1 });
                 Assert.That(handled, Is.True, "input must reach an actual OnGUI callback");
                 Assert.That(canvas.HasSelectedShell, Is.False, "the first click queues missing preview data");
                 viewport.PrepareRect(new Rect(0, 0, 1, 1), EventType.Layout);

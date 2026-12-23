@@ -1,8 +1,8 @@
-// PrefabBuilderPreview.cs — 3D scene preview helper for Prefab Builder tool.
+// PrefabBuilderPreview.cs — 3D scene preview helper of the LOD Setup tab.
 // Manages mesh clone backup/restore and visualization modes:
 //   Channel visualization (vertex colors, normals, tangents, UV channels)
 //   Edge wireframe overlay (colored by EdgeAnalyzer classification)
-//   Problem area highlighting (degenerate tris, weld candidates, unused verts)
+//   Problem area highlighting (degenerate tris, false seams, unused vertices)
 
 using System.Collections.Generic;
 using UnityEngine;
@@ -26,8 +26,6 @@ namespace SashaRX.UnityMeshLab
         readonly List<Mesh> ownedMeshes = new List<Mesh>();
         Material vertexColorMat;
         bool isActive;
-
-        public bool IsActive => isActive;
 
         // ── Safety guard: static instance for domain reload cleanup ──
 
@@ -82,6 +80,26 @@ namespace SashaRX.UnityMeshLab
             return mesh;
         }
 
+        /// <summary>
+        /// A copy of the mesh the preview may colour (the caller destroys it), read from the graphics card where Read/Write
+        /// is off; null where neither gives it: the tab's own read of the same mesh says so.
+        /// </summary>
+        static Mesh OwnCopy(Mesh mesh)
+        {
+            try
+            {
+                var copy = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
+                copy.name = mesh.name;
+                copy.hideFlags = HideFlags.HideAndDontSave;
+                return copy;
+            }
+            catch (System.Exception ex)
+            {
+                UvtLog.Warn($"[LOD Setup] '{mesh.name}' could not be read for the preview: {ex.Message}");
+                return null;
+            }
+        }
+
         public bool HasUnusedVertOverlays => unusedVertOverlays != null && unusedVertOverlays.Count > 0;
 
         // ── Material ──
@@ -128,9 +146,9 @@ namespace SashaRX.UnityMeshLab
                 });
 
                 // Ensure mesh has vertex colors; if not, add white
-                var clone = Object.Instantiate(mesh);
+                var clone = OwnCopy(mesh);
+                if (clone == null) continue;
                 ownedMeshes.Add(clone);
-                clone.hideFlags = HideFlags.HideAndDontSave;
                 if (clone.colors32 == null || clone.colors32.Length != clone.vertexCount)
                 {
                     var colors = new Color32[clone.vertexCount];
@@ -227,10 +245,13 @@ namespace SashaRX.UnityMeshLab
                 var mr = e.renderer as MeshRenderer;
                 if (mr == null) continue;
                 Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null || !mesh.isReadable) continue;
+                if (mesh == null) continue;
 
-                var colors = computeColors(mesh);
-                if (colors == null) continue;
+                var clone = OwnCopy(mesh);
+                if (clone == null) continue;
+                var colors = computeColors(clone);
+                if (colors == null) { Object.DestroyImmediate(clone); continue; }
+                ownedMeshes.Add(clone);
 
                 backups.Add(new RendererBackup
                 {
@@ -239,9 +260,6 @@ namespace SashaRX.UnityMeshLab
                     originalMats = mr.sharedMaterials
                 });
 
-                var clone = Object.Instantiate(mesh);
-                ownedMeshes.Add(clone);
-                clone.hideFlags = HideFlags.HideAndDontSave;
                 clone.colors32 = colors;
                 e.meshFilter.sharedMesh = clone;
 
@@ -314,7 +332,12 @@ namespace SashaRX.UnityMeshLab
                 var mr = e.renderer as MeshRenderer;
                 if (mr == null) continue;
                 Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null || !mesh.isReadable) continue;
+                if (mesh == null) continue;
+                // Every read below is of the copy: with Read/Write off the mesh itself gives nothing.
+                var clone = OwnCopy(mesh);
+                if (clone == null) continue;
+                ownedMeshes.Add(clone);
+                mesh = clone;
 
                 var colors = new Color32[mesh.vertexCount];
                 for (int i = 0; i < colors.Length; i++) colors[i] = ColorHealthy;
@@ -336,9 +359,6 @@ namespace SashaRX.UnityMeshLab
                     originalMats = mr.sharedMaterials
                 });
 
-                var clone = Object.Instantiate(mesh);
-                ownedMeshes.Add(clone);
-                clone.hideFlags = HideFlags.HideAndDontSave;
                 clone.colors32 = colors;
                 e.meshFilter.sharedMesh = clone;
 
@@ -384,7 +404,14 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!e.include || e.renderer == null) continue;
                 Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null || !mesh.isReadable) continue;
+                if (mesh == null) continue;
+                bool isCopy = false;
+                if (!mesh.isReadable)
+                {
+                    mesh = OwnCopy(mesh);
+                    if (mesh == null) continue;
+                    isCopy = true;
+                }
 
                 var verts = mesh.vertices;
                 int vertCount = mesh.vertexCount;
@@ -417,6 +444,7 @@ namespace SashaRX.UnityMeshLab
 
                 if (segments.Count > 0)
                     edgeOverlays.Add((segments, e.renderer.transform.localToWorldMatrix, ctx.PreviewMatrix(e.renderer.transform)));
+                if (isCopy) Object.DestroyImmediate(mesh);
             }
         }
 

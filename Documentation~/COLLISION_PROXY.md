@@ -58,8 +58,8 @@ for a body, nothing for a bolt. `CollisionProxy.Build` makes that, by these rule
   measure of `CollisionAir`: no point of the shape farther from the model than the tolerance.
 - **Neighbours one shape follows are joined** (two planks side by side, a stack of boxes), the
   pair with the least air first.
-- **An element inside another's shape is left out**, and so is one smaller than *Ignore Parts
-  Under*, unless every part is that small.
+- **An element inside another's shape is left out**, and so is one smaller than *Skip Pieces
+  (% of part)*, unless every part is that small.
 - **An element no convex shape follows stays a surface** (an L-shaped block, a bent leg, a
   shell) and is simplified by meshoptimizer on positions alone, with no regard for the render
   mesh's hard edges or UV seams: as few triangles as the tolerance allows.
@@ -178,11 +178,13 @@ that stand still against the model's surface, the two that move as bodies):
   the steps. It needs the Remesh library; without it the row says so and nothing is built.
 - **Dynamic Prop** is the compound of the section below, **Dynamic Simple** one hull a part:
   the pallet truck is five shapes by the first and a wedge by the second.
-- **Surface** is the Simplified mode at its defaults, not a plan of parts.
+- **Surface** is the tab's *One Surface* way (the Simplified mode in the code) at its defaults, not
+  a plan of parts.
 
 A preset is found again from the plan: the marked one is the one whose body, method and that
-method's settings the model's row has; a setting the method does not read is no difference,
-and a plan on Auto (what the tab starts with) is none of them.
+method's settings the model's row has; a setting the method does not read is no difference. A
+model's row that sets nothing is **Automatic**, the tab's first kind of object and what it starts
+with.
 
 ## One convex shape
 
@@ -285,7 +287,7 @@ different.
   hull follows within the tolerance is that hull; of the rest, a model that stands still gets
   a proxy and one that moves a compound, a few convex shapes of its own elements. The decision
   carries its reason in words.
-- **Static or Dynamic** is set once for the model. On a model that moves a mesh method (Proxy,
+- **Static or Dynamic** (*The Object*: Stands Still or Moves) is set once for the model. On a model that moves a mesh method (Proxy,
   Wrap, a LOD) named on a row is not replaced behind the user's back: the row is marked with
   why it cannot be made (PhysX does not collide a non-convex mesh on a body that moves), as is
   a LOD the part does not have or a hand-made mesh that is not there. Compound, Hull and
@@ -322,8 +324,13 @@ With the models set to Dynamic (`TARGET=dynamic`) Auto is the compound of the se
 - A joined part's geometry is put into the frame of its first mesh's node, and its collider is
   kept on that mesh; the saved collision of the other meshes joined into it, and of a part
   with no collider, is removed with the same save.
-- The plan is saved in the model's sidecar with the collision it made and read back when the
-  model is shown again; until a save it lives in the window, per model.
+- The plan is saved in the model's sidecar with the collision it made. From the moment it is
+  changed it is also kept in a file per model under `Library/MeshLab/CollisionPlans`, so it is there
+  after the window or Unity was closed, in a project without sidecars too; a sidecar that got
+  another plan since (from a colleague) is the later word. A change of the plan is a step of
+  Unity's Undo.
+- A row's colliders keep their colour while it is picked and the others fade; an object selected
+  in the scene picks its row.
 - A result that made no mesh is saved too: with every part None the save takes the collision
   saved for the model out of the sidecar and its nodes out of the FBX.
 - The Scene view and the tab's 3D view draw the result piece by piece, each collider's edges
@@ -336,18 +343,19 @@ With the models set to Dynamic (`TARGET=dynamic`) Auto is the compound of the se
 Auto keeps the artist's collision mesh. A row that names a method makes a collider in its
 place, and two colliders for one part are one too many, so the save takes the hand-made one
 out of the FBX it writes (Overwrite FBX: the model's file; Export New FBX: the new file, the
-source keeps it). The rule is about what the mesh is the collision of:
+source keeps it). Before Generate the tab says which meshes the save would replace, with a button
+that keeps them. One Surface and Cut into Convex Pieces follow the same rule: what they make takes
+the place of the hand-made mesh, unless the user keeps it, when nothing is made for its meshes. The
+rule is about what the mesh is the collision of:
 
 - A mesh named after a part and standing beside it is that part's. It leaves once that part
   has a collider made (its own, or the one of the part it is joined into).
 - A mesh named after no part is the whole model's, and one that stands beside no part of its
   name is every such part's. It leaves only when a collider was made for every one of them: while
-  one part keeps it (Keep Hand-made, or Auto), has no collider (None) or was not built, it stays
-  beside what was made, and the result names that part.
-- None makes nothing in the mesh's place, so it removes nothing: a part set to None keeps the
-  artist's mesh in the file until it is removed in the model's source. An element counts: a
-  mesh with an element set to None has a piece with nothing made in its place, and its
-  hand-made mesh stays.
+  one part keeps it (Keep Existing, or Auto) or was not built, it stays beside what was made, and
+  the result names that part.
+- None, named on a part or above it, says the part has no collision: the artist's mesh leaves too.
+  Auto's own None, for a part too small, is no word on it, and the mesh stays.
 - A mesh left out of the generation (not included in Setup) is a part of the model all the
   same: its own hand-made mesh is not touched, and the whole model's stays while it is out.
 - The mesh leaves with what stands under it (its hulls). One that holds a node that is no
@@ -358,10 +366,12 @@ The result lists each such mesh with what the save does with it, and the save's 
 it removed. A collider that uses the removed mesh (a MeshCollider on a prefab) is left without
 one until the colliders are made again, as Prepare does from the collision nodes of the file.
 
+Mesh Lab's own collision is told from one made by hand by the sidecar's entries and, with no
+sidecar beside the model, by the name a save gives its nodes (the mesh's name, `_Instance` and 16
+characters): it is made again, not kept.
+
 Not there yet: a row's path is the node's below the LODGroup's root, so a plan made on a model
-nested in another prefab is that nesting's; with Sidecar UV2 Mode off and no sidecar beside the
-model, the plan lives in the window alone and the tab reads the collision it wrote into the FBX
-as one made by hand when the model is shown again.
+nested in another prefab is that nesting's.
 
 ### A mesh's elements
 
@@ -390,7 +400,7 @@ as the mesh's triangles are in the same order.
 - A mesh kept as its hand-made collision mesh, or made of another LOD level, is not taken
   apart: the hand-made mesh is the whole mesh's, and another level's elements are not these.
   An element of faces without area is no part.
-- The tree lists a mesh's elements under its row once they were found: **Find Elements** on
+- The tree lists a mesh's elements under its row once they were found: **Find Pieces** on
   the mesh's row (a job: the mesh read on the main thread, its elements found on the worker),
   or a generation that took them apart. The picked element's box is drawn on the model.
 
@@ -568,7 +578,7 @@ its first level. A model with several LOD groups, or with a left-out mesh that i
 node, is refused with the reason and nothing is written: a collider of a part of the model only would
 stand as "the model has collision" from then on.
 
-- Apply from the Prepare tab, Tools ▸ Mesh Lab ▸ Prepare ▸ Apply and a recipe's Run on Import: a job
+- Apply from the Prepare tab, Tools ▸ Mesh Lab ▸ Prepare ▸ Apply and a recipe's Run on First Import: a job
   (`PrepareJob`), a model after another. The meshes are read a mesh a step, the parts are built and the FBX
   is read on workers, and only the write with its import is one step. From the menu and on import the
   progress and Cancel stand in the editor's Background Tasks and in the Mesh Lab window's strip, and each

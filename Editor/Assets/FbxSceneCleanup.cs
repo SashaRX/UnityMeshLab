@@ -310,8 +310,7 @@ namespace SashaRX.UnityMeshLab
                         .SelectMany(t => t.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh)
                             .Concat(t.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(r => r.sharedMesh)))
                         .Where(m => m != null).Select(m => m.name), StringComparer.Ordinal);
-                    if (sidecar.entries.Any(e => meshes.Contains(e.meshName)) || sidecar.collisionEntries.Any(e => meshes.Contains(e.sourceMeshName)))
-                        return "the sidecar keeps UV2 or collision of a mesh of it or under it, which would be left behind";
+                    if (SidecarStore.KeptFor(sidecar, meshes) is string kept) return kept;
                 }
                 // One look over the project for every object a check would take out; only when one is used, a look per object.
                 anyReference ??= FileIdRebind.References(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None)

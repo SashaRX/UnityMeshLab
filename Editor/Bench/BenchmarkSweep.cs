@@ -1,9 +1,9 @@
 // BenchmarkSweep.cs — Post-sweep aggregator for the UV2 transfer pipeline.
 // Given a list of per-cell CSVs (produced by BenchmarkRecorder during a
-// LightmapTransferTool.ExecSweep run) and the matching CellConfig snapshots,
+// SweepRunner run) and the matching CellConfig snapshots,
 // reads each CSV, scores the cell, and writes a summary.csv + winner.json
 // into a sweep_<timestamp>/ subdirectory of BenchmarkReports/.
-// See TRANSFER_BENCHMARK.md for the metric definitions.
+// See Documentation~/Dev/Transfer/BENCHMARK.md for the metric definitions.
 
 using System;
 using System.Collections.Generic;
@@ -94,17 +94,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Aggregate a list of per-cell CSVs (with their matching CellConfig
-        /// snapshots) into a sweep_<timestamp>/summary.csv + winner.json under
+        /// snapshots) into a sweep_&lt;timestamp&gt;/summary.csv + winner.json under
         /// BenchmarkReports/. <paramref name="csvPaths"/> and
         /// <paramref name="configs"/> must be the same length and aligned by
         /// index. Entries with a null/missing CSV are recorded as failed cells.
-        /// No-op when fewer than two cells are supplied.
-        /// </summary>
-        internal static void WriteAggregateReport(List<string> csvPaths, List<CellConfig> configs)
-            => WriteAggregateReport(csvPaths, configs, sweepDir: null);
-
-        /// <summary>
-        /// Same as the two-argument overload, but accepts a pre-created
+        /// Accepts a pre-created
         /// <paramref name="sweepDir"/> so a long sweep can keep rewriting the
         /// same summary.csv / winner.json / index.html after every successful
         /// cell. When <paramref name="sweepDir"/> is null or empty, a new

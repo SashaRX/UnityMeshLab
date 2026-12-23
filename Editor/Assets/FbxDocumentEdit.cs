@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
         public static FbxSourceDocument Load(string path)
         {
             try { return new FbxSourceDocument(path); }
-            catch (DllNotFoundException ex) { throw new InvalidOperationException("FBX SDK native library unavailable.", ex); }
+            catch (DllNotFoundException ex) { throw new InvalidOperationException("The library of the FBX SDK (package com.autodesk.fbx) did not load. Restart Unity. If that does not help, close Unity, delete the project's folder Library/PackageCache and open the project again: Unity then installs the packages anew.", ex); }
         }
 
         /// <summary>Writes the document with project export settings and the source's file version.</summary>

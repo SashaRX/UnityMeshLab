@@ -14,7 +14,7 @@ Open the window with **Tools → Mesh Lab → Open Mesh Lab**. The toolbar selec
 | **LOD Gen** | Generate LOD meshes from a screen error with meshoptimizer, shape edges and UV2 seams kept; create the LODGroup |
 | **Remesh & Bake** | Experimental: voxel remesh → simplify → new UV0 → bake materials or the lit scene onto a fresh low-poly model, saved as FBX / mesh + material + prefab + maps |
 | **Foliage Normals** | Build a smooth voxel envelope with uniform proxy triangles, or use a sphere/open hemisphere, then transfer normals to selected leaf cards; preview, Undo apply and separate mesh assets |
-| **Collision** | Collision meshes from any LOD: a method per part of the model (a proxy of its own elements, a wrap, a compound of a few convex shapes, one convex shape, a LOD, joined or none), one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
+| **Collision** | Collision meshes from any LOD: a method per part of the model (a proxy of its own pieces, a wrap, a compound of a few convex shapes, one convex shape, a LOD, joined or none), one simplified non-convex mesh, or a convex decomposition (CoACD, V-HACD for parts that are not closed) |
 | **reStruct** | Edit a model's FBX in place: move the pivot of the model or of a part (drag it in the Scene view, type it, or snap it to the bounds or to a vertex), drag nodes under others, rename them and add empty nodes, written in one go; the instances in scenes and prefabs stay where they were |
 | **Prefab Builder** | Hierarchy, LOD levels, split / merge by material and collision of a prefab in one place, with edge and problem previews in the 3D view |
 | **Cleanup** | Scan and fix mesh, material, collider and scene hygiene after UV, LOD, collision and FBX operations |
@@ -93,7 +93,7 @@ Build a new low-poly static model with fresh UV0 and reprojected maps from a hig
 * **Keep hierarchy** remeshes and bakes every renderer as its own node and saves a rebuilt root prefab; the weld saves one `_LOD0` mesh.
 * **Save** writes an FBX (or mesh asset) + material + prefab + BaseColor / Normal / MetallicSmoothness / Occlusion PNGs and an HDR Emission EXR into a new folder; Built-in and URP.
 
-Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/REMESH_AND_BAKE.md).
+Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md).
 
 ## Foliage Normals
 
@@ -108,12 +108,12 @@ Three modes for generating physics collision meshes from any LOD:
 ### Parts (a method per part of the model)
 * The default. The model is shown as a tree of its parts: a row per node that holds a mesh of the source LOD, the model itself first. Each row has a **Method**, and a row sets only what it wants different: the rest it takes from the row above, down from the model's row. What a row sets itself is in bold and listed under its settings, and **Reset to As Above** gives it back.
 * **Auto** decides by what the part is: a collision mesh made by hand that is in the model is kept, a part under **Ignore Parts Under** (4% of the model) gets no collider, a part a convex shape follows within the tolerance is that shape, and the rest is a proxy on a **Static** model and a compound on a **Dynamic** one (**Body**, set once for the model). The result says why.
-* **Proxy**: one collision mesh of the part's own elements, none of them cut: an element a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and one no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone. **Tolerance** decides the result (2% of the part's size by default); the triangles are what the part needs at it and are reported. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a part needs more, and the result says how far.
+* **Proxy**: one collision mesh of the part's own pieces, none of them cut: a piece a convex shape follows becomes a box or a hull of a few corners, neighbours one shape follows are joined, and one no convex shape follows (an L-shaped block, a bent leg, a shell) stays one surface, simplified on positions alone. **Tolerance** decides the result (2% of the part's size by default); the triangles are what the part needs at it and are reported. **Max Triangles** (Fine-tuning, off by default) raises the tolerance where a part needs more, and the result says how far.
 * **Wrap**: a shell wrapped around the part on a grid (**Wrap Cells** along its longest side), then simplified: for geometry with no clean parts, rubble, a ruin, parts that pass through each other. One closed skin, nothing inside; a gap narrower than a cell is closed.
 * **Hull** (one convex shape on at most 16 corners, a box where a box stands within the tolerance) and **Primitive** (the closest of a box, a capsule and a sphere, or one of them by name): what a part of a model that moves collides as.
-* **Compound**: a few convex shapes of the part's own elements, for a part that moves and is more than one lump (a pallet truck: its body, two forks, the pole and the handle). No element is cut: each starts as its hull, one inside another's is left to it, neighbours one shape follows are joined, small ones are left out, and while there are more than **Max Shapes** (8) the two that one shape follows closest are joined; the result says how far that went. A shape is a box where a box follows it, else a hull. An element that is itself bent or hollow (a table top in one piece with its legs) is closed by its hull.
+* **Compound**: a few convex shapes of the part's own pieces, for a part that moves and is more than one lump (a pallet truck: its body, two forks, the pole and the handle). No piece is cut: each starts as its hull, one inside another's is left to it, neighbours one shape follows are joined, small ones are left out, and while there are more than **Max Shapes** (8) the two that one shape follows closest are joined; the result says how far that went. A shape is a box where a box follows it, else a hull. A piece that is itself bent or hollow (a table top in one piece with its legs) is closed by its hull.
 * **LOD**: one of the part's LOD meshes as it is. **Keep Hand-made**: the collision mesh in the model stays. **None**: no collider is made, and a collision mesh made by hand for the part leaves the FBX with the save (as when a collider is made in its place). **Join**: the part's geometry goes into the collider of the row above (a bolt into its wheel, wheels into their group, a group into the model), so several meshes make one collider.
-* A mesh's **elements** (the pieces of its surface that touch nowhere: a bench's planks, a truck's forks) are parts too. **Find Elements** on a mesh's row lists them under it; the picked one's box is drawn on the model. An element goes with its mesh unless its row names a method (None leaves it out), and **Elements ▸ Each on Its Own** on a row takes every element of the meshes below apart, each made by the row's method: a hull per element is the compound collider of a prop that moves. The colliders of one mesh are kept together, as hulls when all are convex, else as one mesh.
+* A mesh's **pieces** (stretches of its surface that touch no other: a bench's planks, a truck's forks) are parts too. **Find Pieces** on a mesh's row lists them under it; the picked one's box is drawn on the model. A piece goes with its mesh unless its row names a method (None leaves it out), and **Pieces ▸ Each on Its Own** on a row takes every piece of the meshes below apart, each made by the row's method: a hull per piece is the compound collider of a prop that moves. The colliders of one mesh are kept together, as hulls when all are convex, else as one mesh.
 * On a Dynamic model a mesh method (Proxy, Wrap, LOD) is not swapped behind your back: the row says that physics collides only convex shapes on a body that moves, and the part is not built.
 * **Live Preview** (over Generate, on by default) makes the parts again in the background a moment after each change of the plan and draws them on the model, with what each row came to after its name; a change of one row builds one part, the rest are taken as built before. Nothing is kept for the save before **Generate**, which builds nothing the preview already built. Progress and Cancel are in the strip at the bottom.
 * The Scene view and the 3D view draw each collider's edges in the colour of the method that made it, with the key to the colours (proxy, wrap, LOD, compound, hull, primitive): of the preview while the plan is ahead of the result, else of the result.
@@ -151,7 +151,7 @@ Runs the prepare chain on what is selected in the Project window or a scene: **V
 
 **Tools ▸ Mesh Lab ▸ Prepare ▸ Preview / Apply** run the same on the selection without the tab: as a background job, the progress and Cancel in the editor's Background Tasks (and the Mesh Lab window's strip when it is open), each target's result in the Console.
 
-A recipe can also run by itself: with **Run on Import** on (off by default) a model it matches is prepared the first time it is imported, the new models one after another in a background job of the same kind (a run you cancel is not started again by itself). For a whole project or folder from the command line:
+A recipe can also run by itself: with **Run on First Import** on (off by default) a model it matches is prepared the first time it is imported, the new models one after another in a background job of the same kind (a run you cancel is not started again by itself). For a whole project or folder from the command line:
 
 ```
 Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" [-preparePreview] [-prepareReport prepare.txt]
@@ -196,7 +196,7 @@ Ambient occlusion from a source model into a texture in the target's UVs.
 
 ## Diagnostics and debug surfaces
 
-The **Diagnostics** tab (parameter sweep, multi-model benchmark, report rebuild, log filters, hierarchical probe, FBX metrics export) and the other debug surfaces (UV0 Analysis & Fix in UV2 Transfer, the FBX Metrics menus, the Sweep Test Suite asset) are hidden by default. Enable them with **Edit → Project Settings → Mesh Lab → Developer → Show Debug UI**. The same settings page holds the project-wide defaults (sidecar mode, repack per mesh, the default AO target channel).
+The **Diagnostics** tab (parameter sweep, multi-model benchmark, report rebuild, log filters, hierarchical probe, FBX metrics export) and the other debug surfaces (UV0 Analysis & Fix in UV2 Transfer, the FBX Metrics menus, the Sweep Test Suite asset) are hidden by default. Enable them with **Edit → Project Settings → Mesh Lab → Debug → Show Debug UI**. The same settings page holds the project-wide defaults (sidecar mode, repack per mesh, the default AO target channel).
 
 ## Key characteristics
 
@@ -341,12 +341,13 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 
 ## Documentation
 
-* [Remesh & Bake](Documentation~/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
-* [Solid voxel recovery](Documentation~/REMESH_SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
-* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/TRANSFER_BENCHMARK.md)
+* [Remesh & Bake](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
+* [Solid voxel recovery](Documentation~/Dev/Remesh/SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
+* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
 * [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
+* [Engineering notes](Documentation~/Dev/README.md) — how the transfer, Remesh & Bake and their UV work inside, what was measured, what was tried
 * [CHANGELOG](CHANGELOG.md)
 
 ## License

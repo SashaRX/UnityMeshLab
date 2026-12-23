@@ -40,6 +40,10 @@ namespace SashaRX.UnityMeshLab
         // The fine grid may hold this many times the place limit before the spacing is widened.
         const int CandidateFactor = 16;
 
+        /// <summary>Why there are no places when Place gives none, with the two settings that help, by their names in the tab.</summary>
+        internal const string TooManyWords = "What the player walks on is too large for the Place limit, even with the places far apart. "
+            + "Raise Place limit under Fine-tuning, or Spacing under Places.";
+
         /// <summary>
         /// The places on the triangles for the settings; null when even a widened spacing gives more than the place limit.
         /// </summary>

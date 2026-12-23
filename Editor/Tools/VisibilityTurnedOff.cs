@@ -9,6 +9,7 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab
@@ -20,8 +21,8 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] PaneLabels =
         {
-            new GUIContent("Result", "The objects the last calculation judged."),
-            new GUIContent("Turned off", "The objects the tab turned off in the open scenes, kept per scene: turn them back on, even after a restart."),
+            new GUIContent("Result", "The objects of the last Calculate."),
+            new GUIContent("Turned off", "The objects this tab turned off in the open scenes, remembered on this computer: turn them back on here, even after a restart."),
         };
 
         enum TurnedOffStatus { Off, OnAgain, Gone }
@@ -46,7 +47,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var r in renderers)
                     {
                         if (r == null) continue;
-                        if (!r.enabled) return TurnedOffStatus.Off;
+                        if (!VisibilityRendererSwitch.Shows(r)) return TurnedOffStatus.Off;
                         any = true;
                     }
                     return any ? TurnedOffStatus.OnAgain : TurnedOffStatus.Gone;
@@ -68,17 +69,37 @@ namespace SashaRX.UnityMeshLab
         {
             EditorSceneManager.sceneOpened -= OnSceneOpened;
             EditorSceneManager.sceneClosed -= OnSceneClosed;
+            EditorSceneManager.newSceneCreated -= OnSceneCreated;
             EditorSceneManager.sceneSaved -= OnSceneSaved;
             Undo.undoRedoPerformed -= QueueTurnedOff;
+            EditorApplication.playModeStateChanged -= OnPlayMode;
             if (!on) return;
             EditorSceneManager.sceneOpened += OnSceneOpened;
             EditorSceneManager.sceneClosed += OnSceneClosed;
+            EditorSceneManager.newSceneCreated += OnSceneCreated;
             EditorSceneManager.sceneSaved += OnSceneSaved;
             Undo.undoRedoPerformed += QueueTurnedOff;
+            EditorApplication.playModeStateChanged += OnPlayMode;
         }
 
-        void OnSceneOpened(Scene scene, OpenSceneMode mode) => QueueTurnedOff();
-        void OnSceneClosed(Scene scene) => QueueTurnedOff();
+        void OnSceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            QueueTurnedOff();
+            Later(ScenesChanged);
+        }
+
+        void OnSceneClosed(Scene scene)
+        {
+            QueueTurnedOff();
+            Later(ScenesChanged);
+        }
+
+        void OnSceneCreated(Scene scene, NewSceneSetup setup, NewSceneMode mode)
+        {
+            QueueTurnedOff();
+            Later(ScenesChanged);
+        }
+
         // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
         void OnSceneSaved(Scene scene)
         {
@@ -87,6 +108,11 @@ namespace SashaRX.UnityMeshLab
             turnedOffScenePaths[scene.handle] = scene.path;
             PruneSaved(scene);
             QueueTurnedOff();
+            // A scene saved for the first time, or under another path: the result can be kept for it now. Only while the scenes
+            // loaded are those it was calculated in: with others opened or closed since, it would take the place of theirs.
+            string scenes = VisibilityKeptResult.OpenScenes();
+            if (results != null && !Running && scenes != null && scenes != resultScenes && VisibilityKeptResult.Loaded() == resultLoaded)
+                Keep(resultTime);
         }
 
         // Save As: the scene under its new path holds the same objects as the old file (their ids differ only by the scene
@@ -125,7 +151,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var rid in entry.renderers)
                 {
                     var renderer = objects[at++] as Renderer;
-                    if (renderer == null || renderer.enabled) on.Add(rid);
+                    if (renderer == null || VisibilityRendererSwitch.Shows(renderer)) on.Add(rid);
                 }
                 if (on.Count > 0) done.Add((entry.id, on));
             }
@@ -189,6 +215,8 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             turnedOffRows.AddRange(rows);
+            // An Undo or a save may have turned renderers on or off.
+            turnableDirty = true;
             SortTurnedOff();
             Repaint();
         }
@@ -226,6 +254,9 @@ namespace SashaRX.UnityMeshLab
 
         // SetRenderers' renderers by object, kept in the record of the object's scene: added when turned off, dropped when
         // turned on. An object of a scene never saved has no lasting id and is not kept.
+        // notRemembered counts those: only Undo, or a hand, turns them back on.
+        int notRemembered;
+
         void RecordToggle(List<(VisibilityResult result, List<Renderer> renderers)> changed, bool on)
         {
             var touched = new HashSet<VisibilityHiddenRecord>();
@@ -241,14 +272,13 @@ namespace SashaRX.UnityMeshLab
                 // without saving brings the renderers back off, and the record must still hold them then.
                 if (on) continue;
                 if (renderers.Count == 0) continue;
-                var entry = VisibilityHiddenRecord.EntryFor(go, renderers, result.target.path, StateWords(result));
+                var entry = VisibilityHiddenRecord.EntryFor(go, renderers, result.target.path, StateWords(result), formerShadows);
                 if (entry == null) { unsaved++; continue; }
                 record.Add(entry);
                 touched.Add(record);
             }
             SaveRecords(touched);
-            if (unsaved > 0)
-                SetStatus($"{unsaved} object(s) turned off are in a scene that was never saved: save the scene to keep a record of them.", false);
+            notRemembered = unsaved;
             RefreshTurnedOff();
         }
 
@@ -294,50 +324,101 @@ namespace SashaRX.UnityMeshLab
                 else done++;
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button($"Turn All Back On ({off})", "Turns every recorded object's renderers back on, with Undo. They leave the record when the scene is saved so.",
-                        UiRole.Apply, off == 0 ? "Nothing recorded is off." : null, GUILayout.ExpandWidth(false)))
+                if (UiActions.Button($"Turn All Back On ({off})", "Turns every object of this list back on, its shadow as it was, with Undo. They leave the list when the scene is saved so.",
+                        UiRole.Apply, off == 0 ? "Nothing in this list is off." : null, GUILayout.ExpandWidth(false)))
                     Later(() => TurnBackOn(new List<TurnedOffRow>(turnedOffRows)));
                 if (UiActions.Button($"Export ({turnedOffRows.Count})…", "Writes this list to a file: CSV for a spreadsheet or JSON for a script.",
-                        UiRole.Neutral, turnedOffRows.Count == 0 ? "Nothing is recorded." : null, GUILayout.ExpandWidth(false)))
+                        UiRole.Neutral, turnedOffRows.Count == 0 ? "Nothing is in this list." : null, GUILayout.ExpandWidth(false)))
                     ExportMenu(true);
-                if (UiActions.Button($"Forget On or Gone ({done})", "Drops the rows whose renderers are on again (an Undo, by hand) or that are gone " +
-                        "from the scene. The scene does not change.", UiRole.Neutral, done == 0 ? "Every recorded object is still off." : null,
+                if (UiActions.Button($"Forget On or Gone ({done})", "Takes out of this list the objects that are on again (an Undo, by hand) or gone " +
+                        "from the scene. The scene does not change.", UiRole.Neutral, done == 0 ? "Every object of this list is still off." : null,
                         GUILayout.ExpandWidth(false)))
                     Later(ForgetDone);
             }
             if (turnedOffRows.Count == 0)
             {
-                UiEmptyState.Draw("Nothing turned off", "Objects the tab turns off in a saved scene are kept here, per scene, so they can be " +
-                    "turned back on later. The record of a scene shows while it is open.");
+                UiEmptyState.Draw("Nothing turned off", "Objects this tab turns off are listed here while their scene is open, so they can be " +
+                    "turned back on at any time. Only for scenes that were saved once.");
                 return;
             }
-            if (UiList.Header(ref state.turnedOffSort, (null, TurnedOffStatusColumn, false), (TurnedOffObjectTitle, 0f, true),
-                    (TurnedOffSceneTitle, TurnedOffSceneColumn, true), (TurnedOffStateTitle, StateColumn, true), (TurnedOffWhenTitle, TurnedOffWhenColumn, true),
-                    (null, RowActionsColumn, false)))
+            if (UiList.Header(ref state.turnedOffSort, (null, TurnedOffStatusColumn, false, null),
+                    (TurnedOffObjectTitle, 0f, true, "The object this tab turned off. A click selects it."),
+                    (TurnedOffSceneTitle, TurnedOffSceneColumn, true, "The scene the object is in."),
+                    (TurnedOffStateTitle, StateColumn, true, "The state the object had in the result when it was turned off."),
+                    (TurnedOffWhenTitle, TurnedOffWhenColumn, true, "When the object was turned off: day, month and time."),
+                    (null, RowActionsColumn, false, null)))
             {
                 SortTurnedOff();
                 SaveWindowPreferences();
                 Repaint();
             }
+            turnedOffRowPicked = PickedTurnedOff();
+            rowFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref turnedOffScroll, ref turnedOffViewHeight, turnedOffRows, DrawTurnedOffRow);
+            TurnedOffKeys();
+        }
+
+        const string TurnedOffKeysName = "Visibility.TurnedOff";
+        // The row the keys start from and the band stands on, by its entry: the rows are read again after every change.
+        TurnedOffRow turnedOffRowPicked;
+        string turnedOffPicked;
+        // The selection the pick was made with: another one, made in the Hierarchy or the Scene view, picks its own row.
+        GameObject turnedOffPickedWith;
+
+        TurnedOffRow PickedTurnedOff()
+        {
+            var selected = Selection.activeGameObject;
+            if (selected != turnedOffPickedWith)
+            {
+                turnedOffPickedWith = selected;
+                turnedOffPicked = selected == null ? null : turnedOffRows.Find(row => row.gameObject == selected)?.entry.id;
+            }
+            return turnedOffPicked == null ? null : turnedOffRows.Find(row => row.entry.id == turnedOffPicked);
+        }
+
+        // An object gone from the scene is picked all the same, so the keys go on past its row.
+        void PickTurnedOff(TurnedOffRow row)
+        {
+            if (row.gameObject != null) Selection.activeGameObject = row.gameObject;
+            turnedOffPickedWith = Selection.activeGameObject;
+            turnedOffPicked = row.entry.id;
+        }
+
+        // Up and Down (and a page, Home, End) move through the list, F frames the picked row's object, as in the result's list.
+        void TurnedOffKeys()
+        {
+            var key = UiList.Keys(TurnedOffKeysName, ref turnedOffScroll, turnedOffViewHeight, turnedOffRows.Count,
+                () => turnedOffRowPicked != null ? turnedOffRows.IndexOf(turnedOffRowPicked) : -1, out int at);
+            if (key == UiKey.Frame && at >= 0)
+            {
+                var framed = turnedOffRows[at];
+                if (framed.gameObject == null) return;
+                UiKeys.Use(TurnedOffKeysName);
+                Later(() => FrameTurnedOff(framed));
+                return;
+            }
+            if (!UiKeys.Moves(key) || at < 0) return;
+            PickTurnedOff(turnedOffRows[at]);
+            Repaint();
         }
 
         void DrawTurnedOffRow(TurnedOffRow row)
         {
-            using (UiList.Row())
+            using (UiList.Row(row == turnedOffRowPicked, rowFocused))
             {
                 var status = row.Status;
                 switch (status)
                 {
-                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "Its renderers the tab turned off are off, all or some."); break;
-                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "Every renderer of it is on again. It leaves the record when the scene is saved so; Forget drops it now."); break;
-                    default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "Its renderers are no longer in the scene."); break;
+                    case TurnedOffStatus.Off: UiStatus.Text(UiState.Ok, "Off", TurnedOffStatusColumn, "What this tab turned off of it is off, all or some."); break;
+                    case TurnedOffStatus.OnAgain: UiStatus.Text(UiState.Warning, "On again", TurnedOffStatusColumn, "All of it is on again. It leaves this list when the scene is saved so; Forget takes it out now."); break;
+                    default: UiStatus.Text(UiState.NotRun, "Gone", TurnedOffStatusColumn, "It is no longer in the scene."); break;
                 }
                 var go = row.gameObject;
                 var content = new GUIContent(row.entry.name ?? "(unnamed)", row.entry.path);
                 if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
-                    Selection.activeGameObject = go;
+                    UiKeys.Claim(TurnedOffKeysName);
+                    PickTurnedOff(row);
                     EditorGUIUtility.PingObject(go);
                 }
                 GUILayout.Label(row.sceneName, GUILayout.Width(TurnedOffSceneColumn));
@@ -348,16 +429,18 @@ namespace SashaRX.UnityMeshLab
                     FrameTurnedOff(row);
                 if (status == TurnedOffStatus.Off)
                 {
-                    if (UiActions.Row("On", "Turns the object's renderers back on, with Undo. It leaves the record when the scene is saved so.", UiTheme.RowButtonWidth))
+                    if (UiActions.Row("On", "Turns the object back on, its shadow as it was, with Undo. It leaves this list when the scene is saved so.", UiTheme.RowButtonWidth))
                         Later(() => TurnBackOn(new[] { row }));
                 }
-                else if (UiActions.Row("Forget", "Drops the row. The scene does not change.", UiTheme.RowButtonWidth))
+                else if (UiActions.Row("Forget", "Takes the object out of this list. The scene does not change.", UiTheme.RowButtonWidth))
                     Later(() => Forget(new[] { row }));
             }
         }
 
         static void FrameTurnedOff(TurnedOffRow row)
         {
+            // Put off from a key: the object may be gone by now.
+            if (row.gameObject == null) return;
             Selection.activeGameObject = row.gameObject;
             var view = SceneView.lastActiveSceneView;
             if (view == null) return;
@@ -377,23 +460,18 @@ namespace SashaRX.UnityMeshLab
         void TurnBackOn(IReadOnlyList<TurnedOffRow> rows)
         {
             var renderers = new List<Renderer>();
-            var taken = new HashSet<Renderer>();
+            var former = new Dictionary<Renderer, ShadowCastingMode>();
             foreach (var row in rows)
-                foreach (var r in row.renderers)
-                    if (r != null && !r.enabled && taken.Add(r)) renderers.Add(r);
+                for (int i = 0; i < row.renderers.Length; i++)
+                {
+                    var r = row.renderers[i];
+                    if (r == null || VisibilityRendererSwitch.Shows(r) || former.ContainsKey(r)) continue;
+                    former[r] = row.entry.Former(row.entry.renderers[i]);
+                    renderers.Add(r);
+                }
             if (renderers.Count > 0)
             {
-                Undo.IncrementCurrentGroup();
-                int group = Undo.GetCurrentGroup();
-                Undo.RecordObjects(renderers.ToArray(), "Turn renderers back on");
-                foreach (var r in renderers)
-                {
-                    ownToggles[r.GetInstanceID()] = VisibilityScene.ViewSignature(r);
-                    r.enabled = true;
-                    if (PrefabUtility.IsPartOfPrefabInstance(r))
-                        PrefabUtility.RecordPrefabInstancePropertyModifications(r);
-                }
-                Undo.CollapseUndoOperations(group);
+                Switch(renderers, true, "Turn objects back on", r => former[r]);
                 UvtLog.Info($"[Visibility] Turned {renderers.Count} renderer(s) back on from the record.");
                 SceneView.RepaintAll();
             }
@@ -530,7 +608,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in renderers)
             {
                 if (r == null) continue;
-                if (r.enabled) on++;
+                if (VisibilityRendererSwitch.Shows(r)) on++;
                 else off++;
             }
             if (on + off == 0) return "Gone";

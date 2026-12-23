@@ -466,29 +466,6 @@ namespace SashaRX.UnityMeshLab
                 $"[Density:postUV2] '{meshLabel}' shells={dCount} | au2/a3: min={dMin:G3}(shell#{shellIdMin}) max={dMax:G3}(shell#{shellIdMax}) mean={dMean:G3} maxRatio={ratio:F2}x | within±10%: {withinTenPct}/{dCount}");
         }
 
-        /// <summary>
-        /// Shrink-only post-pack density correction. After xatlas packs charts
-        /// into the atlas its internal ceil(extents) stretch (xatlas.cpp:8345-
-        /// 8362) amplifies thin/anisotropic shells more than fat ones, breaking
-        /// the uniform density we set up in TexelDensityNormalizer. This pass
-        /// measures per-shell au2/a3 and shrinks shells whose density is above
-        /// the median toward it. Each packed xatlas chart is shrunk around its
-        /// own UV2 centroid. That keeps it inside its bounding box, but not
-        /// inside its own footprint: a concave chart (a U-shaped frame face)
-        /// pulls its inner edges into the hole xatlas filled with other charts.
-        /// So a shrink is kept only where every moved triangle stays at least
-        /// the pack padding (the margin given) from the charts around
-        /// it, or no closer than it already was; otherwise a smaller shrink is
-        /// tried, then none. The atlas ends up with some gaps where shrunk
-        /// shells used to be; this trades coverage for density uniformity,
-        /// which is the correct trade for lightmap bake quality.
-        /// </summary>
-        static int ApplyPostPackDensityCorrection(
-            Vector2[] uv2, int[] tris, Vector3[] positions,
-            List<UvShell> shells, uint[] vertexChartIds, string meshLabel)
-            => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
-                vertexChartIds, meshLabel, 0d, 0f);
-
         /// <summary>The fewest lightmap pixels the density correction leaves a chart's side: a shrink stops
         /// there, so a small chart xatlas packed at a few pixels is not taken back to a speck no texel
         /// lands in (Hatchback: 442 sub-pixel shells after the correction). A chart with a side already at
@@ -546,6 +523,23 @@ namespace SashaRX.UnityMeshLab
             return density;
         }
 
+        /// <summary>
+        /// Shrink-only post-pack density correction. After xatlas packs charts
+        /// into the atlas its internal ceil(extents) stretch (xatlas.cpp:8345-
+        /// 8362) amplifies thin/anisotropic shells more than fat ones, breaking
+        /// the uniform density we set up in TexelDensityNormalizer. This pass
+        /// measures per-shell au2/a3 and shrinks shells whose density is above
+        /// the median toward it. Each packed xatlas chart is shrunk around its
+        /// own UV2 centroid. That keeps it inside its bounding box, but not
+        /// inside its own footprint: a concave chart (a U-shaped frame face)
+        /// pulls its inner edges into the hole xatlas filled with other charts.
+        /// So a shrink is kept only where every moved triangle stays at least
+        /// the pack padding (the margin given) from the charts around
+        /// it, or no closer than it already was; otherwise a smaller shrink is
+        /// tried, then none. The atlas ends up with some gaps where shrunk
+        /// shells used to be; this trades coverage for density uniformity,
+        /// which is the correct trade for lightmap bake quality.
+        /// </summary>
         static int ApplyPostPackDensityCorrectionToTarget(Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, uint[] vertexChartIds, string meshLabel, double sharedDensity, float margin,
             UvChartClearance clearance = null, int clearanceLayer = 0, Vector2 minChartUv = default)
@@ -1131,7 +1125,7 @@ namespace SashaRX.UnityMeshLab
             if (UvProgress.CancelRequested) return Task.FromResult(false);
             var wait = new NativePackWait(Task.Run(nativePack), shellCount, internalRes);
             // Keep the phase string compact — the strip already shows the
-            // outer operation title ("Repack" / "Run Full Pipeline"). Detail
+            // outer operation title ("Repack Islands" / "Make Lightmap UVs"). Detail
             // carries the live metrics (shells, elapsed).
             UvProgress.SetPhase("xatlas pack", fraction: -1f);
 
@@ -1285,8 +1279,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     Abandon(pack);
                     UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] Pack {reason}; it did not stop within {StopGraceSeconds:F0} s" +
-                        (stopUnavailable ? " (the loaded native library cannot stop a pack: restart the editor after updating Mesh Lab)" : "") +
-                        ", so it is left to finish on its own and its result discarded. Repacks wait for it until then.");
+                        ", so it is left to finish on its own and its result discarded. Repacks wait for it until then." +
+                        (stopUnavailable ? " The library that is loaded cannot stop a pack. " + NativeLibraryWords.Update : ""));
                     return false;
                 }
                 if (pack.IsFaulted)
@@ -1378,6 +1372,7 @@ namespace SashaRX.UnityMeshLab
         /// Convenience wrapper: repack UV0 shells into UV2, return packed UV2 array.
         /// Does NOT modify the original mesh.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Vector2[] RepackUv(Mesh mesh, Vector2[] uv0, uint[] faceShellIds,
             int resolution, int padding, bool rotate)
         {
@@ -2025,9 +2020,6 @@ namespace SashaRX.UnityMeshLab
 
             LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postOrphan]");
 
-            // ── Diagnostic: top longest UV2 edges (after fix) ──
-            DiagnoseLongestEdges(uv2, tris, faceShellIds, vertChartId, 10);
-
             if (opts.postPackDensityCorrection)
             {
                 ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding,
@@ -2114,7 +2106,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Async variant: the main thread is free during the whole pack, not only xatlas's native pack. The meshes
         /// are read on the main thread and their UV2 set there; the shells, ARAP, the density passes and reading the
-        /// atlas back run on a worker, so Run Full Pipeline holds the editor only for the reads.
+        /// atlas back run on a worker, so Make Lightmap UVs holds the editor only for the reads.
         /// </summary>
         public static Task<RepackResult[]> RepackMultiAsync(Mesh[] meshes, RepackOptions opts)
             => RepackMultiCore(meshes, opts, RunPackCancelableAsyncDelegate, onWorker: true);
@@ -2513,6 +2505,7 @@ namespace SashaRX.UnityMeshLab
             mesh.SetUVs(1, uv2);
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Vector2[] ApplyBorderInset(Vector2[] uv2, int borderPaddingPx, uint atlasSize)
         {
             if (borderPaddingPx <= 0 || atlasSize == 0 || uv2 == null) return uv2;
@@ -2614,61 +2607,6 @@ namespace SashaRX.UnityMeshLab
                     placed[pair.Key] = true;
                 }
                 total += sum.Count;
-            }
-        }
-
-        // ─────────────────────────────────────────────────────────────────
-        // Diagnostic: top longest UV2 edges
-        // ─────────────────────────────────────────────────────────────────
-        struct EdgeInfo
-        {
-            public int face;
-            public int v0, v1;
-            public uint shell;
-            public uint chart0, chart1;
-            public Vector2 uv2_0, uv2_1;
-            public float length;
-        }
-
-        static void DiagnoseLongestEdges(Vector2[] uv2, int[] tris, uint[] faceShellIds,
-                                          uint[] vertChartId, int topN)
-        {
-            int faceCount = tris.Length / 3;
-            var longest = new List<EdgeInfo>(topN + 1);
-            float minKeep = 0f;
-
-            for (int f = 0; f < faceCount; f++)
-            {
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                uint shell = faceShellIds[f];
-                CheckEdge(longest, ref minKeep, topN, f, i0, i1, shell, uv2, vertChartId);
-                CheckEdge(longest, ref minKeep, topN, f, i1, i2, shell, uv2, vertChartId);
-                CheckEdge(longest, ref minKeep, topN, f, i2, i0, shell, uv2, vertChartId);
-            }
-
-            longest.Sort((a, b) => b.length.CompareTo(a.length));
-        }
-
-        static void CheckEdge(List<EdgeInfo> list, ref float minKeep, int topN,
-                               int face, int v0, int v1, uint shell,
-                               Vector2[] uv2, uint[] vertChartId)
-        {
-            float len = (uv2[v0] - uv2[v1]).magnitude;
-            if (len <= minKeep && list.Count >= topN) return;
-
-            list.Add(new EdgeInfo
-            {
-                face = face, v0 = v0, v1 = v1, shell = shell,
-                chart0 = vertChartId != null && v0 < vertChartId.Length ? vertChartId[v0] : ORPHAN_CHART,
-                chart1 = vertChartId != null && v1 < vertChartId.Length ? vertChartId[v1] : ORPHAN_CHART,
-                uv2_0 = uv2[v0], uv2_1 = uv2[v1], length = len,
-            });
-
-            if (list.Count > topN)
-            {
-                list.Sort((a, b) => b.length.CompareTo(a.length));
-                list.RemoveAt(list.Count - 1);
-                minKeep = list[list.Count - 1].length;
             }
         }
 

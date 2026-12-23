@@ -837,9 +837,7 @@ namespace SashaRX.UnityMeshLab
         /// many UV0-duplicate face groups exist at distinct angular positions.
         /// Returns N (fold count), rotation axis, and center.
         /// Returns N=1 if no rotational symmetry is found.
-        /// </summary>
-        /// <summary>
-        /// DetectFoldCount overload that also returns the modal-vote ratio
+        /// Also returns the modal-vote ratio
         /// (bestVotes / sampleCount). Used by the N-fold gate in Split to
         /// distinguish strong rotational evidence from a single accidental
         /// hit on a sparsely-stacked mesh.
@@ -852,13 +850,6 @@ namespace SashaRX.UnityMeshLab
                 out rotAxis, out center, out int bestVotes, out int sampleCount);
             voteRatio = sampleCount > 0 ? (float)bestVotes / sampleCount : 0f;
             return n;
-        }
-
-        static int DetectFoldCount(UvShell shell, Vector2[] uv0C, Vector3[] posC,
-            int[] tris, Vector3[] verts, out int rotAxis, out Vector3 center)
-        {
-            return DetectFoldCountCore(shell, uv0C, posC, tris, verts,
-                out rotAxis, out center, out _, out _);
         }
 
         static int DetectFoldCountCore(UvShell shell, Vector2[] uv0C, Vector3[] posC,

@@ -120,6 +120,8 @@ earlier final processes. Empty/monochrome map results cannot qualify the fixture
 
 ## Artifacts and reproduction
 
+The sources and scripts below were removed on 2026-12-23; commit `97e92e3` has them.
+
 Source: `Tools~/IntelLibraryBench/embree_query_bench.cpp`, `legacy_bvh.h` (failed
 native arithmetic control), `ManagedCandidateBvh.cs`, `EmbreeQueryBench.cs`,
 `BakerQueryBench.cs`, `run-embree.ps1`, `summarize-compatible.py`.

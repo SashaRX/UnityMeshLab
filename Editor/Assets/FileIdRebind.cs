@@ -36,18 +36,11 @@ namespace SashaRX.UnityMeshLab
         /// Rewrites, in the text assets under Assets/, every reference to an object of the asset
         /// <paramref name="guid"/> whose ID <paramref name="moved"/> holds, and the IDs an instance of it
         /// gives those objects in a prefab or scene, following prefabs built on such a prefab. Answers
-        /// the project paths of the files written; each is written whole or not at all.
-        /// </summary>
-        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved) => Apply(guid, moved, null);
-
-        /// <summary>As above; a file that could not be written goes to <paramref name="failed"/> with the reason, and the others are still written.</summary>
-        internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed)
-            => Apply(guid, moved, failed, null, null);
-
-        /// <summary>
-        /// As above, and first, with the files' old IDs: what the files set on the objects <paramref name="dropped"/> (which
-        /// left the asset) taken out of them by <see cref="Drop"/>, through the prefabs built on an instance of it;
-        /// <paramref name="droppedWords"/> takes a line per file of what it lost. Each file is written once, whole or not at all.
+        /// the project paths of the files written; each is written once, whole or not at all. A file that could not be
+        /// written goes to <paramref name="failed"/> with the reason, and the others are still written. First, with the
+        /// files' old IDs: what the files set on the objects <paramref name="dropped"/> (which left the asset) taken out
+        /// of them by <see cref="Drop"/>, through the prefabs built on an instance of it; <paramref name="droppedWords"/>
+        /// takes a line per file of what it lost.
         /// </summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
             ICollection<long> dropped, List<string> droppedWords)
@@ -380,12 +373,6 @@ namespace SashaRX.UnityMeshLab
                 if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
         }
 
-        /// <summary>
-        /// The text assets under Assets/ that override the local scale of one of <paramref name="ids"/> (objects
-        /// of the asset <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
-        /// </summary>
-        internal static List<string> ScaleOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Scale);
-
         static readonly Regex ScaleValue = new Regex(
             @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
             RegexOptions.Compiled, Timeout);
@@ -497,12 +484,47 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Added);
 
-        /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
-        internal static List<string> DirectUsers(string path) => DirectUsers(path, AssetDatabase.AssetPathToGUID(path));
+        // As a PrefabInstance lists what it adds (m_AddedGameObjects, m_AddedComponents): the object of the asset it is added to,
+        // and the file's own object that is added. Unity may break the line before "type".
+        static readonly Regex Addition = new Regex(
+            @"targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s+(?:insertIndex: -?\d+\s+)?addedObject: \{fileID: (-?\d+)\}",
+            RegexOptions.Compiled, Timeout);
+
+        static readonly Regex ObjectHeader = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
+
+        const int BoxColliderClass = 65, SphereColliderClass = 135, CapsuleColliderClass = 136, LodGroupClass = 205;
+
+        static readonly HashSet<int> StandByAPoint = new HashSet<int>
+            { TransformClass, RectTransformClass, BoxColliderClass, SphereColliderClass, CapsuleColliderClass, LodGroupClass };
+
+        // Every addition of the text that stands by a point of its own, by the asset and the object it is added to. One whose
+        // object the file does not hold counts: it cannot be told apart.
+        static IEnumerable<(string guid, long id)> AddedAtPointIn(string text)
+        {
+            Dictionary<long, int> classes = null;
+            foreach (Match m in Addition.Matches(text))
+            {
+                if (!long.TryParse(m.Groups[1].Value, out long id) || !long.TryParse(m.Groups[3].Value, out long added)) continue;
+                if (classes == null)
+                {
+                    classes = new Dictionary<long, int>();
+                    foreach (Match header in ObjectHeader.Matches(text))
+                        if (int.TryParse(header.Groups[1].Value, out int type) && long.TryParse(header.Groups[2].Value, out long own)) classes[own] = type;
+                }
+                if (!classes.TryGetValue(added, out int kind) || StandByAPoint.Contains(kind)) yield return (m.Groups[2].Value, id);
+            }
+        }
 
         /// <summary>
-        /// <see cref="DirectUsers(string)"/> of the asset with GUID <paramref name="guid"/>. Touches no Unity object where
-        /// the project read in use covers the asset (a worker's check of a staged change).
+        /// As <see cref="AddedTo"/>, for what stands by a point of its own: a child object, a box, sphere or capsule collider,
+        /// a LODGroup. A script or a MeshCollider follows the mesh wherever its points go.
+        /// </summary>
+        internal static List<string> AddedAtPoint(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.AddedAtPoint);
+
+        /// <summary>
+        /// The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/>, with GUID <paramref name="guid"/>,
+        /// themselves, not through another asset. Touches no Unity object where the project read in use covers the asset
+        /// (a worker's check of a staged change).
         /// </summary>
         internal static List<string> DirectUsers(string path, string guid)
         {
@@ -518,7 +540,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>How a file names an asset's objects, as <see cref="Using"/> looks for them.</summary>
-        internal enum Naming { Reference, Placement, Scale, Added }
+        internal enum Naming { Reference, Placement, Scale, Added, AddedAtPoint }
+
+        internal const int Namings = (int)Naming.AddedAtPoint + 1;
 
         internal static IEnumerable<long> IdsIn(Naming naming, string text, string guid)
         {
@@ -527,6 +551,7 @@ namespace SashaRX.UnityMeshLab
                 case Naming.Placement: return PlacementOverrideIds(text, guid);
                 case Naming.Scale: return ScaleOverrideIds(text, guid);
                 case Naming.Added: return AddedToIds(text, guid);
+                case Naming.AddedAtPoint: return AddedAtPointIn(text).Where(added => added.guid == guid).Select(added => added.id);
                 default: return ReferencedIds(text, guid);
             }
         }
@@ -562,6 +587,10 @@ namespace SashaRX.UnityMeshLab
                         && long.TryParse(text.Substring(start, end - start), out long id))
                         Add(text.Substring(after, 32), id);
                 }
+            }
+            else if (naming == Naming.AddedAtPoint)
+            {
+                foreach (var (guid, id) in AddedAtPointIn(text)) Add(guid, id);
             }
             else
             {

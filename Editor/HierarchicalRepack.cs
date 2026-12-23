@@ -1,26 +1,27 @@
-// HierarchicalRepack.cs — builder for the hierarchical UV2 atlas
-// (cascade plan v2 — group-then-final-pack).
+// HierarchicalRepack.cs — builder for the hierarchical UV2 atlas: the shells
+// of all LODs are grouped into lighting domains first, then packed once.
 //
-// CURRENT STATE: legacy PR-2 single-proxy / promote-overlay classifier
-// and the PR-3 single-proxy projector have both been removed. The
-// surviving Build() runs only Stage 1 (proxy unwrap variants) +
-// Stage B (per-LOD classical unwrap diagnostic) + Stage 2 (Poisson
-// samples on the deepest LOD) + Stage 3 (per-fine-LOD sample projection
-// bookkeeping). Stage C (per-LOD 3D shell extract + group seed),
-// Stage D (cascade pairwise grouping deep→fine), Stage E (final pack
-// of all canonical charts + per-LOD uv2), Stage F (apply + bake)
-// come next per Documentation~/HIERARCHICAL_CASCADE_PLAN.md.
+// Build() runs, in this order:
+//   1  proxy UV2 variants of the deepest LOD
+//   B  classical unwrap of each finer LOD (a diagnostic)
+//   2  Poisson samples on the active proxy
+//   3  those samples projected onto each finer LOD
+//   C  3D shells per LOD, one group seeded per shell of the deepest LOD
+//   D  cascade deep→fine: a shell joins its parent's group or opens a new
+//      one (membership only, no UV)
+//   E1 the groups' canonical charts packed into one atlas
+//   E2 every LOD's shells placed through their group's placement (final uv2)
+//   E3 atlas metrics: overlap, texel density, containment across LODs
 //
-// PUBLIC API still exposed:
-//   • Build(LODGroup, Options) → Result
+// PUBLIC API:
+//   • Build / BuildAsync(LODGroup, Options) → Result
 //   • BuildAndWriteForCaseAsync(LODGroup, Options, string) → Result
-//   • BuildFinalMeshes(LODGroup, Result)  (consumes finalUv2/Tris/
-//     SourceVertexIdx — currently null until Stage E re-populates)
+//   • BuildStageDSweepAsync — stage D's thresholds swept, scored by E3
+//   • BuildFinalMeshes(LODGroup, Result) — stage F, meshes from finalUv2 /
+//     finalTris / finalSourceVertexIdx (applied by HierarchicalApply)
 //
-// Public types kept for cross-stage data flow; legacy fields
-// (LightingDomain, PromotedCluster, faceToDomain, baseShellCount,
-// atlasPixelWidth/Height, totalFineFaces/promotedFineFaces/...) are
-// gone.
+// The architecture, its non-goals and how to judge a run:
+// Documentation~/Dev/Transfer/HIERARCHICAL_CASCADE.md.
 
 using System;
 using System.Collections.Generic;
@@ -1312,15 +1313,6 @@ namespace SashaRX.UnityMeshLab
             return n;
         }
 
-        /// <summary>PR-3 Stage 1 visualization: render up to three proxy UV2
-        /// candidates as flat UV layout PNGs for side-by-side comparison.
-        ///   proxy_uv2_clean.png — UV0 → sym-split → xatlas pack (ARAP on)
-        ///   proxy_uv2_raw.png   — UV0 → xatlas pack only (no sym-split,
-        ///                         no ARAP). Shows what those steps add.
-        ///   proxy_uv2_auto.png  — TRUE auto-unwrap from positions + normals
-        ///                         (no UV0 input). Needs the native bridge's
-        ///                         xatlasAddMesh export (post DLL rebuild).
-        /// Each PNG is skipped if its variant failed to produce data.</summary>
         /// <summary>Stage E (slice E1) diagnostic: render the packed shared
         /// domain atlas (one chart per lighting-domain group) to
         /// domains_atlas.png via the shared UV writer. UV is already [0,1].</summary>

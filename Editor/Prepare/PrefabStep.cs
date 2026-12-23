@@ -42,10 +42,13 @@ namespace SashaRX.UnityMeshLab
             this.lodComponents = (lodComponents ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
         }
 
+        /// <summary>Whether the hierarchy is marked Static: what must move is not to be.</summary>
+        internal bool MakesStatic => makeStatic;
+
         public string Name => StepName;
 
-        public string Purpose => "An FBX gets a prefab variant next to it that keeps the changes; a prefab or a scene object is changed in place. "
-            + "A scene object takes the prefab's name (no class prefix); the hierarchy can be marked Static.";
+        public string Purpose => "Makes a prefab next to the FBX: it holds the colliders and what is set on the model's objects. "
+            + "A prefab is changed in place. A scene object gets no prefab: only its name (without SM_) and Static are set.";
 
         public string SkipReason(PrepareContext context)
             => context.Target.Kind == PrepareTargetKind.ModelAsset && context.Output == null ? "the model was not opened" : null;

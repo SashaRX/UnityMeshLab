@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var ix = Faces.Skip(12).ToArray();
             var cap = RemeshPlanarCap.Prepare(Box, ix, selection, default, continueOnRefusal: true);
             Assert.AreEqual(added, cap.addedFaces); Assert.AreEqual(2, cap.boundaryLoops.Length);
-            StringAssert.Contains("Available loop numbers: 0..1", cap.selectionWarning);
+            StringAssert.Contains("holes are numbered 0..1", cap.selectionWarning);
             Assert.IsEmpty(cap.loopFailures, "Selection mistakes are not geometric contour refusals.");
             Assert.AreEqual(8 - added * 2, cap.remainingBoundaryEdges);
             CollectionAssert.AreEqual(ix, cap.indices.Take(ix.Length)); CollectionAssert.AreEqual(Box, cap.positions);

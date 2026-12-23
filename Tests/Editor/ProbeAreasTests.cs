@@ -78,6 +78,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ProbeAreaSet.Load(_folder, "Assets/Scenes/Other.unity").areas, "Another scene has its own areas");
         }
 
+        // Save as Rooms Area replaces the area it made before without a word only while that area is as it was made.
+        [Test]
+        public void AnAreaOfFoundRoomsChangedByHandIsKnown()
+        {
+            const string scene = "Assets/Scenes/Level.unity";
+            var set = new ProbeAreaSet { scenePath = scene };
+            var made = new ProbeArea
+            {
+                name = "Found rooms", kind = ProbeAreaKind.Rooms,
+                boxes = new List<ProbeAreaBox> { new ProbeAreaBox { center = new Vector3(1.1f, .2f, -3.3f), size = new Vector3(4.7f, 2.9f, 6.1f), yaw = 12.5f } },
+            };
+            Assert.IsFalse(made.IsAsMade, "One saved before this was kept, or made by hand: not known");
+            made.RememberAsMade();
+            Assert.IsTrue(made.IsAsMade);
+            set.areas.Add(made);
+            set.Save(_folder);
+
+            var read = ProbeAreaSet.Load(_folder, scene).areas.Single();
+            Assert.IsTrue(read.IsAsMade, "Also after the areas were read from their file");
+            read.boxes[0].size += Vector3.right;
+            Assert.IsFalse(read.IsAsMade, "A box changed by hand");
+            read.boxes[0].size -= Vector3.right;
+            read.objects.Add(new ProbeAreaObject { id = "object", path = "Stall" });
+            Assert.IsFalse(read.IsAsMade, "An object added by hand");
+        }
+
         // Rooms the structure reads and no rule names (a stall, a garage) are calculated as rooms by default: the structure's
         // area is put in once, saved with the flag, and never put back after the user deleted it or left alone when switched off.
         [Test]
@@ -290,9 +316,9 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AnAreaThatReadsTheStructureSaysSoAndIsReadBack()
         {
             var area = new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true };
-            Assert.AreEqual("structure", LightProbesTool.AreaHolds(area));
+            Assert.AreEqual("rooms from the hierarchy", LightProbesTool.AreaHolds(area));
             area.boxes.Add(new ProbeAreaBox());
-            Assert.AreEqual("structure, 1 box", LightProbesTool.AreaHolds(area));
+            Assert.AreEqual("rooms from the hierarchy, 1 box", LightProbesTool.AreaHolds(area));
             Assert.AreEqual("empty", LightProbesTool.AreaHolds(new ProbeArea { kind = ProbeAreaKind.Street, structure = true }), "A Rooms area's flag only");
 
             var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };

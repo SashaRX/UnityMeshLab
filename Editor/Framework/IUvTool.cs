@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
         // ── Identity ──
         string ToolName  { get; }   // "UV2 Transfer", "Atlas Pack", etc.
         string ToolId    { get; }   // unique key for serialization
-        int    ToolOrder { get; }   // position in toolbar (0, 10, 20...)
+        int    ToolOrder { get; }   // order among the tabs HubTabGroups does not place (0, 10, 20...)
 
         // ── Lifecycle ──
 
@@ -67,11 +67,6 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
-    /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
-    /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
-    /// work is stopped for it.
-    /// </summary>
-    /// <summary>
     /// A tab's own run that is no <see cref="UiJob"/> (it is advanced by the tab and runs beside other tabs' jobs),
     /// as the hub's progress strip shows it: in the same place as a job, with the same Cancel. A tab never draws
     /// a progress bar or a Cancel of its own.
@@ -94,6 +89,11 @@ namespace SashaRX.UnityMeshLab
         void StopOwnWork();
     }
 
+    /// <summary>
+    /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
+    /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
+    /// work is stopped for it.
+    /// </summary>
     internal interface IUvToolBackground
     {
         /// <summary>Work is in flight, on this tab or behind another.</summary>
@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         void OnPreviewLodPicked(int lod);
     }
 
-    /// <summary>Optional input before the shared viewport handles orbit and spot selection.</summary>
+    /// <summary>Optional input before the shared viewport handles orbit and spot selection, and before Pick and Holes of its bar.</summary>
     internal interface IUvTool3DInput
     {
         void On3DInput(MeshViewport3D view, UnityEngine.Event input);
@@ -216,6 +216,66 @@ namespace SashaRX.UnityMeshLab
     {
         bool CanExportFbx { get; }
         void ExportFbx(bool overwriteSource);
+    }
+
+    /// <summary>
+    /// What the two save buttons at the foot of the sidebar mean on this tab. Without it the hub says that a save
+    /// writes the tab's result, and that there is none yet while <see cref="IUvToolFbxExport.CanExportFbx"/> is false.
+    /// </summary>
+    internal interface IUvToolSave
+    {
+        /// <summary>What a save writes, in one line; null for the hub's own words.</summary>
+        string SaveNote { get; }
+
+        /// <summary>What the user has to do before there is something to save; null for the hub's own words.</summary>
+        string SaveBlockedBy { get; }
+    }
+
+    /// <summary>
+    /// The tab draws the save of its result itself, beside the result, under names of its own (Remesh &amp; Bake saves a
+    /// new model, or replaces the whole file): the two buttons at the foot of the sidebar, which mean something else
+    /// there, are not drawn a second time.
+    /// </summary>
+    internal interface IUvToolOwnSave { }
+
+    /// <summary>
+    /// The tab holds work on the shown model that is only in memory. While any tab does, the window keeps the model when
+    /// another object is selected and says so, instead of dropping the work.
+    /// </summary>
+    internal interface IUvToolUnsaved
+    {
+        /// <summary>
+        /// The work in a few words that follow "Not saved:" ("the new lightmap UVs"); null when nothing would be lost. Read
+        /// several times a second: a look at a field, never a search.
+        /// </summary>
+        string Unsaved { get; }
+
+        /// <summary>The user chose another model over the work: let it go.</summary>
+        void DropUnsaved();
+    }
+
+    /// <summary>
+    /// The tab's unsaved work is on an object of the tab's own choice, not on the model the window shows (Baking's
+    /// Hierarchy Mode works on a whole root). A click on a part of that object is no change of model for this work.
+    /// </summary>
+    internal interface IUvToolWorkRoot
+    {
+        /// <summary>The object the unsaved work is on; null where it is the shown model. A look at a field.</summary>
+        UnityEngine.GameObject WorkRoot { get; }
+
+        /// <summary>The work no longer reads that object (a remeshed model is a mesh of its own): it stays when the object is read again.</summary>
+        bool OutlivesRoot { get; }
+    }
+
+    /// <summary>
+    /// The tab's own settings go back with Unity's Undo (the Collision tab's plan). The window asks it after each Undo or
+    /// Redo, on this tab or behind another: a step that was only the tab's leaves the model, and the work of the other
+    /// tabs on it, as they are.
+    /// </summary>
+    internal interface IUvToolUndo
+    {
+        /// <summary>Takes back what the step changed of the tab's own settings; true where it changed any.</summary>
+        bool TakeUndo();
     }
 
     /// <summary>Optional hooks around shared asset writes. Only the active tool is called.</summary>

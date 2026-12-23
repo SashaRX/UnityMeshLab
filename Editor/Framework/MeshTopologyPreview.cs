@@ -56,13 +56,15 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             GUILayout.Label(new GUIContent("Pick", "Inspect geometry without changing the mesh. Border means a geometry boundary; UV seams are separate."), EditorStyles.miniLabel, GUILayout.Width(25));
             var next = (Element)EditorGUILayout.EnumPopup(Mode, EditorStyles.toolbarPopup, GUILayout.Width(85));
+            UiLandmarks.MarkLast("Pick", "Choose polygons, edges or vertices to point at in the canvas: what is under the pointer is lit and its numbers are told.");
             if (next != Mode) { Mode = next; hover = selected = default; }
-            ShowHoles = GUILayout.Toggle(ShowHoles, new GUIContent("Holes", "Find geometry boundaries after position weld; UV seams are excluded."), EditorStyles.toolbarButton, GUILayout.Width(48));
-            viewport.XRay = GUILayout.Toggle(viewport.XRay, new GUIContent("X-ray", "Show highlighted polygons, edges and vertices through the model."), EditorStyles.toolbarButton, GUILayout.Width(48));
-            GUILayout.Label("Opacity", EditorStyles.miniLabel, GUILayout.Width(44));
+            ShowHoles = UiToolbar.Toggle(ShowHoles, "Holes", "Outline the holes: open borders of the surface. UV seams are not counted.", 48f);
+            viewport.XRay = UiToolbar.Toggle(viewport.XRay, "X-ray", "Show highlighted polygons, edges and vertices through the model.", 48f);
+            GUILayout.Label(new GUIContent("Opacity", "Make the surface see-through, to look at what is inside or behind."), EditorStyles.miniLabel, GUILayout.Width(44));
+            UiLandmarks.MarkLast("Opacity", "Make the surface see-through, to look at what is inside or behind.", 74f);
             viewport.SurfaceOpacity = GUILayout.HorizontalSlider(viewport.SurfaceOpacity, .05f, 1f, GUILayout.Width(70));
-            if (GUILayout.Button("Solid", EditorStyles.toolbarButton, GUILayout.Width(40))) viewport.SurfaceOpacity = 1;
-            if (GUILayout.Button("Clear", EditorStyles.toolbarButton, GUILayout.Width(40))) { selected = hover = default; selectedRim = -1; }
+            if (UiToolbar.Button("Solid", "Make the surface opaque again.", 40f)) viewport.SurfaceOpacity = 1;
+            if (UiToolbar.Button("Clear", "Let go of what is picked.", 40f)) { selected = hover = default; selectedRim = -1; }
             GUILayout.FlexibleSpace(); EditorGUILayout.EndHorizontal();
             Prepare(items);
             if (ShowHoles) HoleToolbar(items, viewport);
@@ -115,6 +117,12 @@ namespace SashaRX.UnityMeshLab
             mesh.vertices = data.positions; mesh.SetIndices(indices, MeshTopology.Lines, 0); return mesh;
         }
 
+        /// <summary>The hole before one of <paramref name="count"/>, round the list's end; the last one while all are shown (-1).</summary>
+        internal static int HoleBefore(int hole, int count) => hole <= 0 ? count - 1 : hole - 1;
+
+        /// <summary>The hole after one of <paramref name="count"/>, round the list's end; the first one while all are shown (-1).</summary>
+        internal static int HoleAfter(int hole, int count) => (hole + 1) % count;
+
         void HoleToolbar(IReadOnlyList<MeshViewport3D.Item> items, MeshViewport3D viewport)
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -136,17 +144,17 @@ namespace SashaRX.UnityMeshLab
             if (names.Count > 0) {
                 var labels = new[] { $"All {names.Count} boundaries" }.Concat(names).ToArray();
                 selectedRim = EditorGUILayout.Popup(selectedRim + 1, labels, EditorStyles.toolbarPopup) - 1;
-                if (GUILayout.Button("<", EditorStyles.toolbarButton, GUILayout.Width(22))) selectedRim = (selectedRim + names.Count - 1) % names.Count;
-                if (GUILayout.Button(">", EditorStyles.toolbarButton, GUILayout.Width(22))) selectedRim = (selectedRim + 1) % names.Count;
-                using (new EditorGUI.DisabledScope(selectedRim < 0))
-                    if (GUILayout.Button("Frame hole", EditorStyles.toolbarButton, GUILayout.Width(72))) {
-                        var choice = shownRims[selectedRim];
-                        var data = caches[choice.mesh].data;
-                        var rim = data.rims[choice.rim];
-                        var bounds = new Bounds(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[rim.edges[0]].a]), Vector3.zero);
-                        foreach (int e in rim.edges) { bounds.Encapsulate(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[e].a])); bounds.Encapsulate(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[e].b])); }
-                        viewport.Frame(bounds);
-                    }
+                if (UiToolbar.Button("<", "Choose the hole before this one in the list.", 22f, "Previous hole")) selectedRim = HoleBefore(selectedRim, names.Count);
+                if (UiToolbar.Button(">", "Choose the next hole in the list.", 22f, "Next hole")) selectedRim = HoleAfter(selectedRim, names.Count);
+                if (UiToolbar.Button("Frame hole", "Bring the chosen hole into view.", 72f,
+                        blockedBy: selectedRim < 0 ? "Choose one hole first: in the list at the left, or with the arrows." : null)) {
+                    var choice = shownRims[selectedRim];
+                    var data = caches[choice.mesh].data;
+                    var rim = data.rims[choice.rim];
+                    var bounds = new Bounds(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[rim.edges[0]].a]), Vector3.zero);
+                    foreach (int e in rim.edges) { bounds.Encapsulate(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[e].a])); bounds.Encapsulate(items[choice.item].matrix.MultiplyPoint3x4(data.positions[data.edges[e].b])); }
+                    viewport.Frame(bounds);
+                }
             }
             else GUILayout.Label(caches.Values.Any(c => c.work.IsPending) ? "Finding holes…" : "No matching boundaries", EditorStyles.miniLabel);
             EditorGUILayout.EndHorizontal();

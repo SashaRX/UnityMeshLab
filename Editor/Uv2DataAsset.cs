@@ -207,6 +207,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The LODs read the LOD0 lightmap: collapsed target shells take the LOD0 surface's UV2.</summary>
         public bool lodsShareLod0Lightmap;
 
+        /// <summary>
+        /// Every setting of UV2 Transfer's pipeline (<see cref="UvTransferPipelineSettings"/> as JSON), the fields above
+        /// among them. Empty in a sidecar saved before it was kept: the fields above are then all there is.
+        /// </summary>
+        public string pipeline;
+
         // Pipeline
         public bool saveNewMeshAssets = true;
         public string savePath = "Assets/UnityMeshLab/Output";
@@ -273,7 +279,7 @@ namespace SashaRX.UnityMeshLab
         internal bool Any => keys.Count > 0 || handMade.Count > 0;
     }
 
-    [CreateAssetMenu(menuName = "Mesh Lab/UV2 Data (internal)", fileName = "uv2data")]
+    // No Create menu item: a sidecar is of one model and is made with it (SidecarStore); an empty one is read by nothing.
     public class Uv2DataAsset : ScriptableObject, ISerializationCallbackReceiver
     {
         public const int CurrentSchemaVersion = 4;

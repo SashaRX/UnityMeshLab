@@ -50,9 +50,9 @@ namespace SashaRX.UnityMeshLab
     internal sealed class FixStep : ISlicedImporterStep
     {
         internal const string StepName = "Fix";
-        const string Check = "Lightmap UV";
+        const string Check = ModelRequirements.LightmapUvCheck;
         // Validate's name for the finding: the runner pairs a fix with the error it cures by it.
-        const string FacesCheck = "Degenerate faces";
+        const string FacesCheck = ModelRequirements.DegenerateFacesCheck;
 
         /// <summary>How far outside [0,1] a lightmap UV is clamped by default, in UV units.</summary>
         internal const float DefaultMaxClamp = .02f;
@@ -81,9 +81,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the scene cleanup takes out of the model's file.</summary>
         internal FbxSceneFaults Scene => scene;
 
-        public string Purpose => "Simple errors are fixed in the model's FBX: a lightmap UV a little outside [0,1] is clamped into it, "
-            + "and a collision mesh's faces without area are removed. Its Scene Cleanup takes cameras and lights, hidden objects, "
-            + "empty dummies, animation and embedded media out of the file, leaving what a scene or prefab uses.";
+        public string Purpose => "Fixes simple errors in the FBX file itself: a lightmap UV a little outside [0,1] is moved onto the edge, "
+            + "and faces without area are removed from collision meshes. It also takes out of the file what the recipe's Scene Cleanup names "
+            + "(cameras and lights, empty objects…), but nothing a scene or prefab uses.";
 
         public string SkipReason(PrepareContext context)
         {
@@ -255,11 +255,11 @@ namespace SashaRX.UnityMeshLab
             working.GetUVs(1, uv);
             var (outside, overshoot) = Outside(uv);
             if (outside == 0) return;
-            string count = MeshValidation.Plural(outside, "UV1 vertex", "UV1 vertices");
+            string count = MeshValidation.Plural(outside, "vertex of the lightmap UV", "vertices of the lightmap UV");
             if (overshoot > maxClamp)
             {
                 report.Add(PrepareLevel.Unchanged, $"'{mesh.name}'", Check,
-                    $"{count} up to {F(overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; repack the lightmap UV");
+                    $"{count} up to {F(overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; make the layout again with Make Lightmap UVs in UV2 Transfer");
                 return;
             }
             var clamped = uv.ToArray();
@@ -278,14 +278,14 @@ namespace SashaRX.UnityMeshLab
             int removed = MeshHygieneUtility.RemoveDegenerateFaces(working, out int stuck);
             if (stuck > 0)
                 report.Add(PrepareLevel.Unchanged, $"'{working.name}'", FacesCheck,
-                    $"{MeshValidation.Plural(stuck, "quad", "quads")} with a doubled corner cannot be fixed as a quad; fix {(stuck == 1 ? "it" : "them")} in the DCC");
+                    $"{MeshValidation.Plural(stuck, "quad", "quads")} with a doubled corner cannot be fixed as a quad; fix {(stuck == 1 ? "it" : "them")} in the 3D program");
             if (removed == 0) return;
             string count = MeshValidation.Plural(removed, "face", "faces");
             long indices = 0;
             for (int s = 0; s < working.subMeshCount; ++s) indices += (long)working.GetIndexCount(s);
             if (indices == 0)
             {
-                report.Add(PrepareLevel.Unchanged, $"'{working.name}'", FacesCheck, $"{count} without area, and no other: the collision mesh would be left empty; fix it in the DCC");
+                report.Add(PrepareLevel.Unchanged, $"'{working.name}'", FacesCheck, $"{count} without area, and no other: the collision mesh would be left empty; fix it in the 3D program");
                 return;
             }
             reshaped.Add(working);

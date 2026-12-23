@@ -10,8 +10,18 @@ namespace SashaRX.UnityMeshLab
     internal static class TransferDiagnosticCommands
     {
         static bool replayRunning;
-        const string Menu = "Tools/Mesh Lab/Diagnostics/";
+        internal const string CaptureNowPath = DiagnosticsMenu.Root + "Capture Current Transfer State";
+        internal const string CaptureNextPath = DiagnosticsMenu.Root + "Capture Next Transfer Run";
+        internal const string CapturedPipelinePath = DiagnosticsMenu.Root + "Run Captured Full Pipeline";
+        internal const string ReplayLastPath = DiagnosticsMenu.Root + "Replay Last Transfer Capture";
+        internal const string ReplayFilePath = DiagnosticsMenu.Root + "Replay Transfer Capture File";
         const string CaptureLogPrefix = "[TransferCapture] ";
+
+        static void CaptureFailed(Exception error)
+        {
+            UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message);
+            DiagnosticResults.Failed(DiagnosticGroup.Capture, "Nothing was captured", error.Message);
+        }
 
         internal static UvToolHub FindHub()
         {
@@ -20,45 +30,48 @@ namespace SashaRX.UnityMeshLab
             throw new InvalidOperationException("Open Mesh Lab and select a LODGroup first.");
         }
 
-        [MenuItem(Menu + "Capture Current Transfer State")]
+        [MenuItem(CaptureNowPath, false, DiagnosticsMenu.Transfer)]
         internal static void CaptureCurrent()
         {
             try { CaptureCurrentSafe(FindHub().DiagnosticContext); }
-            catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message); }
+            catch (Exception error) { CaptureFailed(error); }
         }
 
         internal static void CaptureCurrentSafe(UvToolContext ctx)
         {
             try { TransferCaseCapture.CaptureCurrent(ctx); }
-            catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message); }
+            catch (Exception error) { CaptureFailed(error); }
         }
 
-        [MenuItem(Menu + "Capture Next Transfer Run")]
+        [MenuItem(CaptureNextPath, false, DiagnosticsMenu.Transfer + 1)]
         static void Arm()
         {
             try {
                 FindHub().DiagnosticContext.CaptureNextTransfer = true;
                 UvtLog.Info(UvtLog.Category.Benchmark, CaptureLogPrefix + "Armed for the next Full Pipeline or Transfer run.");
             }
-            catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message); }
+            catch (Exception error) { CaptureFailed(error); }
         }
 
-        [MenuItem(Menu + "Run Captured Full Pipeline")]
+        [MenuItem(CapturedPipelinePath, false, DiagnosticsMenu.Transfer + 2)]
         internal static void RunCapturedPipeline()
         {
             try {
-                var workflow = FindHub().DiagnosticWorkflow;
+                var hub = FindHub();
+                var workflow = hub.DiagnosticWorkflow;
                 if (workflow == null) throw new InvalidOperationException("Enable the UV Transfer library first.");
+                // The tab takes the model shown when it is opened: it has none before.
+                hub.SelectToolById(((IUvTool)workflow).ToolId);
                 workflow.RunCapturedPipeline();
             }
-            catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, CaptureLogPrefix + error.Message); }
+            catch (Exception error) { CaptureFailed(error); }
         }
 
-        [MenuItem(Menu + "Replay Last Transfer Capture")]
+        [MenuItem(ReplayLastPath, false, DiagnosticsMenu.Transfer + 3)]
         internal static void ReplayLast() => _ = Replay(TransferCaseCapture.LastManifest);
 
-        [MenuItem(Menu + "Replay Transfer Capture File")]
-        static void ReplayFile()
+        [MenuItem(ReplayFilePath, false, DiagnosticsMenu.Transfer + 4)]
+        internal static void ReplayFile()
         {
             string path = UiDialogs.OpenFile("Transfer capture manifest", SweepRunner.ReportsRoot(), "json");
             if (!string.IsNullOrEmpty(path)) _ = Replay(path);
@@ -68,27 +81,29 @@ namespace SashaRX.UnityMeshLab
         {
             if (replayRunning) return;
             replayRunning = true;
-            try { await TransferCaseReplay.Replay(path); }
-            catch (Exception error) { UvtLog.Error(UvtLog.Category.Benchmark, "[TransferReplay] " + error.Message); }
+            try
+            {
+                var report = await TransferCaseReplay.Replay(path);
+                var (state, words) = ReplayTold(report);
+                DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(report.folder, "replay.json"));
+            }
+            catch (Exception error)
+            {
+                UvtLog.Error(UvtLog.Category.Benchmark, "[TransferReplay] " + error.Message);
+                DiagnosticResults.Failed(DiagnosticGroup.Capture, "The capture was not replayed", error.Message);
+            }
             finally { replayRunning = false; }
         }
 
-        internal static void Draw(UvToolContext ctx)
+        /// <summary>What a replay found, for the Diagnostics tab: whether every transfer came out as captured, both times.</summary>
+        internal static (UiState state, string words) ReplayTold(TransferCaseReplay.Report report)
         {
-            EditorGUILayout.LabelField("Transfer capture & replay", EditorStyles.boldLabel);
-            if (ctx == null) return;
-            using (new EditorGUI.DisabledScope(UvProgress.IsActive || ctx.DiagnosticCapture != null)) {
-                ctx.CaptureNextTransfer = EditorGUILayout.ToggleLeft("Capture next Full Pipeline / Transfer run", ctx.CaptureNextTransfer);
-                using (new EditorGUI.DisabledScope(ctx.MeshEntries.Count == 0))
-                    if (GUILayout.Button("Capture current state")) CaptureCurrentSafe(ctx);
-                using (new EditorGUI.DisabledScope(!File.Exists(TransferCaseCapture.LastManifest)))
-                {
-                    if (GUILayout.Button("Replay last capture (twice)")) ReplayLast();
-                    if (GUILayout.Button("Compare transfer methods on last capture")) TransferBenchmarkCommands.LastCapture();
-                }
-                if (GUILayout.Button("Run synthetic transfer benchmark")) TransferBenchmarkCommands.Synthetic();
-            }
-            EditorGUILayout.HelpBox("Next-run capture records exact mesh inputs and cross-LOD hints. Replay compares UV2 and shell matching without changing the scene.", MessageType.Info);
+            int same = report.pairs.FindAll(pair => string.IsNullOrEmpty(pair.error) && pair.baselineEqual && pair.repeatEqual).Count;
+            string of = same + " of " + report.pairs.Count + (report.pairs.Count == 1 ? " transfer" : " transfers");
+            if (report.complete) return (UiState.Ok, "Replayed twice: " + of + " gave the same UV2 as the capture.");
+            return same == report.pairs.Count
+                ? (UiState.Warning, "The replay was stopped: " + of + " replayed gave the same UV2 as the capture.")
+                : (UiState.Warning, "Replayed twice: only " + of + " gave the same UV2 as the capture.");
         }
     }
 }

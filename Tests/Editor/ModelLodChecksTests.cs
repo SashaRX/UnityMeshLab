@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ALodWithoutFewerTrianglesIsAnError()
         {
             var report = Lods(("Seat_LOD0", 1000), ("Seat_LOD1", 1000), ("Seat_LOD2", 950));
-            var lines = report.Lines.Where(l => l.check == "LOD triangles").ToList();
+            var lines = report.Lines.Where(l => l.check == ModelRequirements.LodTrianglesCheck || l.check == ModelRequirements.LodRatioCheck).ToList();
             Assert.AreEqual(2, lines.Count);
             Assert.AreEqual(PrepareLevel.Error, lines[0].level); Assert.AreEqual("'Seat'", lines[0].subject);
             StringAssert.Contains("LOD1 has 1000 triangles, not fewer than LOD0's 1000", lines[0].message);

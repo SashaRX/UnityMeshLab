@@ -161,7 +161,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                     var c = pipeline.ClosureContourColors[i];
                     if (!string.IsNullOrEmpty(pipeline.ClosureContourReasons[i])) {
                         Assert.Greater(c.r, .9f); Assert.Less(c.g, .2f);
-                        StringAssert.Contains("REFUSED", pipeline.ClosureContourNames[i + 1]);
+                        StringAssert.Contains("not closed", pipeline.ClosureContourNames[i + 1]);
                     }
                     else { Assert.Less(c.r, .3f); Assert.Greater(c.b, .9f); }
                 }
@@ -188,7 +188,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
                 while (!run.IsCompleted) yield return null;
                 Assert.IsTrue(run.Result, pipeline.Status);
                 var preview = pipeline.ClosureMesh; var support = pipeline.Primary.support;
-                LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Cap support still has 4 boundary edges"));
+                LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("still has open holes: 4 open edges, 1 of 2 holes closed"));
                 run = pipeline.Run(root, settings, RemeshPipeline.Stage.Remesh, RemeshPipeline.Stage.Remesh);
                 while (!run.IsCompleted) yield return null;
                 Assert.IsFalse(run.Result); Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Prepare));

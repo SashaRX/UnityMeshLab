@@ -1,6 +1,6 @@
 // BenchmarkRecorder.cs — Machine-readable metrics capture for transfer pipeline runs.
-// Wrapped around ExecFullPipeline / ExecRepack / ExecTransferAll; writes CSV + JSON
-// into <projectRoot>/BenchmarkReports/ on Dispose. See TRANSFER_BENCHMARK.md.
+// Wrapped around the full pipeline, the repack and the transfer of UvTransferWorkflow; writes CSV + JSON
+// into <projectRoot>/BenchmarkReports/ on Dispose. See Documentation~/Dev/Transfer/BENCHMARK.md.
 
 using System;
 using System.Collections.Generic;
@@ -118,7 +118,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         /// <remarks>
         /// Recording is a diagnostic surface, so it is skipped entirely unless
-        /// Project Settings ▸ Mesh Lab ▸ Show Debug UI is on — the same flag that
+        /// Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI is on — the same flag that
         /// gates Parameter Sweep, the FBX metrics menu items and the rest of the
         /// transfer diagnostics. With the flag off the caller gets a no-op scope,
         /// <see cref="Current"/> stays null and no BenchmarkReports/ folder (nor its
@@ -338,8 +338,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 // Default path: ALWAYS in a dated subfolder, never the
-                // BenchmarkReports/ root. Standalone tool actions (Run Full
-                // Pipeline, Run Repack only, Run Transfer only) don't set the
+                // BenchmarkReports/ root. Standalone tool actions (Make
+                // Lightmap UVs, Repack Only, Transfer to LODs) don't set the
                 // override; without this their CSV/JSON/PNG output would pile
                 // up at the top level, mixed across sessions, and hide any
                 // bench_<ts>/ folder that the unified benchmark produces in

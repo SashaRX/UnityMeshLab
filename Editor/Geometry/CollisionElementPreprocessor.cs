@@ -62,13 +62,13 @@ namespace SashaRX.UnityMeshLab
             {
                 var candidate = remesh(source);
                 if (!Useful(source, candidate, closed))
-                    reason = "Remesh did not reduce the element triangle count.";
+                    reason = "Remesh did not reduce the piece's triangle count.";
                 else if (Accept(source, candidate, topology, reach, out float distance, out reason, allowClosure: true))
                 {
                     report.preparation = CollisionMeshBuilder.ElementPreparation.RemeshDecimate;
                     report.preparedTriangles = candidate.TriangleCount;
                     report.sampledError = distance / diagonal;
-                    report.detail = "Per-element remesh and geometry-only decimation passed topology and surface fit checks.";
+                    report.detail = "The piece's remesh and geometry-only decimation passed topology and surface fit checks.";
                     return candidate;
                 }
             }
@@ -86,7 +86,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             catch (InvalidOperationException e) { reason += " Decimation rejected: " + e.Message; }
-            report.detail = reason + " Kept the original element geometry.";
+            report.detail = reason + " Kept the piece's own geometry.";
             return source;
         }
 

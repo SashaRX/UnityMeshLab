@@ -6,7 +6,7 @@ using UnityEngine.SceneManagement;
 namespace SashaRX.UnityMeshLab
 {
     // How a project lays out a scene the probes are placed in: which objects are rooms, which hold the walls, what one piece
-    // of furniture is, what counts as glass. Project Settings ▸ Mesh Lab ▸ Light Probes: Scene holds one; the defaults are the
+    // of furniture is, what counts as glass. Project Settings ▸ Mesh Lab ▸ Scene Rules holds one; the defaults are the
     // layout the generator was written for. Names are compared exactly, case included; glass words ignore case.
     [Serializable]
     internal sealed class ProbeSceneRules

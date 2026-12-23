@@ -62,6 +62,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (File.Exists(JsonB)) File.Delete(JsonB);
             string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
             if (File.Exists(firstJson)) File.Delete(firstJson);
+            foreach (string scene in new[] { PathA, PathB, FirstPath })
+                if (File.Exists(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene))) File.Delete(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene));
             if (Directory.Exists(ProbeDraft.Folder))
                 foreach (string json in new[] { JsonB, firstJson })
                     foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(json) + ".*.incoming.json"))
@@ -162,6 +164,52 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.TakeResultIntoDraft();
             CollectionAssert.AreEquivalent(new[] { Vector3.forward, Vector3.left * 10f }, draft.probes.Select(p => p.position));
             Assert.AreEqual(second.Id, draft.takenResultId);
+        }
+
+        // A calculation started over a result not taken yet and then cancelled, or that gave nothing, leaves that result.
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public void ACalculationThatGivesNothingLeavesTheResultFromBefore(bool cancelled, bool failed)
+        {
+            Select(b);
+            var first = Calculation(Vector3.zero, Vector3.right);
+            tool.SetRunOutcome(b, first, 1, false, null);
+            // The draft is empty: its panel has nothing to warn of, the line under the title says what to do.
+            StringAssert.Contains("Take Result", tool.StatusText);
+
+            CallTool("PutResultAside", b, null);
+            Assert.IsNull(ReadToolField<ProbeRunResult>("result"), "the run's own result takes its place");
+            tool.SetRunOutcome(b, cancelled ? Calculation(Vector3.up) : null, 1, cancelled, failed ? "No ground" : null);
+
+            Assert.AreSame(first, ReadToolField<ProbeRunResult>("result"));
+            StringAssert.Contains("from before stands", tool.StatusText);
+            if (failed) StringAssert.Contains("No ground", tool.StatusText);
+            else StringAssert.Contains("Take Result", tool.StatusText);
+            Assert.IsNull(ReadToolField<object>("before"));
+        }
+
+        // "Not kept yet" is said of the calculation's result, never behind another message, where it would speak of that one.
+        [Test]
+        public void OnlyTheCalculationsOwnLineSaysThatItsResultIsNotKeptYet()
+        {
+            Select(b);
+            tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
+            StringAssert.Contains("Not kept yet", tool.StatusText);
+            CallTool("SetStatus", "Report saved: Library/report.txt", false, false);
+            Assert.AreEqual("Report saved: Library/report.txt", tool.StatusText);
+        }
+
+        [Test]
+        public void ANewResultTakesThePlaceOfTheOneFromBefore()
+        {
+            Select(b);
+            tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
+            CallTool("PutResultAside", b, null);
+            var second = Calculation(Vector3.up);
+            tool.SetRunOutcome(b, second, 1, false, null);
+            Assert.AreSame(second, ReadToolField<ProbeRunResult>("result"));
+            Assert.IsNull(ReadToolField<object>("before"));
         }
 
         [TestCase(false)]
@@ -279,6 +327,8 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.DraftChanged();
             tool.OnDeactivate();
             active = false;
+            tool.OnWindowClosing();
+            Assert.IsTrue(draft == null, "The draft goes with the window, and is read from its file by the next one");
             tool = new LightProbesTool();
             tool.OnActivate(null, null);
             active = true;
@@ -403,7 +453,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
             Assert.AreEqual(measurement.id, draft.predictionId);
             StringAssert.Contains("1 dark probe moved toward the light", (string)refined.GetValue(tool));
-            StringAssert.Contains("1 redundant probe taken out", (string)refined.GetValue(tool));
+            StringAssert.Contains("1 unneeded probe taken out", (string)refined.GetValue(tool));
 
             refine.Invoke(tool, null);
             job = UiJob.Current;
@@ -559,6 +609,135 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(tool.HasBakedFindings);
         }
 
+        // Refined, a draft without the baked probes would take the missing ones alone; written to the baked group it would put
+        // those few in place of the whole of it.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADraftWithoutTheBakedProbesIsNotRefined(bool empty)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            draft.probes.Clear();
+            if (!empty)
+                for (int i = 0; i < 3; i++)
+                    draft.Add(new Vector3(40f + 2f * i, 1f, 0f), "Another group's room");
+            tool.DraftChanged();
+            string unchanged = EditorJsonUtility.ToJson(draft);
+
+            CallTool("RefineFromBake");
+
+            Assert.IsNull(UiJob.Current, "no job is started");
+            StringAssert.StartsWith(empty ? "The draft is empty" : "The draft is not the group that was baked", ReadToolField<string>("bakedError"));
+            Assert.AreEqual(unchanged, EditorJsonUtility.ToJson(draft));
+        }
+
+        // The draft is held behind another tab: a refinement going when the tab is left is done there, as every tab's work is.
+        [Test]
+        public void ARefinementGoesOnWhenTheTabIsLeft()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            tool.OnDeactivate();
+            active = false;
+            CollisionGenerateJobTests.Pump(job);
+            Assert.IsNotNull(ReadToolField<string>("refined"));
+            Assert.IsNull(ReadToolField<string>("bakedError"));
+            Assert.AreEqual(1, draft.probes.Count(probe => probe.origin == ProbeDraftOrigin.Moved));
+
+            tool.OnActivate(null, null);
+            active = true;
+            Assert.AreSame(draft, Select(b));
+            Assert.IsNotNull(ReadToolField<string>("refined"), "The return to the tab shows what was done");
+        }
+
+        // A draft put away before its refinement (its scene closed meanwhile) is not changed, and that is said.
+        [Test]
+        public void ADraftPutAwayBeforeItsRefinementIsSaid()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            PrepareRefinement(out var draft);
+            CallTool("RefineFromBake");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job);
+            SetToolField("draft", null);
+            try { CollisionGenerateJobTests.Pump(job); }
+            finally { SetToolField("draft", draft); }
+            StringAssert.Contains("nothing was changed", ReadToolField<string>("bakedError"));
+            Assert.IsNull(ReadToolField<string>("refined"));
+        }
+
+        // Clear says that Undo brings the probes back: also after another tab was shown, and while it is.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UndoBringsAClearedDraftBackAfterTheTabWasLeft(bool returned)
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            tool.DraftChanged();
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(draft, "Clear the probe draft");
+            draft.Clear();
+            tool.DraftChanged();
+            Undo.FlushUndoRecordObjects();
+            LeaveTheTab(returned);
+
+            Undo.PerformUndo();
+            Assert.IsTrue(tool.TakeUndo(), "The step was the draft's");
+            Assert.AreSame(draft, Select(a));
+            Assert.AreEqual(Vector3.right, draft.probes.Single().position);
+
+            if (active)
+                tool.OnDeactivate();
+            active = false;
+            tool.OnWindowClosing();
+            Assert.IsTrue(draft == null, "The draft goes with the window");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UndoBringsADeletedAreaBackAfterTheTabWasLeft(bool returned)
+        {
+            Select(b);
+            tool.Areas().areas.Add(new ProbeArea { name = "Market" });
+            CallTool("AreasChanged", "Add an area");
+            Undo.IncrementCurrentGroup();
+            tool.Areas().areas.Clear();
+            CallTool("AreasChanged", "Delete an area");
+            LeaveTheTab(returned);
+
+            Undo.PerformUndo();
+            Assert.IsTrue(tool.TakeUndo(), "The step was the areas'");
+            Assert.AreEqual("Market", tool.Areas().areas.Single().name);
+        }
+
+        // "Save the scene to keep them", says the Areas step of a scene never saved: they are in the file with the save, also when
+        // the tab is not drawn after it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheAreasOfASceneNeverSavedAreKeptWithItsFirstSave(bool leaveTab)
+        {
+            Select(b);
+            tool.Areas().areas.Add(new ProbeArea { name = "Market" });
+            CallTool("AreasChanged", "Add an area");
+            if (leaveTab)
+                LeaveTheTab(false);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Assert.AreEqual("Market", ProbeAreaSet.Load(PathB).areas.Single().name);
+        }
+
+        void LeaveTheTab(bool andReturn)
+        {
+            tool.OnDeactivate();
+            active = false;
+            if (!andReturn)
+                return;
+            tool.OnActivate(null, null);
+            active = true;
+        }
+
         [TestCase(-1)]
         [TestCase(0)]
         [TestCase(1)]
@@ -581,7 +760,7 @@ namespace SashaRX.UnityMeshLab.Tests
             bool edited = false;
             if (editStage >= 0)
             {
-                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity's tetrahedra";
+                string phase = editStage == 1 ? "The draft after the refinement: the places and the objects" : "The draft after the refinement: Unity joins the probes";
                 InsertBeforePhase(job, phase, () =>
                 {
                     edited = true;
@@ -592,7 +771,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionGenerateJobTests.Pump(job);
             Assert.AreEqual(editStage >= 0, edited);
             Assert.AreEqual(edited ? 5 : 4, draft.probes.Count, "four probes after refinement, then the user's addition when requested");
-            StringAssert.Contains("1 redundant probe taken out", ReadToolField<string>("refined"));
+            StringAssert.Contains("1 unneeded probe taken out", ReadToolField<string>("refined"));
             var before = ReadToolField<ProbeQualityReport>("refinedBefore");
             var after = ReadToolField<ProbeQualityReport>("refinedAfter");
             if (edited)
@@ -969,7 +1148,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Undo.PerformRedo();
             CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), group.probePositions);
             CallTool("ReadNext");
-            Assert.AreEqual(LightProbesNext.Kind.Write, ReadToolField<LightProbesNext.Kind>("next"), "Redo remains conservative too");
+            Assert.AreEqual(LightProbesNext.Kind.Bake, ReadToolField<LightProbesNext.Kind>("next"), "Redo wrote it again: the group holds the draft");
         }
 
         ProbeBakedPrediction.Measurement PrepareNextRefinement(out ProbeDraft draft)
@@ -1226,6 +1405,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             tool.OnDeactivate();
             active = false;
+            tool.OnWindowClosing();
             EditorPrefs.SetString(PreferencesKey, showInScene ? "{\"showInScene\":true}" : "{\"showInScene\":false}");
             tool = new LightProbesTool();
             tool.OnActivate(null, null);
@@ -1676,6 +1856,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(b, FirstPath));
             tool.OnDeactivate();
             active = false;
+            tool.OnWindowClosing();
             tool = new LightProbesTool();
             tool.OnActivate(null, null);
             active = true;

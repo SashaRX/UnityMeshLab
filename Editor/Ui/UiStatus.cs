@@ -1,6 +1,6 @@
 // UiStatus.cs — a state shown the same way in every tab: an icon in the state's
-// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, a message that asks for action, or
-// the bar of work in flight with Cancel beside it.
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+// Work in flight stands in the strip at the bottom of the window (UvToolHub), never in a tab.
 using UnityEditor;
 using UnityEngine;
 
@@ -92,11 +92,18 @@ namespace SashaRX.UnityMeshLab
         internal static void Swatch(Color colour, string text, string tooltip = null, bool small = false)
         {
             float side = UiTheme.SwatchSize;
+            // Not at the pane's very edge, where the first of a row would touch it.
+            GUILayout.Space(UiTheme.RowGap);
             Rect cell = GUILayoutUtility.GetRect(side, EditorGUIUtility.singleLineHeight, GUILayout.Width(side));
             if (Event.current.type == EventType.Repaint)
                 EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);
             GUILayout.Label(UiContent.Temp(text, tooltip), small ? EditorStyles.miniLabel : EditorStyles.label, GUILayout.ExpandWidth(false));
+            UiLandmarks.MarkLast(text, tooltip);
         }
+
+        /// <summary>How tall <see cref="Line"/> stands in this width, for a bar that takes its height from its words.</summary>
+        internal static float LineHeight(string text, float width) =>
+            IconLineStyle.CalcHeight(new GUIContent(text), Mathf.Max(1f, width - UiTheme.StateIconWidth - IconStyle.margin.horizontal));
 
         /// <summary>An icon and a line of small text: what a step or a check found.</summary>
         internal static void Line(UiState state, string text, string tooltip = null)
@@ -108,10 +115,6 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>
-        /// A message box, for what the user has to act on. An explanation of a field is
-        /// its tooltip, never a box. Nothing is drawn for an empty text.
-        /// </summary>
         /// <summary>A row's state in words, in the state's colour: the State column of a list.</summary>
         internal static void Text(UiState state, string text, float width, string tooltip = null)
         {
@@ -121,6 +124,10 @@ namespace SashaRX.UnityMeshLab
             GUI.contentColor = previous;
         }
 
+        /// <summary>
+        /// A message box, for what the user has to act on. An explanation of a field is
+        /// its tooltip, never a box. Nothing is drawn for an empty text.
+        /// </summary>
         internal static void Message(UiState state, string text)
         {
             if (string.IsNullOrEmpty(text)) return;

@@ -438,8 +438,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(1, outcome.added);
             Assert.IsTrue(outcome.Changed);
             StringAssert.Contains("1 dark probe moved toward the light", outcome.Summary());
-            StringAssert.Contains("1 redundant probe taken out", outcome.Summary());
-            StringAssert.Contains("1 probe added at the gaps", outcome.Summary());
+            StringAssert.Contains("1 unneeded probe taken out", outcome.Summary());
+            StringAssert.Contains("1 probe added where one was missing", outcome.Summary());
 
             Assert.AreEqual(6, draft.probes.Count, "one taken out, one added");
             var moved = draft.probes.Single(probe => probe.origin == ProbeDraftOrigin.Moved);

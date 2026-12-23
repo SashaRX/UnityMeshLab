@@ -556,8 +556,9 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (triangles.Count == 0)
                     {
-                        Fail("The open scenes have no NavMesh (Unity's or A* Pathfinding's) and none could be built from their colliders: " +
-                            "bake one (Window ▸ AI ▸ Navigation) or check the player layer in Project Settings ▸ Mesh Lab, so the tab knows where the player can stand.");
+                        Fail("The tab does not know where the player can stand: the open scenes have no NavMesh (Unity's or A* Pathfinding's), and none " +
+                            "could be built from their colliders. Bake one (Window ▸ AI ▸ Navigation), give the floors colliders, or check the Player Layer in " +
+                            "the scene rules (Project Settings ▸ Mesh Lab).");
                         yield break;
                     }
                     Vector3[] vertices = null;

@@ -237,7 +237,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(CleanupScene.LodsMatchNames(lodGroup), "Its own levels match: Fix Scene keeps its transitions.");
 
                 lod1.name = "Body_LOD2";
-                Assert.IsFalse(CleanupScene.LodsMatchNames(lodGroup));
+                Assert.IsTrue(CleanupScene.LodsMatchNames(lodGroup), "A number no object has is no level: the gap is closed.");
+
+                lod0.name = "Body_LOD1";
+                lod1.name = "Body_LOD0";
+                Assert.IsFalse(CleanupScene.LodsMatchNames(lodGroup), "The levels stand the other way round than the names say.");
             }
             finally { Object.DestroyImmediate(root); }
         }

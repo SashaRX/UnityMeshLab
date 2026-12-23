@@ -204,7 +204,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Returns the set of vertex indices that participate in false seams
-        /// (duplicate position+UV0+normal). Used by Prefab Builder problem preview.
+        /// (duplicate position+UV0+normal). Used by LOD Setup's problem preview.
         /// Returns null if no false seams found or mesh has no UV0.
         /// </summary>
         internal static HashSet<int> GetFalseSeamVertices(Mesh mesh)
@@ -233,6 +233,7 @@ namespace SashaRX.UnityMeshLab
         //  All vertex attributes preserved. Does NOT modify input.
         // ═══════════════════════════════════════════════════════════
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Mesh WeldUv0(Mesh source)
         {
             var verts = source.vertices;
@@ -326,6 +327,7 @@ namespace SashaRX.UnityMeshLab
         //  Returns true if weld was applied (vertex count changed).
         // ═══════════════════════════════════════════════════════════
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static bool WeldInPlace(Mesh mesh) => WeldInPlace(mesh, WeldMode.Strict);
 
         internal static bool WeldInPlace(Mesh mesh, WeldMode mode)
@@ -421,6 +423,7 @@ namespace SashaRX.UnityMeshLab
         //  UV0 of the kept vertex is preserved (lower index wins).
         // ═══════════════════════════════════════════════════════════
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Mesh SourceGuidedWeld(Mesh target, Mesh source)
         {
             var tVerts = target.vertices;

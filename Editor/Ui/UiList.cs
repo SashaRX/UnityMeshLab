@@ -96,22 +96,32 @@ namespace SashaRX.UnityMeshLab
         /// with what the list is ordered by marked after it. True when a click changed <paramref name="sort"/>: the tab
         /// orders its rows again.
         /// </summary>
-        internal static bool Header(ref UiSort sort, params (string title, float width, bool sorts)[] columns)
+        internal static bool Header(ref UiSort sort, params (string title, float width, bool sorts)[] columns) =>
+            Header(ref sort, Array.ConvertAll(columns, column => (column.title, column.width, column.sorts, (string)null)));
+
+        /// <summary>
+        /// The same header with a tooltip that says what a column holds, for a column its title alone does not explain;
+        /// null: none.
+        /// </summary>
+        internal static bool Header(ref UiSort sort, params (string title, float width, bool sorts, string tooltip)[] columns)
         {
             UiSort before = sort;
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                foreach (var (title, width, sorts) in columns)
+                foreach (var (title, width, sorts, tooltip) in columns)
                 {
                     GUILayoutOption wide = width > 0f ? GUILayout.Width(width) : GUILayout.ExpandWidth(true);
                     if (title == null) GUILayout.Space(width);
-                    else if (!sorts) GUILayout.Label(title, EditorStyles.miniLabel, wide);
-                    else if (GUILayout.Button(new GUIContent(title + " " + sort.Mark(title), SortHelp), SortStyle, wide)) sort = sort.Clicked(title);
+                    else if (!sorts) GUILayout.Label(new GUIContent(title, tooltip), EditorStyles.miniLabel, wide);
+                    else if (GUILayout.Button(new GUIContent(title + " " + sort.Mark(title), ColumnHelp(tooltip)), SortStyle, wide)) sort = sort.Clicked(title);
                 }
                 GUILayout.Space(GUI.skin.verticalScrollbar.fixedWidth);
             }
             return sort.by != before.by || sort.descending != before.descending;
         }
+
+        /// <summary>A column title's tooltip: what the column holds, then what a click does.</summary>
+        internal static string ColumnHelp(string tooltip) => string.IsNullOrEmpty(tooltip) ? SortHelp : tooltip + "\n\n" + SortHelp;
 
         /// <summary>The scope of one row, at the list's row height.</summary>
         internal static EditorGUILayout.HorizontalScope Row() => new EditorGUILayout.HorizontalScope(GUILayout.Height(UiTheme.RowHeight));

@@ -224,7 +224,7 @@ namespace SashaRX.UnityMeshLab
         void DrawGroupsPane(bool running, float width)
         {
             var groups = Groups(EditorApplication.timeSinceStartup);
-            UiStatus.Note("Every LightProbeGroup of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
+            UiStatus.Note("Every Light Probe Group of the open scene. A click on a name marks the group in the Scene view and shows its rooms and remarks under the "
                 + "list; Edit opens it in the draft, where Write puts the probes back into it. While this step is shown the Scene view draws every active group in "
                 + "its own colour.");
             if (groups.Count == 0)
@@ -245,7 +245,7 @@ namespace SashaRX.UnityMeshLab
                         RefreshGroups();
                     return;
                 }
-                if (UiEmptyState.Draw("No LightProbeGroup in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
+                if (UiEmptyState.Draw("No Light Probe Group in the scene", "The Draft step's Write creates one.", "Refresh", "Read the groups again"))
                     RefreshGroups();
                 return;
             }
@@ -365,6 +365,8 @@ namespace SashaRX.UnityMeshLab
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
             int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
                 Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList()));
+            if (removed > 0)
+                CountUndoStep("Remove duplicate light probes");
             SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
             groupInfos = null;
             SceneView.RepaintAll();
@@ -490,7 +492,9 @@ namespace SashaRX.UnityMeshLab
             if (ParentInactive(group) || ProbeGroupsOverview.IsActive(group) == on)
                 return;
             var gameObject = group.gameObject;
-            Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, on ? "Switch a probe group on" : "Switch a probe group off");
+            string step = on ? "Switch a probe group on" : "Switch a probe group off";
+            Undo.RecordObjects(new UnityEngine.Object[] { group, gameObject }, step);
+            CountUndoStep(step);
             group.enabled = on;
             // Off is the component only: the GameObject may hold other components and children. On also wakes a GameObject left off.
             if (on)
@@ -554,9 +558,7 @@ namespace SashaRX.UnityMeshLab
 
         internal void EditGroup(ProbeGroupInfo info, Func<string, string, string, string, bool> confirm)
         {
-            if (draft.probes.Count > 0 && !confirm("Open the group in the draft",
-                    $"The draft's {MeshValidation.Plural(draft.probes.Count, Probe, Probes)} are replaced by the {info.Count} of {info.group.name}. Undo brings them back.",
-                    "Open", "Cancel"))
+            if (DraftHoldsWork && !confirm("Open the group in the draft", ReplacedByGroup(info.group), "Open", "Cancel"))
                 return;
             Undo.RecordObject(draft, "Open a probe group in the draft");
             draft.Import(info.group);
@@ -565,8 +567,10 @@ namespace SashaRX.UnityMeshLab
             editDraft = true;
             focusedGroup = info.group;
             state.step = (int)Step.Draft;
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} opened from {info.group.name}; Write puts them back into it.", false);
+            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} opened from {info.group.name}; Write puts them back into it. "
+                + "A later Take Result replaces them, except the ones you pin.", false);
             DraftChanged();
+            DraftIsWritten();
             if (info.Count > 0)
                 FrameAll(info.positions);
         }

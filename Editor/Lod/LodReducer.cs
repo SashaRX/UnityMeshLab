@@ -90,9 +90,9 @@ namespace SashaRX.UnityMeshLab
             int version;
             try { version = MeshoptNative.meshoptConstraintVersion(); }
             catch (EntryPointNotFoundException) { version = 0; }
-            catch (DllNotFoundException) { reason = "The xatlas-unity native plugin is not loaded."; return false; }
+            catch (DllNotFoundException) { reason = NativeLibraryWords.Missing; return false; }
             if (version >= RequiredNativeVersion) { reason = null; return true; }
-            reason = $"The xatlas-unity native plugin is too old for the LOD generator (version {version}, needs {RequiredNativeVersion}). Rebuild it from Native~ (build-native workflow).";
+            reason = NativeLibraryWords.OtherVersion("LOD generator", version, RequiredNativeVersion);
             return false;
         }
 
@@ -231,7 +231,13 @@ namespace SashaRX.UnityMeshLab
             return positions;
         }
 
-        internal int[] AllTriangles() => LodMeasure.Flatten(submeshes);
+        /// <summary>Every list of the level's submeshes as one list.</summary>
+        internal int[] AllTriangles()
+        {
+            var all = new List<int>();
+            foreach (var list in submeshes) all.AddRange(list);
+            return all.ToArray();
+        }
 
         /// <summary>
         /// <paramref name="tangent"/> made square to <paramref name="normal"/> (Gram-Schmidt), its
@@ -247,22 +253,6 @@ namespace SashaRX.UnityMeshLab
                 t = Vector3.Cross(normal, Mathf.Abs(normal.y) < .9f ? Vector3.up : Vector3.right);
             t = t.normalized;
             return new Vector4(t.x, t.y, t.z, tangent.w < 0 ? -1 : 1);
-        }
-
-        /// <summary>The level as a surface of its own, its channels taken from the source.</summary>
-        internal LodSurface Surface(LodSurface source)
-        {
-            int count = vertexSource.Length;
-            return new LodSurface(Positions(source), submeshes, normals,
-                Pick(source.uv0, count), Pick(source.uv2, count), Pick(source.colors, count));
-
-            T[] Pick<T>(T[] values, int n)
-            {
-                if (values == null) return null;
-                var picked = new T[n];
-                for (int v = 0; v < n; v++) picked[v] = values[vertexSource[v]];
-                return picked;
-            }
         }
     }
 }

@@ -86,6 +86,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunOverOneMeshLeavesOutALodThatHoldsANewUv2()
+        {
+            MeshEntry near = Entry("Door", 0), far = Entry("Door", 1, include: false);
+            var door = new[] { near, far };
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(door), "nothing to keep: the full run");
+            far.transferredMesh = Quad("Transferred");
+            CollectionAssert.AreEqual(new[] { "Door" }, UvTransferWorkflow.OneMeshKeepingLods(door));
+            CollectionAssert.AreEquivalent(new[] { near }, UvTransferWorkflow.MeshPartScope(door, "Door", null));
+            far.include = true;
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(door), "ticked, it is made again");
+            far.include = false;
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(new[] { near, far, Entry("Wall", 0) }), "several meshes: their list decides");
+        }
+
+        [Test]
         public void TickedOnlyNamesTheMeshesWithATickedLod()
         {
             var keys = UvTransferWorkflow.TickedOnlyKeys(new[]
@@ -107,29 +122,6 @@ namespace SashaRX.UnityMeshLab.Tests
             MeshEntry door0 = Entry("Door", 0), wall0 = Entry("Wall", 0), wheel0 = Entry("Wheel", 0), wheel1 = Entry("Wheel", 1);
             var scope = UvTransferWorkflow.MeshPartScope(new[] { door0, wall0, wheel0, wheel1 }, new[] { "Door", "Wheel" }, null);
             CollectionAssert.AreEquivalent(new[] { door0, wheel0, wheel1 }, scope);
-        }
-
-        [Test]
-        public void SelectedOnlyNamesTheSelectedTickedMeshes()
-        {
-            MeshEntry door = Entry("Door", 0), wheel0 = Entry("Wheel", 0), wheel1 = Entry("Wheel", 1), wall = Entry("Wall", 0);
-            var keys = UvTransferWorkflow.SelectedOnlyKeys(new[] { door, wheel0, wheel1, wall }, e => e == wheel1 || e == wall);
-            CollectionAssert.AreEqual(new[] { "Wheel", "Wall" }, keys);
-        }
-
-        [Test]
-        public void SelectedOnlyIsNullWithNothingSelectedOrOnlyUntickedSelected()
-        {
-            MeshEntry door = Entry("Door", 0), wheel = Entry("Wheel", 0, include: false);
-            var entries = new[] { door, wheel };
-            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(entries, e => false));
-            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(entries, e => e == wheel));
-        }
-
-        [Test]
-        public void SelectedOnlyIsNullForAModelOfOneMesh()
-        {
-            Assert.IsNull(UvTransferWorkflow.SelectedOnlyKeys(new[] { Entry("Door", 0), Entry("Door", 1) }, e => true));
         }
     }
 }

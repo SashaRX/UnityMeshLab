@@ -85,6 +85,15 @@ namespace SashaRX.UnityMeshLab
         internal const float SectionGap = 6f;
         /// <summary>Between rows of one section.</summary>
         internal const float RowGap = 2f;
+        /// <summary>Over the first line of a full-window tab's panes.</summary>
+        internal const float PaneTopGap = 4f;
+
+        // ── The settings of a tab beside the canvas ──
+        /// <summary>
+        /// The sidebar's width until the user drags it: a label and a field that holds the longest words of a choice
+        /// ("Ambient Occlusion") with its arrow.
+        /// </summary>
+        internal const float SidebarWidth = 330f;
 
         // ── The settings column of a full-window tab ──
         // A label and a field (150 + 180), a section's box and margins around them, and
@@ -230,7 +239,6 @@ namespace SashaRX.UnityMeshLab
             return wash;
         }
         const float TabProgressWashDim = .14f, TabProgressWashBright = .46f;
-        /// <summary>The glint that runs along the bar of a tab at work.</summary>
         /// <summary>
         /// A step's work in flight on its button (UiSteps): the done part washed in the colour of the step's state,
         /// the primary colour while the state says only that it runs; the wash pulses as a tab's does.
@@ -250,7 +258,36 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A pipeline stage's header (UiStageRow): its icon, switch and fold on one line.</summary>
         internal const float StageHeaderHeight = 20f;
 
+        /// <summary>The glint that runs along the bar of a tab at work.</summary>
         internal static Color TabProgressGlint => Color.Lerp(PrimaryColor, Color.white, .65f);
+
+        // ── The guide: its pane beside a tab, and what it points at in the tab ──
+        internal const float GuideWidth = 340f, GuideMinWidth = 260f, GuideMaxWidth = 640f;
+        /// <summary>A tab's body keeps this much beside the guide: its settings, the divider and a view wide enough for its UV | 3D switch.</summary>
+        internal const float GuideLeaves = SidebarWidth + SplitWidth + 200f;
+        internal const float GuidePadding = 8f;
+        internal const int GuideTitleFontSize = 15, GuideHeadingFontSize = 12;
+        /// <summary>A link's words, readable on both skins.</summary>
+        internal const string GuideLinkHtml = "#3c96dc";
+        internal const float GuideIndent = 14f;
+        /// <summary>The frame round the control a lesson points at.</summary>
+        internal const float GuideFrame = 2f;
+        internal static Color GuidePoint(float pulse) => Color.Lerp(PrimaryColor, Color.white, .5f * Mathf.Clamp01(pulse));
+        /// <summary>Over the rest of the window for a moment when a lesson points at a new place.</summary>
+        internal static Color GuideShade(float strength) => new Color(0f, 0f, 0f, .5f * Mathf.Clamp01(strength));
+        internal static Color GuideNote => new Color(PrimaryColor.r, PrimaryColor.g, PrimaryColor.b, .12f);
+        internal static Color GuideCallout => EditorGUIUtility.isProSkin ? new Color(.12f, .20f, .28f, .97f) : new Color(.86f, .93f, 1f, .97f);
+        internal const float GuideCalloutWidth = 230f;
+
+        // ── A bar of a toolbar dragged for a value (UiToolbar.Bar) ──
+        internal const float ToolbarBarHeight = 14f;
+        internal static Color ToolbarBarTrack => new Color(.15f, .15f, .15f);
+        internal static Color ToolbarBarFill => new Color(.35f, .55f, .85f, .7f);
+        internal static Color ToolbarExposureFill => new Color(.85f, .7f, .3f, .7f);
+
+        // ── Cards of the Start tab ──
+        internal const float CardMinWidth = 250f;
+        internal const float CardBarHeight = 3f;
 
         /// <summary>A button's background tint, or null when the role has none.</summary>
         internal static Color? Tint(UiRole role) => role switch
@@ -303,6 +340,7 @@ namespace SashaRX.UnityMeshLab
             "visibility" => new Color(.47f, .86f, .70f),
             "pivot" => new Color(.62f, .70f, .98f),
             "diagnostics" => new Color(.72f, .72f, .78f),
+            "start" => new Color(.60f, .80f, 1f),
             _ => DefaultTabAccent,
         };
 
