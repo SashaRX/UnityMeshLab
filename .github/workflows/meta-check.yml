@@ -243,7 +243,7 @@ jobs:
       # against the UnityEngine/UnityEditor reference assemblies from NuGet, once
       # without and once with LIGHTMAP_UV_TOOL_FBX_EXPORTER. This is what the
       # identifier heuristic above approximates; a real CS error of any kind fails
-      # the job with a file/line annotation. The four 2021-era API gaps the
-      # references have are bridged on copied sources (see the script header).
+      # the job with a file/line annotation. What the
+      # reference assemblies lack is bridged on copied sources (SHIMS in the script).
       - name: Build Editor and Tests (both FBX define variants)
         run: python3 'Tools~/compile_check.py'
