@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 Level = level,
                 Status = issues ? StatusText(check) : null,
                 NothingRead = NothingRead,
-                StatusTooltip = issues ? LevelTip(level) + RowTooltip(check) : null,
+                StatusTooltip = issues ? LevelTip(level) + FoundWords(check) + RowTooltip(check) : null,
                 Shows = Draws(check),
                 Shown = shownCheck == check,
                 ShowNote = ctx != null && ctx.LodCount > 1 ? RowShowNote : null,
@@ -165,6 +165,8 @@ namespace SashaRX.UnityMeshLab
             _ => DefectFixTooltip(check),
         };
 
+        // Short: beside Show and the row's button there is room for a number and a word. In how many meshes it is stands
+        // in the tooltip (FoundWords), and which they are under the row.
         string StatusText(MeshCheck check)
         {
             if (IsDefectCheck(check)) return DefectStatus(check);
@@ -182,17 +184,21 @@ namespace SashaRX.UnityMeshLab
                     return string.Join(", ", parts) + " in " + Meshes(meshReport.emptyUvEntries.Count);
                 }
                 case MeshCheck.Degenerate:
-                    return $"{meshReport.degenerateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.degenerateEntries.Count)}";
+                    return Counted(meshReport.degenerateEntries.Sum(d => d.count), "face", "faces");
                 case MeshCheck.Duplicates:
-                    return $"{meshReport.duplicateEntries.Sum(d => d.count):N0} in {Meshes(meshReport.duplicateEntries.Count)}";
+                    return Counted(meshReport.duplicateEntries.Sum(d => d.count), "face", "faces");
                 case MeshCheck.FbxFile:
                     return FbxFileStatus();
                 default:
-                    return $"{meshReport.unusedVertEntries.Sum(u => u.count):N0} in {Meshes(meshReport.unusedVertEntries.Count)}";
+                    return Counted(meshReport.unusedVertEntries.Sum(u => u.count), "vertex", "vertices");
             }
         }
 
-        static string Meshes(int n) => n == 1 ? "1 mesh" : $"{n} meshes";
+        // All of what a row found, for its tooltip: "712 open in 3 meshes. ". The rows without Show, and Weld, say so themselves.
+        string FoundWords(MeshCheck check)
+            => StatusText(check) + (Draws(check) && check != MeshCheck.Weld ? " in " + Meshes(MeshLineCount(check)) : "") + ". ";
+
+        static string Meshes(int n) => n == 1 ? "1 mesh" : $"{UiNumber.Count(n)} meshes";
 
         static string MeshNames(IEnumerable<MeshEntry> entries) => string.Join(", ", entries
             .Select(e => e.fbxMesh != null ? e.fbxMesh.name : e.renderer != null ? e.renderer.name : "?").Distinct());
