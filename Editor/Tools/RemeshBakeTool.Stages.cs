@@ -130,12 +130,14 @@ namespace SashaRX.UnityMeshLab
         {
             if (pipeline.IsRunning) return RunningBlock;
             if (UvProgress.IsActive) return UiJob.BusyReason ?? "Another operation is running.";
+            if (RemeshExporter.RenderPipelineProblem() is string problem) return problem;
             if (!source && (!pipeline.Has(RemeshPipeline.Stage.Prepare) || stage == RemeshPipeline.Stage.Prepare)) return SelectFirst;
             return null;
         }
 
         string RunAllBlockedBy() => pipeline.IsRunning ? RunningBlock :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : source ? null : SelectFirst;
+            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." :
+            RemeshExporter.RenderPipelineProblem() ?? (source ? null : SelectFirst);
 
         // ── The column ──
 

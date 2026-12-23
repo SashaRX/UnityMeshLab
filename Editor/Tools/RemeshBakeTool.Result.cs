@@ -132,7 +132,7 @@ namespace SashaRX.UnityMeshLab
             $"Saves {SavedFiles} into a folder it asks for: the original has no folder of its own under Assets.";
 
         string SaveBlock() => pipeline.IsRunning ? RunningBlock : Busy ? "The save is running." :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : null;
+            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : RemeshExporter.RenderPipelineProblem();
 
         string ReplaceBlock()
         {

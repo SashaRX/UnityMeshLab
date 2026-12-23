@@ -50,6 +50,14 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
         }
 
         [Test]
+        public void ARenderPipelineTheResultCannotBeSavedForIsNamedBeforeARun()
+        {
+            Assert.IsNull(RemeshExporter.RenderPipelineProblem("UniversalRenderPipelineAsset"));
+            StringAssert.EndsWith("This project uses HDRP, so a result could not be saved.", RemeshExporter.RenderPipelineProblem("HDRenderPipelineAsset"));
+            StringAssert.Contains("uses OurOwnPipelineAsset,", RemeshExporter.RenderPipelineProblem("OurOwnPipelineAsset"));
+        }
+
+        [Test]
         public void ALibraryThatIsNotThereIsSaidToAUserAndNotToADeveloper()
         {
             StringAssert.EndsWith("Update the Mesh Lab package, then restart Unity.", NativeLibraryWords.Missing);
