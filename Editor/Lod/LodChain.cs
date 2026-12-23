@@ -202,7 +202,7 @@ namespace SashaRX.UnityMeshLab
                 // A level never heavier than the one before, nor past its allowance as measured:
                 // the level before stands in (its error is within this one's), else a verified run.
                 if (i > 0 && (level.triangles > previous || level.error > allowed))
-                    level = Repeat(levels[i - 1], ceiling, level.limit);
+                    level = Repeat(levels[i - 1], ceiling, level);
                 else if (level.error > allowed)
                     level = search.Verified(pass, allowed);
                 level.lod = lod;
@@ -219,13 +219,16 @@ namespace SashaRX.UnityMeshLab
             return levels;
         }
 
-        /// <summary>The level before, standing in for a level that could not be lighter within its allowance.</summary>
-        static LodLevel Repeat(LodLevel before, int ceiling, LodLimit limit) => new LodLevel
+        /// <summary>
+        /// The level before, standing in for <paramref name="tried"/>, which could not be lighter within its allowance: what
+        /// holds it is what held the try, with what it would have without that where that is lighter.
+        /// </summary>
+        internal static LodLevel Repeat(LodLevel before, int ceiling, LodLevel tried) => new LodLevel
         {
             mesh = before.mesh, ceiling = ceiling, triangles = before.triangles, error = before.error,
-            limit = limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
+            limit = tried.limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
             unreduced = before.unreduced, shapeEdgesFreed = before.shapeEdgesFreed,
-            trianglesWithoutHold = before.trianglesWithoutHold, alsoHeldBy = before.alsoHeldBy,
+            trianglesWithoutHold = tried.trianglesWithoutHold < before.triangles ? tried.trianglesWithoutHold : 0, alsoHeldBy = tried.alsoHeldBy,
             released = before.released, pruned = before.pruned, trianglesKeepingAll = before.trianglesKeepingAll
         };
 

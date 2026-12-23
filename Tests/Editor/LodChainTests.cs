@@ -271,6 +271,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LodChain.Run(surface, settings)[1].triangles, Is.LessThan(held.triangles), "a larger pixel error lets it go lighter, as the tab says");
         }
 
+        [Test]
+        public void ALevelThatStandsInSaysOnlyWhatHeldTheTry()
+        {
+            var before = new LodLevel { triangles = 2000, ceiling = 1000, limit = LodLimit.Uv0Seam, alsoHeldBy = new[] { LodLimit.Uv2Seam }, trianglesWithoutHold = 1400 };
+            var surface = LodChain.Repeat(before, 500, new LodLevel { triangles = 2100, limit = LodLimit.Tolerance });
+            Assert.That(surface.triangles, Is.EqualTo(2000));
+            Assert.That(LodReport.Short(surface), Is.EqualTo("Held by the surface: fewer triangles would move it past the error."), "no seams of the level before");
+
+            var seams = new LodLevel { triangles = 2100, limit = LodLimit.ColorSeam, trianglesWithoutHold = 900 };
+            Assert.That(LodReport.Short(LodChain.Repeat(before, 500, seams)), Is.EqualTo("Held by vertex colour seams (without them about 900)."));
+            seams.trianglesWithoutHold = 2050;
+            Assert.That(LodReport.Short(LodChain.Repeat(before, 500, seams)), Is.EqualTo("Held by vertex colour seams."), "more than it has is no gain");
+        }
+
         /// <summary>LOD1 of the sphere with small loose pieces at a ratio of 1/30: the pieces hold it far above until pruned.</summary>
         static LodLevel SmallPiecesLod1(bool reach)
         {

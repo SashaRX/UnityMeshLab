@@ -35,7 +35,7 @@ Press **Check Model**, the large button near the top of the tab. It runs all its
 A check only reads: it changes nothing. Long work shows its progress in the strip at the bottom of the window, with **Cancel** beside it, and you can go on using Unity meanwhile.
 
 ## Read the result
-<!-- step tab=cleanup target="Mesh Data > False seams" done=next -->
+<!-- step tab=cleanup target="Mesh Data > Empty channels" done=next -->
 
 Each part of a tab can be folded. The parts with something found are open now; open **Mesh Data** if it is closed. If all the parts still say "not checked", go back and press **Check Model**.
 

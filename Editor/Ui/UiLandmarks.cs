@@ -22,7 +22,7 @@ namespace SashaRX.UnityMeshLab
     /// <summary>A control as it was drawn at the last repaint.</summary>
     internal struct UiLandmark
     {
-        /// <summary>The words on it, without what changes (<see cref="UiLandmarks.Key"/>).</summary>
+        /// <summary>The words on it, without what changes (<see cref="UiLandmarks.Key"/>), or the name the guide knows it by.</summary>
         internal string Key { get; private set; }
         /// <summary>The words as drawn.</summary>
         internal string Label { get; private set; }
@@ -50,10 +50,10 @@ namespace SashaRX.UnityMeshLab
         internal bool LaidOut { get; private set; }
 
         internal UiLandmark(string label, string tooltip, Rect rect, bool onScreen = true, bool ofWindow = false,
-            bool enabled = true, Rect column = default, bool laidOut = false) : this()
+            bool enabled = true, Rect column = default, bool laidOut = false, string drawn = null) : this()
         {
             Key = UiLandmarks.Key(label);
-            Label = label;
+            Label = drawn ?? label;
             Tooltip = tooltip;
             Rect = rect;
             OnScreen = onScreen;
@@ -166,7 +166,7 @@ namespace SashaRX.UnityMeshLab
 
             public void Dispose()
             {
-                if (told) column = outer;
+                if (told) Column(outer);
             }
         }
 
@@ -198,14 +198,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Marks the control the layout placed last; <paramref name="more"/> px of what follows it are its own. Returns its
-        /// place in the list, for <see cref="Ends"/>; -1 when nothing is marked.
+        /// place in the list, for <see cref="Ends"/>; -1 when nothing is marked. <paramref name="drawn"/>: the words on it
+        /// where the guide knows it by another name.
         /// </summary>
-        internal static int MarkLast(string label, string tooltip = null, float more = 0f)
+        internal static int MarkLast(string label, string tooltip = null, float more = 0f, string drawn = null)
         {
             if (!Recording || Event.current.type != EventType.Repaint) return -1;
             Rect rect = GUILayoutUtility.GetLastRect();
             rect.width += more;
-            return Mark(label, tooltip, rect, true);
+            return Mark(label, tooltip, rect, true, drawn);
         }
 
         /// <summary>
@@ -255,11 +256,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static int Mark(string label, string tooltip, Rect rect) => Mark(label, tooltip, rect, false);
 
-        static int Mark(string label, string tooltip, Rect rect, bool laidOut)
+        static int Mark(string label, string tooltip, Rect rect, bool laidOut, string drawn = null)
         {
             if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(label)) return -1;
             Rect inside = InWindow(rect, out bool onScreen);
-            var mark = new UiLandmark(label, tooltip, inside, onScreen, ofWindow, GUI.enabled, column, laidOut);
+            var mark = new UiLandmark(label, tooltip, inside, onScreen, ofWindow, GUI.enabled, column, laidOut, drawn);
             if (mark.Key.Length == 0) return -1;
             if (reveal != null && reveal == mark.Key && revealSeen++ == revealAfter)
             {

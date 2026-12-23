@@ -674,9 +674,9 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 window.wantsMouseMove = true;
                 window.ShowUtility();
-                void Send(EventType type, Vector2 at)
+                void Send(EventType type, Vector2 at, int button = 0)
                 {
-                    window.SendEvent(new Event { type = type, mousePosition = at, button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
+                    window.SendEvent(new Event { type = type, mousePosition = at, button = button, clickCount = type == EventType.MouseMove ? 0 : 1 });
                     Assert.IsNull(window.Failure);
                 }
 
@@ -689,6 +689,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Send(EventType.MouseUp, words);
                 Assert.AreEqual(enabled, value);
                 Assert.AreEqual(enabled ? 1 : 0, changes, "the caller hears of the change once, as from the box itself");
+                Send(EventType.MouseDown, words, 1);
+                Send(EventType.MouseUp, words, 1);
+                Assert.AreEqual(enabled, value, "the right button turns nothing, as on the box");
+                Assert.AreEqual(enabled ? 1 : 0, changes);
             }
             finally { window.Close(); }
         }

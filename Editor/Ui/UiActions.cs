@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
             {
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
                 // Inside the scope: the mark says whether the button is on.
-                UiLandmarks.MarkLast(landmark ?? label, tooltip);
+                UiLandmarks.MarkLast(landmark ?? label, tooltip, drawn: label);
             }
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
             return Pressed(pressed && !blocked, label, landmark);

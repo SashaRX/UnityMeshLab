@@ -228,7 +228,7 @@ namespace SashaRX.UnityMeshLab
 
         static string ScaleWords(Vector3 scale)
             => Mathf.Approximately(scale.x, scale.y) && Mathf.Approximately(scale.y, scale.z) ? UiNumber.Of(scale.x, "0.###")
-                : $"({UiNumber.Of(scale.x, "0.###")}, {UiNumber.Of(scale.y, "0.###")}, {UiNumber.Of(scale.z, "0.###")})";
+                : $"({PivotMove.Axes(scale, "0.###", ", ")})";
 
         string BakeScaleProblem(PivotHierarchyDraft.Item item)
         {

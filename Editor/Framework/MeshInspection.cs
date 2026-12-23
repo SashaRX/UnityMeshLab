@@ -11,6 +11,7 @@ namespace SashaRX.UnityMeshLab
     // Shared, read-only inspection of the actual displayed mesh. UVs are optional.
     internal sealed class MeshInspection : IDisposable
     {
+        const string RangeFormat = "0.###";
         readonly Dictionary<int, Mesh> copies = new Dictionary<int, Mesh>();
         readonly Dictionary<int, string> reports = new Dictionary<int, string>();
         readonly Dictionary<int, int> supportedModes = new Dictionary<int, int>();
@@ -195,8 +196,8 @@ namespace SashaRX.UnityMeshLab
                         minU = Mathf.Min(minU, value.x); maxU = Mathf.Max(maxU, value.x);
                         minV = Mathf.Min(minV, value.y); maxV = Mathf.Max(maxV, value.y);
                     }
-                    text.Append($" · U {UiNumber.Of(minU, "0.###")}…{UiNumber.Of(maxU, "0.###")}");
-                    if (attribute.dimension >= 2) text.Append($" · V {UiNumber.Of(minV, "0.###")}…{UiNumber.Of(maxV, "0.###")}");
+                    text.Append($" · U {UiNumber.Of(minU, RangeFormat)}…{UiNumber.Of(maxU, RangeFormat)}");
+                    if (attribute.dimension >= 2) text.Append($" · V {UiNumber.Of(minV, RangeFormat)}…{UiNumber.Of(maxV, RangeFormat)}");
                 }
             }
             return text.ToString();

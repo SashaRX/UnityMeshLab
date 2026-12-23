@@ -363,8 +363,12 @@ namespace SashaRX.UnityMeshLab
                     + $"{inGroups} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
                 return;
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
-            int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
-                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList()));
+            var read = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
+                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList());
+            int removed = ProbeGroupsOverview.RemoveDuplicates(read);
+            // The tab's own writes: a result still describes the scene.
+            foreach (var info in read.Where(info => info.group != null && info.group.probePositions.Length < info.Count))
+                ProbeSceneChanges.Remember(info.group);
             if (removed > 0)
                 CountUndoStep("Remove duplicate light probes");
             SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);

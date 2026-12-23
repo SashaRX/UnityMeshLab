@@ -109,13 +109,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(VisibilitySceneChanges.Changed(renderer, read), "Its shadow kept, as the tab does it");
         }
 
-        // Light probes written to a group mark the group's scene as changed: a run reads no probes.
+        // Light probes the tab writes to a group mark the group's scene as changed: a run reads no probes. Beside another tool's
+        // group the mark may be a wall's.
         [Test]
         public void ASceneMarkedByAWrittenProbeGroupIsNoChange()
         {
             var (crate, _, read) = Crate();
             var group = Own(new GameObject("Probes", typeof(LightProbeGroup))).GetComponent<LightProbeGroup>();
             StringAssert.Contains("changed as a whole", FirstOf(crate.scene, null, read), "Marked with nothing told of what changed");
+            StringAssert.Contains("changed as a whole", FirstOf(crate.scene, group, read), "Another tool's group");
+            ProbeSceneChanges.Remember(group);
             Assert.IsNull(FirstOf(crate.scene, group, read));
         }
 
