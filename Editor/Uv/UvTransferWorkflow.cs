@@ -196,8 +196,11 @@ namespace SashaRX.UnityMeshLab
 
         bool IUvToolBusy.Busy => _pipelineInFlight;
 
-        /// <summary>Why an action that changes the model or writes its UV2 is off while the pipeline runs.</summary>
-        string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : null;
+        /// <summary>
+        /// Why an action that changes the model or writes its UV2 is off: the pipeline runs, or any other job does (a
+        /// sweep of the Diagnostics tab runs a pipeline of its own on the same meshes, also behind this tab).
+        /// </summary>
+        string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
