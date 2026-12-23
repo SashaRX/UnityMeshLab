@@ -236,6 +236,7 @@ namespace SashaRX.UnityMeshLab
             analysis.SealCracks(settings, cancel);
             analysis.Lap("Closing gaps", watch);
             analysis.AttributeColumns(cancel);
+            analysis.CoverWallGaps(cancel);
             analysis.GroundUnderRoofs(cancel);
             analysis.Lap("Columns", watch);
             analysis.FloodFree(settings, cancel);
@@ -467,6 +468,49 @@ namespace SashaRX.UnityMeshLab
                     ZoneBelow[index] = below;
                 }
             });
+        }
+
+        // A doorway cut through a wall up to the ceiling has no lintel, and where each room's ceiling ends at its face of the wall
+        // nothing covers the wall's thickness in the doorway: a strip of open sky a wall thick between two rooms. Each room's
+        // flood stopped at it, so a door between two rooms was an opening to the outside for both and never a portal. A strip
+        // of air with no cover, no wider than WallGap, with covered air at both its ends along an axis of the grid is covered:
+        // the gap is the wall's, not the sky's. A window's reveal has the open air at one end and stays as it is.
+        internal const float WallGap = .5f;
+
+        private void CoverWallGaps(CancellationToken cancel)
+        {
+            var grid = Grid;
+            int stride = grid.LayerStride;
+            int widest = Mathf.CeilToInt(WallGap / grid.CellSize - 1e-4f);
+            var gaps = new System.Collections.Concurrent.ConcurrentBag<int>();
+            Parallel.For(0, grid.SizeY, new ParallelOptions { CancellationToken = cancel }, y =>
+            {
+                for (int z = 0; z < grid.SizeZ; z++)
+                    Line(grid.Index(0, y, z), 1, grid.SizeX);
+                for (int x = 0; x < grid.SizeX; x++)
+                    Line(grid.Index(x, y, 0), grid.SizeX, grid.SizeZ);
+            });
+            foreach (int index in gaps)
+                State[index] |= (byte)ProbeCellStates.Covered;
+
+            // One line of cells: a run of air with no cover between two cells of covered air.
+            void Line(int first, int step, int length)
+            {
+                int run = -1;
+                for (int k = 0; k < length; k++)
+                {
+                    int index = first + k * step;
+                    if (Has(index, ProbeCellStates.Covered))
+                    {
+                        if (run > 0 && k - run <= widest)
+                            for (int gap = run; gap < k; gap++)
+                                gaps.Add(first + gap * step);
+                        run = k + 1;
+                    }
+                    else if (grid.Solid[index] != 0 || Has(index, ProbeCellStates.Sealed))
+                        run = -1;
+                }
+            }
         }
 
         // A room that stands on the ground: a tent on the street's asphalt, a canopy's walls round a pavement, a garage whose slab
