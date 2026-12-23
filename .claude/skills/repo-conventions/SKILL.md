@@ -32,7 +32,7 @@ The package ID, the namespace and the asmdef names have been final since 1.0.0: 
 | `Tests/Editor/` | `SashaRX.UnityMeshLab.Tests.Editor` | Core, Probes, Visibility, Editor, Tests.Fixtures, Autodesk.Fbx | `Editor` |
 | `Tests/Fixtures/` | `SashaRX.UnityMeshLab.Tests.Fixtures` | nothing of ours; components that tests put on scene objects | all, with `UNITY_INCLUDE_TESTS` |
 
-There is no runtime assembly: the package is an editor tool, and no C# of it goes into a game. The import settings of `meshlab-rays` and `meshlab_foil` keep them out of player builds too; those of `xatlas-unity` still have Standalone on.
+There is no runtime assembly: the package is an editor tool, and no C# of it goes into a game. The import settings of the native libraries (`xatlas-unity`, `meshlab-rays`, `meshlab_foil`) keep them out of player builds too.
 
 The root namespace of every assembly under `Editor/` is `SashaRX.UnityMeshLab`, without `.Editor`. A file in Core, Probes or Visibility never names a type of the main editor assembly; what it needs from there comes through a hook set on load.
 
