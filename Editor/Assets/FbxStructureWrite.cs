@@ -658,15 +658,10 @@ namespace SashaRX.UnityMeshLab
         static bool SameParts(List<MeshMergeRecords.Part> a, List<MeshMergeRecords.Part> b)
             => a.TrueForAll(p => b.Exists(q => SamePart(p, q))) && b.TrueForAll(p => a.Exists(q => SamePart(p, q)));
 
-        /// <summary>
-        /// The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,
-        /// which it does (welding off) only for separate points of the file at one position.
-        /// Channels are written corner by corner and cannot join points, so the save joins
-        /// those points in the file (<see cref="FbxSourceDocument.JoinWeldedPoints"/>).
-        /// </summary>
-        internal static bool JoinsFileVertices(Mesh imported, Mesh result)
-            => FewerVertices(imported, result) && !GeometryDiffers(imported, result);
-
+        // The file's faces on fewer vertices: a Weld joined vertices the import keeps apart,
+        // which it does (welding off) only for separate points of the file at one position.
+        // Channels are written corner by corner and cannot join points, so the save joins
+        // those points in the file (FbxSourceDocument.JoinWeldedPoints).
         static bool FewerVertices(Mesh imported, Mesh result)
             => imported != null && result != null && result != imported && result.vertexCount < imported.vertexCount;
 
@@ -676,9 +671,7 @@ namespace SashaRX.UnityMeshLab
         // no vertex of the result is held by vertices of the import alike in every channel
         // (separate points of the file). The import derives normals and tangents itself and
         // shares or splits vertices by them, which changes nothing a save writes.
-        internal static bool ImportKeepsWeld(Mesh imported, Mesh result) => ImportKeepsWeld(imported, result, out _);
-
-        /// <summary>As above; <paramref name="why"/> says what in the import does not match.</summary>
+        /// <summary><paramref name="why"/> says what in the import does not match.</summary>
         internal static bool ImportKeepsWeld(Mesh imported, Mesh result, out string why)
         {
             why = WeldMismatch(imported, result);

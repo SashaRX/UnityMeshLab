@@ -38,7 +38,7 @@ both pipelines (sidecar on/off) and .meta file semantics.
      into children — Codex P2, resolved).
    - Rename direct child matching root name to `baseName_LOD0`.
    - Bake collision node transform offsets into vertices.
-8. Inject collision meshes from sidecar (`GetCollisionMeshesFromSidecar`).
+8. Inject collision meshes from sidecar (`SidecarStore.CollisionMeshes`).
 9. Strip collision meshes to `pos + tris + normals + tangents` (no UVs).
 10. Trim `MeshRenderer.sharedMaterials` to `mesh.subMeshCount`.
 11. `ModelExporter.ExportObjects(exportPath, new[] { tempRoot }, Binary)`.

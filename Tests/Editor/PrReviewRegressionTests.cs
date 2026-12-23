@@ -298,16 +298,6 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Uv2AssetPostprocessor.bypassPaths.Remove(other); }
         }
 
-        [Test]
-        public void NarrowSnapshotsUseComputedChannelsAndAuthoredMeshName()
-        {
-            var source = Plane("Authored"); var result = Plane("Result");
-            result.uv2 = new[] { Vector2.one, Vector2.zero, Vector2.right, Vector2.up };
-            var snapshots = FbxExport.BuildChannelSnapshots(new[] { new MeshEntry { originalMesh = source, fbxMesh = source, repackedMesh = result } }, FbxExportIntent.UV1);
-            CollectionAssert.AreEqual(result.uv2, snapshots["Authored"].uvs[1]);
-            Assert.IsNull(snapshots["Authored"].uvs[0]); Assert.That(source.uv2, Is.Empty);
-        }
-
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [TestCase(false)]
         [TestCase(true)]

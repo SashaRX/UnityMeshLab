@@ -79,16 +79,6 @@ namespace SashaRX.UnityMeshLab
                 lock (gate) shared = null;
             }
 
-            /// <summary>Drops the session's index and its file (tests).</summary>
-            internal static void Forget()
-            {
-                lock (gate)
-                {
-                    shared = null;
-                    if (File.Exists(CachePath)) File.Delete(CachePath);
-                }
-            }
-
             internal bool TryGet(string file, out Entry entry) => entries.TryGetValue(file, out entry);
 
             internal IEnumerable<string> BinaryFiles => entries.Where(e => e.Value.binary).Select(e => e.Key);
@@ -140,12 +130,6 @@ namespace SashaRX.UnityMeshLab
                     if (shared == null || !shared.dirty) return;
                     shared.Save();
                 }
-            }
-
-            internal string FileOf(string assetGuid)
-            {
-                Index();
-                return fileOf.TryGetValue(assetGuid, out string file) ? file : null;
             }
 
             /// <summary>The text files that name <paramref name="assetGuid"/>, or, through any chain of names, a file that does.</summary>

@@ -127,7 +127,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal bool TakenBySave => include || HasNewUv2 || writtenChannels != FbxExportIntent.None;
 
-        /// <summary>Intermediate transfer solver state. Set during Transfer, cleared on reset.</summary>
+        /// <summary>The state of a transfer solver that is gone; always null.</summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public TargetTransferState transferState;
 
         // ── Pipeline diagnostic outputs (cleared on reset) ──

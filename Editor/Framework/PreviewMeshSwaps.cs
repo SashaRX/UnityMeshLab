@@ -34,9 +34,6 @@ namespace SashaRX.UnityMeshLab
             materialLayers.Remove(owner);
         }
 
-        /// <summary>Every registered owner puts the model's own meshes and materials back. With
-        /// <paramref name="showAgain"/> (a save, play mode) an owner shows its preview again afterwards; without
-        /// it (another preview takes the model, a rebuild) it leaves the model to the caller.</summary>
         /// <summary>The preview materials the owners put on <paramref name="renderer"/> and the slots they
         /// replaced, for PreviewMaterials.Original to unwind.</summary>
         internal static void CollectMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
@@ -45,6 +42,9 @@ namespace SashaRX.UnityMeshLab
                 collect(renderer, layers);
         }
 
+        /// <summary>Every registered owner puts the model's own meshes and materials back. With
+        /// <paramref name="showAgain"/> (a save, play mode) an owner shows its preview again afterwards; without
+        /// it (another preview takes the model, a rebuild) it leaves the model to the caller.</summary>
         internal static void RestoreAll(bool showAgain)
         {
             foreach (var restore in restores.Values.ToList())

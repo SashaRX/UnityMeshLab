@@ -136,7 +136,7 @@ namespace SashaRX.UnityMeshLab
             source.selection.importAsset = (imported, options) => { importAttempted = true; source.importer(imported, options); };
             try
             {
-                bool written = FbxExport.WriteChannels(path, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, null, source.selection);
+                bool written = FbxExport.WriteChannels(path, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, source.selection);
                 if (importAttempted) RelinkSourceMeshes(path, source.relinks);
                 return written;
             }
@@ -199,7 +199,7 @@ namespace SashaRX.UnityMeshLab
             paths.Add(output);
             ownership.Add(selection.mediaOwnership);
             bool written;
-            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, null, selection); }
+            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, selection); }
             catch (FbxExport.PostCommitException ex)
             {
                 // The output is committed and owns its media: the failed-save cleanup leaves it

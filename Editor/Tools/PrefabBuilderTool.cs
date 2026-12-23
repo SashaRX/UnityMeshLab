@@ -16,7 +16,6 @@ namespace SashaRX.UnityMeshLab
     public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave
     {
         UvToolContext ctx;
-        UvCanvasView canvas;
         System.Action requestRepaint;
 
         // ── Identity ──
@@ -82,7 +81,6 @@ namespace SashaRX.UnityMeshLab
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
             this.ctx = ctx;
-            this.canvas = canvas;
             if (preview == null) preview = new PrefabBuilderPreview();
         }
 
