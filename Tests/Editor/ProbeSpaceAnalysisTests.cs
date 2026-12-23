@@ -482,8 +482,10 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(-.2f, -.2f, 3.2f), new Vector3(4.2f, 0f, 6.6f), b);
             scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3f), a);
             scene.Box(new Vector3(-.2f, 2.7f, 3.4f), new Vector3(4.2f, 2.9f, 6.6f), b);
-            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 6.6f), a);
-            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 6.6f), a);
+            scene.Box(new Vector3(-.2f, 0f, -.2f), new Vector3(0f, 2.7f, 3.2f), a);
+            scene.Box(new Vector3(-.2f, 0f, 3.2f), new Vector3(0f, 2.7f, 6.6f), b);
+            scene.Box(new Vector3(4f, 0f, -.2f), new Vector3(4.2f, 2.7f, 3.2f), a);
+            scene.Box(new Vector3(4f, 0f, 3.2f), new Vector3(4.2f, 2.7f, 6.6f), b);
             scene.Box(new Vector3(0f, 0f, -.2f), new Vector3(4f, 2.7f, 0f), a);
             scene.Box(new Vector3(0f, 0f, 6.4f), new Vector3(4f, 2.7f, 6.6f), b);
             scene.Box(new Vector3(0f, 0f, 3f), new Vector3(1.5f, 2.9f, 3.4f), a);
