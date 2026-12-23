@@ -28,6 +28,8 @@ namespace SashaRX.UnityMeshLab
                 DrawNoPlant();
                 return;
             }
+            // A material deleted in the project is gone before the project's change is told.
+            if (Event.current.type == EventType.Layout && availableMaterials.Any(material => !material)) RefreshFilters();
             string busy = pipeline.IsRunning ? RunningBlock : null;
             DrawSettings(DrawPlant);
             DrawMake(busy);

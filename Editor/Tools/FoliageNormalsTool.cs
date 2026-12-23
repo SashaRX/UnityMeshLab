@@ -305,6 +305,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (assetWriteInProgress) return;
             ResultChanged();
+            RefreshFilters();
             DropChangedPlant();
             ReadSaveProblem();
             // The model's preview is not built again for a tab that was left.
@@ -517,6 +518,8 @@ namespace SashaRX.UnityMeshLab
             }
             availableMaterials = materials.ToArray();
             likelyLeaves = FoliageLeafMaterials.Guess(availableMaterials);
+            // A ticked material deleted since is no leaf any more, nor any choice the user can see.
+            if (settings.materials.Any(material => !material)) settings.materials = settings.materials.Where(material => material).ToArray();
             submeshNames = submeshes.Select((names, i) => names.Count == 0 ? $"Submesh {i}" : $"Submesh {i}: {Listed(names)}").ToArray();
         }
 

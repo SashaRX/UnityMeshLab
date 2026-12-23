@@ -45,6 +45,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADeletedMaterialLeavesTheListsAndTheTicks()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var leaves = new Material(Shader.Find("Standard")) { name = "Oak_Leaves" };
+            var bark = new Material(Shader.Find("Standard")) { name = "Oak_Bark" };
+            try
+            {
+                leaf.renderer.sharedMaterials = new[] { bark, leaves };
+                tool.settings.selection = FoliageFaceSelection.SelectedMaterials;
+                tool.SetRoot(leaf.root);
+                CollectionAssert.AreEqual(new[] { leaves }, tool.settings.materials);
+                Object.DestroyImmediate(leaves);
+                tool.OnRefresh();
+                Assert.IsEmpty(tool.settings.materials);
+                Assert.AreEqual("Tick at least one leaf material.", tool.NothingTicked);
+            }
+            finally { if (leaves) Object.DestroyImmediate(leaves); Object.DestroyImmediate(bark); }
+        }
+
+        [Test]
         public void ANewPlantHasItsLikelyLeavesTickedAndNoneTickedIsSaid()
         {
             using var leaf = new FoliageNormalTransferTests.Fixture();
