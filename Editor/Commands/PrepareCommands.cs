@@ -35,13 +35,13 @@ namespace SashaRX.UnityMeshLab
                 Guide = "settings",
             };
             yield return new MeshLabCommand(PreviewId,
-                "Works out what Prepare would do to models and changes nothing: each step's changes and warnings, the errors that would stop it, and every file it would write. Steps: "
+                "Works out what Prepare would do to models and changes nothing: each step's changes and warnings, the errors that would stop it, and the files it would write (what a LOD's new names rewrite elsewhere in the project is told under also). Steps: "
                 + "Validate, Fix (repairs in the FBX), Preset (import settings), Materials, LOD, UV2 (lightmap UV), Collision, Colliders, Prefab. LOD, UV2 and Collision are off in a recipe until turned on: "
                 + "ask for them with \"with\". LODs and collision are made only for a model that has none. UV2 is made for every model that has none made by Mesh Lab and kept beside its FBX "
                 + "(a lightmap UV that came with the file is replaced; with uv2_kept_beside_the_fbx false in editor.status it lasts only until the model is imported again).",
                 CommandEffect.ReadOnly, Preview, CommandTargets.Parameters.Concat(PrepareChoice.Parameters).ToArray())
             {
-                Gives = "For each model an outcome (would_change, nothing_to_change, stopped_by_errors, no_recipe) with its steps; writes: the files that change or may change; and, for prepare.apply, the run to give it.",
+                Gives = "For each model an outcome (would_change, nothing_to_change, stopped_by_errors, no_recipe) with its steps and the number of its warnings, which name what a step cannot make; writes: the files that change or may change; also: what the list of files does not say, to be told to the person too; and, for prepare.apply, the run to give it.",
                 Guide = "prepare",
                 Example = "{\"models\": [\"Assets/Props/SM_Chair.fbx\"], \"with\": [\"LOD\", \"Collision\"], \"lod_count\": 2}",
                 TakesTime = true,
@@ -55,8 +55,9 @@ namespace SashaRX.UnityMeshLab
                 CommandParameter.Flag("copies", "Whether the files are copied before they are changed. Without copies only your version control takes a change back.", true))
             {
                 Gives = "For each model an outcome (applied, nothing_to_change, partly_applied, not_applied) with its steps; not_done: what the preview named and a step did not make, with its reason; files: what was written; copies: the folder with the files as they were; "
-                    + "left_out_of_the_preview: the models it did not touch because errors stop them or no recipe takes them.",
-                Changes = "The files the preview lists under writes: FBX files, their .meta files, _uv2data.asset files, prefabs. The LOD step gives the model's nodes the name …_LOD0 and rewrites the scenes and prefabs that use them to follow; they are copied too. "
+                    + "left_out_of_the_preview: the models it did not touch because errors stop them, no recipe takes them or a step cannot make what they lack; no_recipe_takes: how many more models of the folders no recipe takes "
+                    + "(neither is given when models names some of the preview's). A scene object stands under models by its name now, since the Prefab step takes SM_ off it; not_done names it as the preview did.",
+                Changes = "The files the preview lists under writes: FBX files, their .meta files, _uv2data.asset files, prefabs. The LOD step gives the model's nodes the name …_LOD0 and rewrites the scenes, prefabs and other assets that use them to follow; they are copied too. "
                     + "Assets with unsaved edits are saved on the way. Files have no Undo: the copies' README.txt says how to put them back. An object of the scene is changed with Undo, in one step, and its scene is left unsaved.",
                 Guide = "prepare",
                 Example = "{\"preview\": \"20270104-153012-1\"}",
@@ -162,7 +163,7 @@ namespace SashaRX.UnityMeshLab
             var files = PrepareAnswers.FilesOf(writes);
             var told = new Dictionary<string, object> { ["outcomes"] = PrepareAnswers.Counts(results) };
             ModelCommands.AddTo(told, outcome.failed, notReached);
-            if (outcome.unmatched.Count > 0) told["no_recipe_takes"] = $"{outcome.unmatched.Count} more models of the folders";
+            if (outcome.unmatched.Count > 0) told[NoRecipe] = Unmatched(outcome.unmatched.Count);
             told["writes"] = files.Select(f => (object)new Dictionary<string, object> { ["file"] = f.Key, ["what"] = f.Value }).ToList();
             var objects = PrepareAnswers.ObjectsOf(writes);
             if (objects.Count > 0) told["changes_in_the_scene_with_undo"] = objects;
@@ -183,23 +184,37 @@ namespace SashaRX.UnityMeshLab
             void Rest(int count, string one, string more) { if (count > 0) rest.Add($"{MeshValidation.Plural(count, "model", "models")} {(count == 1 ? one : more)}"); }
             if (writes.Any) Rest(writes.stopped, "is stopped by its errors", "are stopped by their errors");
             Rest(outcome.results.Count(r => r.NoRecipe) + outcome.unmatched.Count, "is taken by no recipe", "are taken by no recipe");
+            // LODs that cannot be made change nothing: that is not a model as its recipe wants it.
+            Rest(outcome.results.Count(r => !r.BlocksApply && StepWarning(r) != null), "has warnings of a step, see its findings", "have warnings of a step, see their findings");
             Rest(outcome.failed.Count, "could not be looked at", "could not be looked at");
             Rest(notReached, "was not reached", "were not reached");
             string would = writes.Any || writes.stopped > 0 || rest.Count == 0 ? writes.Words() : "Nothing would be written.";
             return rest.Count == 0 ? would : $"{would} {string.Join(", ", rest)}.";
         }
 
+        // What a step (none that only checks) could not do or warns of, the first of it; null for nothing.
+        static string StepWarning(PrepareResult result)
+            => result.Steps.Where(s => !(s.Step is ICheckStep)).SelectMany(s => s.Report.Lines.Where(l => l.level == PrepareLevel.Warning).Select(l => $"{s.Step.Name}: {l.message}")).FirstOrDefault();
+
         // What the list of files does not say of what an Apply does.
         static List<object> Also(IReadOnlyList<PrepareResult> results)
         {
             var also = new List<object>();
-            var renamed = results.Where(r => !r.BlocksApply && r.Steps.Any(s => s.Step.Name == LodStep.StepName && s.Changes)).Select(r => PrepareAnswers.NameOf(r.Target)).ToList();
-            if (renamed.Count > 0) also.Add($"The LOD step names the models' nodes …_LOD0 where they are not named so yet: the scenes and prefabs of the project that use {PrepareRunStamp.Named(renamed)} are rewritten to follow.");
+            var renamed = results.Where(r => !r.BlocksApply && Plans(r, LodStep.StepName)).Select(r => PrepareAnswers.NameOf(r.Target)).ToList();
+            if (renamed.Count > 0) also.Add($"The LOD step names the models' nodes …_LOD0 where they are not named so yet: the scenes, prefabs and other assets of the project that use {PrepareRunStamp.Named(renamed)} are rewritten to follow.");
             var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt)
                 .Where(s => s.isLoaded && s.isDirty).Select(s => string.IsNullOrEmpty(s.path) ? "a scene never saved" : s.path).ToList();
-            if (dirty.Count > 0 && results.Any(r => r.Changes)) also.Add($"Unsaved changes in {string.Join(", ", dirty)}: where such a scene uses a model, Fix leaves objects in its file and LOD does not rename its nodes. Ask the person to save first.");
+            if (dirty.Count > 0 && results.Any(r => r.Changes)) also.Add($"Unsaved changes in {string.Join(", ", dirty)}: where such a scene uses a model, Fix leaves objects in its file, and LOD makes no LODs while the model's nodes are not named …_LOD0. Ask the person to save first.");
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && renamed.Count > 0) also.Add($"The prefab {stage.assetPath} is open: where it uses a model whose nodes are not named …_LOD0 yet, LOD makes no LODs. Ask the person to close it first.");
+            // An object's own steps leave its scene unsaved, and the next model's file is not changed under an unsaved scene.
+            foreach (var scene in results.Where(r => r.Target.Kind == PrepareTargetKind.SceneObject && r.Changes && !r.BlocksApply).GroupBy(r => PlaceOf(r.Target.SceneObject)))
+                if (scene.Skip(1).Any(r => Plans(r, LodStep.StepName) || Plans(r, FixStep.StepName)))
+                    also.Add($"{scene.Count()} objects of {scene.Key} are prepared: the first leaves the scene unsaved, and the FBX files of the others are then not cleaned up or given LODs. Give the FBX files themselves, or preview and apply the objects one at a time, with the scene saved between.");
             return also;
         }
+
+        static bool Plans(PrepareResult result, string step) => result.Steps.Any(s => s.Step.Name == step && s.Changes);
 
         // What Apply holds the project against: the targets with what their run hangs on and what was said of them, the files as
         // they are, and the models it will leave out.
@@ -215,12 +230,16 @@ namespace SashaRX.UnityMeshLab
                 ["recipe"] = stamps[r.Target].recipe,
                 ["plan"] = PreparePromise.Of(r).Select(p => (object)p.Kept()).ToList(),
             }).ToList();
-            run.Kept[LeftOut] = outcome.results.Where(r => r.BlocksApply || r.NoRecipe)
-                .Select(r => (object)new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(r.Target), ["because"] = r.NoRecipe ? "no recipe takes it" : "errors stop it" })
+            string Why(PrepareResult r) => r.NoRecipe ? "no recipe takes it" : r.BlocksApply ? "errors stop it" : r.Changes ? null : StepWarning(r);
+            run.Kept[LeftOut] = outcome.results.Select(r => (r.Target, why: Why(r))).Where(r => r.why != null)
+                .Select(r => (object)new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(r.Target), ["because"] = r.why })
                 .Concat(outcome.failed).ToList();
+            if (outcome.unmatched.Count > 0) run.Kept[NoRecipe] = Unmatched(outcome.unmatched.Count);
         }
 
-        const string LeftOut = "left_out_of_the_preview";
+        const string LeftOut = "left_out_of_the_preview", NoRecipe = "no_recipe_takes";
+
+        static string Unmatched(int count) => $"{count} more {(count == 1 ? "model" : "models")} of the folders";
 
         // A file as it stands: its length and time, and its import settings'.
         static string StampOf(string path) => $"{LengthAndTime(path)} {LengthAndTime(path + ".meta")}";
@@ -251,10 +270,14 @@ namespace SashaRX.UnityMeshLab
             internal Dictionary<string, object> files;
             /// <summary>The models of the preview nothing is done to, with why; none when the caller named the models.</summary>
             internal List<object> leftOut;
+            /// <summary>How many more models of the folders no recipe takes, in words, as the preview said it; null for none.</summary>
+            internal object unmatched;
             internal PrepareChoice choice;
 
             /// <summary>The files copied before the first is changed: what the preview named and what is there already of the rest.</summary>
             internal readonly List<string> copied = new List<string>();
+            /// <summary>How each model and its sidecar stood when it was last looked at: none is changed that another program wrote since.</summary>
+            internal readonly Dictionary<string, string> stands = new Dictionary<string, string>(StringComparer.Ordinal);
             /// <summary>The files a run over the models may write that are not there yet.</summary>
             internal readonly HashSet<string> absent = new HashSet<string>(StringComparer.Ordinal);
             internal readonly List<(PrepareTarget target, PrepareChain chain)> chains = new List<(PrepareTarget target, PrepareChain chain)>();
@@ -283,6 +306,7 @@ namespace SashaRX.UnityMeshLab
                 agreed = Chosen(agreed, names),
                 files = files,
                 leftOut = names.Count == 0 ? (List<object>)kept[LeftOut] : new List<object>(),
+                unmatched = names.Count == 0 && kept.TryGetValue(NoRecipe, out object unmatched) ? unmatched : null,
                 choice = PrepareChoice.Of(asked),
             });
         }
@@ -345,10 +369,30 @@ namespace SashaRX.UnityMeshLab
             }
             IEnumerator<float> Prepare()
             {
-                if (changed != null) return Enumerable.Empty<float>().GetEnumerator();
+                if (changed != null) yield break;
                 // The scenes and prefabs a step rewrites are found as it goes: they are copied then, into the same folder.
                 FileBackup.Collect(backup);
-                return PrepareJob.Targets(consent.chains, true, result => { result.Log(); outcome.Add(result); }, outcome.Failed);
+                // The answer has the results: the Console alone hears them here.
+                void Each(PrepareResult result)
+                {
+                    CommandRun.ToConsole(result.Log);
+                    outcome.Add(result);
+                }
+                for (int i = 0; i < consent.chains.Count; i++)
+                {
+                    var one = consent.chains[i];
+                    // A long run: the file may have been exported again since it was looked at and copied.
+                    string other = ModelFilesOf(one.target).FirstOrDefault(f => consent.stands.TryGetValue(f, out string stood) && stood != StampOf(f));
+                    if (other != null)
+                    {
+                        outcome.Failed(one.target, new CommandRefusedException(other + Again));
+                        continue;
+                    }
+                    using (var turn = PrepareJob.Targets(new[] { one }, true, Each, outcome.Failed))
+                        while (turn.MoveNext()) yield return (i + turn.Current) / consent.chains.Count;
+                    // Changed by this run itself: another target made from the model finds them so.
+                    foreach (string file in ModelFilesOf(one.target)) consent.stands[file] = StampOf(file);
+                }
             }
 
             run.StartJob(new UiJob("Agent: Apply Prepare")
@@ -380,6 +424,7 @@ namespace SashaRX.UnityMeshLab
             var (now, recipe) = PrepareRunStamp.Kept(of.target, chain);
             if (recipe != of.recipe) return $"The recipe of {of.name}, or a setting it takes," + Again;
             if (now != of.files) return of.name + Again;
+            foreach (string file in ModelFilesOf(of.target)) consent.stands[file] = StampOf(file);
             foreach (string file in FilesOf(of.target))
             {
                 if (consent.copied.Contains(file)) continue;
@@ -411,8 +456,13 @@ namespace SashaRX.UnityMeshLab
         // Every file a run over the target may write.
         static IEnumerable<string> FilesOf(PrepareTarget target)
         {
-            string prefab = PrepareWrites.PrefabOf(target), model = target.ModelPath;
-            if (prefab != null) yield return prefab;
+            string prefab = PrepareWrites.PrefabOf(target);
+            return prefab == null ? ModelFilesOf(target) : ModelFilesOf(target).Prepend(prefab);
+        }
+
+        static IEnumerable<string> ModelFilesOf(PrepareTarget target)
+        {
+            string model = target.ModelPath;
             if (model == null) yield break;
             yield return model;
             yield return SidecarStore.PathFor(model);
@@ -422,19 +472,22 @@ namespace SashaRX.UnityMeshLab
         {
             var results = outcome.results;
             var notDone = NotDone(consent.agreed, results, out var notAll);
-            var notReached = outcome.NotReached(consent.agreed.Select(a => a.target).Where(t => t != null));
+            // Stopped while it was checked: the models it had not come to have no target yet.
+            var notReached = outcome.NotReached(consent.agreed.Select(a => a.target).Where(t => t != null))
+                .Concat(consent.agreed.Where(a => a.target == null).Select(a => (object)a.name)).ToList();
             var files = Written(run, consent, began);
             var told = new Dictionary<string, object> { ["preview"] = consent.preview, ["outcomes"] = PrepareAnswers.Counts(results, notAll) };
             ModelCommands.AddTo(told, outcome.failed, notReached);
             if (notDone.Count > 0) told["not_done"] = notDone;
             if (consent.leftOut.Count > 0) told[LeftOut] = consent.leftOut;
+            if (consent.unmatched != null) told[NoRecipe] = consent.unmatched;
             told[PrepareAnswers.Files] = files;
             if (backup != null && backup.Any) told["copies"] = new Dictionary<string, object> { ["folder"] = CommandRuns.CopiesOf(run.Id), ["how_to_put_them_back"] = "README.txt in it" };
             var scenes = results.Where(r => r.Target.Kind == PrepareTargetKind.SceneObject && r.ChangesMade && r.Target.SceneObject != null).Select(r => PlaceOf(r.Target.SceneObject)).Distinct().ToList();
             bool ok = outcome.failed.Count == 0 && notReached.Count == 0 && notDone.Count == 0 && results.All(r => r.Refused == null);
             string models = MeshValidation.Plural(results.Count(r => r.ChangesMade), "model", "models");
             string leftOut = consent.leftOut.Count == 0 ? "" : $" {MeshValidation.Plural(consent.leftOut.Count, "model", "models")} of the preview left out, see {LeftOut}.";
-            run.Answer($"{models} prepared, {MeshValidation.Plural(files.Count, "file", "files")} written{(ok ? "" : "; not everything was done, see not_done, failed, not_reached and the models' outcomes")}.{leftOut}",
+            run.Answer($"{models} prepared, {MeshValidation.Plural(files.Count(f => ((Dictionary<string, object>)f)["what"] as string != Deleted), "file", "files")} written{(ok ? "" : "; not everything was done, see not_done, failed, not_reached and the models' outcomes")}.{leftOut}",
                 ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results, notAll) }), ok,
                 scenes.Count == 0 ? null : $"Objects were changed in {string.Join(", ", scenes)}, which is not saved: tell the person to look and save it (Undo takes it back).",
                 () => PrepareAnswers.InShort(told, results, notAll));
@@ -464,19 +517,25 @@ namespace SashaRX.UnityMeshLab
                     bool ofTheModel = step.Step is IImporterStep;
                     if (of == null || ofTheModel && made.Contains((model, step.Step.Name))) continue;
                     if (ofTheModel && step.Changes && step.Made) made.Add((model, step.Step.Name));
-                    foreach (var (promise, because) in PreparePromise.NotKept(of.plan.Where(p => p.step == step.Step.Name), step.Report.Lines, step.Made))
+                    var promised = of.plan.Where(p => p.step == step.Step.Name);
+                    // One the run did not come to, or whose changes were not saved, kept nothing: why is the run's to say.
+                    bool ran = step.Skipped == null && (step.Made || result.Applied);
+                    var open = ran ? PreparePromise.NotKept(promised, step.Report.Lines, follows: !ofTheModel) : promised.Select(p => (promise: p, because: result.Refused)).ToList();
+                    foreach (var (promise, because) in open)
                     {
                         notAll.Add(result);
                         notDone.Add(new Dictionary<string, object>
                         {
                             [PrepareAnswers.Model] = of.name, ["step"] = promise.step, ["subject"] = promise.subject, ["promised"] = promise.message,
-                            ["because"] = because ?? result.Refused ?? step.Summary,
+                            ["because"] = because ?? result.Refused ?? (step.Skipped != null ? step.Summary : "the step found nothing to do for it"),
                         });
                     }
                 }
             }
             return notDone;
         }
+
+        const string Deleted = "deleted";
 
         // The files written since the run began, of those it may write and of all the editor imported meanwhile (a prefab
         // imported again because its model changed was not written).
@@ -486,8 +545,10 @@ namespace SashaRX.UnityMeshLab
             var files = new List<object>();
             foreach (string path in new SortedSet<string>(consent.copied.Concat(consent.absent).Concat(run.TouchedAssets), StringComparer.Ordinal))
             {
+                // A folder is imported and deleted as a file is.
+                if (Directory.Exists(path) || Path.GetExtension(path).Length == 0) continue;
                 bool file = Newer(path);
-                string what = !File.Exists(path) ? run.TouchedAssets.Contains(path) ? "deleted" : null
+                string what = !File.Exists(path) ? run.TouchedAssets.Contains(path) ? Deleted : null
                     : file ? consent.absent.Contains(path) ? "made" : "written"
                     : Newer(path + ".meta") ? "its import settings" : null;
                 if (what != null) files.Add(new Dictionary<string, object> { ["file"] = path, ["what"] = what });

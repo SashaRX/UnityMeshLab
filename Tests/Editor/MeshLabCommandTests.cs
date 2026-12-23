@@ -370,6 +370,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(PrepareAnswers.RowsInShort, ((List<object>)cut["writes"]).Count);
             Assert.AreEqual(5, cut["writes_left_out"]);
             Assert.IsFalse(cut.ContainsKey("also_left_out"));
+
+            cut = PrepareAnswers.Cut(new Dictionary<string, object> { ["meshes"] = rows, ["meshes_left_out"] = 40 });
+            Assert.AreEqual(45, cut["meshes_left_out"], "those the result itself leaves out are among them");
         }
 
         [Test]
@@ -384,8 +387,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static PreparePromise Promise(string subject, string message = "made", string step = "Materials", string check = "Material", string details = "")
             => new PreparePromise(step, subject, check, message, details);
 
-        static List<string> NotKept(IEnumerable<PreparePromise> promises, bool made, params PrepareLine[] report)
-            => PreparePromise.NotKept(promises, report, made).Select(n => $"{n.promise.subject}: {n.because}").ToList();
+        static List<string> NotKept(IEnumerable<PreparePromise> promises, bool follows, params PrepareLine[] report)
+            => PreparePromise.NotKept(promises, report, follows).Select(n => $"{n.promise.subject}: {n.because}").ToList();
 
         static PrepareLine Line(PrepareLevel level, string subject, string message = "", string check = "Material") => new PrepareLine(level, subject, check, message);
 
@@ -407,13 +410,51 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var promises = new[] { Promise("'A'"), Promise("'B'") };
 
-            CollectionAssert.IsEmpty(NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B'")));
+            CollectionAssert.IsEmpty(NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B'")));
             CollectionAssert.AreEqual(new[] { "'B': it is read-only" },
-                NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "it is read-only")), "one of two is not all");
-            CollectionAssert.AreEqual(new[] { "'A': ", "'B': " }, NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B'")), "a change that was not saved");
-            CollectionAssert.IsEmpty(NotKept(promises, true, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B_LOD0'")), "renamed by a step before it");
+                NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "it is read-only")), "one of two is not all");
+            CollectionAssert.AreEqual(new[] { "'A': ", "'B': " }, NotKept(promises, false), "a change of the model's file nothing is said of was not made");
+            CollectionAssert.IsEmpty(NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B_LOD0'")), "renamed by a step before it");
             CollectionAssert.AreEqual(new[] { "'A': the file is locked", "'B': the file is locked" },
-                NotKept(promises, true, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, whatever it is about");
+                NotKept(promises, false, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, whatever it is about");
+            CollectionAssert.AreEqual(new[] { "'B': left in the file: a scene uses it" },
+                NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Unchanged, "'B'", "left in the file: a scene uses it")), "what stayed is no warning to every step");
+        }
+
+        [Test]
+        public void AStepOnTheChangedModelIsHeldToWhatWasLeftToDo()
+        {
+            var meshes = Enumerable.Range(1, 5).Select(i => Promise($"'Part{i}'", step: "Colliders", check: "Collider")).ToList();
+            var one = Line(PrepareLevel.Changed, "'Chair_COL'", check: "Collider");
+
+            CollectionAssert.IsEmpty(NotKept(meshes, true, one), "the Collision step before it joined the five into one");
+            CollectionAssert.IsEmpty(NotKept(meshes, true), "another target of the run made the prefab");
+            Assert.AreEqual(1, NotKept(meshes, true, one, Line(PrepareLevel.Warning, "'Foot_COL'", "no volume", "Collider")).Count, "a reason speaks for one of them");
+            CollectionAssert.IsEmpty(NotKept(meshes.Take(1), true, one, Line(PrepareLevel.Warning, "'Part1'", "no surface", "Surface")), "a warning of another check is not about the collider");
+            CollectionAssert.AreEqual(new[] { "'Part1': disabled" }, NotKept(meshes.Take(1), true, one, Line(PrepareLevel.Warning, "'Part1'", "disabled", "Collider")));
+        }
+
+        [Test]
+        public void ALongLogIsCutInTheAnswerAndWholeInTheRecord()
+        {
+            var run = CommandRuns.Start("test.job", Job(r => r.StartJob(new UiJob("Test").InSlices("Working", () => Warnings(15)),
+                outcome => r.Answer("done with it", null))), "");
+            runs.Add(run.Id);
+            if (UiJob.Current != null) CollisionGenerateJobTests.Pump(UiJob.Current);
+
+            var answer = JsonText.ParseObject(MeshLabAgent.Status(run.Id));
+            Assert.AreEqual(10, ((List<object>)answer["log"]).Count);
+            Assert.AreEqual(5L, answer["log_left_out"]);
+            Assert.Less(answer.Keys.ToList().IndexOf("file"), answer.Keys.ToList().IndexOf("log"), "the file is named before what may be cut off");
+            Assert.AreEqual(15, ((List<object>)CommandRuns.Record(run.Id)["log"]).Count);
+            StringAssert.DoesNotContain("the answer says it", Said(CommandRuns.Record(run.Id)));
+        }
+
+        static IEnumerator<float> Warnings(int count)
+        {
+            CommandRun.ToConsole(() => Debug.LogWarning("the answer says it"));
+            for (int i = 0; i < count; i++) Debug.LogWarning($"warning {i}");
+            yield return 1f;
         }
 
         // ── Prepare ──
@@ -532,7 +573,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
 
             Assert.AreEqual("refused", applied["state"], Said(applied));
-            StringAssert.Contains("no longer Colliders", (string)applied["error"]);
+            StringAssert.Contains("No longer Colliders", (string)applied["error"]);
             Assert.AreEqual(0, AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<Collider>(true).Length);
         }
 

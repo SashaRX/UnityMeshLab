@@ -126,8 +126,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     FileBackup.Keep("Assets/Models/Box.fbx");
                     FileBackup.Keep("Assets/Level.unity");
+                    StringAssert.Contains("Assets/Level.unity", File.ReadAllText(readme), "told as soon as it is kept");
+                    FileBackup.Note("Box took another name");
                 }
-                StringAssert.Contains("Assets/Level.unity", File.ReadAllText(readme), "told as soon as it is kept");
+                StringAssert.Contains("Box took another name", File.ReadAllText(readme));
+                string backups = Path.Combine(project, FileBackup.FolderName);
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !Directory.Exists(backups) || Directory.GetDirectories(backups).Length == 0, 5000),
+                    "the run has all of it: no second copy pushes an older backup out");
             }
             finally { run.Dispose(); }
             Assert.AreEqual("before the run", File.ReadAllText(Copy(run, "Assets/Models/Box.fbx")), "the first copy stays");

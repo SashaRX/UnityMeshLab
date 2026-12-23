@@ -41,6 +41,8 @@ namespace SashaRX.UnityMeshLab
         internal static string Last { get; private set; }
 
         readonly string projectRoot, folder, what, model;
+        // A folder of its owner's, not one among the backups.
+        readonly bool apart;
         readonly DateTime started;
         FileBackup outer;
         bool isCurrent;
@@ -61,6 +63,7 @@ namespace SashaRX.UnityMeshLab
             if (at != null)
             {
                 folder = Path.Combine(this.projectRoot, at);
+                apart = true;
                 return;
             }
             string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
@@ -303,14 +306,36 @@ namespace SashaRX.UnityMeshLab
             LeaveCurrent(this);
             LeaveCollecting(this);
             if (!Any && failures.Count == 0) return;
+            if (HandedOver()) return;
             if (!WriteReadme()) return;
             Kept(folder);
             UvtLog.Info($"[Backup] {what}: {kept.Count} file(s) as they were before the write kept in '{folder}' (README.txt says how to put them back)");
             foreach (string failure in failures) UvtLog.Warn($"[Backup] {what}: {failure}; the write went on without its copy");
+            if (apart) return;
             // The oldest backups go on a worker: a backup can hold a scene of many megabytes, and deleting folders
             // is file work alone, which the editor need not wait for. The newest are kept by name, this one among them.
             string root = Path.Combine(projectRoot, FolderName);
             System.Threading.Tasks.Task.Run(() => Prune(root, KeepCount));
+        }
+
+        // While a run's backup collects every file, this one is a second copy of what that one has: it leaves its notes there and
+        // goes, or a run over many models would push the older backups out.
+        bool HandedOver()
+        {
+            var all = collecting;
+            if (all == null || failures.Count > 0 || !all.Holds(kept.Keys)) return false;
+            foreach (string note in notes) all.AddNote(note);
+            all.WriteReadme();
+            System.Threading.Tasks.Task.Run(() => DeleteFolder(folder));
+            return true;
+        }
+
+        bool Holds(IEnumerable<string> files) { lock (kept) return files.All(kept.ContainsKey); }
+
+        static void DeleteFolder(string folder)
+        {
+            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
         }
 
         static void LeaveCollecting(FileBackup backup)
@@ -335,19 +360,14 @@ namespace SashaRX.UnityMeshLab
             }
             LeaveCurrent(this);
             LeaveCollecting(this);
-            try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            DeleteFolder(folder);
         }
 
         // The newest backups kept, by their names (which begin with their time).
         internal static void Prune(string root, int keep)
         {
             if (!Directory.Exists(root)) return;
-            foreach (string old in Directory.GetDirectories(root).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal).Skip(keep))
-            {
-                try { Directory.Delete(old, true); }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
-            }
+            foreach (string old in Directory.GetDirectories(root).OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal).Skip(keep)) DeleteFolder(old);
         }
     }
 }

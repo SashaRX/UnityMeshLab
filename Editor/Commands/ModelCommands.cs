@@ -33,7 +33,8 @@ namespace SashaRX.UnityMeshLab
                 CommandEffect.ReadOnly, ModelFacts.Inspect,
                 CommandParameter.Text(PrepareAnswers.Model, $"A model or a prefab (Assets/…), or an object of an open scene as {CommandTargets.ScenePrefix}Root/Child.").Needed())
             {
-                Gives = "The facts by subject. size is the first level's, in metres, as the model stands in a scene: y is up. Of a long list the first 100 rows, with the number of the others beside it.",
+                Gives = "The facts by subject. size is the first level's, in metres, as the model stands in a scene: y is up. Of a long list the first 100 rows, with the number of the others beside it. "
+                    + "has_lightmap_uv_made_here is about a UV that Mesh Lab made and keeps beside the FBX: false when the project keeps none there (editor.status: uv2_kept_beside_the_fbx).",
                 Example = "{\"model\": \"Assets/Props/SM_Chair.fbx\"}",
                 TakesTime = true,
             };
@@ -83,8 +84,11 @@ namespace SashaRX.UnityMeshLab
                         ["recipe"] = recipes.FirstOrDefault(r => r.Matches(name, under))?.name,
                     });
                 }
-            }), outcome => run.Answer($"{MeshValidation.Plural(count, "model", "models")}{(named ? $" named {pattern}" : "")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.",
-                new Dictionary<string, object> { ["count"] = count, [PrepareAnswers.Models] = models }));
+            }), outcome =>
+            {
+                var found = new Dictionary<string, object> { ["count"] = count, [PrepareAnswers.Models] = models };
+                run.Answer($"{MeshValidation.Plural(count, "model", "models")}{(named ? $" named {pattern}" : "")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.", found, brief: () => PrepareAnswers.Cut(found));
+            });
         }
 
         // ── model.validate ──
@@ -119,7 +123,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static object Failed(PrepareTarget target, Exception error)
-            => new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(target), ["error"] = $"{error.GetType().Name}: {error.Message}" };
+            => new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(target), ["error"] = error is CommandRefusedException ? error.Message : $"{error.GetType().Name}: {error.Message}" };
 
         /// <summary>What a run did not come through: the models an error stopped at, and those that were not reached.</summary>
         internal static void AddTo(Dictionary<string, object> told, List<object> failed, List<object> notReached)

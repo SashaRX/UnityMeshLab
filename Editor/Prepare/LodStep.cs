@@ -34,6 +34,8 @@ namespace SashaRX.UnityMeshLab
         readonly int count;
         readonly Maker make;
         readonly Func<string, int> levelsOf;
+        // Why the plan says that no levels can be made; null when it promises them.
+        string refused;
 
         /// <param name="count">The levels made after LOD0, 1 to 4.</param>
         /// <param name="make">The making; LOD Gen's when null. One given (a test's) also runs in one call in the editor.</param>
@@ -61,7 +63,7 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
-        public void Plan(PrepareContext context, PrepareReport report) => Needed(context.Target.ModelPath, report, true);
+        public void Plan(PrepareContext context, PrepareReport report) => Needed(context, report, true);
 
         public void Apply(PrepareContext context, PrepareReport report)
         {
@@ -69,7 +71,7 @@ namespace SashaRX.UnityMeshLab
             if (make == null && !Application.isBatchMode)
             {
                 string model = context.Target.ModelPath;
-                if (Needed(model, report, false))
+                if (Needed(context, report, false))
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
                         "not made here: making LODs takes seconds, and this run is one call that would hold the editor for them. "
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make them in the background, or in a batch run");
@@ -82,19 +84,21 @@ namespace SashaRX.UnityMeshLab
         public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);
 
         // Whether the model takes levels, or false with the line that says why not. planned: also the line that says what will be made.
-        bool Needed(string model, PrepareReport report, bool planned)
+        bool Needed(PrepareContext context, PrepareReport report, bool planned)
         {
+            string model = context.Target.ModelPath;
             int has = levelsOf(model);
             if (has > 1)
             {
                 report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LODs: it stays as it is");
                 return false;
             }
-            // Said before the run as a warning, not after it as a promise that was not kept.
-            string refusal = planned ? ModelLods.Refusal(model) : null;
-            if (refusal != null)
+            // Said before the run as a warning, not after it as a promise that was not kept. The run keeps to it, also when a
+            // step before it has changed the model so that levels could be made: nobody was told that the file is written.
+            if (planned) refused = ModelLods.Refusal(model, context.RootMeshGetsNode);
+            if (refused != null)
             {
-                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs yet, and none can be made: {refusal}");
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs yet, and none can be made: {refused}");
                 return false;
             }
             if (planned)
@@ -106,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<float> Run(PrepareContext context, PrepareReport report, bool sliced)
         {
             string model = context.Target.ModelPath;
-            if (!Needed(model, report, false)) yield break;
+            if (!Needed(context, report, false)) yield break;
             // What the steps before changed in the importer is imported first: the levels are made of the model as it is then.
             context.ImportPending();
             // Renaming the source nodes rebinds and reopens a scene that uses them: the scene object is found again after.

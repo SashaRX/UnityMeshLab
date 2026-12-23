@@ -64,33 +64,48 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Which of one step's <paramref name="promises"/> its report after the Apply does not show as made, each with the
-        /// report's own reason (null: it gives none). A change is known again by its subject and its check; one whose subject
-        /// has another name by then (the steps before it changed the model) by another change of the same check.
+        /// Which of one step's <paramref name="promises"/> its report after the Apply (the step ran) does not show as made,
+        /// each with the report's own reason (null: it gives none). A change is known again by its subject and its check; one
+        /// whose subject has another name by then (the steps before it changed the model) by another change of the same check.
+        /// With <paramref name="follows"/>, a step that works on the changed model (Colliders, Prefab) and says nothing of a
+        /// promise found nothing left to do for it: five meshes that were to collide have one collision mesh by then.
         /// </summary>
-        internal static List<(PreparePromise promise, string because)> NotKept(IEnumerable<PreparePromise> promises, IReadOnlyList<PrepareLine> report, bool made)
+        internal static List<(PreparePromise promise, string because)> NotKept(IEnumerable<PreparePromise> promises, IReadOnlyList<PrepareLine> report, bool follows = false)
         {
-            var changes = made ? report.Where(l => l.level == PrepareLevel.Changed).ToList() : new List<PrepareLine>();
+            var changes = report.Where(l => l.level == PrepareLevel.Changed).ToList();
             var warnings = report.Where(l => l.level >= PrepareLevel.Warning).OrderByDescending(l => l.level).ToList();
-            var open = promises.Where(p => !Taken(changes, l => l.subject == p.subject && l.check == p.check)).ToList();
+            // "Left in the file: ...": a change that was not made is no warning to every step.
+            var stayed = report.Where(l => l.level == PrepareLevel.Unchanged).ToList();
+            var open = promises.Where(p => Taken(changes, l => Same(l, p)) == null).ToList();
             var notKept = new List<(PreparePromise, string)>();
             foreach (var promise in open)
             {
-                string own = Said(warnings, l => l.subject == promise.subject);
-                if (own == null && Taken(changes, l => l.check == promise.check)) continue;
-                notKept.Add((promise, own ?? Said(warnings, l => l.check == promise.check) ?? Said(warnings, _ => true)));
+                string because = Taken(warnings, l => Same(l, promise));
+                if (because == null && Taken(changes, l => l.check == promise.check) != null) continue;
+                because ??= Taken(stayed, l => Same(l, promise));
+                if (follows)
+                {
+                    // Each reason speaks for one promise: the others of the check were not needed any more.
+                    because ??= Taken(warnings, l => l.check == promise.check);
+                    if (because == null) continue;
+                }
+                notKept.Add((promise, because ?? Said(warnings, l => l.check == promise.check) ?? Said(warnings, l => l.subject == promise.subject) ?? Said(warnings, _ => true)));
             }
             return notKept;
         }
 
-        static string Said(List<PrepareLine> warnings, Func<PrepareLine, bool> which) => warnings.Where(which).Select(l => l.message).FirstOrDefault();
+        static bool Same(PrepareLine line, PreparePromise promise) => line.subject == promise.subject && line.check == promise.check;
 
-        static bool Taken(List<PrepareLine> lines, Predicate<PrepareLine> which)
+        static string Said(List<PrepareLine> lines, Func<PrepareLine, bool> which) => lines.Where(which).Select(l => l.message).FirstOrDefault();
+
+        // The message of the first such line, which then speaks for nothing else; null when there is none.
+        static string Taken(List<PrepareLine> lines, Predicate<PrepareLine> which)
         {
             int at = lines.FindIndex(which);
-            if (at < 0) return false;
+            if (at < 0) return null;
+            string message = lines[at].message ?? "";
             lines.RemoveAt(at);
-            return true;
+            return message;
         }
     }
 }

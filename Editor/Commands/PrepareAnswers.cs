@@ -135,8 +135,10 @@ namespace SashaRX.UnityMeshLab
             {
                 [Models] = results.OrderByDescending(r => r.Level).Select(r => (object)Head(r, notAll)).ToList(),
             });
-            told["findings"] = results.SelectMany(r => Findings(r).Select(l => (l.check, l.level, r))).GroupBy(f => (f.check, f.level))
-                .OrderByDescending(g => g.Key.level).ThenByDescending(g => g.Count()).Take(ChecksInShort)
+            var findings = results.SelectMany(r => Findings(r).Select(l => (l.check, l.level, r))).GroupBy(f => (f.check, f.level))
+                .OrderByDescending(g => g.Key.level).ThenByDescending(g => g.Count()).ToList();
+            if (findings.Count > ChecksInShort) told["findings" + LeftOut] = findings.Count - ChecksInShort;
+            told["findings"] = findings.Take(ChecksInShort)
                 .Select(g => (object)new Dictionary<string, object>
                 {
                     ["check"] = g.Key.check,
@@ -150,12 +152,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The same with each list no longer than <see cref="RowsInShort"/>, and the number of its other rows beside it.</summary>
         internal static Dictionary<string, object> Cut(Dictionary<string, object> told)
         {
-            var cut = new Dictionary<string, object>();
-            foreach (var pair in told)
+            var cut = new Dictionary<string, object>(told);
+            foreach (var (name, rows) in told.Where(p => p.Value is List<object> list && list.Count > RowsInShort).Select(p => (p.Key, (List<object>)p.Value)))
             {
-                bool longer = pair.Value is List<object> list && list.Count > RowsInShort;
-                cut[pair.Key] = longer ? ((List<object>)pair.Value).GetRange(0, RowsInShort) : pair.Value;
-                if (longer) cut[pair.Key + LeftOut] = ((List<object>)pair.Value).Count - RowsInShort;
+                cut[name] = rows.GetRange(0, RowsInShort);
+                // The result itself may leave some out.
+                cut[name + LeftOut] = rows.Count - RowsInShort + (told.TryGetValue(name + LeftOut, out object before) ? (int)before : 0);
             }
             return cut;
         }

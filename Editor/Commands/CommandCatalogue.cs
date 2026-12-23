@@ -100,7 +100,7 @@ namespace SashaRX.UnityMeshLab
             ["prepare"] = "prepare.preview and prepare.apply do all of it",
             ["cleanup"] = "in part: model.validate finds what is wrong with a model, the step Fix of prepare.apply repairs what can be repaired in the file",
             ["lod_generation"] = "in part: the step LOD of prepare.apply makes LODs for a model that has none",
-            ["uv2_transfer"] = "in part: the step UV2 of prepare.apply makes the lightmap UV for a model that has none made here",
+            ["uv2_transfer"] = "in part: the step UV2 of prepare.apply makes the lightmap UV for a model that has none made by Mesh Lab and kept beside its FBX",
             ["collision_mesh"] = "in part: the step Collision of prepare.apply makes the collision for a model that has none",
         };
 

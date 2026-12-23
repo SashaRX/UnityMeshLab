@@ -326,6 +326,41 @@ namespace SashaRX.UnityMeshLab.Tests
             var flat = GameObject.CreatePrimitive(PrimitiveType.Cube); owned.Add(flat);
             Assert.IsNull(ModelLods.SourceRenames(flat, out refusal));
             StringAssert.Contains("on the model's root", refusal);
+            Assert.IsNotNull(ModelLods.SourceRenames(flat, out refusal, rootMeshGetsNode: true), "Preserve Hierarchy is turned on before: it has a node then");
+        }
+
+        [Test]
+        public void AMeshOnTheModelsRoot_IsRefusedInThePlan_AndTheRunKeepsToIt_UnlessThePresetGivesItANode()
+        {
+            var root = new GameObject("SM_Flat"); owned.Add(root);
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube); owned.Add(cube);
+            root.AddComponent<MeshFilter>().sharedMesh = cube.GetComponent<MeshFilter>().sharedMesh;
+            root.AddComponent<MeshRenderer>().sharedMaterial = cube.GetComponent<MeshRenderer>().sharedMaterial;
+            model = $"{folder}/SM_Flat.fbx";
+            FbxExport.Write(model, root);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
+            Assume.That(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponent<MeshFilter>(), Is.Not.Null, "one mesh and no Preserve Hierarchy: it is on the root");
+
+            var making = new Making();
+            var step = new LodStep(make: making.Make, levelsOf: _ => 1);
+            var plan = new PrepareReport(model);
+            step.Plan(Context(), plan);
+            StringAssert.Contains("none can be made: its mesh is on the model's root", plan.Lines.Single().message);
+            Assert.AreEqual(PrepareLevel.Warning, Applied(step).Level);
+            CollectionAssert.IsEmpty(making.asked, "nobody was told that the file is written");
+
+            var importer = (ModelImporter)AssetImporter.GetAtPath(model);
+            importer.preserveHierarchy = true;
+            var preset = new UnityEditor.Presets.Preset(importer); owned.Add(preset);
+            importer.preserveHierarchy = false;
+            var context = Context();
+            new PresetStep(preset).Plan(context, new PrepareReport(model));
+            Assert.IsTrue(context.RootMeshGetsNode);
+            plan = new PrepareReport(model);
+            step.Plan(context, plan);
+            Assert.AreEqual(PrepareLevel.Changed, plan.Level, plan.ToString());
+            Applied(step);
+            Assert.AreEqual(1, making.asked.Count);
         }
 
         // SM_Ball.fbx: one sphere under a root, no levels.

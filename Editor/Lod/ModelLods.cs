@@ -215,14 +215,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Why levels cannot be made of the model at <paramref name="modelPath"/>, as far as its hierarchy tells before the
-        /// making starts; null when nothing speaks against it.
+        /// making starts; null when nothing speaks against it. <paramref name="rootMeshGetsNode"/>: Preserve Hierarchy is
+        /// turned on before the making, so a mesh on the model's root is none by then.
         /// </summary>
-        internal static string Refusal(string modelPath)
+        internal static string Refusal(string modelPath, bool rootMeshGetsNode = false)
         {
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (asset == null) return null;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (SourceRenames(asset, out string named) == null) return named;
+            if (SourceRenames(asset, out string named, rootMeshGetsNode) == null) return named;
 #endif
             Sources(asset, out _, out string refusal, "levels");
             return refusal;
@@ -235,7 +236,7 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="refusal"/> when a mesh is on the model's root (the root stands for the file: no node to rename, no
         /// sibling to write), or when a source is named as another level than LOD0.
         /// </summary>
-        internal static List<FbxNodeRename.Change> SourceRenames(GameObject asset, out string refusal)
+        internal static List<FbxNodeRename.Change> SourceRenames(GameObject asset, out string refusal, bool rootMeshGetsNode = false)
         {
             refusal = null;
             var renames = new List<FbxNodeRename.Change>();
@@ -245,6 +246,7 @@ namespace SashaRX.UnityMeshLab
                 if (filter.sharedMesh == null || MeshNaming.IsCollision(filter.name) || filter.GetComponent<MeshRenderer>() == null) continue;
                 if (filter.transform == root)
                 {
+                    if (rootMeshGetsNode) continue;
                     refusal = $"its mesh is on the model's root ('{asset.name}'), which stands for the file: levels are written beside a node under it. Turn on Preserve Hierarchy in the FBX's import settings, which makes the mesh a node of its own";
                     return null;
                 }

@@ -27,7 +27,7 @@ Mesh Lab itself opens no network port and sends nothing anywhere. What the agent
 
 An agent looks and checks freely: nothing changes. Before it changes models it makes a preview, the same as **Preview** in the tab, and is told to show you the files and wait for your word. Mesh Lab carries out only that preview: when a model, a file or the recipe has changed since, or when Prepare would now do anything else than it showed, it refuses, and the agent has to preview again.
 
-Files have no Undo, so Mesh Lab copies each file before it changes it, also the scenes and prefabs it rewrites when a node of the model takes a new name. The copies are in `Library/MeshLab/Commands`, a folder for each run, with a `README.txt` that says how to put them back. They are kept for a week, those of the last ten runs longer. Version control is still the better way back: commit before you let an agent change many models.
+Files have no Undo, so Mesh Lab copies each file before it changes it, also the scenes, prefabs and other assets it rewrites when a node of the model takes a new name. The copies are in `Library/MeshLab/Commands`, a folder for each run, with a `README.txt` that says how to put them back. They are kept for a week, those of the last ten runs longer. Version control is still the better way back: commit before you let an agent change many models.
 
 While a command works, its progress and **Cancel** are at the bottom of the Mesh Lab window, as with your own work. One long operation runs at a time: the agent waits for yours, and you for its. A question Mesh Lab would ask you is never shown during such a run. It counts as answered with Cancel, and the agent is told what the question was.
 

@@ -157,9 +157,16 @@ namespace SashaRX.UnityMeshLab
         internal IReadOnlyCollection<string> TouchedAssets => touched;
 
         internal void Touched(IEnumerable<string> imported, IEnumerable<string> deleted)
+            => touched.UnionWith(imported.Concat(deleted).Where(path => !Temporary(path)));
+
+        // A copy that a write imports to look at and deletes again is no file of the project.
+        static bool Temporary(string path)
         {
-            touched.UnionWith(imported);
-            touched.UnionWith(deleted);
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            return FbxChannelWrite.IsTemporary(path);
+#else
+            return false;
+#endif
         }
 
         void Asked(string question)
@@ -168,10 +175,21 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"[Command] {CommandId}: a question was answered with Cancel, nobody sits before the run. {question}");
         }
 
+        // On this thread: what is logged now the answer says itself.
+        [ThreadStatic] static bool aside;
+
+        /// <summary>What <paramref name="log"/> logs goes to the Console and not into a run's answer, which says it already.</summary>
+        internal static void ToConsole(Action log)
+        {
+            aside = true;
+            try { log(); }
+            finally { aside = false; }
+        }
+
         // Any thread.
         void Logged(string message, string trace, LogType type)
         {
-            if (type == LogType.Log) return;
+            if (type == LogType.Log || aside) return;
             lock (gate)
             {
                 logged++;
@@ -208,16 +226,17 @@ namespace SashaRX.UnityMeshLab
             if (!Over) answer["progress"] = Progress();
             if (WentOn) answer["seconds"] = Math.Round(Seconds, 1);
             if (whole && Arguments != null) answer["arguments"] = Arguments.Given;
-            lock (gate)
-            {
-                if (questions.Count > 0) answer["questions"] = questions.Distinct().ToList();
-                if (log.Count > 0) answer["log"] = log.ToList();
-                if (logged > log.Count) answer["log_left_out"] = logged - log.Count;
-            }
-            // Before the result: whatever cuts a long answer off leaves these.
+            // Before all that can be long: whatever cuts an answer off leaves these.
             if (file != null) answer["file"] = file;
             if (Next != null) answer["next"] = Next;
             else if (!Over) answer["next"] = $"It goes on in the editor. Ask again with MeshLabAgent.Status(\"{Id}\"); MeshLabAgent.Cancel(\"{Id}\") stops it.";
+            lock (gate)
+            {
+                if (questions.Count > 0) answer["questions"] = questions.Distinct().ToList();
+                if (log.Count > 0) answer[Log] = log.ToList<object>();
+                if (logged > log.Count) answer[Log + PrepareAnswers.LeftOut] = logged - log.Count;
+            }
+            if (!whole) LogInShort(answer);
             if (Result != null)
             {
                 if (!whole && shorten) answer["result_left_out"] = LeftOut;
@@ -226,6 +245,20 @@ namespace SashaRX.UnityMeshLab
             }
             if (whole && Kept.Count > 0) answer["kept"] = Kept;
             return answer;
+        }
+
+        const string Log = "log";
+        const int LogLinesInShort = 10, LogLineInShort = 300;
+
+        /// <summary>Cuts an answer's log to its first lines, with the number of the others; the record in the run's file keeps them.</summary>
+        internal static void LogInShort(Dictionary<string, object> answer)
+        {
+            if (!answer.TryGetValue(Log, out object told) || !(told is List<object> lines)) return;
+            answer[Log] = lines.Take(LogLinesInShort).Cast<Dictionary<string, object>>()
+                .Select(line => (object)new Dictionary<string, object>(line) { ["text"] = Cut(line["text"] as string ?? "", LogLineInShort) }).ToList();
+            if (lines.Count <= LogLinesInShort) return;
+            string rest = Log + PrepareAnswers.LeftOut;
+            answer[rest] = lines.Count - LogLinesInShort + (answer.TryGetValue(rest, out object before) ? Convert.ToInt32(before) : 0);
         }
 
         static Dictionary<string, object> Progress()

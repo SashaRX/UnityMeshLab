@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the step says of a recipe without a preset, before a run and after it.</summary>
         internal const string NoPreset = "no preset chosen in the recipe";
         const string Check = "Importer";
-        const string LodScreenPercentages = "m_LODScreenPercentages";
+        const string LodScreenPercentages = "m_LODScreenPercentages", PreserveHierarchy = "m_PreserveHierarchy";
 
         /// <summary>
         /// The importer properties a preset never sets: the model's remaps, the IDs its prefabs
@@ -76,6 +76,7 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, $"the import settings already match '{preset.name}'");
                 return;
             }
+            if (!apply && differences.Any(d => d.path == PreserveHierarchy && d.becomes == "1")) context.RootMeshGetsNode = true;
             if (apply && !preset.ApplyTo(importer, differences.Select(d => d.path).ToArray()))
             {
                 report.Add(PrepareLevel.Warning, $"'{path}'", Check, $"'{preset.name}' could not be applied; the import settings are as they were");

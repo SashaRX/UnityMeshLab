@@ -236,6 +236,7 @@ namespace SashaRX.UnityMeshLab
                 else record.Remove("result_in_short");
             }
             record.Remove("kept");
+            CommandRun.LogInShort(record);
             return record;
         }
 

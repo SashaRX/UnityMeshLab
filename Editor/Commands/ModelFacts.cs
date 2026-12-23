@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             run.StartJob(new UiJob("Agent: Inspect a Model").InSlices("Reading the model", () => Steps(root, target, facts)),
                 outcome =>
                 {
-                    if (outcome == UiJobOutcome.Done) run.Answer($"{facts["triangles_of_the_first_level"]} triangles in the first level, {MeshValidation.Plural((int)facts["mesh_count"], "mesh", "meshes")} in all.", facts);
+                    if (outcome == UiJobOutcome.Done) run.Answer($"{facts["triangles_of_the_first_level"]} triangles in the first level, {MeshValidation.Plural((int)facts["mesh_count"], "mesh", "meshes")} in all.", facts, brief: () => PrepareAnswers.Cut(facts));
                 });
         }
 
@@ -124,11 +124,12 @@ namespace SashaRX.UnityMeshLab
         // as it was turned there.
         static Matrix4x4 Upright(GameObject root)
         {
-            var stands = root.transform.localRotation;
+            var stands = root.transform.rotation;
             if (root.scene.IsValid() && !EditorUtility.IsPersistent(root))
             {
+                // Of a part of a model too: how it stands in its file, with the turn of the nodes over it.
                 var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(root);
-                stands = source != null && source.transform.parent == null ? source.transform.localRotation : Quaternion.identity;
+                stands = source != null ? source.transform.rotation : Quaternion.identity;
             }
             return Matrix4x4.TRS(Vector3.zero, stands, root.transform.lossyScale) * root.transform.worldToLocalMatrix;
         }
