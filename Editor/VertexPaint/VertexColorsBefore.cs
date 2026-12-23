@@ -102,16 +102,27 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The colours the stack starts from on a mesh that carries <paramref name="now"/> (null: none), in
-        /// <paramref name="start"/>. <paramref name="lastStands"/>: what the last write put there is on the mesh.
+        /// <paramref name="start"/>: by the first of <paramref name="keys"/> whose record knows these colours.
+        /// <paramref name="lastStands"/>: what the last write put there is on the mesh.
         /// </summary>
         internal Held Start(IEnumerable<string> keys, Color[] now, out Color[] start, out bool lastStands)
         {
+            var held = Held.Own;
+            foreach (string key in keys)
+            {
+                if (!passes.TryGetValue(key, out var kept)) continue;
+                held = StartFrom(kept, now, out start, out lastStands);
+                if (held != Held.Changed) return held;
+            }
             start = now;
             lastStands = false;
-            List<Pass> kept = null;
-            foreach (string key in keys)
-                if (passes.TryGetValue(key, out kept)) break;
-            if (kept == null) return Held.Own;
+            return held;
+        }
+
+        static Held StartFrom(List<Pass> kept, Color[] now, out Color[] start, out bool lastStands)
+        {
+            start = now;
+            lastStands = false;
             if (now == null) return kept.Any(p => p.before == null) ? Held.Own : Held.Changed;
 
             var from = new Pass[4];

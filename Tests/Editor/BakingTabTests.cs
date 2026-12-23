@@ -417,6 +417,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheRecordThatKnowsTheColoursIsTaken()
+        {
+            var record = new VertexColorsBefore();
+            record.Keep(new[] { "edit" }, Before, Before.Select(c => new Color(0f, c.g, c.b, c.a)).ToArray());
+            record.Keep(Key, Before, After);
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(new[] { "copy", "edit", Key[0] }, After, out var start, out bool stands));
+            CollectionAssert.AreEqual(Before, start);
+            Assert.IsTrue(stands);
+            Assert.AreEqual(VertexColorsBefore.Held.Changed, record.Start(new[] { "edit" }, After, out start, out _));
+            Assert.AreSame(After, start);
+        }
+
+        [Test]
         public void AChannelChangedAfterTheStackIsTakenAsItIsNow()
         {
             var record = new VertexColorsBefore();
@@ -503,38 +516,111 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(stack.ReadsColours);
         }
 
+        // A byte of a colour, either way.
+        const float ByteStep = 2f / 255f;
+
+        // The tab with a mesh of .8 grey under a stack that halves the colours there.
+        VertexColorBakingTool Halving(out MeshEntry entry)
+        {
+            var tool = Painted(out entry);
+            entry.originalMesh.colors = Enumerable.Repeat(new Color(.8f, .8f, .8f, 1f), 3).ToArray();
+            var stack = VertexColorStack.Solid(new Color(.5f, .5f, .5f, 1f));
+            stack.startFromExisting = true;
+            stack.layers[0].blend = VertexColorBlend.Multiply;
+            Set(tool, "layerStack", stack);
+            return tool;
+        }
+
+        // The meshes read anew and the stack worked out for them, as the ticks do it: the red of the first vertex.
+        static float ReadAgain(VertexColorBakingTool tool)
+        {
+            Call(tool, "ForgetLayers");
+            tool.CheckLayerTargetsNow();
+            Set(tool, "layerResultMeshes", 0);
+            Set(tool, "layerChangedMeshes", 0);
+            var model = tool.ReadLayerModel();
+            var colours = VertexColorStackEval.Evaluate(Get<VertexColorStack>(tool, "layerStack"), model);
+            Set(tool, "layerModel", model);
+            Set(tool, "layerColors", colours);
+            Set(tool, "layerDirty", false);
+            return colours[0][0].r;
+        }
+
         // Applied, left, read again: the same colours come out, not the stack laid over its own result.
         [Test]
         public void AStackAppliedAndReadAgainIsNotLaidOnTwice()
         {
-            var tool = Painted(out var entry);
+            var tool = Halving(out var entry);
             try
             {
                 var mesh = entry.originalMesh;
-                mesh.colors = Enumerable.Repeat(new Color(.8f, .8f, .8f, 1f), 3).ToArray();
-                var stack = VertexColorStack.Solid(new Color(.5f, .5f, .5f, 1f));
-                stack.startFromExisting = true;
-                stack.layers[0].blend = VertexColorBlend.Multiply;
-                Set(tool, "layerStack", stack);
-                Color[] WorkedOut()
-                {
-                    tool.CheckLayerTargetsNow();
-                    var model = tool.ReadLayerModel();
-                    var colours = VertexColorStackEval.Evaluate(stack, model);
-                    Set(tool, "layerModel", model);
-                    Set(tool, "layerColors", colours);
-                    Set(tool, "layerDirty", false);
-                    return colours[0];
-                }
-                Call(tool, "ForgetLayers");
-                Assert.AreEqual(.4f, WorkedOut()[0].r, 2f / 255f);
+                Assert.AreEqual(.4f, ReadAgain(tool), ByteStep);
                 Call(tool, "ApplyLayers");
-                Assert.AreEqual(.4f, mesh.colors[0].r, 2f / 255f, "The mesh holds the result");
+                Assert.AreEqual(.4f, mesh.colors[0].r, ByteStep, "The mesh holds the result");
 
-                Call(tool, "ForgetLayers");
-                Assert.AreEqual(.4f, WorkedOut()[0].r, 2f / 255f);
+                Assert.AreEqual(.4f, ReadAgain(tool), ByteStep);
                 Call(tool, "ApplyLayers");
-                Assert.AreEqual(.4f, mesh.colors[0].r, 2f / 255f, "Applied twice is as applied once");
+                Assert.AreEqual(.4f, mesh.colors[0].r, ByteStep, "Applied twice is as applied once");
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
+        // UV2 Transfer shows the model through copies of its meshes: a copy of a painted one carries the result and has no
+        // record of its own.
+        [Test]
+        public void ACopyOfAPaintedMeshIsNotPaintedAgain()
+        {
+            var tool = Halving(out var entry);
+            try
+            {
+                ReadAgain(tool);
+                Call(tool, "ApplyLayers");
+                var copy = Object.Instantiate(entry.originalMesh);
+                owned.Add(copy);
+                entry.transferredMesh = copy;
+                Assert.AreEqual(.4f, ReadAgain(tool), ByteStep);
+                Assert.AreEqual(1, Get<int>(tool, "layerResultMeshes"), "It is said that the mesh holds the result");
+
+                // While the model is not read, the variants ask for the colours before by mesh.
+                Call(tool, "ForgetLayers");
+                var input = (Dictionary<Mesh, Color[]>)typeof(VertexColorBakingTool).GetMethod("LayerStackInput", Private)
+                    .Invoke(tool, new object[] { new List<MeshEntry> { entry } });
+                Assert.AreEqual(.8f, input[copy][0].r, ByteStep);
+
+                // Welded: the colours before are of other vertices, so the copy's own are taken, with the warning.
+                var welded = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.one }, triangles = new[] { 0, 2, 1, 1, 2, 3 } };
+                welded.colors = Enumerable.Repeat(copy.colors[0], 4).ToArray();
+                welded.RecalculateNormals();
+                owned.Add(welded);
+                entry.transferredMesh = welded;
+                ReadAgain(tool);
+                Assert.AreEqual(1, Get<int>(tool, "layerChangedMeshes"));
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
+        // A save writes the colours into an unsaved edit of the mesh as well: the edit is known as holding them.
+        [Test]
+        public void AnEditThatTakesTheSavedColoursKeepsTheOnesBefore()
+        {
+            var tool = Halving(out var entry);
+            try
+            {
+                var edit = Object.Instantiate(entry.fbxMesh);
+                owned.Add(edit);
+                entry.originalMesh = entry.sceneEditMesh = edit;
+                ReadAgain(tool);
+                Set(tool, "layerInUse", true);
+                // The mesh of the test comes from no file.
+                var asked = Asked(("", null));
+                Set(asked, "kind", VertexColorBakingTool.BakeKind.Layers);
+                Call(tool, "AskColours", asked);
+                Call(tool, "SaveEnded", asked, Written(""));
+
+                var saved = Enumerable.Repeat(new Color(.4f, .4f, .4f, 1f), 3).ToArray();
+                Assert.AreEqual(VertexColorsBefore.Held.Result, Get<VertexColorsBefore>(tool, "layerBefore")
+                    .Start(new[] { "id:" + edit.GetInstanceID() }, saved, out var start, out _));
+                Assert.AreEqual(.8f, start[0].r, ByteStep);
             }
             finally { Call(tool, "ForgetLayers"); }
         }

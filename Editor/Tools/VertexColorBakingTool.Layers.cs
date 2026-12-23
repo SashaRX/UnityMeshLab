@@ -411,6 +411,11 @@ namespace SashaRX.UnityMeshLab
             return keys;
         }
 
+        // The same for a mesh of an entry, then for the entry's other meshes: a copy a transfer, a weld or an edit made of a
+        // mesh that holds the stack's result carries that result, and has no record of its own.
+        IEnumerable<string> ColourKeysOf(MeshEntry e, Mesh mesh) =>
+            MeshesOf(e).Prepend(mesh).Append(e.sceneEditMesh).Where(of => of != null).Distinct().SelectMany(of => ColourKeys(of, e.renderer));
+
         static bool IsLastingKey(string key) => !key.StartsWith(SessionKey, StringComparison.Ordinal);
 
         void EditStack(VertexColorStack stack)
@@ -1126,7 +1131,7 @@ namespace SashaRX.UnityMeshLab
             var read = VertexPaintMesh.Read(source, worldToModel * e.renderer.transform.localToWorldMatrix, hierarchyMode ? 0 : e.lodIndex, index);
             layerCarried.Add(read.colors);
             if (layerBefore.IsEmpty) return read;
-            var held = layerBefore.Start(ColourKeys(source, e.renderer), read.colors, out read.colors, out bool lastStands);
+            var held = layerBefore.Start(ColourKeysOf(e, source), read.colors, out read.colors, out bool lastStands);
             if (held == VertexColorsBefore.Held.Result) layerResultMeshes++;
             else if (held == VertexColorsBefore.Held.Changed) layerChangedMeshes++;
             layerLastStands |= lastStands;
@@ -1423,8 +1428,12 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = layerTargets[i];
                 string path = AssetDatabase.GetAssetPath(e.fbxMesh);
-                if (asked.files.ContainsKey(path) && IsSaveEntry(e) && seen.Add(e.fbxMesh))
-                    asked.colours.Add((path, ColourKeys(e.fbxMesh, e.renderer), layerModel.meshes[i].colors, layerColors[i]));
+                if (!asked.files.ContainsKey(path) || !IsSaveEntry(e)) continue;
+                var keys = seen.Add(e.fbxMesh) ? ColourKeys(e.fbxMesh, e.renderer) : new List<string>();
+                // An unsaved edit of the mesh takes the saved colours too (MeshAssetOperations.SyncSceneEditChannels).
+                if (e.sceneEditMesh != null && e.sceneEditMesh.vertexCount == layerColors[i]?.Length)
+                    keys.AddRange(ColourKeys(e.sceneEditMesh, e.renderer));
+                if (keys.Count > 0) asked.colours.Add((path, keys, layerModel.meshes[i].colors, layerColors[i]));
             }
         }
 
@@ -1492,7 +1501,7 @@ namespace SashaRX.UnityMeshLab
                 if (layerBefore.IsEmpty) return null;
                 foreach (var e in entries)
                     foreach (var mesh in MeshesOf(e))
-                        if (mesh != null && !input.ContainsKey(mesh) && layerBefore.Start(ColourKeys(mesh, e.renderer),
+                        if (mesh != null && !input.ContainsKey(mesh) && layerBefore.Start(ColourKeysOf(e, mesh),
                                 ColoursOf(mesh), out var start, out _) == VertexColorsBefore.Held.Result) input[mesh] = start;
                 return input;
             }
