@@ -640,6 +640,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(glazed[0].glazed);
         }
 
+        // Lights each a little deeper than the last do not add up to one window across planes, in either order.
+        [Test]
+        public void LightsSteppingOutOfThePlaneAreNotOneWindow()
+        {
+            var lights = new[] { Light(0f, 1f, 1f, 1.2f), Light(1.375f, 1f, 1.5f, 1.2f, depth: .1875f), Light(3.25f, 1f, 2f, 1.2f, depth: .375f) };
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(lights).Count);
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(lights.Reverse().ToArray()).Count);
+        }
+
         // Each light's frame is read from its own cells and can be turned a little from its neighbour's.
         [Test]
         public void TwoLightsAreOneWindowInEitherOrder()

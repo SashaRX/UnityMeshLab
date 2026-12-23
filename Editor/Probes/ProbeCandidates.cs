@@ -1264,7 +1264,11 @@ namespace SashaRX.UnityMeshLab
                 for (int a = 0; a < whole.Count && !joined; a++)
                     for (int b = a + 1; b < whole.Count && !joined; b++)
                     {
-                        if (!OneWindow(whole[a].box, whole[b].box))
+                        // Every light of the one in the plane of every light of the other: steps of a bar from light to
+                        // light do not add up to another plane.
+                        var others = whole[b].parts;
+                        if (!OneWindow(whole[a].box, whole[b].box)
+                            || whole[a].parts.Any(part => others.Any(other => Mathf.Abs(Vector3.Dot(other.center - part.center, part.inward)) > WindowBar)))
                             continue;
                         var parts = whole[a].parts;
                         parts.AddRange(whole[b].parts);
