@@ -2516,6 +2516,9 @@ namespace SashaRX.UnityMeshLab
         // maps that name to the asset. Other slots and other nodes are left as they are.
         static int ReplaceSlots(FbxScene scene, FbxNode node, string uvSetMesh, int[] slots, Material[] materials, Material[] replaced, Options options)
         {
+            // A node without materials has no slot, and RequireMaterials refused every change that would need one: what
+            // is left is a renderer with an empty slot more than the import gives it, which the file has no place for.
+            if (slots == null) return 0;
             // Submeshes sharing a slot must all ask for one material, changed or not: the slot
             // can hold only one. A submesh no polygon tells about (-1) holds no slot.
             var wanted = new Dictionary<int, Material>();

@@ -906,6 +906,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(FbxStructureEdit.FindNodes(scene, key + "_COL"));
         }
 
+        // A renderer given an empty slot more than its import has, on a node the file gives no material: the import shows
+        // Unity's default there, and the file has no slot to write.
+        [Test]
+        public void Structure_AnEmptySlotMoreOnANodeWithoutMaterials_ChangesNothing()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            const string name = "Rock_LOD0_COL_Hull0";
+            var node = FbxStructureEdit.FindNodes(document.Scene, name).Single();
+            Assert.AreEqual(0, node.GetMaterialCount());
+            var (positions, triangles) = SimulatedImport(node.GetMesh());
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                [name] = new FbxChannelWrite.Tagged {
+                    ordinal = document.Meshes.IndexOf(node.GetMesh()), cornerPositions = positions, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            var shown = new UnityEngine.Material(UnityEngine.Shader.Find("Standard"));
+            try
+            {
+                using var plan = new FbxStructurePlan();
+                plan.materials.Add(new FbxStructurePlan.MaterialEdit { meshName = name, nodeName = name,
+                    materials = new[] { shown, null }, replaced = new[] { shown } });
+                Assert.AreEqual(0, FbxStructureWrite.Apply(document, tagged, plan,
+                    new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+                Assert.AreEqual(0, node.GetMaterialCount());
+            }
+            finally { UnityEngine.Object.DestroyImmediate(shown); }
+        }
+
         [Test]
         public void Structure_ASaveThatOnlyRemoves_TakesTheNodesOfItsKeysOutOfTheFile()
         {
