@@ -1029,7 +1029,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (now.Count != then.Length) return false;
             for (int i = 0; i < then.Length; i++)
-                if (now[i] != then[i]) return false;
+                if (!now[i].Equals(then[i])) return false;
             return true;
         }
 
