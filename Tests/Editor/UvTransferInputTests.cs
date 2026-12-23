@@ -55,6 +55,9 @@ namespace SashaRX.UnityMeshLab.Tests
                     if (entry.originalMesh && entry.originalMesh != entry.fbxMesh) Object.DestroyImmediate(entry.originalMesh);
                 }
             if (root) Object.DestroyImmediate(root);
+            // Both are kept in the project's user settings.
+            UvTransferInputPreparation.Keep(new[] { path });
+            UvTransferTriedImports.Forget(new[] { path });
             if (folder != null) AssetDatabase.DeleteAsset(folder);
         }
 
@@ -194,6 +197,44 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GenerateLightmapUvsTurnedOffForANewUv2IsPutBackAfterARestartToo()
+        {
+            void Generate(bool on)
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.generateSecondaryUV = on;
+                importer.SaveAndReimport();
+            }
+            UvTransferInputPreparation.Remember(path, (ModelImporter)AssetImporter.GetAtPath(path), generateUv2: true);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "nothing was on");
+            Generate(true);
+            UvTransferInputPreparation.Remember(path, (ModelImporter)AssetImporter.GetAtPath(path), generateUv2: true);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "not turned off yet");
+            Generate(false);
+
+            // The script domain starts empty after a restart: what is known then is what the settings file holds.
+            typeof(UvTransferInputPreparation).GetField("memory", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
+            Assert.AreEqual("Generate Lightmap UVs", UvTransferInputPreparation.TurnedOffWords(path));
+            UvTransferInputPreparation.PutBack(path);
+            Assert.IsTrue(((ModelImporter)AssetImporter.GetAtPath(path)).generateSecondaryUV);
+            Assert.IsEmpty(UvTransferInputPreparation.TurnedOffWords(path), "nothing left to put back");
+        }
+
+        [Test]
+        public void ASettingTurnedOnAgainByHandIsLeftAsItIs()
+        {
+            SetImport(ModelImporterMeshCompression.High, false, true);
+            Assert.IsTrue(workflow.PrepareTransferInputs());
+            Assert.AreEqual("Mesh Compression (High), Weld Vertices", UvTransferInputPreparation.TurnedOffWords(path));
+            SetImport(ModelImporterMeshCompression.Low, false, false);
+            Assert.AreEqual("Weld Vertices", UvTransferInputPreparation.TurnedOffWords(path));
+            UvTransferInputPreparation.PutBack(path);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+            Assert.AreEqual(ModelImporterMeshCompression.Low, importer.meshCompression, "the user's own choice since");
+            Assert.IsTrue(importer.weldVertices);
+        }
+
+        [Test]
         public void ATriedUv2IsKnownUntilTheFilesNextImport()
         {
             void Import() => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
@@ -202,6 +243,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(UvTransferTriedImports.Holds(path), "the import that puts it on keeps it");
             Import();
             Assert.IsFalse(UvTransferTriedImports.Holds(path), "any other import takes it off");
+        }
+
+        [Test]
+        public void WhatWasTriedIsKeptAsLongAsTheImportThatShowsIt()
+        {
+            var entries = new System.Collections.Generic.List<MeshUv2Entry> { new MeshUv2Entry { meshName = "Part_LOD0", uv2 = new[] { new Vector2(.25f, .5f) } } };
+            UvTransferTriedImports.KeepEntries(path, entries);
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path), "nothing is on the model outside a try");
+            UvTransferTriedImports.Try(new[] { path }, () => UvTransferTriedImports.KeepEntries(path, entries));
+            var kept = UvTransferTriedImports.Entries(path).Single();
+            Assert.AreEqual("Part_LOD0", kept.meshName);
+            CollectionAssert.AreEqual(entries[0].uv2, kept.uv2);
+
+            UvTransferTriedImports.Forget(new[] { path });
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path));
+            UvTransferTriedImports.Try(new[] { path }, () => { });
+            Assert.IsEmpty(UvTransferTriedImports.Entries(path), "the next try starts from nothing");
         }
 
         [Test]

@@ -111,7 +111,14 @@ namespace SashaRX.UnityMeshLab
                 {
                     var imp = AssetImporter.GetAtPath(p) as ModelImporter;
                     if (imp == null) continue;
-                    if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
+                    // The import that follows runs with these settings off: what is on now is noted, to be put back when
+                    // the UV2 does not stay.
+                    UvTransferInputPreparation.Remember(p, imp, generateUv2: true);
+                    if (imp.generateSecondaryUV)
+                    {
+                        imp.generateSecondaryUV = false;
+                        UvtLog.Info($"[Apply] Generate Lightmap UVs turned off in the import settings of '{p}': it would replace the new UV2.");
+                    }
                     FbxExport.ReimportWithoutSidecars(p, imp.SaveAndReimport);
                 }
                 foreach (var e in ctx.MeshEntries)
@@ -2798,6 +2805,8 @@ namespace SashaRX.UnityMeshLab
                     // the user's original settings (possibly keepQuads=false, globalScale=0.01,
                     // generateSecondaryUV=true) and restoring it as-is would undo every flag.
                     // peek mode skips the second SaveAndReimport when nothing drifted.
+                    // The settings are off for the UV2 the file now holds, and are no longer offered back.
+                    if (groupSucceeded && sidecarEntries.Count > 0) UvTransferInputPreparation.Keep(new[] { sourceFbxPath });
                     if (groupSucceeded &&
                         Uv2AssetPostprocessor.PrepareImportSettings(sourceFbxPath, force: true, peek: true, lockForFbxOverwrite: true))
                     {

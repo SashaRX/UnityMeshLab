@@ -745,6 +745,9 @@ namespace SashaRX.UnityMeshLab
             if (configured && !isVariant)
                 foreach (var entry in entryList)
                     if (entry?.fbxMesh != null) VertexChannels.ForgetWritten(entry.fbxMesh);
+            // The UV1 now in the file was made for the import as it is: the settings turned off for it are no longer
+            // offered back, whichever tab the save was made from.
+            if (uv1Written && !isVariant) UvTransferInputPreparation.Keep(new[] { targetFbxPath });
             run.outcome = configured ? FbxWriteOutcome.Written : FbxWriteOutcome.WrittenUnconfigured;
             run.over = true;
         }
