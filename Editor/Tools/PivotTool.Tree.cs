@@ -537,18 +537,29 @@ namespace SashaRX.UnityMeshLab
                 Say(Place.Tree, UiState.Error, "The model's root stands for the file: it cannot be deleted");
                 return;
             }
-            string named = Named(ids);
-            bool allNew = ids.All(id => PivotHierarchyDraft.IsNew(draft.Items[id])), heldNodes = ids.Any(draft.HoldsModelNodes);
-            int below = keepChildren ? 0 : ids.Sum(id => draft.Walk(id).Count() - 1), above = draft.Items[ids[0]].parent;
+            // The model's nodes among the picked ones leave the FBX; a new empty node was never in it, and gives back the model's nodes in it.
+            var leaving = ids.Where(id => !PivotHierarchyDraft.IsNew(draft.Items[id])).ToList();
+            var gone = ids.Except(leaving).ToList();
+            string named = leaving.Count > 0 ? Named(leaving) : null;
+            string namedGone = gone.Count == 0 ? null : gone.Count == 1 ? $"The new empty node {Named(gone)} is gone" : $"{gone.Count} new empty nodes are gone";
+            bool heldNodes = gone.Any(draft.HoldsModelNodes);
+            int before = draft.DeletedCount, above = draft.Items[ids[0]].parent;
             ChangeTree(() =>
             {
                 string why = ids.Select(id => draft.Delete(id, keepChildren)).FirstOrDefault(refusal => refusal != null);
                 // What stood over them is picked next, as in the Hierarchy.
                 if (why == null) PickRow(InTree(above) ? above : 0);
                 return why;
-            }, () => allNew
-                ? $"{named} {(ids.Count == 1 ? "is" : "are")} gone" + (heldNodes ? "; the model's nodes in it went back up" : "")
-                : $"{named}{(below > 0 ? $" and {below} node(s) below" : keepChildren ? " (its children kept)" : "")} leave the FBX with Apply Names & Hierarchy");
+            }, () =>
+            {
+                int below = draft.DeletedCount - before - leaving.Count;
+                string left = named == null ? null
+                    : $"{named}{(below > 0 ? $" and {below} node(s) below" : keepChildren ? " (its children kept)" : "")} " +
+                      $"{(leaving.Count == 1 && below == 0 ? "leaves" : "leave")} the FBX with Apply Names & Hierarchy";
+                string taken = namedGone == null ? null
+                    : namedGone + (heldNodes ? $"; the model's nodes in {(gone.Count == 1 ? "it" : "them")} went back up" : "");
+                return string.Join(". ", new[] { left, taken }.Where(said => said != null));
+            });
         }
 
         void StartRenaming(int id)
