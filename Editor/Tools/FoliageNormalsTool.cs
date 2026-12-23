@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab
         FoliageNormalTransfer.Diagnostics keptResult;
         // What the last Apply or save did, until the next run.
         string outcome;
+        internal string Outcome => outcome;
         UiState outcomeState;
         bool outcomeCarried;
 
@@ -196,7 +197,7 @@ namespace SashaRX.UnityMeshLab
                 AssemblyReloadEvents.beforeAssemblyReload += Clear;
                 reloadHooked = true;
             }
-            FollowSelection();
+            FollowWaitingSelection();
             // The result was kept while the tab was away; a plant changed in the scene meanwhile drops it.
             ResultChanged();
             if (!pipeline.IsRunning)
@@ -284,7 +285,7 @@ namespace SashaRX.UnityMeshLab
             {
                 heldBack = false;
                 lastSelection = null;
-                FollowSelection();
+                FollowWaitingSelection();
             }
             if (pipeline.IsRunning)
             {
@@ -404,6 +405,16 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             SetRoot(next);
+        }
+
+        // The plant selected during a run, or while the tab was away, takes the tab: why the run of the last plant failed
+        // goes with that plant, so it is said beside the new one, by the old one's name.
+        void FollowWaitingSelection()
+        {
+            var last = root;
+            string failure = pipeline.Failure;
+            FollowSelection();
+            if (failure != null && last && root != last) Tell(UiState.Error, $"'{last.name}': {FoliageNormalsWords.Failure(failure)}");
         }
 
         // ── What is only in memory (the window keeps the model meanwhile) ──

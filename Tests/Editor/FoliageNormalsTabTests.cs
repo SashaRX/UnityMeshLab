@@ -146,6 +146,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator AFailureOfThePlantLeftBehindIsSaidByItsName()
+        {
+            using var first = new FoliageNormalTransferTests.Fixture();
+            using var second = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            first.root.name = "Oak";
+            Selection.activeGameObject = first.root;
+            tool.OnActivate(null, null);
+            tool.settings.proxyRadiusScale = 3; // the shape well away from every leaf
+            tool.settings.maxTransferDistance = 1e-6f;
+            LogAssert.Expect(LogType.Error, new Regex("No normals transferred"));
+            var task = tool.Run(Stage.Transfer);
+            Selection.activeGameObject = second.root;
+            tool.FollowSelection();
+            Assert.AreSame(first.root, tool.root, "the run goes on for its plant");
+            yield return FoliageNormalsToolTests.Await(task);
+            for (int i = 0; i < 10 && tool.root != second.root; i++) yield return null;
+            Assert.AreSame(second.root, tool.root);
+            Assert.IsNull(tool.pipeline.Failure);
+            Assert.That(tool.Outcome, Does.StartWith("'Oak': No leaf is near enough"));
+            tool.SetRoot(first.root);
+            Assert.IsNull(tool.Outcome, "said once, beside the plant that took the tab");
+        }
+
+        [UnityTest]
         public IEnumerator ARunAfterApplyToSceneReadsTheModelsOwnNormals()
         {
             using var leaf = new FoliageNormalTransferTests.Fixture();
