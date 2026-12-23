@@ -21,8 +21,10 @@ Caps and Bridges:
 | Lids when joining fails | `bridgeCapFallback`, [separate Caps after a refused Bridge](BRIDGE.md#optional-planar-caps-after-bridge-refusal-revision-13) |
 | Fit to original | `solve`, called Solve in the measurements |
 
-The last four stand in the stage's Fine-tuning. Ambiguous partners, unsupported geometry
-and exhausted search budgets leave the affected rims open.
+The last four stand in the stage's Fine-tuning. Unsupported geometry and exhausted search
+budgets leave the affected rims open. So do ambiguous partners, unless **Lids when joining
+fails** is on: then each rim is tried with a flat lid of its own, and stays open where that
+is refused too.
 
 ## Revision 16: many rims, curved disks and thin skin pairs
 

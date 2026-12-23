@@ -9,6 +9,7 @@ Clone the repository into the `Packages/` folder of a Unity 6 project. Unity the
 ```bash
 cd YourProject/Packages
 git clone https://github.com/SashaRX/UnityMeshLab.git com.sasharx.unitymeshlab
+cd com.sasharx.unitymeshlab
 ```
 
 The branch `upm` is what users install: main without the documentation (but for the guide), the tools, the native sources and the tests. CI makes it from every change on main; `Tools~/upm_package.sh` lists what goes into it. A new file at the root of the repository has to be put into one of its two lists.
@@ -44,7 +45,7 @@ To take real models through the whole chain (Prepare, UV2, LODs, the save into t
 | Workflow | What it does |
 |---|---|
 | Unity Package Checks | `.meta` files, `package.json`, the checks above but the last, the tests of two benches in `Tools~/` |
-| Unity Tests | The EditMode suite in shards on self-hosted runners, for every pull request and main |
+| Unity Tests | The EditMode suite in shards on self-hosted runners, for main and every pull request from a branch of this repository. A fork's pull request does not get them: run them [by hand](Tests/EDITMODE_CI.md#by-hand-on-windows) and say so in it |
 | SonarQube, Sonar Autofix, Sonar Backlog Report | Static analysis: the findings of a pull request on the lines it changed; a fix for them pushed to its branch; by hand, a report of what is open on main |
 | Build Native Libraries | Builds and tests `Native~/` on Windows, Linux and macOS; after a push, commits the binaries to the pushed branch |
 | Auto Version Bump | A patch version for each push to main that touches `Editor/`, `Plugins/`, `Native~/` or `Shaders/` |
