@@ -38,6 +38,25 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             Assert.AreEqual("5 holes: 4 closed, 1 still open (see the Holes view).", RemeshPipeline.HoleWords(true, 5, 4));
         }
 
+        [Test]
+        public void WhatStoppedInTheLibrarySendsToTheFieldsOnTheScreen()
+        {
+            string voxels = RemeshPipeline.ResolutionField(new RemeshSettings { sourceShape = RemeshShape.LOD0 });
+            string hull = RemeshPipeline.ResolutionField(new RemeshSettings { sourceShape = RemeshShape.Hull });
+            Assert.AreEqual("The new surface needs more than five million triangles. Lower 'Voxel resolution'.", RemeshNative.VoxelError(2, voxels));
+            Assert.AreEqual("The new surface came out empty. Raise 'Hull resolution'.", RemeshNative.VoxelError(3, hull));
+            StringAssert.EndsWith("Lower 'Space between islands' in Normals & UV, or take a larger 'Texture size'.", RemeshNative.UnwrapError(5));
+            StringAssert.EndsWith("Lower 'Maximum error' in Simplify.", RemeshNative.UnwrapError(3));
+        }
+
+        [Test]
+        public void ALibraryThatIsNotThereIsSaidToAUserAndNotToADeveloper()
+        {
+            StringAssert.EndsWith("Update the Mesh Lab package, then restart Unity.", NativeLibraryWords.Missing);
+            StringAssert.StartsWith(NativeLibraryWords.Missing, NativeLibraryWords.OtherVersion("remesh", 3, 4));
+            StringAssert.Contains("version 3 is loaded, 4 is needed", NativeLibraryWords.OtherVersion("remesh", 3, 4));
+        }
+
         [TestCase(.004, "0.4%")] [TestCase(.00001, "under 0.1%")] [TestCase(.25, "25%")] [TestCase(0, "0%")]
         public void AShareThatIsThereIsNeverSaidAsNothing(double share, string words) =>
             Assert.AreEqual(words, RemeshPipeline.Percent(share));

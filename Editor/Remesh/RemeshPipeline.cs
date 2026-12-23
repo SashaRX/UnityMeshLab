@@ -478,7 +478,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 droppedSmall += filtered.small; droppedThin += filtered.thin;
             }
-            if (captures.Count == 0) throw new InvalidOperationException("Every part is under the size limits, so nothing is left to remesh. Lower 'Skip parts under' and 'Skip rods under' in Remesh.");
+            if (captures.Count == 0) throw new InvalidOperationException("Every part is under the size limits, so nothing is left to remesh. Lower 'Skip parts under' and 'Skip rods under (voxels)' in Remesh.");
             // Build every selected closure before publishing this immutable working snapshot.
             // Remaining unselected boundaries are allowed here; solid Remesh checks them later.
             IProgress<string> progress = new Progress<string>(message => {
@@ -587,7 +587,7 @@ namespace SashaRX.UnityMeshLab
                     var supportIndices = node.support?.indices ?? captured.indices;
                     if (shape == RemeshShape.Hull) return Hull(captured, node.support, options, token, node.name);
                     var voxel = RemeshNative.VoxelizeCaptured(supportPositions, supportIndices, options, token, node.name,
-                        captured.positions, captured.indices, node.support);
+                        captured.positions, captured.indices, node.support, ResolutionField(options));
                     if (!options.trimToSource || voxel == null) {
                         if (voxel != null) RemeshGeometryDiagnostics.Capture(captured, voxel, voxel, options);
                         return voxel;
@@ -603,7 +603,7 @@ namespace SashaRX.UnityMeshLab
                     RemeshGeometryDiagnostics.Capture(captured, voxel, trim.mesh, options);
                     return trim.mesh;
                 }, token);
-                if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException("The remesh came out empty. Raise 'Voxel resolution', or lower the size limits in Remesh.");
+                if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException($"The remesh came out empty. Raise {ResolutionField(options)}, or lower the size limits in Remesh.");
                 node.voxelSyntheticFaces = await Task.Run(() => RemeshSyntheticFaces.Classify(node.voxel.positions,node.voxel.indices,node.support,token),token);
                 if (trim != null) {
                     if (trim.gaveUp) UvtLog.Warn(LogPrefix + (hierarchy ? node.name + ": " : "") + "Trim to original kept under a tenth of the remesh " +
@@ -809,11 +809,14 @@ namespace SashaRX.UnityMeshLab
             var coarse = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(options));
             coarse.voxelResolution = options.hullResolution; coarse.solve = false; coarse.shell = false;
             var voxel = RemeshNative.VoxelizeCaptured(support?.positions ?? captured.positions, support?.indices ?? captured.indices,
-                coarse, token, node, captured.positions, captured.indices, support);
+                coarse, token, node, captured.positions, captured.indices, support, ResolutionField(options));
             coarse.targetTriangles = options.hullTriangles; coarse.maximumError = 0.5f;
             coarse.regularize = RemeshRegularize.Strong; coarse.preserveFolds = false; coarse.pruneSmallParts = true;
             return RemeshNative.Simplify(voxel, coarse, token, out _);
         }
+
+        // The field that sets how fine the new surface is, by its name on the screen.
+        internal static string ResolutionField(RemeshSettings options) => options.sourceShape == RemeshShape.Hull ? "'Hull resolution'" : "'Voxel resolution'";
 
         async Task RunSimplify(RemeshSettings options, CancellationToken token)
         {
@@ -1077,7 +1080,7 @@ namespace SashaRX.UnityMeshLab
             if (anyTangent) mesh.tangents = unwrapped.tangents;
             else {
                 mesh.RecalculateTangents();
-                UvtLog.Warn("[Remesh] Native tangents missing; fell back to Unity's recalculation. Rebuild the native plugins for this commit.");
+                UvtLog.Warn("[Remesh] Native tangents missing; fell back to Unity's recalculation. " + NativeLibraryWords.Update);
             }
             tangents = mesh.tangents;
             return mesh;
