@@ -274,6 +274,8 @@ namespace SashaRX.UnityMeshLab
         int[] classCounts;
         string status = "";
         bool statusIsError;
+        // The status is the calculation's own line about the result shown: only there does "Not kept yet" speak of that result.
+        bool statusIsOfResult;
         int selected = -1;
         double lastRepaint;
         Vector2 scroll;
@@ -1147,7 +1149,7 @@ namespace SashaRX.UnityMeshLab
             if (error != null)
                 SetStatus("Error: " + (gaveBack ? error.TrimEnd('.', ' ') + ". The result from before stands." : error), true);
             else if (gaveBack)
-                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false);
+                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false, true);
             else if (result == null)
                 SetStatus(cancelled ? "Cancelled." : "The run gave no result.", false);
             else
@@ -1157,7 +1159,7 @@ namespace SashaRX.UnityMeshLab
                 string found = foundNow <= 0 ? ""
                     : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
                     : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
-                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false, true);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -1169,10 +1171,11 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void SetStatus(string text, bool error)
+        void SetStatus(string text, bool error, bool ofResult = false)
         {
             status = text;
             statusIsError = error;
+            statusIsOfResult = ofResult;
         }
 
         void SetResult(ProbeRunResult value)

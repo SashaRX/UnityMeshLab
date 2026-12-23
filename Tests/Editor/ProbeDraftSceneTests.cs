@@ -187,6 +187,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(ReadToolField<object>("before"));
         }
 
+        // "Not kept yet" is said of the calculation's result, never behind another message, where it would speak of that one.
+        [Test]
+        public void OnlyTheCalculationsOwnLineSaysThatItsResultIsNotKeptYet()
+        {
+            Select(b);
+            tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
+            StringAssert.Contains("Not kept yet", tool.StatusText);
+            CallTool("SetStatus", "Report saved: Library/report.txt", false, false);
+            Assert.AreEqual("Report saved: Library/report.txt", tool.StatusText);
+        }
+
         [Test]
         public void ANewResultTakesThePlaceOfTheOneFromBefore()
         {
