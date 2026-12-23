@@ -1443,9 +1443,10 @@ namespace SashaRX.UnityMeshLab
             if (any && same) KeepLayerBefore();
             else if (any) VertexColorStackStore.SaveColours(StackFolder, asked.stackKey, asked.coloursBefore, IsLastingKey);
             if (!same) return;
-            if (files.Count > 0 && files.Count >= asked.files.Count)
+            if (files.Count > 0 && files.Count >= asked.files.Count && asked.stackText == layerStackText)
             {
-                // All of it is in the files: the model is its own colours again until the stack is changed or shown.
+                // All of it is in the files: the model is its own colours again until the stack is changed or shown. A stack
+                // changed while the save ran stays in use.
                 appliedLayerMeshes.Clear();
                 layerInUse = false;
                 RestoreLayerPreview();

@@ -97,6 +97,9 @@ namespace SashaRX.UnityMeshLab
             internal BakeKind kind;
             // The models' own files, not new ones.
             internal bool overwritten;
+            // The result handed to the save: the window stays live meanwhile, and one adjusted since is not what was saved.
+            internal Dictionary<Mesh, float[]> values;
+            internal string stackText;
             // The models' own files the result goes into, each with the baked meshes whose values it takes.
             internal readonly Dictionary<string, List<Mesh>> files = new Dictionary<string, List<Mesh>>(StringComparer.OrdinalIgnoreCase);
             // One submesh of a mesh is written: the mesh's result stays unsaved.
@@ -111,7 +114,11 @@ namespace SashaRX.UnityMeshLab
 
         AskedSave AskSave(IEnumerable<MeshEntry> entries, bool overwriteSource)
         {
-            var asked = new AskedSave { kind = bakeKind, overwritten = overwriteSource, submeshOnly = applySelectedRendererOnly && applySelectedSubmeshOnly };
+            var asked = new AskedSave
+            {
+                kind = bakeKind, overwritten = overwriteSource, submeshOnly = applySelectedRendererOnly && applySelectedSubmeshOnly,
+                values = bakedFinalAO, stackText = layerStackText,
+            };
             foreach (var entry in entries)
             {
                 string path = AssetDatabase.GetAssetPath(entry.fbxMesh);
@@ -158,7 +165,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (asked.kind == BakeKind.AO)
             {
-                if (!asked.submeshOnly)
+                // An adjustment makes the values anew (ApplyBlurInternal).
+                if (!asked.submeshOnly && ReferenceEquals(asked.values, bakedFinalAO))
                     TakeAsSaved(end.saved.SelectMany(path => asked.files.TryGetValue(path, out var meshes) ? meshes : Enumerable.Empty<Mesh>()));
             }
             else if (asked.overwritten) LayersSaved(asked, end.saved);

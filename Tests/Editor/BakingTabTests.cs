@@ -122,6 +122,14 @@ namespace SashaRX.UnityMeshLab.Tests
             return asked;
         }
 
+        // The same for the result the tab holds now.
+        static object AskedNow(VertexColorBakingTool tool, Mesh crate)
+        {
+            var asked = Asked((CrateFile, crate));
+            Set(asked, "values", Get<Dictionary<Mesh, float[]>>(tool, "bakedFinalAO"));
+            return asked;
+        }
+
         [Test]
         public void ASaveEndsTheUnsavedWorkOfTheFilesItReachedAndOfNoOther()
         {
@@ -163,8 +171,53 @@ namespace SashaRX.UnityMeshLab.Tests
                 Call(tool, "FinalizeBake", new List<MeshEntry> { entry });
                 CollectionAssert.AreEquivalent(new[] { crate }, Get<HashSet<Mesh>>(tool, "aoUnsaved"));
 
-                Call(tool, "SaveEnded", Asked((CrateFile, crate)), Written(CrateFile));
+                Call(tool, "SaveEnded", AskedNow(tool, crate), Written(CrateFile));
                 Assert.IsNull(tool.Unsaved);
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
+        // The window stays live while several files are saved: what is adjusted meanwhile is in none of them.
+        [Test]
+        public void AResultAdjustedWhileItsSaveRunsIsNotCountedAsSaved()
+        {
+            var tool = Painted(out var entry);
+            try
+            {
+                var crate = entry.originalMesh;
+                Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.AO);
+                Set(tool, "bakedRawAO", new Dictionary<Mesh, float[]> { { crate, new[] { .2f, .4f, .6f } } });
+                Call(tool, "FinalizeBake", new List<MeshEntry> { entry });
+                var before = AskedNow(tool, crate);
+                Set(tool, "ppBrightness", .2f);
+                Call(tool, "AdjustChanged");
+                Call(tool, "SaveEnded", before, Written(CrateFile));
+                Assert.IsNotNull(tool.Unsaved, "The file holds the result from before the change");
+                StringAssert.Contains("Not saved yet: the result of 1 mesh", Get<(UiState state, string text)?>(tool, "applyOutcome").Value.text);
+
+                Call(tool, "SaveEnded", AskedNow(tool, crate), Written(CrateFile));
+                Assert.IsNull(tool.Unsaved);
+            }
+            finally { Call(tool, "ForgetLayers"); }
+        }
+
+        [Test]
+        public void AStackChangedWhileItsSaveRunsStaysInUse()
+        {
+            var tool = Painted(out _);
+            try
+            {
+                Set(tool, "layerInUse", true);
+                Set(tool, "layerStackText", "the stack as edited since");
+                var asked = Asked((CrateFile, null));
+                Set(asked, "kind", VertexColorBakingTool.BakeKind.Layers);
+                Set(asked, "stackText", "the stack as saved");
+                Call(tool, "SaveEnded", asked, Written(CrateFile));
+                Assert.IsTrue(Get<bool>(tool, "layerInUse"), "The file holds the stack from before the change");
+
+                Set(asked, "stackText", "the stack as edited since");
+                Call(tool, "SaveEnded", asked, Written(CrateFile));
+                Assert.IsFalse(Get<bool>(tool, "layerInUse"));
             }
             finally { Call(tool, "ForgetLayers"); }
         }
