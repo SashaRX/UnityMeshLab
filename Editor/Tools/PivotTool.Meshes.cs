@@ -1,6 +1,6 @@
 // PivotTool.Meshes.cs — reStruct's part Meshes: what is written into the FBX the moment its button is pressed. A mesh
-// split into its elements, meshes merged, a scale baked, a leaning part straightened (and, in PivotTool.Elements.cs,
-// picked elements taken out).
+// split into its pieces, meshes merged, a scale baked, a leaning part straightened (and, in PivotTool.Elements.cs,
+// picked pieces taken out).
 //
 // Every button is there for the row picked in the tree and says under itself what it does to that row, or why it cannot.
 // What stops them all alike (edits of the tree that wait, Prefab Mode, a mesh with unsaved changes) is said once, on top.
@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Change the meshes", () =>
             {
                 var item = PickedRow ?? draft.Root;
-                DrawWrite("Split Elements", SplitTooltip, $"'{Short(item.name)}' becomes one node per element (separate piece) of its mesh.",
+                DrawWrite(SplitLabel, SplitTooltip, $"'{Short(item.name)}' becomes one node per piece of its mesh (a stretch of its surface that touches no other).",
                     SplitProblem(item), WriteNowBlockedBy(item.source), () => StartSplit(item.source));
                 if (item.source == 0 && item.hasMesh) DrawRootMeshWay();
 
@@ -137,9 +137,11 @@ namespace SashaRX.UnityMeshLab
 
         // ── Split ──
 
+        const string SplitLabel = "Split into Pieces";
+
         const string SplitTooltip =
-            "Each element of the mesh (a piece whose polygons touch no other piece's), up to 64 of them, becomes a mesh of its own on a new node {name}_Part{N} " +
-            "under the picked one, at the same place, with its materials, UVs, normals and colours. The picked node stays, without a mesh.\n\n" +
+            "Each piece of the mesh (a stretch of its surface that touches no other) becomes a mesh of its own on a new node {name}_Part{N} under the picked one, " +
+            "at the same place, with its materials, UVs, normals and colours. The picked node stays, without a mesh. A mesh of more than 64 pieces is refused.\n\n" +
             "Scenes and prefabs that use the node's mesh themselves are named in the result. Undo does not take the file back (Show Backup).";
 
         static string SplitProblem(PivotHierarchyDraft.Item item)
@@ -165,8 +167,8 @@ namespace SashaRX.UnityMeshLab
             var item = draft.Items.FirstOrDefault(i => i.source == source);
             if (item == null || SplitProblem(item) != null || WriteNowBlockedBy(source) != null) return;
             string modelPath = target.fbxPath, path = FilePath(source), name = target.nodes[source].name;
-            RunMeshWrite(Place.Meshes, $"Splitting '{name}' into its elements", () => FbxNodeRename.SplitElements(modelPath, path),
-                $"'{name}' was not split", outcome => $"'{name}' is split into {outcome.renamed} element(s)", $"'{name}' split");
+            RunMeshWrite(Place.Meshes, $"Splitting '{name}' into its pieces", () => FbxNodeRename.SplitElements(modelPath, path),
+                $"'{name}' was not split", outcome => $"'{name}' is split into {outcome.renamed} piece(s)", $"'{name}' split");
 #endif
         }
 

@@ -500,7 +500,7 @@ namespace SashaRX.UnityMeshLab
                 if (several == 1 && item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeletePicked(true));
             }
             menu.AddSeparator("");
-            WritingItem(menu, "Split Elements", SplitProblem(item), item.source, StartSplit);
+            WritingItem(menu, SplitLabel, SplitProblem(item), item.source, StartSplit);
             WritingItem(menu, "Bake Scale", BakeScaleProblem(item), item.source, StartBakeScale);
             menu.AddSeparator("");
             menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));

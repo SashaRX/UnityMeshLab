@@ -1180,7 +1180,7 @@ namespace SashaRX.UnityMeshLab
         {
             string name = source.path ?? source.mesh.name;
             if (result.elementReports != null && result.elementReports.Count > 0)
-                UvtLog.Info($"Collision elements for {source.mesh.name}: {ElementSummary(result.elementReports)}");
+                UvtLog.Info($"Collision pieces for {source.mesh.name}: {ElementSummary(result.elementReports)}");
             if (result.closedOpening > 0)
                 UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
@@ -1220,7 +1220,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string ElementSummary(List<CollisionMeshBuilder.ElementReport> reports) =>
-            $"{reports.Count} elements: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
+            $"{reports.Count} pieces: {reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Box)} box, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.RemeshDecimate)} remesh, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Decimate)} decimate, " +
             $"{reports.Count(e => e.preparation == CollisionMeshBuilder.ElementPreparation.Source)} original; " +

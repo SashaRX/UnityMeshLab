@@ -396,6 +396,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.3f, field.edge, "An edge the user set stays");
         }
 
+        [Test]
+        public void AMasksTitleNamesItsFieldAsTheFieldsPopupDoes()
+        {
+            foreach (VertexColorFieldKind kind in Enum.GetValues(typeof(VertexColorFieldKind)))
+            {
+                var named = typeof(VertexColorFieldKind).GetField(kind.ToString()).GetCustomAttribute<InspectorNameAttribute>();
+                Assert.AreEqual(named?.displayName ?? kind.ToString(), VertexColorBakingTool.KindName(kind));
+            }
+            Assert.AreEqual("Piece", VertexColorBakingTool.KindName(VertexColorFieldKind.Element), "the word reStruct and Collision have for it");
+        }
+
         // The colours of a mesh: what they were, and what a stack that changes R alone made of them.
         static readonly Color[] Before = { new Color(.2f, .4f, .6f, 1f), new Color(.8f, .8f, .8f, 1f) };
         static readonly Color[] After = { new Color(.1f, .4f, .6f, 1f), new Color(.4f, .8f, .8f, 1f) };

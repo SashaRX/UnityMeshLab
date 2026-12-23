@@ -2028,7 +2028,7 @@ namespace SashaRX.UnityMeshLab
                     node.resultTriangles = result.triangles;
                     foreach (var shape in result.shapes)
                         pieces.Add(new Piece { part = part, positions = shape.positions, indices = shape.indices, convex = true });
-                    if (!quiet) UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} elements; " +
+                    if (!quiet) UvtLog.Info($"Collision compound for {part.path}: {result.boxes} boxes, {result.hulls} hulls from {result.elements} pieces; " +
                                 $"{result.absorbed} inside another, {result.leftOut} small ones left out.");
                     return;
                 }
@@ -2052,7 +2052,7 @@ namespace SashaRX.UnityMeshLab
                     piece.positions = result.positions;
                     piece.indices = result.indices;
                     if (!quiet) UvtLog.Info($"Collision proxy for {part.path}: {result.boxes} boxes, {result.hulls} hulls, {result.surfaces} surfaces " +
-                                $"from {result.elements} elements; {result.absorbed} inside another, {result.leftOut} small parts left out.");
+                                $"from {result.elements} pieces; {result.absorbed} inside another, {result.leftOut} small ones left out.");
                     break;
                 }
                 case CollisionPlan.Method.Wrap:
