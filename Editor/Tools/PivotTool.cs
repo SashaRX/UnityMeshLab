@@ -848,7 +848,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             UiSection.Draw("New pivot: " + Whose, DrawPivotFields,
-                "The point the picked node's pivot moves to: click it in the 3D view or the Scene view, or type it. Click another row of the tree to move another pivot.",
+                "The point the picked node's pivot moves to: click it in the 3D view or the Scene view, or type how far it moves. Click another row of the tree to move another pivot.",
                 "reStruct.Pivot");
             UiSection.Gap();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER

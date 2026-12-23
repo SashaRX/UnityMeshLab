@@ -178,7 +178,7 @@ namespace SashaRX.UnityMeshLab
         void OnPreviewLodPicked(int lod);
     }
 
-    /// <summary>Optional input before the shared viewport handles orbit and spot selection.</summary>
+    /// <summary>Optional input before the shared viewport handles orbit and spot selection, and before Pick and Holes of its bar.</summary>
     internal interface IUvTool3DInput
     {
         void On3DInput(MeshViewport3D view, UnityEngine.Event input);
