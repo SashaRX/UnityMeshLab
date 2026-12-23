@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -38,6 +39,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 state = VisibilityState.Hidden, samples = 32,
             };
             tool = new VisibilityTool();
+            // The switch is the user's, kept in the preferences: each test says which it is about.
+            KeepShadows(false);
         }
 
         [TearDown]
@@ -51,6 +54,12 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         void Set(string name, object value) => typeof(VisibilityTool).GetField(name, Private).SetValue(tool, value);
+
+        void KeepShadows(bool keep)
+        {
+            object state = typeof(VisibilityTool).GetField("state", Private).GetValue(tool);
+            state.GetType().GetField("keepShadows").SetValue(state, keep);
+        }
 
         void Toggle(bool on) => typeof(VisibilityTool).GetMethod("SetRenderers", Private).Invoke(tool,
             new object[] { new[] { result }, on, "Visibility test toggle" });
@@ -112,6 +121,38 @@ namespace SashaRX.UnityMeshLab.Tests
             Undo.PerformRedo();
             AssertEnabled(false);
         }
+
+        [Test]
+        public void AResultOutOfDateIsUsedOnceTheUserTakesItAsItIs()
+        {
+            Set("stale", true);
+            Toggle(false);
+            AssertEnabled(true);
+
+            Set("useStale", true);
+            Toggle(false);
+            AssertEnabled(false);
+        }
+
+        [Test]
+        public void ShadowsKeptLeaveTheRenderersCastingAndGetTheirFormerModeBack()
+        {
+            KeepShadows(true);
+            renderers[0].shadowCastingMode = ShadowCastingMode.TwoSided;
+            renderers[1].shadowCastingMode = ShadowCastingMode.Off;
+
+            Toggle(false);
+
+            Assert.IsTrue(renderers[0].enabled);
+            Assert.AreEqual(ShadowCastingMode.ShadowsOnly, renderers[0].shadowCastingMode);
+            Assert.IsFalse(renderers[1].enabled, "One that casts no shadow has none to keep.");
+
+            Toggle(true);
+
+            AssertEnabled(true);
+            Assert.AreEqual(ShadowCastingMode.TwoSided, renderers[0].shadowCastingMode);
+            Assert.AreEqual(ShadowCastingMode.Off, renderers[1].shadowCastingMode);
+        }
     }
 
     // The result list's order: its own (the hidden first), or by the column whose title was clicked.
@@ -148,6 +189,31 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Wall Pipe Barrel crate", Names(new UiSort { by = "Seen", descending = true }, wall, crate, pipe, barrel),
                 "Rows equal in the column keep the list's own order");
             Assert.AreEqual("Wall Pipe Barrel crate", Names(new UiSort { by = "State", descending = true }, wall, crate, pipe, barrel));
+        }
+
+        [Test]
+        public void WhatIsTooFarToTellComesAfterWhatWasFoundOut()
+        {
+            var wall = Row("Wall", VisibilityState.Visible, 90, 500);
+            var crate = Row("Crate", VisibilityState.Hidden, 0, 40);
+            var pipe = Row("Pipe", VisibilityState.MostlyHidden, 5, 2000);
+            var skyline = Row("Skyline", VisibilityState.Hidden, 0, 9000);
+            skyline.tooFar = true;
+
+            Assert.AreEqual("Crate Pipe Skyline Wall", Names(default, wall, skyline, pipe, crate));
+        }
+
+        [TestCase(nameof(VisibilityState.Hidden), 0, false, "0%", "Never seen")]
+        [TestCase(nameof(VisibilityState.Hidden), 0, true, "?", "Too far")]
+        [TestCase(nameof(VisibilityState.MostlyHidden), 0, false, "<1%", "Mostly hidden")]
+        [TestCase(nameof(VisibilityState.MostlyHidden), 7, false, "7%", "Mostly hidden")]
+        [TestCase(nameof(VisibilityState.Visible), 48, false, "48%", "Visible")]
+        public void ARowSaysWhatWasSeenOfIt(string state, int seen, bool tooFar, string share, string words)
+        {
+            var row = Row("Row", (VisibilityState)System.Enum.Parse(typeof(VisibilityState), state), seen, 1);
+            row.tooFar = tooFar;
+            Assert.AreEqual(share, VisibilityTool.SeenWords(row));
+            Assert.AreEqual(words, VisibilityTool.StateWords(row));
         }
     }
 }

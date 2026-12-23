@@ -1,10 +1,10 @@
 // VisibilityTool.cs — the Visibility tab: which objects of the open scenes the player never sees from anywhere they can
 // stand. The places come from the baked NavMesh, the eyes over them; each object (a LODGroup, a part of one whose first LOD
 // holds meshes of several names, or a renderer) is judged as a whole by points on its surface and straight lines to the eyes (VisibilityAnalysis), on a worker so the editor stays
-// usable. The list, filtered by state, name, seen share, triangles, size and distance, selects, frames and turns off the
-// hidden ones (their renderers, with Undo; colliders stay); the Scene view paints them in their state's colour and boxes them. Nothing in the scene changes until a renderer is turned off by hand.
-// Remove Never Seen takes the never seen meshes out for good: a Prefab Variant of each prefab without them, its LODGroups
-// listing what is left, saved beside the prefab and given to the scene's instances (HiddenMeshVariants).
+// usable. The list, filtered by state, name, seen share, triangles, size and distance, selects and frames the objects; the
+// Scene view paints them in their state's colour and boxes them. What is done with those never seen is in
+// VisibilityTool.Actions.cs, what keeps a result over a reload of the scripts in VisibilityTool.Kept.cs, the record of what
+// was turned off in VisibilityTurnedOff.cs. Nothing in the scene changes until a button there is pressed.
 
 using System;
 using System.Collections.Generic;
@@ -32,9 +32,11 @@ namespace SashaRX.UnityMeshLab
         sealed class State
         {
             public VisibilitySettings settings = new VisibilitySettings();
-            public bool showHidden = true, showMostly = true, showVisible;
-            // The settings' folds: what blocks the view, Fine-tuning.
+            public bool showHidden = true, showMostly = true, showVisible, showTooFar = true;
+            // The settings' folds: what blocks the view (where the box starts for who had it open), Fine-tuning.
             public bool showBlockers, showTuning;
+            // The objects turned off go on casting their shadows.
+            public bool keepShadows;
             public bool showInScene = true, showEyes;
             // The places that saw the selected object, marked in the Scene view.
             public bool showSeenFrom = true;
@@ -69,11 +71,12 @@ namespace SashaRX.UnityMeshLab
                 "and floors included, so hidden objects show from anywhere. A renderer turned off is not painted."),
         };
         static readonly GUIContent BoxesLabel = new GUIContent("Boxes", "A wire box in the state's colour around each listed object, drawn through walls.");
-        static readonly GUIContent PlacesLabel = new GUIContent("Places", "A line from each place on the NavMesh up to eye height: the places for the settings as they " +
-            "are, yellow where they are denser (at walls, corners, doorways, ledges), blue in the open.");
+        // One switch, in the settings and over the result: one name and one explanation.
+        static readonly GUIContent PlacesLabel = new GUIContent("Show places", "Draws in the Scene view where the player is tried: a line from each place on " +
+            "the floor up to eye height, for the settings as they are. Yellow: at walls, corners, doorways and ledges, where places stand closer. Blue: in the open.");
         static readonly GUIContent SeenFromLabel = new GUIContent("Who sees it", "Select a listed object (in the list or the Hierarchy): " +
-            "the places whose eyes saw it are marked in the Scene view, with lines to it. A point stops at the first eye that sees it, " +
-            "so these are the places found, not every one; with Render on the GPU, also those whose views showed it.");
+            "the places that saw it are marked in the Scene view, with lines to it. These are the places found, not every one: the search " +
+            "for a part of an object stops at the first place that sees it.");
         const int SeenFromLimit = 2000;
         const int PaintLimit = 6000;
         // Released with the posed meshes when the tab goes away or scripts reload (HideAndDontSave is never unloaded).
@@ -105,8 +108,10 @@ namespace SashaRX.UnityMeshLab
         VisibilityRaster raster;
         // The main thread's time per editor update spent rendering: the editor stays usable meanwhile.
         const double RenderSlice = .15;
-        // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off.
-        bool stale;
+        // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off, unless the
+        // user took it as good enough (useStale). staleWhy: what changed, in the words after "since this result".
+        bool stale, useStale;
+        string staleWhy;
         // Renderers the tab turned on or off, with what else of theirs bears on the view (materials, shadow mode) as it was:
         // a change of theirs that leaves that alone is the tab's own toggle or its Undo and does not make the result stale.
         readonly Dictionary<int, string> ownToggles = new Dictionary<int, string>();
@@ -131,11 +136,11 @@ namespace SashaRX.UnityMeshLab
         int seenPlaces;
         readonly List<VisibilityResult> listed = new List<VisibilityResult>();
         bool listDirty = true;
-        int hiddenCount, mostlyCount, visibleCount, underCount;
-        // The listed objects no place saw, counted with the list: what Remove Never Seen takes.
-        int listedHidden;
-        // The tab's job is Remove Never Seen, not a read of the open scenes.
-        bool removing;
+        int hiddenCount, mostlyCount, visibleCount, tooFarCount, underCount;
+        // Something the run judged is marked static: an object that is not may move, and its row says so.
+        bool anyStatic;
+        // The run in numbers (places, time, rays), for the fold of what it took into account.
+        string runDetails;
         string status = "";
         bool statusIsError;
         Vector2 scroll;
@@ -149,6 +154,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             SceneChanges(OnSceneChanged, true);
+            VisibilityKeptResult.TabWatches = true;
             SelectionChanges(OnSelectionChanged, true);
             // The tab's own renderer switches are no change to the scenes the kept places were read from.
             VisibilityWalkingCache.OwnToggles = ownToggles;
@@ -157,6 +163,8 @@ namespace SashaRX.UnityMeshLab
             Updates(PreviewStep, true);
             TurnedOffEvents(true);
             RefreshTurnedOff();
+            // After a reload of the scripts, Play Mode or a restart: the last result of the open scenes.
+            ScenesChanged();
             SceneView.RepaintAll();
         }
 
@@ -181,7 +189,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
+            VisibilityKeptResult.TabWatches = false;
             TurnedOffEvents(false);
+            StopKeeping();
         }
 
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
@@ -205,7 +215,8 @@ namespace SashaRX.UnityMeshLab
             if (!IsActive || Running) return;
             runSettings = state.settings.Clone();
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
-            runStale = false;
+            runStaleWhy = null;
+            needsRules = false;
             ownToggles.Clear();
             // Places read under player rules since changed in Project Settings are read again.
             if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
@@ -237,6 +248,7 @@ namespace SashaRX.UnityMeshLab
             if (scene == null)
             {
                 SetStatus(outcome == UiJobOutcome.Failed ? error.Message : reading.Error, true);
+                needsRules = reading.NoWalking;
                 return;
             }
 
@@ -253,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             if (settings.render) render = RenderOnMainThread;
             task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token, render), token);
             Updates(Poll, true);
-            SetStatus($"{scene.targets.Count} objects, {scene.ground.Length} places on the NavMesh, {scene.occluders.Length / 3:N0} blocking triangles.", false);
+            SetStatus($"Judging {scene.targets.Count:N0} objects from {scene.ground.Length:N0} places.", false);
         }
 
         // On the worker: hands the eyes to Poll and waits for the views, or for the run to be cancelled.
@@ -281,7 +293,7 @@ namespace SashaRX.UnityMeshLab
                     raster = VisibilityRaster.TryCreate(running, eyes, runSettings, progress, out string why);
                     if (raster == null)
                     {
-                        running.notes.Add($"The views could not be rendered on the GPU ({why}): every line of sight was cast as a ray, which is slower.");
+                        running.warnings.Add($"The views could not be rendered on the GPU ({why}): the run was slower, its result is as good.");
                         reply.TrySetResult(null);
                         DropRender();
                         return;
@@ -296,7 +308,7 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 UvtLog.Warn("[Visibility] Rendering the views failed, casting rays instead: " + ex.Message);
-                running?.notes.Add("Rendering the views on the GPU failed (" + ex.Message + "): every line of sight was cast as a ray.");
+                running?.warnings.Add("Rendering the views on the GPU failed (" + ex.Message + "): the run was slower, its result is as good.");
                 reply.TrySetResult(null);
                 DropRender();
             }
@@ -321,23 +333,48 @@ namespace SashaRX.UnityMeshLab
             SetStatus("Cancelling…", false);
         }
 
-        // A change during the run: the result it gives is stale from the start.
-        bool runStale;
+        // What changed during the run: the result it gives is out of date from the start. Null: nothing that matters.
+        string runStaleWhy;
+        // The run found no place the player walks: the scene rules say who the player is, and the error offers them.
+        bool needsRules;
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
             bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
-            if (!watched || !VisibilityScene.Outdated(ref stream, ownToggles)) return;
+            if (!watched) return;
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
             // light); a read under way has no region yet to tell by, and a failed one is tried again.
             if (preview.Reading || preview.Failed || preview.Walking == null
                 || VisibilityWalkingChanges.Touch(ref stream, ownToggles, new[] { preview.Walking }))
+            {
                 preview.SceneChanged();
-            if (!Running && (results == null || stale)) { Repaint(); return; }
-            // The result shown goes stale either way; a run in flight gives a stale one too.
-            if (results != null) stale = true;
-            if (Running) runStale = true;
+                Repaint();
+            }
+            string what = Running || (results != null && !stale) ? VisibilitySceneChanges.First(ref stream, ReadOf()) : null;
+            if (what == null) return;
+            // The result shown goes out of date either way; a run in flight gives one that is, too.
+            if (results != null) MarkStale(what);
+            if (Running) runStaleWhy ??= what;
             Repaint();
+        }
+
+        // What the run in flight read, or else the one whose result is shown. While the scenes are still being read it is not known.
+        VisibilitySceneChanges.Read ReadOf()
+        {
+            var scene = Running ? running : resultScene;
+            return new VisibilitySceneChanges.Read
+            {
+                renderers = scene?.readRenderers, materials = scene?.readMaterials, settings = Running ? runSettings : resultSettings, toggled = ownToggles,
+            };
+        }
+
+        // The first change is the one named: the result was good until it.
+        void MarkStale(string what)
+        {
+            if (stale) return;
+            stale = true;
+            staleWhy = what;
+            if (!EditorApplication.isPlaying) VisibilityKeptResult.Changed(what);
         }
 
         static void SceneChanges(ObjectChangeEvents.ObjectChangeEventsHandler handler, bool on)
@@ -378,12 +415,30 @@ namespace SashaRX.UnityMeshLab
                 SetStatus("The calculation failed: " + ex?.Message, true);
                 return;
             }
-            results = finished.Result;
             scene.ReleaseGeometry();
+            Take(finished.Result, scene, runSettings);
+            if (runStaleWhy != null) MarkStale(runStaleWhy);
+            int verified = byRender - trustedHidden;
+            string rendered = (verified > 0 ? $", {verified:N0} shown in no rendered view, verified from all eyes in reach" : "")
+                + (trustedHidden > 0 ? $", {trustedHidden:N0} shown in no rendered view, taken as hidden from their nearest eyes" : "");
+            runDetails = $"{results.Count:N0} objects judged from {scene.ground.Length:N0} places in {clock.Elapsed.TotalSeconds:0.0} s.";
+            string message = ResultWords();
+            UvtLog.Info($"[Visibility] {message} {runDetails} {rays:N0} rays{rendered}. {timing}");
+            SetStatus(message, false);
+            Keep(DateTime.Now);
+        }
+
+        // A result to show, from a run or as kept on disk.
+        void Take(List<VisibilityResult> found, VisibilityScene scene, VisibilitySettings settings)
+        {
             DropPosed();
-            stale = runStale;
+            results = found;
             resultScene = scene;
-            resultSettings = runSettings;
+            resultSettings = settings;
+            stale = useStale = false;
+            staleWhy = null;
+            // What the player partly sees is asked for anew with each result.
+            alsoMostly = false;
             eyeLines = null;
             byObject = null;
             listedSet.Clear();
@@ -391,14 +446,16 @@ namespace SashaRX.UnityMeshLab
             seenFor = null;
             listDirty = true;
             Count();
-            int verified = byRender - trustedHidden;
-            string rendered = (verified > 0 ? $", {verified} shown in no rendered view, verified from all eyes in reach" : "")
-                + (trustedHidden > 0 ? $", {trustedHidden} shown in no rendered view, taken as hidden from their nearest eyes" : "");
-            string message = $"{results.Count} objects from {scene.ground.Length} places in {clock.Elapsed.TotalSeconds:0.0} s ({rays:N0} rays{rendered}): " +
-                $"{hiddenCount} never seen ({underCount} under the ground), {mostlyCount} mostly hidden.";
-            UvtLog.Info("[Visibility] " + message + " " + timing);
-            SetStatus(message, false);
             SceneView.RepaintAll();
+        }
+
+        // What the run found, for the line under Calculate: the user waited for this.
+        string ResultWords()
+        {
+            string words = $"{hiddenCount:N0} never seen";
+            if (underCount > 0) words += $" ({underCount:N0} of them under the ground)";
+            words += $", {mostlyCount:N0} mostly hidden, {visibleCount:N0} visible";
+            return words + (tooFarCount > 0 ? $", {tooFarCount:N0} too far to tell." : ".");
         }
 
         // Where a run's time went, for the log: rendering, rays, the rays that proved objects hidden, the recent blockers' share.
@@ -456,11 +513,14 @@ namespace SashaRX.UnityMeshLab
 
         void Count()
         {
-            hiddenCount = mostlyCount = visibleCount = underCount = 0;
+            hiddenCount = mostlyCount = visibleCount = tooFarCount = underCount = 0;
+            anyStatic = false;
             if (results == null) return;
             foreach (var r in results)
             {
-                if (r.state == VisibilityState.Hidden) { hiddenCount++; if (r.underGround) underCount++; }
+                anyStatic |= r.target.isStatic;
+                if (r.NeverSeen) { hiddenCount++; if (r.underGround) underCount++; }
+                else if (r.state == VisibilityState.Hidden) tooFarCount++;
                 else if (r.state == VisibilityState.MostlyHidden) mostlyCount++;
                 else visibleCount++;
             }
@@ -470,11 +530,13 @@ namespace SashaRX.UnityMeshLab
 
         // ── Layout: the settings in a column on the left, the result on the right; a narrow window stacks them (UiColumns). ──
 
-        const string CalculateTooltip = "Reads the open scenes, then judges every object on a worker: the editor stays usable while it runs.";
-        static readonly GUIContent AboutLabel = new GUIContent("Finds the objects the player never sees.  (?)",
-            "Eyes stand over the places the player walks (the NavMesh), and each object (a LODGroup, a part of one, or a renderer) is seen when a straight " +
-            "line from a point on its surface reaches an eye. Glass, transparent materials and open doors do not block the view, and cutout " +
-            "ones (foliage, fences) let it through their holes, so a mistake leans to \"visible\". Nothing changes in the scene until you turn renderers off in the result (with Undo).");
+        const string CalculateTooltip = "Reads the open scenes and tries every object from every place the player can stand. It can take minutes on a " +
+            "large level: the editor stays usable, but moving, adding or changing objects meanwhile puts the result out of date. Nothing in the scene changes.";
+        static readonly GUIContent AboutLabel = new GUIContent("Finds the objects a walking player never sees from eye height. Cameras elsewhere " +
+            "(third person, top down, cutscenes, vehicles) are not tried.",
+            "Open every scene that stands in the level together in the game first. An object is seen when a straight line from its surface " +
+            "reaches the player's eye over a place the player can stand on. Glass and open doors do not block the view, and foliage and fences let it " +
+            "through their holes, so a mistake leans to \"visible\".");
         Vector2 settingsScroll;
 
         public void OnDrawWindowContent() => UiColumns.Draw("Visibility.Columns", ref settingsScroll, DrawSettingsColumn, DrawResultPane);
@@ -486,16 +548,18 @@ namespace SashaRX.UnityMeshLab
             var s = state.settings;
             using (new EditorGUI.DisabledScope(Running))
             {
-                UiSection.FoldBox("Visibility.Player", "Player", () => PlayerSummary(s), () => DrawPlayer(s));
-                UiSection.FoldBox("Visibility.Places", "Places", () => PlacesSummary(s), () => DrawPlaces(s));
-                UiSection.FoldBox("Visibility.Objects", "Objects", () => ObjectsSummary(s), () => DrawObjects(s));
-                if (UiSection.Fold(ref state.showBlockers, "What blocks the view", BlockersSummary(s)))
-                    UiSection.Draw(null, () => DrawBlockers(s));
+                Box("Visibility.Player", "Player", VisibilitySettings.Part.Player, () => PlayerSummary(s), () => DrawPlayer(s));
+                Box("Visibility.Places", "Places", VisibilitySettings.Part.Places, () => PlacesSummary(s), () => DrawPlaces(s));
+                Box("Visibility.Objects", "Objects", VisibilitySettings.Part.Objects, () => ObjectsSummary(s), () => DrawObjects(s));
+                Box("Visibility.Blockers", "What blocks the view", VisibilitySettings.Part.Blockers, () => BlockersSummary(s), () => DrawBlockers(s), state.showBlockers);
                 DrawTuning(s);
             }
             UiSection.Gap();
             DrawRun();
         }
+
+        void Box(string key, string title, VisibilitySettings.Part part, Func<string> summary, Action body, bool open = true) =>
+            UiSection.FoldBox(key, title, summary, body, state.settings.IsDefault(part), () => state.settings.Reset(part), open);
 
         void DrawResultPane()
         {
@@ -507,38 +571,67 @@ namespace SashaRX.UnityMeshLab
             }
             if (Running)
             {
-                UiEmptyState.Draw("Calculating…", "The list appears when the run is over. The editor stays usable meanwhile.");
+                UiEmptyState.Draw("Calculating…", "The list appears here when the run is over. The editor stays usable, but moving, adding or changing " +
+                    "objects meanwhile puts the result out of date.");
                 return;
             }
-            UiEmptyState.Draw("No result yet", state.showEyes
-                ? "Press Calculate. The places drawn in the Scene view are the ones the run takes."
-                : "Press Calculate. Show in Scene view, under Places, draws the places the run takes before it starts.");
+            if (keptForLater)
+            {
+                UiEmptyState.Draw("Play Mode is on", "The last result of these scenes is back here when it is over.");
+                return;
+            }
+            UiEmptyState.Draw("No result yet", "Open every scene of the level that stands together in the game, set the Player in the settings, then press Calculate." +
+                (state.showEyes ? " The lines in the Scene view are the places it tries." : " Show places, under Places, draws the places it tries."));
         }
+
+        static readonly string[] MovementLabels = { "Walks only", "Walks, crouches, jumps", "Climbs and drops (parkour)", "Own values" };
 
         static void DrawPlayer(VisibilitySettings s)
         {
-            UiFields.NumberRow("Eye height, m", "Stand: the eye over the NavMesh, lowered under a ceiling. Crouch: another eye over each place, " +
-                "0 when the player does not crouch. Jump: another eye, the standing one at the top of a jump, 0 when the player does not jump.", () =>
+            var moves = s.Moves;
+            // Own values is what other numbers amount to, never a choice: shown while they do.
+            var labels = moves == VisibilitySettings.Movement.Own ? MovementLabels : WithoutOwn;
+            int chosen = UiFields.Popup("The player", "What the player of this game does to get about. A choice fills in Crouch, Jump and " +
+                "the parkour reach below; change any of them and it reads Own values. The more the player can do, the more places are tried and the fewer objects count as never seen.",
+                (int)moves, labels);
+            if (chosen != (int)moves) s.Move((VisibilitySettings.Movement)chosen);
+            UiFields.NumberRow("Eye height, m", "Stand: how high the camera is over the floor. Crouch: the camera while crouching, 0 when the player cannot. " +
+                "Jump: how far a jump lifts the camera, 0 when the player cannot. Take the numbers from the game's player.", () =>
             {
                 s.eyeHeight = Mathf.Max(.05f, UiFields.Number("Stand", s.eyeHeight));
                 s.crouchEyeHeight = Mathf.Max(0f, UiFields.Number("Crouch", s.crouchEyeHeight));
                 s.jumpHeight = Mathf.Max(0f, UiFields.Number("Jump", s.jumpHeight));
             });
-            s.playerRadius = Mathf.Max(.05f, UiFields.Float("Player radius, m", "The player's capsule in a NavMesh built from the colliders " +
-                "(rooms behind doors, parkour, a level without its own NavMesh): a passage narrower than twice it is not walked, a ledge or " +
-                "a box top narrower is not stood on.", s.playerRadius));
-            s.maxDistance = Mathf.Max(0f, UiFields.Float("Max view distance, m", "0: no limit.", s.maxDistance));
+            s.parkour = UiFields.Check("Parkour",
+                "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
+                "Every floor within the reach below, with no wall in the way, is tried too, and again from each floor so reached. " +
+                "Off: only what can be walked to.", s.parkour);
+            if (s.parkour)
+                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands. " +
+                    "Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
+                    "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
+                {
+                    s.climbHeight = Mathf.Max(0f, UiFields.Number("Climb", s.climbHeight));
+                    s.jumpGap = Mathf.Max(0f, UiFields.Number("Jump", s.jumpGap));
+                    s.dropHeight = Mathf.Max(0f, UiFields.Number("Drop", s.dropHeight));
+                });
+            s.playerRadius = Mathf.Max(.05f, UiFields.Float("Player radius, m", "Half the player's width. Where the level's own NavMesh does not " +
+                "reach (rooms behind doors, parkour, a level without one), a passage narrower than twice this is not walked and a ledge narrower is not stood on.", s.playerRadius));
+            s.maxDistance = Mathf.Max(0f, UiFields.Float("Max view distance, m", "The furthest the player sees. An object further than this from every place " +
+                "cannot be told, even in the open (a skyline, a far mountain): it is listed as Too far, and never turned off with the others. 0: no limit, slower on a large level.", s.maxDistance));
         }
+
+        static readonly string[] WithoutOwn = { MovementLabels[0], MovementLabels[1], MovementLabels[2] };
 
         // Where the player stands: the places, shown live in the Scene view.
         void DrawPlaces(VisibilitySettings s)
         {
             s.denserAtEdges = UiFields.Check("Denser at edges",
-                "What the player sees changes fastest by walls, corners, doorways and ledges, and barely in the open: places stand closer " +
-                "there and further apart in the open, so a run takes fewer places for the same findings. Off: one grid.", s.denserAtEdges);
+                "What the player sees changes fastest by walls, corners, doorways and ledges, and barely in the open. On: places stand closer " +
+                "there and further apart in the open, so a run finds the same with fewer of them. Off: the same spacing everywhere, slower.", s.denserAtEdges);
             if (s.denserAtEdges)
-                UiFields.NumberRow("Spacing, m", "At edges: metres between places at an edge of the walking. In the open: the most, reached half a " +
-                    "metre of gap per metre away from an edge. Smaller finds more, slower.", () =>
+                UiFields.NumberRow("Spacing, m", "How far apart the places stand. Edges: at walls, corners, doorways and ledges. Open: the most, away from " +
+                    "them. Smaller finds small gaps to look through and takes longer; larger is faster and can call an object never seen that shows through one.", () =>
                 {
                     s.edgeSpacing = Mathf.Max(.25f, UiFields.Number("Edges", s.edgeSpacing));
                     s.viewpointSpacing = Mathf.Max(.25f, UiFields.Number("Open", s.viewpointSpacing));
@@ -546,77 +639,71 @@ namespace SashaRX.UnityMeshLab
                 });
             else
                 s.viewpointSpacing = Mathf.Max(.25f, UiFields.Float("Spacing, m",
-                    "Metres between two places the player stands on, one grid over the NavMesh. Smaller finds more, slower.", s.viewpointSpacing));
+                    "How far apart the places stand. Smaller finds small gaps to look through and takes longer; larger is faster and can call an object never seen that shows through one.", s.viewpointSpacing));
             s.walkIntoRooms = UiFields.Check("Walk into rooms",
-                "The level's NavMesh (a bots' A* graph, a bake) often stops at a building's door. A NavMesh is also built from the " +
-                "colliders, the doors open, and its pieces that join the level's walking add places: the rooms behind the doors. " +
-                "A piece that never joins it (a roof) is left out, unless Parkour gets the player there. The level's unwalkable part " +
-                "stays out but where an open door leads into it: a bots' graph scanned with the doors shut marks such rooms unwalkable.", s.walkIntoRooms);
-            s.parkour = UiFields.Check("Parkour",
-                "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
-                "The floors of a NavMesh built from the colliders within the reach below, with no wall in the way, add places; and " +
-                "again from each floor so reached. The level's unwalkable part is walked, jumped and dropped onto by no one, but a floor of it more than a step " +
-                "up is climbed onto (a container's floor a bots' graph marks unwalkable), and so are the rooms an open door leads into.", s.parkour);
-            if (s.parkour)
-                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands (a mantle, a " +
-                    "climb). Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
-                    "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
-                {
-                    s.climbHeight = Mathf.Max(0f, UiFields.Number("Climb", s.climbHeight));
-                    s.jumpGap = Mathf.Max(0f, UiFields.Number("Jump", s.jumpGap));
-                    s.dropHeight = Mathf.Max(0f, UiFields.Number("Drop", s.dropHeight));
-                });
-            bool show = UiFields.Check("Show in Scene view",
-                "The places a run takes for these settings, drawn as they change: a line from each place up to the standing eye, " +
-                "yellow where the places are denser, blue in the open.", state.showEyes);
+                "The level's NavMesh often stops at a building's door. On: the rooms behind it are walked too, found from the level's colliders with the " +
+                "doors open, where they join what the player walks. Off: only the level's own NavMesh, and what stands in a room it leaves out can be " +
+                "called never seen.", s.walkIntoRooms);
+            bool show = UiFields.Check(PlacesLabel.text, PlacesLabel.tooltip, state.showEyes);
             if (show != state.showEyes) { state.showEyes = show; SceneView.RepaintAll(); }
             DrawPlaceCount(s);
         }
 
-        // ≈ N places for these settings, or why there are none; Refresh after the scenes changed.
+        // How many places these settings give, or why there are none, and the button that reads them anew.
         void DrawPlaceCount(VisibilitySettings s)
         {
             if (!state.showEyes) return;
-            var layout = preview.Layout;
-            string text;
-            if (preview.Error != null) text = preview.Error;
-            else if (layout == null) text = "Reading where the player walks…";
-            else
-            {
-                bool current = preview.Shows(s) && !preview.Busy;
-                text = $"{(current ? "" : "≈ ")}{layout.places.Length:N0} places, {VisibilityScene.PlaceSpacing(layout)}";
-                if (layout.floor.Length > layout.places.Length) text += $"; a {layout.edgeSpacing:0.##} m grid takes {layout.floor.Length:N0}";
-                if (layout.widened) text += "; widened to fit the place limit";
-            }
+            bool old = preview.Outdated;
+            string text = PlaceCount(s);
             using (new EditorGUILayout.HorizontalScope())
             {
-                EditorGUILayout.LabelField(text, EditorStyles.wordWrappedMiniLabel);
-                if ((preview.Outdated || preview.Failed) && UiActions.Row("Refresh",
-                        preview.Failed ? "Read where the player walks again." : "The scene changed since the places were read: read them again.",
-                        UiTheme.NumberWidth))
-                {
-                    preview.Refresh();
-                    Updates(PreviewStep, true);
-                }
-                else if (!preview.Outdated && !preview.Failed && preview.Walking != null && !preview.Busy && UiActions.Row("Read again",
-                        "The places are kept once read and taken again while the scenes stand as they were. Read them from the scenes anew.",
+                if (preview.Error != null) UiStatus.Line(UiState.Error, text);
+                else if (old) UiStatus.Line(UiState.Stale, "The scene changed: " + text);
+                else UiStatus.Note(text);
+                if ((old || preview.Failed || (preview.Walking != null && !preview.Busy)) && UiActions.Row("Read Again",
+                        "Reads from the open scenes again where the player walks. Needed only when a change there does not show in the lines.",
                         UiTheme.RowWideButtonWidth))
                 {
-                    preview.ReadAgain(s);
+                    if (old || preview.Failed) preview.Refresh();
+                    else preview.ReadAgain(s);
                     Updates(PreviewStep, true);
                 }
+            }
+            if (preview.Failed && preview.Error != null) DrawSceneRules();
+        }
+
+        string PlaceCount(VisibilitySettings s)
+        {
+            if (preview.Error != null) return preview.Error;
+            var layout = preview.Layout;
+            if (layout == null) return "Reading where the player walks…";
+            bool current = preview.Shows(s) && !preview.Busy;
+            string text = $"{(current ? "" : "≈ ")}{layout.places.Length:N0} places, {VisibilityScene.PlaceSpacing(layout)}";
+            return layout.widened ? text + "; further apart than set, to fit the Place limit" : text;
+        }
+
+        // Glass, doors and the player's layer are the project's, one set of rules for this tab and Light Probes.
+        void DrawSceneRules()
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (UiActions.Row("Scene Rules…", "Opens Project Settings at Mesh Lab, where the project says what is glass, which components make a door and on " +
+                        "which layer the player stands. Shared with the Light Probes tab.", UiTheme.LabelWidth))
+                    Later(() => SettingsService.OpenProjectSettings("Project/Mesh Lab"));
             }
         }
 
         static void DrawObjects(VisibilitySettings s)
         {
-            s.layers = UiFields.Layers("Layers", "Objects on these layers are judged and block the view.", s.layers);
-            s.staticOnly = UiFields.Check("Static only", "Only objects with a static flag are judged; the others still block the view.", s.staticOnly);
+            s.layers = UiFields.Layers("Layers", "Objects on these layers are judged and block the view. Objects on other layers are left out as if they were not there.", s.layers);
+            s.staticOnly = UiFields.Check("Static only", "On: only objects marked static are judged, those that never move; the others still block the view. Off: " +
+                "things that move (lifts, vehicles, characters) are judged where they stand now, and one that waits out of sight counts as never seen: its row says (moves?).", s.staticOnly);
             s.lodParts = UiFields.Check("Parts of a LOD Group", "A LOD Group whose first LOD holds meshes of several names (Fence_LOD0, " +
                 "Fence_Front_LOD0, Fence_Back_LOD0) is judged a part per name: a back panel nobody sees gets its own row, with its meshes " +
                 "of the same name in the later LODs. Off: a LOD Group is one object, seen when any of its meshes is.", s.lodParts);
             s.mostlyHiddenShare = UiFields.Slider("Mostly hidden under, %",
-                "An object seen at fewer of its points than this is listed as mostly hidden.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
+                "An object the player sees less of its surface than this is listed as mostly hidden. A wall seen from one side is at about 50%.", s.mostlyHiddenShare * 100f, 0f, 100f) / 100f;
         }
 
         // The folds' headers while closed: what is set inside, so a fold can stay shut.
@@ -625,7 +712,8 @@ namespace SashaRX.UnityMeshLab
             string eyes = $"eye {s.eyeHeight:0.##} m";
             if (s.crouchEyeHeight > 0f) eyes += $", crouch {s.crouchEyeHeight:0.##}";
             if (s.jumpHeight > 0f) eyes += $", jump {s.jumpHeight:0.##}";
-            return $"{eyes}; radius {s.playerRadius:0.##} m; view {(s.maxDistance > 0f ? s.maxDistance.ToString("0.##") + " m" : "unlimited")}";
+            if (s.parkour) eyes += $"; parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m";
+            return $"{eyes}; view {(s.maxDistance > 0f ? s.maxDistance.ToString("0.##") + " m" : "unlimited")}";
         }
 
         string PlacesSummary(VisibilitySettings s)
@@ -635,7 +723,6 @@ namespace SashaRX.UnityMeshLab
                 s.denserAtEdges ? $"{s.edgeSpacing:0.##}–{s.viewpointSpacing:0.##} m" : $"grid {s.viewpointSpacing:0.##} m"
             };
             if (s.walkIntoRooms) on.Add("rooms");
-            if (s.parkour) on.Add($"parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m");
             var layout = preview.Layout;
             if (state.showEyes && layout != null && preview.Error == null)
                 on.Add($"{(preview.Shows(s) && !preview.Busy ? "" : "≈ ")}{layout.places.Length:N0} places");
@@ -665,30 +752,28 @@ namespace SashaRX.UnityMeshLab
         static string BlockersSummary(VisibilitySettings s)
         {
             var on = new List<string>();
-            if (s.cutoutOccludes) on.Add("cutout blocks but its holes");
+            if (s.cutoutOccludes) on.Add("foliage and fences block");
             if (s.terrainOccludes) on.Add("terrain blocks");
             if (s.glassClear) on.Add("glass clear");
             if (s.doorsOpen) on.Add("doors open");
             return on.Count == 0 ? "everything blocks" : string.Join(", ", on);
         }
 
-        static void DrawBlockers(VisibilitySettings s)
+        void DrawBlockers(VisibilitySettings s)
         {
             s.cutoutOccludes = UiFields.Check("Cutout blocks the view",
-                "Alpha-cutout materials (foliage, fences, grates) block lines of sight except through their holes: where the alpha of " +
-                "their texture (the shader's main texture) times their colour's is under their cutoff, as the GPU clips them. A material " +
-                "is cutout in the alpha-test queue, or with alpha clipping turned on (_AlphaClip, _ALPHATEST_ON, a TransparentCutout " +
-                "tag) whatever its queue, so a custom shader is read too. Off: they never block. Transparent ones never do.", s.cutoutOccludes);
-            s.terrainOccludes = UiFields.Check("Terrain blocks the view", "The terrains' heightmaps, at most 512 quads a side.", s.terrainOccludes);
+                "On: materials with holes cut by their texture's alpha (foliage, fences, grates) block the view but through the holes. Off: they never " +
+                "block it, and more objects count as visible. A material is taken as cutout when its alpha clipping is on.", s.cutoutOccludes);
+            s.terrainOccludes = UiFields.Check("Terrain blocks the view", "On: what stands behind a hill is hidden by it. Off: the player sees through the terrain.", s.terrainOccludes);
             s.glassClear = UiFields.Check("Glass does not block",
-                "Windows: a material that is glass by Project Settings ▸ Mesh Lab ▸ Light Probes: Scene (glass words, transparent queue), " +
-                "or set up as transparent (URP / HDRP surface type, RenderType tag) whatever its queue, does not block the view.", s.glassClear);
+                "On: the player sees through windows: materials the scene rules name as glass (Scene Rules… below) and materials set up as " +
+                "transparent. Off: only transparent materials let the view through.", s.glassClear);
             s.doorsOpen = UiFields.Check("Doors are open",
-                "An object whose name or a parent's has a word starting with a door word below, or that carries a component of " +
-                "Probe at Centre in Project Settings (a network door), blocks neither the view nor the walk of a NavMesh built " +
-                "from the colliders. It is still judged itself.", s.doorsOpen);
+                "On: a door blocks neither the view nor the way: an object whose name, or a parent's, has a word starting with a door word below, " +
+                "or one with a door component of the scene rules (Scene Rules… below). The door itself is still judged. Off: doors are walls.", s.doorsOpen);
             if (s.doorsOpen)
-                s.doorWords = UiFields.Words("Door words", "Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor.", s.doorWords);
+                s.doorWords = UiFields.Words("Door words", "What a door's name starts a word with. Comma separated, case ignored: \"door\" takes Door_01, Doors, DoorLeft, not Indoor.", s.doorWords);
+            DrawSceneRules();
         }
 
         // Fine-tuning: what rarely changes, folded, with Defaults when anything differs.
@@ -709,23 +794,22 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Tuning(ref state.showTuning, isDefault, Reset)) return;
             UiSection.Draw(null, () =>
             {
-                s.maxViewpoints = Mathf.Max(100, UiFields.Int("Place limit", "More places than this and the spacing is widened until they fit.", s.maxViewpoints));
+                s.maxViewpoints = Mathf.Max(100, UiFields.Int("Place limit", "The most places a run tries. A level that gives more gets them further apart until they fit, and the result says so.", s.maxViewpoints));
                 s.samplesPerObject = Mathf.Clamp(UiFields.Int("Points per object",
-                    "Points spread over each object's surface by area. More catches a small visible corner of a large object.", s.samplesPerObject), 1, 512);
-                s.backFaces = UiFields.Check("Back faces count", "A face seen from behind counts as seen (double-sided materials, foliage cards).", s.backFaces);
+                    "How many spots of each object's surface are looked at. More catches a small visible corner of a large object, slower.", s.samplesPerObject), 1, 512);
+                s.backFaces = UiFields.Check("Every object from both sides", "An object whose material is set to show both faces counts as seen from behind without this. " +
+                    "Turn on when the level uses shaders that always show both (cloth, leaves, paper): otherwise one the player sees only from behind is listed as never seen. " +
+                    "On: more objects count as visible.", s.backFaces);
                 s.render = UiFields.Check("Render on the GPU",
-                    "Renders the six views of every eye on the GPU first, as occlusion-culling bakers do: an object no view shows is checked " +
-                    "from its 256 nearest eyes first; the others start with eyes that showed them. If no surface point is seen, all remaining " +
-                    "eyes in reach are checked before Never seen. Off, or without compute shaders: rays alone.", s.render);
+                    "On: each place's view is first drawn on the graphics card, which shows at once most of what the player sees; what it does not show is then " +
+                    "checked closely from every place in reach. Faster on a large level, the same result. Off: only the close check.", s.render);
                 if (s.render)
                     s.renderSize = Mathf.Clamp(UiFields.Int("View size, px",
-                        "Pixels a side of each of the six views. An object narrower than 3 pixels from its nearest eye is checked by rays anyway.", s.renderSize), 32, 1024);
+                        "How large each drawn view is. Larger shows smaller objects and takes longer; what is too small for it is checked closely anyway.", s.renderSize), 32, 1024);
                 if (s.render)
                     s.trustViews = UiFields.Check("Trust the views",
-                        "An object no view shows is tried from its 256 nearest eyes only and called Never seen when none sees it, " +
-                        "instead of from every eye in reach. Far faster on a large level, where that proof takes most of the time; " +
-                        "a sliver seen only from far away through a gap no pixel caught is then missed. Narrow objects, glass and " +
-                        "open doors are still checked from every eye.", s.trustViews);
+                        "On: an object no drawn view shows is checked only from the 256 nearest places before it is called never seen. Far faster on a large level, but " +
+                        "an object that shows only from far away through a small gap can be missed. Off: it is checked from every place in reach.", s.trustViews);
             });
         }
 
@@ -735,47 +819,70 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
+            else if (removing)
+                UiStatus.Line(UiState.Running, "Saving prefabs: the progress and Cancel are in the strip at the bottom of the window.");
             else
-                UiStatus.Line(UiState.Running, (removing ? "Saving prefab variants" : "Calculating") +
-                    ": the progress and Cancel are in the strip at the bottom of the window.");
+            {
+                UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");
+                if (runStaleWhy != null)
+                    UiStatus.Line(UiState.Stale, $"The scene changed during the run: {runStaleWhy}. The result will be out of date.");
+            }
             UiStatus.Message(statusIsError ? UiState.Error : UiState.Ok, status);
             if (Running) return;
-            if (resultScene != null)
-                foreach (var note in resultScene.notes)
-                    UiStatus.Message(UiState.Warning, note);
-            if (results != null && stale)
-                UiStatus.Message(UiState.Stale, "The scene changed since this result was calculated: it is listed as it was, and turning renderers off waits for Calculate.");
+            if (needsRules) DrawSceneRules();
+            if (resultScene == null) return;
+            foreach (var warning in resultScene.warnings) UiStatus.Message(UiState.Warning, warning);
+            DrawRunNotes();
+        }
+
+        // What the run read and took as open: nothing to act on, so in a closed fold, never in warning boxes.
+        void DrawRunNotes()
+        {
+            int count = resultScene.notes.Count + (runDetails == null ? 0 : 1);
+            if (count == 0) return;
+            UiSection.FoldBox("Visibility.RunNotes", $"What the run took into account ({count})", null, () =>
+            {
+                UiStatus.Note(runDetails);
+                foreach (var note in resultScene.notes) UiStatus.Note(note);
+            }, openByDefault: false);
         }
 
         // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
         string RunWords => task != null
-            ? $"{progress.stage}  {progress.done}/{progress.total}  {progress.rays:N0} rays"
+            ? $"{progress.stage}  {progress.done:N0}/{progress.total:N0}"
             : UvProgress.Current.phase;
 
-        // Top to bottom: which states and names are listed, the filter, what the Scene view shows, what to do with the
-        // listed objects, the list, whom the selected object was seen by. Every row fits the pane beside the settings
-        // in the narrowest window.
+        // Top to bottom: whether the result still holds, which states and names are listed, the filter, what the Scene view
+        // shows, what to do with the never seen, the list, whom the selected object was seen by. Every row fits the pane
+        // beside the settings in the narrowest window.
         void DrawResults()
         {
+            DrawAge();
             bool changed = false;
-            using (new EditorGUILayout.HorizontalScope())
+            void States()
             {
                 changed |= UiActions.Chip(ref state.showHidden, $"Never seen ({hiddenCount})",
-                    "Lists the objects no place saw.", VisibilityPalette.Ui(VisibilityState.Hidden));
+                    "Lists the objects the player saw no part of from any place that was tried.", VisibilityPalette.Ui(VisibilityState.Hidden));
                 changed |= UiActions.Chip(ref state.showMostly, $"Mostly hidden ({mostlyCount})",
-                    "Lists the objects seen at fewer of their points than Mostly hidden under.", VisibilityPalette.Ui(VisibilityState.MostlyHidden));
+                    "Lists the objects the player sees only a small part of: less than Mostly hidden under, in Objects.", VisibilityPalette.Ui(VisibilityState.MostlyHidden));
+                if (tooFarCount > 0)
+                    changed |= UiActions.Chip(ref state.showTooFar, $"Too far ({tooFarCount})",
+                        "Lists the objects further than Max view distance from every place: whether the player sees them was not tried. They may stand in full view.", UiState.NotRun);
                 changed |= UiActions.Chip(ref state.showVisible, $"Visible ({visibleCount})",
                     "Lists the objects the player sees.", VisibilityPalette.Ui(VisibilityState.Visible));
-                GUILayout.FlexibleSpace();
+            }
+            void Search()
+            {
                 string filter = UiFields.Search(state.filter);
                 if (filter != state.filter) { state.filter = filter; changed = true; }
             }
+            UiFlow.Toolbars(UiColumns.ResultWidth, States, Search, tooFarCount > 0 ? UiTheme.ToolbarJoinWidth : UiTheme.ResultMinWidth);
             changed |= DrawFilter();
             if (changed) { listDirty = true; SceneView.RepaintAll(); }
             if (listDirty) RebuildList();
 
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawSceneLayers, DrawListActions);
-            DrawRemoveHidden();
+            DrawNeverSeen();
             DrawList();
             if (state.showSeenFrom) DrawSeenFromLine();
         }
@@ -794,7 +901,7 @@ namespace SashaRX.UnityMeshLab
             if (changed) SceneView.RepaintAll();
         }
 
-        // What is done with the listed objects.
+        // What is done with the list as it stands: every object in it, whatever its state.
         void DrawListActions()
         {
             string none = listed.Count == 0 ? "Nothing is listed." : null;
@@ -802,81 +909,8 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.ExpandWidth(false)))
                 SelectListed();
             if (UiActions.Button($"Export ({listed.Count})…", "Writes the listed objects to a file, as listed (states, name, filter, order): " +
-                    "CSV for a spreadsheet or JSON for a script.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
+                    "CSV for a spreadsheet or JSON for a script. To look at or pass on: Mesh Lab does not read it back.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
                 ExportMenu(false);
-            if (UiActions.Button("Turn Off Listed Renderers…", "Turns off the renderers of the listed objects, after a question and with Undo. " +
-                    "Their GameObjects and colliders stay on.", UiRole.Apply, none ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
-                TurnOffListed();
-        }
-
-        // Under the list's actions, at the right: the one that changes assets.
-        void DrawRemoveHidden()
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.FlexibleSpace();
-                string blocked = listedHidden == 0 ? "No listed object is Never seen." : TurnOffBlockedBy() ?? JobBlockedBy;
-                if (UiActions.Button($"Remove Never Seen ({listedHidden}), Save Prefab Variants…",
-                        "Takes the meshes of the listed Never seen objects out of their prefabs' instances for good, after a question. " +
-                        "For each prefab a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " is saved beside it, without those meshes and " +
-                        "with its LOD Groups listing what is left, and the scene's instances that hide the same meshes become instances of it " +
-                        "(Undo swaps them back). The prefab itself does not change. Mostly hidden and Visible objects are left, and so are " +
-                        "meshes that are in no prefab.", UiRole.Apply, blocked, GUILayout.ExpandWidth(false)))
-                    Later(RemoveHidden);
-            }
-        }
-
-        // The listed Never seen objects' meshes removed in Prefab Variants of their prefabs (HiddenMeshVariants), as the
-        // tab's job: a variant a step, the editor live meanwhile.
-        void RemoveHidden()
-        {
-            if (!IsActive || stale || Running) return;
-            if (listDirty) RebuildList();
-            var never = listed.FindAll(r => r.state == VisibilityState.Hidden);
-            var hidden = new List<Renderer>();
-            // What the parts of a LODGroup share goes only with every part of it, and a part turned off by hand is not one
-            // nobody sees.
-            foreach (var (_, own) in RenderersOf(never, false, renderer => true, offCounts: false)) hidden.AddRange(own);
-            if (hidden.Count == 0) { SetStatus("No listed object is Never seen.", false); return; }
-            if (!UiDialogs.Ask("Remove never seen meshes",
-                    $"Remove {hidden.Count} mesh(es) of {never.Count} Never seen object(s)?\n\n" +
-                    "Each prefab gets a Prefab Variant named <Prefab>" + HiddenMeshVariants.Suffix + " beside it, without these meshes and with its " +
-                    "LOD Groups updated, and the scene's instances become instances of it. The prefabs themselves do not change; " +
-                    "Undo swaps the instances back, and the saved variants stay in the project.\n\n" +
-                    "Never seen means no surface sample was visible from any sampled eye.",
-                    "Remove and Save", "Cancel"))
-                return;
-            var report = new HiddenMeshVariants.Report();
-            var job = new UiJob(ToolName).InSlices("Saving prefab variants", () => HiddenMeshVariants.Run(hidden, report))
-                .Then((outcome, error) => Removed(report, outcome, error));
-            removing = true;
-            if (Run(job)) SetStatus("Saving prefab variants…", false);
-            else
-            {
-                removing = false;
-                SetStatus(JobBlockedBy ?? "The removal could not start.", true);
-            }
-        }
-
-        void Removed(HiddenMeshVariants.Report report, UiJobOutcome outcome, Exception error)
-        {
-            removing = false;
-            // The instances swapped lost their hidden objects: the rows of those are gone with them.
-            byObject = null;
-            listDirty = true;
-            string words = report.Words();
-            if (outcome == UiJobOutcome.Cancelled) words = "Cancelled. " + words;
-            else if (outcome == UiJobOutcome.Failed) words = (error?.Message ?? "The removal failed.") + " " + words;
-            UvtLog.Info("[Visibility] " + words + (report.paths.Count > 0 ? " " + string.Join(", ", report.paths) : ""));
-            SetStatus(words, outcome == UiJobOutcome.Failed || report.problems.Count > 0);
-            SceneView.RepaintAll();
-        }
-
-        // Why renderers cannot be turned off now; null when they can. Turning back on is always allowed.
-        string TurnOffBlockedBy()
-        {
-            if (Running) return "A calculation is running.";
-            return stale ? "The scene changed since this result was calculated: press Calculate." : null;
         }
 
         // The list's filter beyond states and name, under a fold whose header says what is set; true when a field changed.
@@ -895,7 +929,7 @@ namespace SashaRX.UnityMeshLab
             // it left empty.
             bool clear = false;
             UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
-                () => UiFields.Range("Seen, %", "The share of the object's points an eye saw: from, to.", ref state.minSeen, ref state.maxSeen, 0f, 100f),
+                () => UiFields.Range("Seen, %", "How much of the object's surface the player sees: from, to.", ref state.minSeen, ref state.maxSeen, 0f, 100f),
                 () => state.minTriangles = Mathf.Max(0, UiFields.Int("Triangles at least", "0: any.", state.minTriangles)),
                 () => UiFields.NumberRow("Size, m", "The largest side of the object's bounds: from, to (0: no limit).", () =>
                 {
@@ -903,9 +937,9 @@ namespace SashaRX.UnityMeshLab
                     state.maxSize = Mathf.Max(0f, UiFields.Number("To", state.maxSize));
                 }),
                 () => state.maxNearest = Mathf.Max(0f, UiFields.Float("Seen from within, m",
-                    "Only objects an eye saw from at most this far (the nearest that saw them). 0: any; never seen objects pass.", state.maxNearest)),
+                    "Only objects the player sees from at most this far. 0: any. Never seen objects stay listed.", state.maxNearest)),
                 () => state.underGroundOnly = UiFields.Check("Under the ground only",
-                    "Never seen objects with a place over them and no floor of a lower storey beneath (sunk under the ground).", state.underGroundOnly),
+                    "Only never seen objects sunk under the ground: the player walks over them and there is no lower storey they could stand in.", state.underGroundOnly),
                 () => clear = UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
                     set == null ? "No filter is set." : null));
             if (!clear) return;
@@ -941,7 +975,7 @@ namespace SashaRX.UnityMeshLab
             float side = Mathf.Max(size.x, Mathf.Max(size.y, size.z));
             if (side < state.minSize || state.maxSize > 0f && side > state.maxSize) return false;
             if (state.maxNearest > 0f && r.nearestSeen > state.maxNearest) return false;
-            return !state.underGroundOnly || r.state == VisibilityState.Hidden && r.underGround;
+            return !state.underGroundOnly || r.NeverSeen && r.underGround;
         }
 
         void RebuildList()
@@ -949,26 +983,33 @@ namespace SashaRX.UnityMeshLab
             listDirty = false;
             listed.Clear();
             listedSet.Clear();
-            listedHidden = 0;
+            turnableDirty = true;
             if (results == null) return;
             string filter = state.filter?.Trim() ?? "";
             foreach (var r in results)
             {
                 if (r.target.gameObject == null) continue;
-                if (!Shown(r.state) || !Passes(r)) continue;
+                if (!Shown(r) || !Passes(r)) continue;
                 if (filter.Length > 0 && r.target.path.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 listed.Add(r);
-                if (r.state == VisibilityState.Hidden) listedHidden++;
             }
             UiSort sort = state.sort;
             listed.Sort((a, b) => Compare(a, b, sort));
             listedSet.UnionWith(listed);
         }
 
-        // The list's own order: the hidden first, then by the share seen, the largest objects first within.
+        // Never seen, mostly hidden, too far to tell, visible.
+        static int StateRank(VisibilityResult r)
+        {
+            if (r.NeverSeen) return 0;
+            if (r.state == VisibilityState.MostlyHidden) return 1;
+            return r.state == VisibilityState.Hidden ? 2 : 3;
+        }
+
+        // The list's own order: the never seen first, then by the share seen, the largest objects first within.
         static int OwnOrder(VisibilityResult a, VisibilityResult b)
         {
-            int c = a.state.CompareTo(b.state);
+            int c = StateRank(a).CompareTo(StateRank(b));
             if (c != 0) return c;
             c = a.Share.CompareTo(b.Share);
             return c != 0 ? c : b.target.triangleCount.CompareTo(a.target.triangleCount);
@@ -978,7 +1019,7 @@ namespace SashaRX.UnityMeshLab
         {
             switch (column)
             {
-                case StateTitle: return a.state.CompareTo(b.state);
+                case StateTitle: return StateRank(a).CompareTo(StateRank(b));
                 case ObjectTitle: return string.Compare(a.target.name, b.target.name, StringComparison.OrdinalIgnoreCase);
                 case SeenTitle: return a.Share.CompareTo(b.Share);
                 case TrisTitle: return a.target.triangleCount.CompareTo(b.target.triangleCount);
@@ -993,12 +1034,13 @@ namespace SashaRX.UnityMeshLab
             return c != 0 ? c : OwnOrder(a, b);
         }
 
-        bool Shown(VisibilityState which)
+        bool Shown(VisibilityResult r)
         {
-            switch (which)
+            switch (StateRank(r))
             {
-                case VisibilityState.Hidden: return state.showHidden;
-                case VisibilityState.MostlyHidden: return state.showMostly;
+                case 0: return state.showHidden;
+                case 1: return state.showMostly;
+                case 2: return state.showTooFar;
                 default: return state.showVisible;
             }
         }
@@ -1006,8 +1048,12 @@ namespace SashaRX.UnityMeshLab
         // Only the rows in view are drawn: a level lists thousands.
         void DrawList()
         {
-            if (UiList.Header(ref state.sort, (StateTitle, StateColumn, true), (ObjectTitle, 0f, true), (SeenTitle, ShareColumn, true), (TrisTitle, CountColumn, true),
-                    (null, RowActionsColumn, false)))
+            if (UiList.Header(ref state.sort,
+                    (StateTitle, StateColumn, true, "What the run found: never seen, under the ground, mostly hidden, too far to tell or visible."),
+                    (ObjectTitle, 0f, true, "The object: one with a LOD Group is one row, or a row for each differently named mesh of it. A click selects it. " +
+                        "(off): it is turned off. (moves?): it is not marked static, so it may come into view, or go, in the game."),
+                    (SeenTitle, ShareColumn, true, "How much of the object's surface the player sees from anywhere. A wall seen from one side is at about 50%. Not how often it is seen."),
+                    (TrisTitle, CountColumn, true, "The object's triangles, of its first LOD."), (null, RowActionsColumn, false, null)))
             {
                 listDirty = true;
                 SaveWindowPreferences();
@@ -1049,9 +1095,12 @@ namespace SashaRX.UnityMeshLab
             var go = r.target.gameObject;
             using (UiList.Row(r == rowPicked, rowFocused))
             {
-                UiStatus.Text(VisibilityPalette.Ui(r.state), StateWords(r), StateColumn);
+                UiStatus.Text(VisibilityPalette.Ui(r), StateWords(r), StateColumn, r.state == VisibilityState.Hidden && r.tooFar
+                    ? "Further than Max view distance from every place: whether the player sees it was not tried." : null);
                 bool off = !AnyRendererOn(r.target);
-                var content = new GUIContent(go == null ? "(destroyed)" : (off ? "(off) " : "") + r.target.name, r.target.path);
+                bool moves = MayMove(r);
+                string name = go == null ? "(deleted)" : (off ? "(off) " : "") + r.target.name + (moves ? " (moves?)" : "");
+                var content = new GUIContent(name, moves ? r.target.path + "\n\nNot marked static: it may come into view, or go, in the game." : r.target.path);
                 if (GUILayout.Button(content, EditorStyles.label, GUILayout.MinWidth(UiTheme.NumberWidth), GUILayout.ExpandWidth(true)) && go != null)
                 {
                     UiKeys.Claim(ListKeysName);
@@ -1059,31 +1108,43 @@ namespace SashaRX.UnityMeshLab
                     Selection.activeGameObject = go;
                     EditorGUIUtility.PingObject(go);
                 }
-                GUILayout.Label($"{r.Share * 100f:0}%", GUILayout.Width(ShareColumn));
+                GUILayout.Label(SeenWords(r), GUILayout.Width(ShareColumn));
                 GUILayout.Label(r.target.triangleCount.ToString("N0"), GUILayout.Width(CountColumn));
-                string gone = go == null ? "The object was destroyed." : null;
+                string gone = go == null ? "The object was deleted." : null;
                 if (UiActions.Row("Frame", "Selects the object and frames it in the Scene view.", UiTheme.RowButtonWidth, UiRole.Neutral, gone))
                 {
                     picked = r;
                     Frame(r);
                 }
                 // Turning back on is always allowed; turning off only by a result that still describes the scene.
-                string tooltip = off ? "Turns the object's renderers back on." : "Turns the object's renderers off, with Undo. Its colliders stay.";
+                string tooltip = off ? "Turns the object's meshes back on." : "Turns the object's meshes off in this scene, whatever its state. Its colliders stay. " + ShadowWords;
                 if (UiActions.Row(off ? "On" : "Off", tooltip, UiTheme.RowButtonWidth, UiRole.Neutral, gone ?? (off ? null : TurnOffBlockedBy())))
-                    SetRenderers(new[] { r }, off, off ? "Turn renderers on" : "Turn hidden renderers off");
+                    SetRenderers(new[] { r }, off, off ? "Turn objects on" : "Turn hidden objects off");
             }
         }
 
-        static string StateWords(VisibilityResult r)
+        // An object not marked static, in a level where that says something: one with nothing static marks nothing.
+        bool MayMove(VisibilityResult r) => anyStatic && !r.target.isStatic;
+
+        /// <summary>The Seen column: whole percents, and never 0 for an object that is seen.</summary>
+        internal static string SeenWords(VisibilityResult r)
         {
-            if (r.state == VisibilityState.Hidden) return r.underGround ? "Under the ground" : "Never seen";
-            return r.state == VisibilityState.MostlyHidden ? "Mostly hidden" : "Visible";
+            if (r.state == VisibilityState.Hidden) return r.tooFar ? "?" : "0%";
+            float percent = r.Share * 100f;
+            return percent < 1f ? "<1%" : $"{percent:0}%";
+        }
+
+        internal static string StateWords(VisibilityResult r)
+        {
+            if (r.state != VisibilityState.Hidden) return r.state == VisibilityState.MostlyHidden ? "Mostly hidden" : "Visible";
+            if (r.tooFar) return "Too far";
+            return r.underGround ? "Under the ground" : "Never seen";
         }
 
         static bool AnyRendererOn(VisibilityTarget target)
         {
             foreach (var r in target.renderers)
-                if (r != null && r.enabled) return true;
+                if (VisibilityRendererSwitch.Shows(r)) return true;
             return false;
         }
 
@@ -1100,113 +1161,6 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in listed)
                 if (r.target.gameObject != null) objects.Add(r.target.gameObject);
             Selection.objects = objects.ToArray();
-        }
-
-        void TurnOffListed()
-        {
-            if (stale || Running) return;
-            int renderers = 0, never = 0, mostly = 0, visible = 0;
-            foreach (var r in listed)
-            {
-                if (r.state == VisibilityState.Hidden) never++;
-                else if (r.state == VisibilityState.MostlyHidden) mostly++;
-                else visible++;
-            }
-            foreach (var (_, own) in RenderersOf(listed, false, renderer => renderer.enabled)) renderers += own.Count;
-            if (renderers == 0) { SetStatus("The listed objects' renderers are already off.", false); return; }
-            if (!UiDialogs.Ask("Turn off renderers",
-                    $"Turn off {renderers} renderer(s) of {listed.Count} listed object(s)?\n\n" +
-                    $"{never} Never seen, {mostly} Mostly hidden, {visible} Visible. Never seen means no surface sample was visible from any sampled eye.\n\n" +
-                    "Their GameObjects and colliders stay on; Undo turns them back on.",
-                    "Turn Off", "Cancel"))
-                return;
-            SetRenderers(listed, false, "Turn hidden renderers off");
-        }
-
-        void SetRenderers(IReadOnlyList<VisibilityResult> which, bool on, string undoName)
-        {
-            // Check at the mutation boundary as well as in the UI: bulk and row actions must never consume a stale or
-            // unfinished calculation. Hidden results have already exhausted their remaining eyes in VisibilityAnalysis.
-            if (!on && (stale || Running)) return;
-            var renderers = new List<Renderer>();
-            // Each object's renderers this toggle changes: what the record of the turned off keeps.
-            var changed = RenderersOf(which, on, renderer => renderer.enabled != on);
-            foreach (var (_, own) in changed) renderers.AddRange(own);
-            if (renderers.Count == 0) return;
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.RecordObjects(renderers.ToArray(), undoName);
-            foreach (var renderer in renderers)
-            {
-                ownToggles[renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer);
-                renderer.enabled = on;
-                if (PrefabUtility.IsPartOfPrefabInstance(renderer))
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
-            }
-            Undo.CollapseUndoOperations(group);
-            UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
-            RecordToggle(changed, on);
-            SceneView.RepaintAll();
-            Repaint();
-        }
-
-        /// <summary>
-        /// Each object's renderers that <paramref name="take"/> chooses, a renderer once. A LODGroup's parts share the later
-        /// LODs' renderers that are no part's (VisibilityTarget.groupRest: a mesh merged from the parts): they go with the
-        /// first of the LODGroup's parts in <paramref name="which"/>, and only once every part of the LODGroup goes (each is
-        /// in <paramref name="which"/> or, when <paramref name="offCounts"/>, has its renderers off already); with
-        /// <paramref name="anyPart"/>, with any part (turning back on: a part shown shows the merged mesh too).
-        /// </summary>
-        List<(VisibilityResult result, List<Renderer> renderers)> RenderersOf(IReadOnlyList<VisibilityResult> which, bool anyPart,
-            Predicate<Renderer> take, bool offCounts = true)
-        {
-            var chosen = new List<(VisibilityResult result, List<Renderer> renderers)>(which.Count);
-            var taken = new HashSet<Renderer>();
-            HashSet<VisibilityTarget> going = null;
-            foreach (var r in which)
-            {
-                var own = new List<Renderer>();
-                TakeInto(own, r.target.renderers, take, taken);
-                var rest = r.target.groupRest;
-                if (rest != null && rest.Length > 0)
-                {
-                    if (!anyPart && going == null) going = TargetsOf(which);
-                    if (anyPart || EveryPartGoes(r.target, going, offCounts)) TakeInto(own, rest, take, taken);
-                }
-                chosen.Add((r, own));
-            }
-            return chosen;
-        }
-
-        // The renderers take chooses that no object took before, added to own.
-        static void TakeInto(List<Renderer> own, Renderer[] from, Predicate<Renderer> take, HashSet<Renderer> taken)
-        {
-            foreach (var renderer in from)
-                if (renderer != null && take(renderer) && taken.Add(renderer)) own.Add(renderer);
-        }
-
-        static HashSet<VisibilityTarget> TargetsOf(IReadOnlyList<VisibilityResult> which)
-        {
-            var targets = new HashSet<VisibilityTarget>();
-            foreach (var r in which) targets.Add(r.target);
-            return targets;
-        }
-
-        // Whether every part of the part's LODGroup is among going or, when offCounts, has its renderers off already. A
-        // LODGroup with a part the run did not judge (its mesh could not be read) keeps what its parts share.
-        bool EveryPartGoes(VisibilityTarget part, HashSet<VisibilityTarget> going, bool offCounts)
-        {
-            if (results == null || part.group == null) return false;
-            if (byObject == null) byObject = ByObject(results);
-            if (!byObject.TryGetValue(part.group, out var parts)) return false;
-            int judged = 0;
-            foreach (var other in parts)
-            {
-                if (other.target.group != part.group) continue;
-                judged++;
-                if (!going.Contains(other.target) && !(offCounts && !AnyRendererOn(other.target))) return false;
-            }
-            return judged >= part.groupParts;
         }
 
         void OnSelectionChanged() => Repaint();
@@ -1326,8 +1280,11 @@ namespace SashaRX.UnityMeshLab
             var r = SelectedResult();
             if (r == null) return;
             string text;
-            if (r.state == VisibilityState.Hidden) text = $"{r.target.name}: no place saw it.";
-            else if (r.seenFrom.Length == 0) text = $"{r.target.name}: seen, but no place that saw it was kept.";
+            if (r.state == VisibilityState.Hidden)
+                text = r.tooFar ? $"{r.target.name}: further than {resultSettings?.maxDistance:0.##} m from every place, so nobody looked." : $"{r.target.name}: the player saw no part of it.";
+            else if (r.seenFrom.Length == 0)
+                text = resultKept ? $"{r.target.name}: seen. The places that saw it are not kept with an earlier result: press Calculate to mark them."
+                    : $"{r.target.name}: seen, but no place that saw it was noted.";
             else
             {
                 SeenFromLines(r);
@@ -1356,7 +1313,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (drawn++ >= SceneBoxLimit) break;
                     if (r.target.gameObject == null) continue;
-                    Handles.color = VisibilityPalette.Of(r.state);
+                    Handles.color = VisibilityPalette.Of(r);
                     Handles.DrawWireCube(r.target.bounds.center, r.target.bounds.size);
                 }
             }
@@ -1425,6 +1382,9 @@ namespace SashaRX.UnityMeshLab
             Handles.DrawLines(seenTo);
         }
 
+        // Visible, too far, mostly hidden, never seen (VisibilityPalette.Ui): the last painted lies over the others.
+        static readonly UiState[] PaintOrder = { UiState.Ok, UiState.NotRun, UiState.Warning, UiState.Error };
+
         // The listed objects' judged meshes (a LODGroup's first LOD the analysis took) drawn in their state's colour, a pass per state.
         void Paint()
         {
@@ -1437,7 +1397,7 @@ namespace SashaRX.UnityMeshLab
             }
             bool xray = state.paint == PaintMode.XRay;
             paintMaterial.SetFloat("_ZTest", (int)(xray ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
-            foreach (VisibilityState which in new[] { VisibilityState.Visible, VisibilityState.MostlyHidden, VisibilityState.Hidden })
+            foreach (var which in PaintOrder)
             {
                 paintMaterial.SetColor("_Color", VisibilityPalette.Fill(which, xray));
                 paintMaterial.SetPass(0);
@@ -1445,11 +1405,11 @@ namespace SashaRX.UnityMeshLab
                 foreach (var r in listed)
                 {
                     if (drawn >= PaintLimit) break;
-                    if (r.state != which || r.target.gameObject == null) continue;
+                    if (VisibilityPalette.Ui(r) != which || r.target.gameObject == null) continue;
                     drawn++;
                     foreach (var renderer in r.target.judged ?? r.target.renderers)
                     {
-                        if (renderer == null || !renderer.enabled) continue;
+                        if (!VisibilityRendererSwitch.Shows(renderer)) continue;
                         var mesh = renderer is SkinnedMeshRenderer skinned ? Posed(skinned)
                             : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
                         if (mesh == null) continue;
