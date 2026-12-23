@@ -1374,7 +1374,8 @@ namespace SashaRX.UnityMeshLab
                 if (measured != null && (settings.Structure == null || settings.Structure.WallPairs))
                 {
                     var pairCheck = WholeCheck(optimizer, objects, geometry, sources, settings);
-                    var standing = WholeProbes(candidates, fixedProbes);
+                    // The referee's own stand too, though not yet in the set: one of them on the far side is the pair.
+                    var standing = WholeProbes(candidates.Concat(extra).ToList(), fixedProbes);
                     var pairToken = _cancel.Token;
                     var pairing = Task.Run(() => ProbeWallPairs.Find(standing, pairCheck.Receivers, geometry, pairCheck.Barrier, surface.InExcludedArea, pairToken), pairToken);
                     Track(pairing);

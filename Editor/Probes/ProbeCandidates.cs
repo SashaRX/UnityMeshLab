@@ -1217,16 +1217,20 @@ namespace SashaRX.UnityMeshLab
             List<ProbeCandidate> candidates, ProbeSpaceLeak leak)
         {
             bool oneLine = leak.width <= settings.PortalOneLine;
-            string what = $"{OpeningKind(leak)} ({space.Zones[leak.roomZone].name}), {leak.width:0.00}×{leak.top - leak.bottom:0.00} m: {(oneLine ? "middle" : "jamb")}, ";
+            string what = $"{OpeningKind(leak)} ({space.Zones[leak.roomZone].name}), {leak.width:0.00}×{leak.top - leak.bottom:0.00} m: ";
             foreach (float jamb in oneLine ? new[] { 0f } : new[] { -leak.width * .5f, leak.width * .5f })
                 foreach (var (purpose, height, level) in OpeningHeights(leak, settings))
                 {
                     var (room, outside) = OpeningPair(space, geometry, sources, settings, leak, jamb, height, purpose);
+                    var middle = room;
                     // A bar or a mullion stands in the middle of a window of two sashes and hides the outer face from the
                     // line there: the line of one sash then, the first with its outer face in sight.
                     if (oneLine && outside == null)
                         (room, outside) = SashPair(space, geometry, sources, settings, leak, height, purpose, room);
-                    room.reason = what + level;
+                    string line = oneLine ? "middle" : "jamb";
+                    if (room != middle)
+                        line = "middle of a sash";
+                    room.reason = $"{what}{line}, {level}";
                     candidates.Add(room);
                     if (outside == null)
                         continue;
