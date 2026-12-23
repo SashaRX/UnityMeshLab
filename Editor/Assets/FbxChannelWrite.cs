@@ -474,7 +474,12 @@ namespace SashaRX.UnityMeshLab
             // changes the mesh list; it writes none of them whole.
             var uvMeshes = donors.Where(d => d.uvs[1] != null && tagged.ContainsKey(d.name))
                 .Select(d => document.Meshes[tagged[d.name].ordinal]).ToHashSet();
-            int structural = hasStructure ? FbxStructureWrite.Apply(document, tagged, structure, options, structureLog) : 0;
+            int structural = 0;
+            if (hasStructure)
+            {
+                using var edit = FbxStructureWrite.ApplySteps(document, tagged, structure, options, structureLog, sliced, made => structural = made);
+                while (edit.MoveNext()) if (sliced) yield return 0.6f + 0.05f * edit.Current;
+            }
             // A mesh a merge removed with its nodes is no longer in the file: its UV1 went with it.
             uvMeshes.ExceptWith(options.removedMeshes);
             if (structural > 0) document.RefreshMeshes();

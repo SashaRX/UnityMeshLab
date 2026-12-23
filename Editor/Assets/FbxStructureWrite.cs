@@ -1057,6 +1057,25 @@ namespace SashaRX.UnityMeshLab
         internal static int Apply(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
             FbxStructurePlan plan, Options options, List<string> log)
         {
+            int changes = 0;
+            using var steps = ApplySteps(document, tagged, plan, options, log, false, made => changes = made);
+            while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            return changes;
+        }
+
+        /// <summary>
+        /// <see cref="Apply"/> in the steps of a job, <paramref name="done"/> getting the number at the end: every source
+        /// checked, then each level, collision, moved, replaced or split mesh a step of its own. Unity's meshes are read on
+        /// the main thread, one a step; the mesh a level or a replaced one is written as is built from what was read on a
+        /// worker when <paramref name="sliced"/>. The progress yielded goes from 0 to 1.
+        /// </summary>
+        internal static IEnumerator<float> ApplySteps(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged,
+            FbxStructurePlan plan, Options options, List<string> log, bool sliced, Action<int> done)
+        {
+            // Each item is met twice, checked and then written, and a split part once more.
+            float items = 2f * (plan.lods.Count + plan.collisions.Count + plan.reshaped.Count) + plan.rootPlacements.Count + plan.splits.Sum(s => s.parts.Count);
+            int met = 0;
+            float Met() => Math.Min(1f, ++met / Math.Max(1f, items));
             bool preserveHierarchy = options.preserveHierarchy;
             if (plan.refusals.Count > 0) throw new FbxStructureRefusalException(plan.refusals[0]);
             var scene = document.Scene;
@@ -1114,6 +1133,7 @@ namespace SashaRX.UnityMeshLab
             {
                 RequireLodSibling(scene, Ref(lod.sourceName), lod.name, preserveHierarchy, plan.nodeRenames);
                 RequirePlaceable(Ref(lod.sourceName), lod.mesh, lod.name);
+                yield return Met();
             }
             // Identical geometry does not make a persisted source path valid: a
             // renamed or moved renderer must be regenerated before a document save.
@@ -1121,9 +1141,13 @@ namespace SashaRX.UnityMeshLab
                 if (plan.collisionSources.TryGetValue(collision.key, out var metadata) &&
                     !string.IsNullOrEmpty(metadata?.sourceMeshName) && !string.IsNullOrEmpty(metadata.sourceHierarchyPath))
                     CollisionRef(collision.key);
-            var collisions = plan.collisions.Where(c => !CollisionUnchanged(c, tagged)).ToList();
-            foreach (var (key, meshes, _) in collisions)
+            var collisions = new List<(string key, List<Mesh> meshes, bool convex)>();
+            foreach (var collision in plan.collisions)
             {
+                yield return Met();
+                if (CollisionUnchanged(collision, tagged)) continue;
+                collisions.Add(collision);
+                var (key, meshes, _) = collision;
                 var source = CollisionRef(key);
                 RequireSiblingRoom(scene, source, preserveHierarchy);
                 foreach (var mesh in meshes) RequirePlaceable(source, mesh, key + "_COL");
@@ -1131,7 +1155,11 @@ namespace SashaRX.UnityMeshLab
                 foreach (var old in FbxStructureEdit.ChildrenNamed(source.node.GetParent(), key + "_COL"))
                     RequireOwnedCollisionSubtree(old, key);
             }
-            foreach (var (name, mesh) in plan.reshaped) RequirePlaceable(Ref(name), mesh, name);
+            foreach (var (name, mesh) in plan.reshaped)
+            {
+                RequirePlaceable(Ref(name), mesh, name);
+                yield return Met();
+            }
             var shifts = ShiftTargets(tagged, plan, Ref);
             var moves = NodeMoveTargets(document, plan, Ref, preserveHierarchy);
             var placements = plan.rootPlacements.Select(p => (target: RootPlacementTarget(document, tagged, p.path, preserveHierarchy), p.mesh)).ToList();
@@ -1185,12 +1213,18 @@ namespace SashaRX.UnityMeshLab
             {
                 var r = Ref(lod.sourceName);
                 int removed = RemoveNamed(r.node.GetParent(), lod.name);
-                var data = FbxMeshData.FromTriangles(SourceOf(lod.mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
+                float progress = Met();
+                var read = SourceOf(lod.mesh, r, options);
+                FbxMeshData data = null;
+                using (var building = document.Work($"Building '{lod.name}'", () => data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials), progress, sliced))
+                    while (building.MoveNext()) yield return building.Current;
                 var node = FbxStructureEdit.AddSibling(r.node, lod.name, true);
                 FbxStructureEdit.AddMaterials(node, r.node, Enumerable.Range(0, r.node.GetMaterialCount()));
                 // The LOD's mesh is made from its source's and carries its UV set names.
                 int slots = lod.materials != null ? ReplaceSlots(scene, node, r.mesh.GetName(), r.submeshMaterials, lod.materials, lod.replaced, options) : 0;
-                var lodMesh = FbxStructureEdit.CreateMesh(scene, lod.name, data);
+                FbxMesh lodMesh = null;
+                using (var writing = document.Work($"Writing '{lod.name}'", () => lodMesh = FbxStructureEdit.CreateMesh(scene, lod.name, data), progress, sliced))
+                    while (writing.MoveNext()) yield return writing.Current;
                 node.SetNodeAttribute(lodMesh);
                 options.wholeMeshes.Add(lodMesh);
                 log.Add($"'{lod.name}': {data.polygonSizes.Length} polygon(s) next to '{r.node.GetName()}'{(removed > 0 ? " (replacing the node of that name)" : "")}" +
@@ -1200,6 +1234,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var collision in collisions)
             {
                 changes += WriteCollision(scene, CollisionRef(collision.key), collision, log);
+                yield return Met();
             }
             foreach (var (target, mesh) in placements)
             {
@@ -1218,6 +1253,7 @@ namespace SashaRX.UnityMeshLab
                 FbxStructureEdit.ReplaceMesh(target.mesh, replacement);
                 log.Add($"'{target.node.GetName()}': its offset from the model root baked into its mesh; the node sits at the root's placement");
                 changes++;
+                yield return Met();
             }
             foreach (var (name, mesh) in plan.reshaped)
             {
@@ -1233,11 +1269,18 @@ namespace SashaRX.UnityMeshLab
                     if (replacement != null)
                         how = changedFaces == 0 ? "the file's polygons kept" : $"the file's polygons kept, {changedFaces} changed face(s) from Unity's mesh";
                 }
+                float progress = Met();
                 if (replacement == null)
                 {
-                    var data = FbxMeshData.FromTriangles(SourceOf(mesh, r, options), r.fit, r.reverse, r.submeshMaterials);
-                    NoteTriangulation(options, name, r.mesh, data);
-                    replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
+                    var read = SourceOf(mesh, r, options);
+                    void FromUnitysMesh()
+                    {
+                        var data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials);
+                        NoteTriangulation(options, name, r.mesh, data);
+                        replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
+                    }
+                    using (var building = document.Work($"Building '{name}'", FromUnitysMesh, progress, sliced))
+                        while (building.MoveNext()) yield return building.Current;
                     how = "from Unity's mesh";
                 }
                 int polygons = replacement.GetPolygonCount();
@@ -1245,9 +1288,18 @@ namespace SashaRX.UnityMeshLab
                 options.wholeMeshes.Add(replacement);
                 log.Add($"'{name}': geometry replaced ({polygons} polygon(s) {how}, {nodes} node(s); node, transform and materials kept)");
                 changes++;
+                yield return progress;
             }
             foreach (var (split, r) in splitSources)
-                changes += WriteSplit(scene, split, r, options, log);
+            {
+                foreach (var part in split.parts)
+                {
+                    WriteSplitPart(scene, split, part, r, options, log);
+                    yield return Met();
+                }
+                RemoveSplitSource(split, r, options, log);
+                changes += split.parts.Count + 1;
+            }
             foreach (var (shift, r) in shifts)
             {
                 ShiftPoints(r, shift.offset);
@@ -1281,7 +1333,7 @@ namespace SashaRX.UnityMeshLab
                     changes++;
                 }
             }
-            return changes;
+            done(changes);
         }
 
         // The FBX mesh of each point shift, checked before the document changes: one node shows it (the
@@ -1566,13 +1618,6 @@ namespace SashaRX.UnityMeshLab
         // Each part a node with its mesh and the source's material of its submesh (or the part
         // renderer's own), beside the source or under it; then the source's mesh leaves the file,
         // and the source node with it unless it holds the parts or children of its own.
-        static int WriteSplit(FbxScene scene, FbxStructurePlan.Split split, Reference r, Options options, List<string> log)
-        {
-            foreach (var part in split.parts) WriteSplitPart(scene, split, part, r, options, log);
-            RemoveSplitSource(split, r, options, log);
-            return split.parts.Count + 1;
-        }
-
         static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, Reference r, Options options, List<string> log)
         {
             int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;

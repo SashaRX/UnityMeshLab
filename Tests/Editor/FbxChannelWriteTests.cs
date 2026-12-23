@@ -1720,8 +1720,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == "Split");
                 working = MakeTriangleSeams(imported, FbxExportIntent.UV1, onlyQuad: false);
                 var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
-                using var once = SplitAndWeldWritten(source, entry, sliced: false);
-                using var steps = SplitAndWeldWritten(source, entry, sliced: true);
+                FbxSourceDocument Written(bool sliced)
+                {
+                    var weld = new FbxChannelWrite.WeldWriteReport();
+                    var document = WrittenVariant(source, new[] { entry }, FbxExportIntent.UV1, plan => plan.joins.Add("Weld"), sliced, weld);
+                    Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
+                    return document;
+                }
+                using var once = Written(false);
+                using var steps = Written(true);
                 AssertSameMeshes(once, steps);
                 Assert.AreEqual(2, FbxLayerChannels.UvElements(steps.Meshes.Single(m => m.GetName() == "Split")).Count);
                 foreach (var mesh in steps.Meshes) CollectionAssert.AreEqual(new[] { 3, 3 }, new FbxLayerChannels.Topology(mesh).polygonSizes, mesh.GetName());
@@ -1764,19 +1771,67 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
         }
 
-        FbxSourceDocument SplitAndWeldWritten(string source, MeshEntry entry, bool sliced)
+        // A file outside the project written from source with a structure plan, in one call or in the steps of a job.
+        FbxSourceDocument WrittenVariant(string source, IEnumerable<MeshEntry> entries, FbxExportIntent intent, Action<FbxStructurePlan> fill, bool sliced,
+            FbxChannelWrite.WeldWriteReport weld = null)
         {
             string output = Path.Combine(folder, sliced ? "steps.fbx" : "one_call.fbx");
             using var plan = new FbxStructurePlan();
-            plan.joins.Add("Weld");
+            fill(plan);
             var run = new FbxChannelWrite.WriteRun();
-            var weld = new FbxChannelWrite.WeldWriteReport();
-            using (var write = FbxChannelWrite.WriteSteps(source, new[] { entry }, FbxExportIntent.UV1, output, null,
-                plan, null, false, weld, run, sliced))
+            using (var write = FbxChannelWrite.WriteSteps(source, entries, intent, output, null, plan, null, false, weld, run, sliced))
                 while (write.MoveNext()) { /* the test is the job: each step is run right after the last */ }
             Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
-            Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
             return FbxSourceDocument.Load(output);
+        }
+
+        // Levels, collision and edited faces, each a step of its own and built on a worker, give the file the one call gives.
+        [Test]
+        public void ChannelWrite_StepsWriteNewMeshesAsTheOneCallDoes()
+        {
+            string assetFolder = "Assets/MeshLabNewMeshes_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            var owned = new List<Mesh>();
+            try
+            {
+                var rock = new FbxMeshData { controlPoints = new double[] { 0,0,0, 100,0,0, 0,0,100, 0,100,0 }, polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 } };
+                var chip = new FbxMeshData { controlPoints = new double[] { 0,0,0, 100,0,0, 0,0,100, 0,100,0 }, polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 0, 2, 3 } };
+                WriteMeshes(source, ("Rock_LOD0", rock), ("Chip", chip));
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.keepQuads = false;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().ToDictionary(m => m.name);
+                Mesh FirstTriangleOf(string name)
+                {
+                    var mesh = UnityEngine.Object.Instantiate(imported[name]);
+                    owned.Add(mesh);
+                    mesh.triangles = mesh.triangles.Take(3).ToArray();
+                    return mesh;
+                }
+                Mesh level = FirstTriangleOf("Rock_LOD0"), edited = FirstTriangleOf("Chip");
+                void Fill(FbxStructurePlan plan)
+                {
+                    plan.lods.Add(new FbxStructurePlan.NewLod { name = "Rock_LOD1", sourceName = "Rock_LOD0", mesh = level });
+                    // The plan destroys its collision meshes: one of its own for each write.
+                    plan.collisions.Add(("Rock", new List<Mesh> { UnityEngine.Object.Instantiate(imported["Rock_LOD0"]) }, false));
+                    plan.reshaped.Add(("Chip", edited));
+                }
+
+                using var once = WrittenVariant(source, Array.Empty<MeshEntry>(), FbxExportIntent.None, Fill, sliced: false);
+                using var steps = WrittenVariant(source, Array.Empty<MeshEntry>(), FbxExportIntent.None, Fill, sliced: true);
+                AssertSameMeshes(once, steps);
+                CollectionAssert.AreEquivalent(new[] { ("Rock_LOD0", 1), ("Rock_LOD1", 1), ("Rock_COL", 2), ("Chip", 1) },
+                    steps.Meshes.Select(m => (m.GetName(), m.GetPolygonCount())));
+            }
+            finally
+            {
+                foreach (var mesh in owned) if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
         }
 
         static void AssertSameMeshes(FbxSourceDocument expected, FbxSourceDocument actual)
