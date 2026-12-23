@@ -21,7 +21,6 @@ namespace SashaRX.UnityMeshLab
         /// the running query count and the counters the pass reports.</summary>
         internal sealed class ProjectionWorker
         {
-            internal ProjectionBatch batch;
             internal readonly List<int> nearby = new List<int>();
             internal long queries, candidates, footprintTicks, footprintCalls;
         }
@@ -43,14 +42,13 @@ namespace SashaRX.UnityMeshLab
                 chartIndex = ChartBoundsIndex.Create(charts, options.projectionReach, token);
             }
 
-            internal ProjectionWorker ProjectInOrder(Surface[] targets, ProjectionBatch batch, ref long queries)
+            internal ProjectionWorker ProjectInOrder(Surface[] targets, ref long queries)
             {
-                var worker = new ProjectionWorker { batch = batch, queries = queries };
+                var worker = new ProjectionWorker { queries = queries };
                 foreach (var target in targets)
                     for (int f = 0; f < target.faces.Length; ++f)
                     {
                         token.ThrowIfCancellationRequested();
-                        if(f%ReverseUvQueryBackend.BatchSize==0) batch.Prepare(target,f);
                         if (!target.faces[f].inherited) ProjectFace(target, f, target.faces[f], worker);
                     }
                 queries = worker.queries;
@@ -65,11 +63,10 @@ namespace SashaRX.UnityMeshLab
             /// check of the ordered pass. Once the published charges exceed the
             /// budget no further face starts, which keeps the budget a bound on
             /// the work done before the pass repeats in order.</summary>
-            /// <returns>Null when the pass must run in order: the native batch keeps
-            /// per-surface state between faces, the pass is small, a face failed or
-            /// the total exceeds the budget. The pixels are then restored and no
-            /// record has changed, so the ordered pass reproduces the result or the
-            /// failure exactly.</returns>
+            /// <returns>Null when the pass must run in order: the pass is small, a
+            /// face failed or the total exceeds the budget. The pixels are then
+            /// restored and no record has changed, so the ordered pass reproduces
+            /// the result or the failure exactly.</returns>
             internal ProjectionWorker ProjectInParallel(Surface[] targets, ref long queries)
             {
                 if (!Parallelizable(targets)) return null;
@@ -127,13 +124,11 @@ namespace SashaRX.UnityMeshLab
                         if (records[starts[s] + f] != null) CopyProjection(records[starts[s] + f], targets[s].faces[f]);
             }
 
-            bool Parallelizable(Surface[] targets)
+            static bool Parallelizable(Surface[] targets)
             {
                 long faces = 0;
                 foreach (var target in targets) faces += target.faces.Length;
-                if (faces < ParallelProjectionMinimumFaces) return false;
-                return options.queryBackend == ReverseUvQueryBackend.Mode.Legacy || options.queryBackend == ReverseUvQueryBackend.Mode.Managed
-                    || (options.queryApi ?? ReverseUvQueryBackend.Available) == null;
+                return faces >= ParallelProjectionMinimumFaces;
             }
 
             static int SurfaceAt(int[] starts, int face)
@@ -173,7 +168,7 @@ namespace SashaRX.UnityMeshLab
                 var a = target.positions[target.indices[t]]; var b = target.positions[target.indices[t + 1]];
                 var c = target.positions[target.indices[t + 2]]; var center = (a + b + c) / 3;
                 var normal = Normal(target, f);
-                var (winner, best, ambiguous) = NearestChart(target, f, center, normal, worker);
+                var (winner, best, ambiguous) = NearestChart(center, normal, worker);
                 record.ambiguous = ambiguous;
                 if (winner == null) record.rejection = "no-donor";
                 else record.rejection = ambiguous ? "donor-tie" : null;
@@ -259,8 +254,7 @@ namespace SashaRX.UnityMeshLab
                 record.ambiguous = ambiguous; record.rejection = rejection;
             }
 
-            (Chart winner, TriangleBvh.HitResult best, bool ambiguous) NearestChart(Surface target, int f,
-                Vector3 center, Vector3 normal, ProjectionWorker worker)
+            (Chart winner, TriangleBvh.HitResult best, bool ambiguous) NearestChart(Vector3 center, Vector3 normal, ProjectionWorker worker)
             {
                 Chart winner = null;
                 var best = new TriangleBvh.HitResult { triangleIndex = -1, distSq = float.MaxValue };
@@ -273,8 +267,7 @@ namespace SashaRX.UnityMeshLab
                     ++worker.candidates;
                     if (chart.bounds.SqrDistance(center) > options.projectionReach * options.projectionReach) continue;
                     Charge(worker);
-                    var cached = worker.batch != null && worker.batch.Get(target, f, chart, out var cachedHit) ? (TriangleBvh.HitResult?)cachedHit : null;
-                    var hit = NearestDonor(chart, center, normal, options, ref worker.queries, token, out bool chartAmbiguous, cached);
+                    var hit = NearestDonor(chart, center, normal, options, ref worker.queries, token, out bool chartAmbiguous);
                     if (hit.triangleIndex < 0) continue;
                     float tolerance = Math.Max(1e-12f, options.projectionReach * options.projectionReach * 1e-6f);
                     if (hit.distSq < best.distSq - tolerance) { winner = chart; best = hit; ambiguous = chartAmbiguous; }

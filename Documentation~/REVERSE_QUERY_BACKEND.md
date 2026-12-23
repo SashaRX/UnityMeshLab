@@ -1,5 +1,7 @@
 # Reverse query backend integration — 2026-10-14
 
+The backend, its build target, tests and script described here were removed on 2026-12-23; commit `97e92e3` has them.
+
 Branch `codex/transfer-performance`, source base `97d8828f`. This continues the
 same transfer performance experiment. The typed backend is connected to the
 ordinary Reverse workflow. Measurements used private native builds without
