@@ -16,7 +16,6 @@ namespace SashaRX.UnityMeshLab
     public partial class UvTransferWorkflow : IUvToolSave, IUvToolUnsaved
     {
         const string UnsavedWords = "the new lightmap UVs";
-        const string SettingsPlace = "Project Settings ▸ Mesh Lab";
         const string NoTextureUv = "no texture UV (UV0)";
         const int NamedMeshes = 3;
 
@@ -367,7 +366,7 @@ namespace SashaRX.UnityMeshLab
 #if !LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 if (!SavesToSidecar)
                     return "Writing an FBX needs the package FBX Exporter (com.unity.formats.fbx). Install it, or turn on Sidecar UV2 Mode in "
-                        + SettingsPlace + " to keep the UV2 beside the FBX.";
+                        + "Project Settings ▸ Mesh Lab to keep the UV2 beside the FBX.";
 #endif
                 return null;
             }

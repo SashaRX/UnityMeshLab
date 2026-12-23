@@ -987,7 +987,9 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
+#if !LIGHTMAP_UV_TOOL_FBX_EXPORTER
         const string NoExporter = "Writing into an FBX needs the package FBX Exporter (com.unity.formats.fbx): install it in the Package Manager";
+#endif
 
         void SetPivot(Vector3 value)
         {

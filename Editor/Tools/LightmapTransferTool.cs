@@ -7,6 +7,7 @@ namespace SashaRX.UnityMeshLab
         public string ToolName => "UV2 Transfer";
         public string ToolId => "uv2_transfer";
         public int ToolOrder => 0;
+        internal override bool KeepsOwnSettings => true;
         void IUvToolWindowPreferences.SaveWindowPreferences() => SaveOwnSettings();
     }
 }

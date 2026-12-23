@@ -60,8 +60,7 @@ namespace SashaRX.UnityMeshLab
             }
             DiagnosticResults.Changed -= Repaint;
             DiagnosticResults.Changed += Repaint;
-            Selection.selectionChanged -= OnSelectionChanged;
-            Selection.selectionChanged += OnSelectionChanged;
+            SelectionChanges(OnSelectionChanged, true);
             OnSelectionChanged();
             // A sweep that went on behind another tab still runs on it.
             if (workflow != null) return;
@@ -87,7 +86,14 @@ namespace SashaRX.UnityMeshLab
         void StopListening()
         {
             DiagnosticResults.Changed -= Repaint;
-            Selection.selectionChanged -= OnSelectionChanged;
+            SelectionChanges(OnSelectionChanged, false);
+        }
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
         }
 
         void ReleaseWorkflow()

@@ -749,7 +749,7 @@ namespace SashaRX.UnityMeshLab
             {
                 try { look.changed = ChangedOnDisk(files); }
                 finally { look.done = true; }
-            });
+            }, CancellationToken.None);
         }
 
         private void EndDiskLook()
@@ -788,9 +788,10 @@ namespace SashaRX.UnityMeshLab
                     var now = TexturePackingLoad.StampOf(file.Key);
                     if (now != null && now != file.Value) changed.Add(file.Key);
                 }
-                // A file that cannot be looked at now is not known to be another one.
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                {
+                    // A file that cannot be looked at now is not known to be another one.
+                }
             }
             return changed;
         }

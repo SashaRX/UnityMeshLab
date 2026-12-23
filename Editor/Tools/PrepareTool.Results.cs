@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
                         UiTheme.RowWideButtonWidth))
                     Later(SaveTable);
             }
-            wordWidth = EditorStyles.label.CalcSize(UiContent.Temp(PrepareSummary.Word(PrepareSummary.Cell.WouldChange), null)).x;
+            wordWidth = EditorStyles.label.CalcSize(UiContent.Temp(PrepareSummary.WordOf(PrepareSummary.Cell.WouldChange), null)).x;
             cellWidth = CellWidth(summary.steps.Count + 1, wordWidth);
             var columns = new List<(string title, float width, bool sorts)> { (TargetTitle, 0f, true), (ResultTitle, cellWidth, true) };
             columns.AddRange(summary.steps.Select(step => (step, cellWidth, true)));
@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
                     Pick(row);
                 }
                 DrawCell(row.overall, row.Word, row.result.State());
-                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], PrepareSummary.Word(row.cells[c]), row.words[c]);
+                for (int c = 0; c < row.cells.Length; c++) DrawCell(row.cells[c], PrepareSummary.WordOf(row.cells[c]), row.words[c]);
             }
         }
 

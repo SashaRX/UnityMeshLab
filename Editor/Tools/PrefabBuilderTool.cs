@@ -952,8 +952,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField($"LOD{li}", EditorStyles.boldLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
-                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Count(meshes, "mesh", "meshes")}, {triangles:N0} tris",
-                        $"{Count(meshes, "mesh", "meshes")}, {vertices:N0} vertices, {triangles:N0} triangles in this level."),
+                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Meshes(meshes)}, {triangles:N0} tris",
+                        $"{Meshes(meshes)}, {vertices:N0} vertices, {triangles:N0} triangles in this level."),
                     EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
 
                 // LOD0 is what the others are made from.
@@ -1045,6 +1045,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string Count(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
+        static string Meshes(int n) => Count(n, "mesh", "meshes");
 
         // The prefab on its own: a change made there has Undo, unlike one saved into the prefab from the scene.
         void DrawPrefabMode()
@@ -1414,7 +1415,7 @@ namespace SashaRX.UnityMeshLab
         void DrawMeshInfo()
         {
             if (ctx.MeshEntries == null || ctx.MeshEntries.Count == 0) return;
-            if (!Section("MeshInfo", "Mesh Sizes", false, Count(ctx.MeshEntries.Count, "mesh", "meshes"))) return;
+            if (!Section("MeshInfo", "Mesh Sizes", false, Meshes(ctx.MeshEntries.Count))) return;
 
             int lodCount = ctx.LodCount;
             for (int li = 0; li < lodCount; li++)
@@ -1431,7 +1432,7 @@ namespace SashaRX.UnityMeshLab
                     totalTris += MeshHygieneUtility.GetTriangleCount(m);
                 }
 
-                UiStatus.Note($"LOD{li}: {Count(entries.Count, "mesh", "meshes")}, {totalVerts:N0} vertices, {totalTris:N0} triangles");
+                UiStatus.Note($"LOD{li}: {Meshes(entries.Count)}, {totalVerts:N0} vertices, {totalTris:N0} triangles");
             }
         }
 
@@ -1476,13 +1477,13 @@ namespace SashaRX.UnityMeshLab
         void DrawUnreadMeshes()
         {
             if (unreadMeshes.Count == 0) return;
-            UiStatus.Line(UiState.Warning, $"{Count(unreadMeshes.Count, "mesh", "meshes")} not checked: {string.Join(", ", unreadMeshes)}. " +
+            UiStatus.Line(UiState.Warning, $"{Meshes(unreadMeshes.Count)} not checked: {string.Join(", ", unreadMeshes)}. " +
                 "Turn on Read/Write in the FBX's import settings.", "Unity gave no access to the points and faces of these meshes.");
         }
 
         void DrawEdgeReportSection()
         {
-            if (!Section("EdgeReport", "Edges Found", true, Count(edgeReports.Count, "mesh", "meshes"))) return;
+            if (!Section("EdgeReport", "Edges Found", true, Meshes(edgeReports.Count))) return;
 
             foreach (var er in edgeReports)
             {
@@ -1553,7 +1554,7 @@ namespace SashaRX.UnityMeshLab
         void DrawProblemSummarySection()
         {
             if (!Section("Problems", "Problems Found", true,
-                    problemSummaries.Count == 0 && unreadMeshes.Count == 0 ? "none" : Count(problemSummaries.Count, "mesh", "meshes"))) return;
+                    problemSummaries.Count == 0 && unreadMeshes.Count == 0 ? "none" : Meshes(problemSummaries.Count))) return;
 
             DrawUnreadMeshes();
             if (problemSummaries.Count == 0)

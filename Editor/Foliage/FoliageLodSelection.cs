@@ -37,7 +37,9 @@ namespace SashaRX.UnityMeshLab
             var read = new Dictionary<MeshRenderer, Mesh>();
             meshFor = renderer =>
             {
-                if (!read.TryGetValue(renderer, out var mesh)) read.Add(renderer, mesh = ask(renderer));
+                if (read.TryGetValue(renderer, out var mesh)) return mesh;
+                mesh = ask(renderer);
+                read.Add(renderer, mesh);
                 return mesh;
             };
             bool filtered = settings.filterRenderers || settings.renderers.Length > 0;

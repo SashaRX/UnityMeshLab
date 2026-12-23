@@ -410,10 +410,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Child(ctx.LodGroup.transform, "Block0_COL");
             ReadRowsAgain();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile, "Automatic keeps it");
-            Assert.IsEmpty(tool.LeavingWithTheSave);
+            Assert.IsEmpty(tool.LeavingWithTheSave());
 
             tool.ApplyKind("Static Prop");
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             tool.KeepExisting();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
             Generate();
@@ -432,14 +432,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(tool.TakenOutForNothing, "a new one takes its place");
             tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None);
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.TakenOutForNothing);
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             Generate();
             StringAssert.Contains("nothing is made in its place", CollisionReport.Line(tool.HandMadeReport[0]));
 
             // A piece of the mesh with a method of its own: something is made after all.
             tool.EditPlan("a piece", () => CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 0)).method = CollisionPlan.Method.Hull);
             Assert.IsEmpty(tool.TakenOutForNothing);
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
 
             tool.KeepExisting();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
@@ -453,7 +453,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Child(ctx.LodGroup.transform, "Block0_COL");
             ReadRowsAgain();
             tool.ApplyKind("Surface");
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             if (keep) tool.KeepExisting();
             Generate();
             Assert.AreEqual(keep ? CollisionReport.Built.Kept : CollisionReport.Built.Simplified, Report[0].built, Report[0].error);

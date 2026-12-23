@@ -57,10 +57,10 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static LODGroup AddTo(GameObject model, out string words)
         {
-            bool everyLevel = NoLodsInEveryLevel;
-            var lodGroup = LodHierarchy.CreateByName(model, UvToolContext.StandaloneRenderers(model), everyLevel, out int levels,
+            bool inEveryLevel = NoLodsInEveryLevel;
+            var lodGroup = LodHierarchy.CreateByName(model, UvToolContext.StandaloneRenderers(model), inEveryLevel, out int levels,
                 out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff);
-            words = lodGroup == null ? "" : $"{levels} level{(levels == 1 ? "" : "s")}" + Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel);
+            words = lodGroup == null ? "" : $"{levels} level{(levels == 1 ? "" : "s")}" + Words(withoutLods, shortChains, chainsLeftOut, turnedOff, inEveryLevel);
             return lodGroup;
         }
 

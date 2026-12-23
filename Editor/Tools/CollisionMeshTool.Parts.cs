@@ -437,7 +437,7 @@ namespace SashaRX.UnityMeshLab
         bool KeepsExisting => keepExistingOf.Contains(planModel ?? "");
 
         /// <summary>Their names, and the picked row: what a test reads.</summary>
-        internal List<string> LeavingWithTheSave => replaced.Concat(takenOut).Select(one => one.name).ToList();
+        internal List<string> LeavingWithTheSave() => replaced.Concat(takenOut).Select(one => one.name).ToList();
         internal List<string> TakenOutForNothing => takenOut.ConvertAll(one => one.name);
         internal List<string> StayingInTheFile => staying.ConvertAll(one => one.name);
         internal string PickedRow => pickedRow;

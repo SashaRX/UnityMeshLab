@@ -433,8 +433,8 @@ namespace SashaRX.UnityMeshLab
         void RunOver(List<(PrepareTarget target, PrepareChain chain)> targets, string what, bool apply, ICollection<string> without,
             Action<UiJobOutcome> over = null, bool whole = true, ICollection<string> about = null)
         {
-            var results = new List<PrepareResult>();
-            var asked = new Shown
+            var reached = new List<PrepareResult>();
+            var request = new Shown
             {
                 what = what, preview = !apply, whole = whole, targets = targets, stamp = new PrepareRunStamp(targets),
                 selection = new HashSet<string>(about ?? selectionKeys, StringComparer.Ordinal), leftOut = new HashSet<string>(without, StringComparer.Ordinal),
@@ -443,11 +443,11 @@ namespace SashaRX.UnityMeshLab
                 .InSlices(apply ? "Applying the recipes" : "Looking at the models", () => PrepareJob.Targets(targets, apply, result =>
                 {
                     result.Log();
-                    results.Add(result);
+                    reached.Add(result);
                 }))
                 .Then((outcome, error) =>
                 {
-                    ShowRun(asked, results, outcome);
+                    ShowRun(request, reached, outcome);
                     over?.Invoke(outcome);
                 }));
             if (!started) UvtLog.Warn($"[{PrepareRunner.Tag}] {what} was not started: {JobBlockedBy ?? "another operation holds the editor"}");

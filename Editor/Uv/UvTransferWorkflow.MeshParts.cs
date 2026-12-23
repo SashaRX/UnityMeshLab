@@ -283,8 +283,8 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 if (UiActions.Row("↻", ctx.RepackPerMesh
-                            ? "Redo '" + key + "': make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
-                            : "Redo '" + key + "'. It shares one layout with the other meshes, so it asks whether to make them all again.",
+                            ? RedoWords(key) + ": make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
+                            : RedoWords(key) + ". It shares one layout with the other meshes, so it asks whether to make them all again.",
                         UiTheme.RowIconButtonWidth, UiRole.Neutral, RedoBlockedBy(part)))
                     RedoMesh(key);
 
@@ -306,15 +306,17 @@ namespace SashaRX.UnityMeshLab
                 foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
         }
 
+        static string RedoWords(string key) => "Redo '" + key + "'";
+
         void RedoMesh(string key)
         {
             if (ctx.RepackPerMesh)
             {
-                FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Redo '" + key + "'");
+                FireAndForget(() => ExecRegenerateMeshPartAsync(key), RedoWords(key));
                 return;
             }
             bool all = TickedOnly == null;
-            if (UiDialogs.Ask("Redo '" + key + "'", "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
+            if (UiDialogs.Ask(RedoWords(key), "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
                     + "Make the lightmap UVs of " + (all ? "the whole model" : "every ticked mesh") + " again?\n\n"
                     + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once.",
                     all ? "Redo the Whole Model" : "Redo the Ticked Meshes", CancelButton))

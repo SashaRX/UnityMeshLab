@@ -156,7 +156,7 @@ namespace SashaRX.UnityMeshLab
             SceneChanges(OnSceneChanged, true);
             Imports(OnGeometryImported, true);
             watching = true;
-            VisibilityKeptResult.TabWatches = results != null;
+            VisibilityKeptResult.WatchedByTab(results != null);
             SelectionChanges(OnSelectionChanged, true);
             // The tab's own renderer switches are no change to the scenes the kept places were read from.
             VisibilityWalkingCache.OwnToggles = ownToggles;
@@ -193,7 +193,7 @@ namespace SashaRX.UnityMeshLab
             SceneChanges(OnSceneChanged, false);
             Imports(OnGeometryImported, false);
             watching = scenesWaiting = false;
-            VisibilityKeptResult.TabWatches = false;
+            VisibilityKeptResult.WatchedByTab(false);
             TurnedOffEvents(false);
             // A result being written is written to its end, and lets the reload go there (StopKeeping).
             if (!keepingWrites) StopKeeping();
@@ -491,7 +491,7 @@ namespace SashaRX.UnityMeshLab
             resultScenes = resultLoaded = toldLoaded = null;
             resultKept = false;
             // With none to watch for here, the one kept on disk is watched without the tab (VisibilityKeptResult).
-            VisibilityKeptResult.TabWatches = watching && found != null;
+            VisibilityKeptResult.WatchedByTab(watching && found != null);
             // What the player partly sees is asked for anew with each result.
             alsoMostly = false;
             eyeLines = null;

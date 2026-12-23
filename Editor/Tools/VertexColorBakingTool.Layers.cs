@@ -239,11 +239,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The first name "Variant1", "Variant2"… no variant has.</summary>
         internal static string FreeSuffix(IReadOnlyList<VariantExportPipeline.Variant> variants)
         {
-            for (int i = 1; ; i++)
-            {
-                string name = "Variant" + i;
-                if (!variants.Any(v => string.Equals(v.suffix, name, StringComparison.OrdinalIgnoreCase))) return name;
-            }
+            var taken = new HashSet<string>(variants.Select(v => v.suffix), StringComparer.OrdinalIgnoreCase);
+            int number = 1;
+            while (taken.Contains("Variant" + number)) number++;
+            return "Variant" + number;
         }
 
         /// <summary>What is wrong with the variants' names, in words for the list; null when each can be a file.</summary>
@@ -723,7 +722,7 @@ namespace SashaRX.UnityMeshLab
         internal static void ChooseField(VertexColorField field, VertexColorFieldKind kind)
         {
             float before = field.kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
-            if (field.edge == before) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            if (field.edge.Equals(before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
             field.kind = kind;
         }
 

@@ -91,14 +91,13 @@ namespace SashaRX.UnityMeshLab
             switch (part)
             {
                 case Part.Player:
-                    return eyeHeight == d.eyeHeight && crouchEyeHeight == d.crouchEyeHeight && jumpHeight == d.jumpHeight
-                        && playerRadius == d.playerRadius && maxDistance == d.maxDistance && parkour == d.parkour
-                        && climbHeight == d.climbHeight && jumpGap == d.jumpGap && dropHeight == d.dropHeight;
+                    return parkour == d.parkour && (eyeHeight, crouchEyeHeight, jumpHeight, playerRadius, maxDistance, climbHeight, jumpGap, dropHeight)
+                        .Equals((d.eyeHeight, d.crouchEyeHeight, d.jumpHeight, d.playerRadius, d.maxDistance, d.climbHeight, d.jumpGap, d.dropHeight));
                 case Part.Places:
-                    return denserAtEdges == d.denserAtEdges && edgeSpacing == d.edgeSpacing && viewpointSpacing == d.viewpointSpacing
-                        && walkIntoRooms == d.walkIntoRooms;
+                    return denserAtEdges == d.denserAtEdges && walkIntoRooms == d.walkIntoRooms
+                        && edgeSpacing.Equals(d.edgeSpacing) && viewpointSpacing.Equals(d.viewpointSpacing);
                 case Part.Objects:
-                    return layers == d.layers && staticOnly == d.staticOnly && lodParts == d.lodParts && mostlyHiddenShare == d.mostlyHiddenShare;
+                    return layers == d.layers && staticOnly == d.staticOnly && lodParts == d.lodParts && mostlyHiddenShare.Equals(d.mostlyHiddenShare);
                 default:
                     return cutoutOccludes == d.cutoutOccludes && terrainOccludes == d.terrainOccludes && glassClear == d.glassClear
                         && doorsOpen == d.doorsOpen && string.Join(",", doorWords ?? d.doorWords) == string.Join(",", d.doorWords);
@@ -141,8 +140,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     var set = Clone();
                     set.Move(movement);
-                    if (set.crouchEyeHeight == crouchEyeHeight && set.jumpHeight == jumpHeight && set.parkour == parkour
-                        && set.climbHeight == climbHeight && set.jumpGap == jumpGap && set.dropHeight == dropHeight)
+                    if (set.parkour == parkour && (set.crouchEyeHeight, set.jumpHeight, set.climbHeight, set.jumpGap, set.dropHeight)
+                            .Equals((crouchEyeHeight, jumpHeight, climbHeight, jumpGap, dropHeight)))
                         return movement;
                 }
                 return Movement.Own;
@@ -753,12 +752,12 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>Whether one of the materials draws both faces, each asked once.</summary>
-            public bool BothSides(Material[] materials)
+            public bool AnyBothSides(Material[] materials)
             {
                 foreach (var material in materials)
                 {
                     if (material == null) continue;
-                    if (!bothSides.TryGetValue(material, out bool both)) bothSides[material] = both = VisibilityScene.BothSides(material);
+                    if (!bothSides.TryGetValue(material, out bool both)) bothSides[material] = both = BothSides(material);
                     if (both) return true;
                 }
                 return false;
@@ -1065,7 +1064,7 @@ namespace SashaRX.UnityMeshLab
                 surfaces = new int[submeshes.Length][], target = target,
             };
             var materials = r.sharedMaterials;
-            if (target != null && reader.BothSides(materials)) target.bothSides = true;
+            if (target != null && reader.AnyBothSides(materials)) target.bothSides = true;
             bool open = reader.Open(r.transform);
             // The UVs are read for the first cutout submesh; without them its holes are not known, and its cutout triangles let
             // the view through, as with cutout off.

@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
                     if (!Same(now[i][c], before[i][c])) return false;
                 return true;
             }
+
+            static float Component(Color32 colour, int c) => (c == 0 ? colour.r : c == 1 ? colour.g : c == 2 ? colour.b : colour.a) / 255f;
         }
 
         // An Undo or two back still finds the write it came to.
@@ -66,8 +68,6 @@ namespace SashaRX.UnityMeshLab
         internal bool IsEmpty => passes.Count == 0;
 
         static bool Same(float a, float b) => Mathf.Abs(Mathf.Clamp01(a) - Mathf.Clamp01(b)) <= Step;
-
-        static float Component(Color32 colour, int c) => (c == 0 ? colour.r : c == 1 ? colour.g : c == 2 ? colour.b : colour.a) / 255f;
 
         /// <summary>
         /// The stack wrote <paramref name="after"/> into the mesh known by <paramref name="keys"/>, worked out over

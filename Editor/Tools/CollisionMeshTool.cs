@@ -129,7 +129,7 @@ namespace SashaRX.UnityMeshLab
             partRowsStale = true;
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
-            Selection.selectionChanged += PickFromScene;
+            SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
             Updates(ResultStep, true);
@@ -142,6 +142,13 @@ namespace SashaRX.UnityMeshLab
         {
             EditorApplication.update -= step;
             if (on) EditorApplication.update += step;
+        }
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
         }
 
         // Leaving the tab gives back the preview copies; the result stays for the FBX save, and a
@@ -158,7 +165,7 @@ namespace SashaRX.UnityMeshLab
         void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
-            Selection.selectionChanged -= PickFromScene;
+            SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
             Updates(ResultStep, false);

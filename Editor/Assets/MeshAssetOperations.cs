@@ -614,7 +614,7 @@ namespace SashaRX.UnityMeshLab
             /// there: what a tab counts as saved.
             /// </summary>
             internal readonly List<string> saved = new List<string>();
-            internal int Reached => written.Count + unfinished.Count + upToDate.Count;
+            internal int FilesReached => written.Count + unfinished.Count + upToDate.Count;
         }
 
         /// <summary>The last tab save's end; read it where the save says it is over.</summary>
@@ -729,14 +729,14 @@ namespace SashaRX.UnityMeshLab
                 RestoreAllPreviews();
                 handedOff = RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
                 {
-                    int reachedBefore = end.Reached;
+                    int reachedBefore = end.FilesReached;
                     bool ok = SaveToolFile(chosen[i]);
                     if (ok)
                     {
                         written.Add(chosen[i].source);
                         end.written.Add(string.IsNullOrEmpty(chosen[i].output) ? chosen[i].source : chosen[i].output);
                     }
-                    if (end.Reached > reachedBefore) end.saved.Add(chosen[i].source);
+                    if (end.FilesReached > reachedBefore) end.saved.Add(chosen[i].source);
                     return ok;
                 }, (okCount, reached) =>
                 {
@@ -1111,6 +1111,9 @@ namespace SashaRX.UnityMeshLab
         // Named as the button that opens it.
         const string NewFileTitle = "Export New FBX";
 
+        // The ending of a new file's name when no one kind of change gives it.
+        const string AnyChange = "_new";
+
         /// <summary>What a new file's name says it holds: Crate_uv.fbx, Crate_vcolor.fbx, Crate_collision.fbx.</summary>
         internal static string NewFileSuffix(FbxExportIntent intent)
         {
@@ -1119,9 +1122,6 @@ namespace SashaRX.UnityMeshLab
             if ((intent & FbxExportIntent.Collision) != 0) return "_collision";
             return (intent & FbxExportIntent.Normals) != 0 ? "_normals" : AnyChange;
         }
-
-        // The ending of a new file's name when no one kind of change gives it.
-        const string AnyChange = "_new";
 
         /// <summary>
         /// The same for the full save, which writes whatever the model has: by the channels it found changed, else by the

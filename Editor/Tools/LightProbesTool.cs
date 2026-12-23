@@ -1798,9 +1798,11 @@ namespace SashaRX.UnityMeshLab
         public bool TakeUndo()
         {
             UndoAreas();
-            bool took = areasUndone;
+            bool ofAreas = areasUndone;
             areasUndone = false;
-            return (draft != null && draft.TookUndo()) | took;
+            // Asked whatever the areas took: the draft counts the step by it.
+            bool ofDraft = draft != null && draft.TookUndo();
+            return ofAreas || ofDraft;
         }
 
         // A step of the scene's probe groups, which the draft holds nothing of: it takes the step's number, for TakeUndo.

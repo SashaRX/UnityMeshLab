@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What a save of <paramref name="files"/> FBX files came to, in a line; <paramref name="unsaved"/> meshes of the result are in no file yet.</summary>
         internal static (UiState state, string text) SavedOutcome(MeshAssetOperations.ToolSaveEnd end, int files, bool overwritten, int unsaved)
         {
-            int saved = end.Reached;
+            int saved = end.FilesReached;
             if (saved == 0)
                 return end.cancelled ? (UiState.Skipped, "Not saved: the save was cancelled, no file was changed.")
                     : (UiState.Error, "Not saved: " + (files == 1 ? "the FBX file was not written." : "no FBX file was written.") + " The Console says why.");

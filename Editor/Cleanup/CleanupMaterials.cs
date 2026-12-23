@@ -27,12 +27,11 @@ namespace SashaRX.UnityMeshLab
             public string repair;
             /// <summary>What names the slot where its number does not last (joining a slot moves those after it); null: the number.</summary>
             public string slotKey;
-            public bool leftOut;
 
             public string Description => description;
             public string Key => $"{kind}:{CleanupFindings.KeyOf(renderer)}:{slotKey ?? submeshIndex.ToString()}:{fbxPath}:{remapSourceName}";
             public string Repair => repair;
-            public bool LeftOut { get => leftOut; set => leftOut = value; }
+            public bool LeftOut { get; set; }
         }
 
         const string PickIt = ": pick one in the Inspector";

@@ -165,7 +165,11 @@ namespace SashaRX.UnityMeshLab
             generateUv2 &= importer.generateSecondaryUV;
             if (!NeedsPreparation(importer) && !generateUv2) return;
             var was = Remembered(path);
-            if (was == null) Models.Add(was = new ImportSettings { guid = AssetDatabase.AssetPathToGUID(path) });
+            if (was == null)
+            {
+                was = new ImportSettings { guid = AssetDatabase.AssetPathToGUID(path) };
+                Models.Add(was);
+            }
             // A second run finds most of them off already: what the first one found is what goes back, unless it was turned on since.
             if (importer.meshCompression != ModelImporterMeshCompression.Off) was.compression = (int)importer.meshCompression;
             if (importer.meshOptimizationFlags != 0) was.optimization = (int)importer.meshOptimizationFlags;

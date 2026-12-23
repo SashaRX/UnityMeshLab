@@ -20,12 +20,11 @@ namespace SashaRX.UnityMeshLab
             public string description;
             /// <summary>What Fix does about it; null when no fix exists (<see cref="ICleanupFinding.Repair"/>).</summary>
             public string repair;
-            public bool leftOut;
 
             public string Description => description;
             public string Key => kind + ":" + CleanupFindings.KeyOf(gameObject);
             public string Repair => repair;
-            public bool LeftOut { get => leftOut; set => leftOut = value; }
+            public bool LeftOut { get; set; }
         }
 
         /// <summary>

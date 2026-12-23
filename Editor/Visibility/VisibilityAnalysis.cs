@@ -225,7 +225,7 @@ namespace SashaRX.UnityMeshLab
         // Whether none of the points has an eye within the distance (float.MaxValue: no limit).
         static bool PastEveryEye(Vector3[] points, VisibilityEyeGrid grid, float maxDistance)
         {
-            if (maxDistance == float.MaxValue) return false;
+            if (maxDistance >= float.MaxValue) return false;
             foreach (var point in points)
                 if (grid.NearestDistance(new Bounds(point, Vector3.zero)) <= maxDistance) return false;
             return true;

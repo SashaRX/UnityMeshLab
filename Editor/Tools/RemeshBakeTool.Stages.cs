@@ -379,7 +379,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool RemeshTuningIsDefault(RemeshSettings s) => s.solve == Default.solve && s.shell == Default.shell && s.trimToSource == Default.trimToSource &&
             s.sourceBackfaces == Default.sourceBackfaces && s.bridgeCapFallback == Default.bridgeCapFallback && s.planarCapLocalPlanes == Default.planarCapLocalPlanes &&
-            s.capPlaneTolerance == Default.capPlaneTolerance;
+            s.capPlaneTolerance.Equals(Default.capPlaneTolerance);
 
         void ResetRemeshTuning()
         {
@@ -493,10 +493,10 @@ namespace SashaRX.UnityMeshLab
             DrawFailure(RemeshPipeline.Stage.Unwrap);
         }
 
-        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && s.normalSmoothing == Default.normalSmoothing &&
-            s.chartMaxCost == Default.chartMaxCost && s.chartNormalDeviation == Default.chartNormalDeviation && s.chartNormalSeam == Default.chartNormalSeam &&
-            s.chartStraightness == Default.chartStraightness && s.chartRoundness == Default.chartRoundness && s.chartIterations == Default.chartIterations &&
-            s.maxChartArea == Default.maxChartArea && s.maxChartBoundary == Default.maxChartBoundary &&
+        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && s.normalSmoothing.Equals(Default.normalSmoothing) &&
+            (s.chartMaxCost, s.chartNormalDeviation, s.chartNormalSeam, s.chartStraightness, s.chartRoundness, s.maxChartArea, s.maxChartBoundary).Equals(
+                (Default.chartMaxCost, Default.chartNormalDeviation, Default.chartNormalSeam, Default.chartStraightness, Default.chartRoundness, Default.maxChartArea, Default.maxChartBoundary)) &&
+            s.chartIterations == Default.chartIterations &&
             s.packRotate == Default.packRotate && s.packBlockAlign == Default.packBlockAlign && s.packBruteForce == Default.packBruteForce;
 
         void ResetUnwrapTuning()
@@ -608,7 +608,7 @@ namespace SashaRX.UnityMeshLab
         internal static string EmptyWords(double share) => share <= 0 ? null :
             RemeshPipeline.Percent(share) + $" of the texture has nothing of the original behind it and takes the colour beside it. That is usual for a box or a hull. If a side looks smeared, raise '{SearchDepth}' in Bake and press Bake.";
 
-        internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing == Default.cageSmoothing && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
+        internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing.Equals(Default.cageSmoothing) && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
             s.dilationRadius == Default.dilationRadius && s.gpuProjection == Default.gpuProjection && s.vertexColorTint == Default.vertexColorTint;
 
         void ResetBakeTuning()

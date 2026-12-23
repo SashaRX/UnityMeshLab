@@ -365,9 +365,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Fine-tuning ──
 
-        bool BakeTuningIsDefault => bakeMode == Defaults.device && intensity == Defaults.darkness && groundOffset == Defaults.groundOffset
+        bool BakeTuningIsDefault => bakeMode == Defaults.device && intensity.Equals(Defaults.darkness) && groundOffset.Equals(Defaults.groundOffset)
             && backfaceCulling == Defaults.skipBacks && cosineWeighted == Defaults.byAngle && binaryHit == Defaults.anyHit
-            && occluderModeIndex == Defaults.occluders && occluderRadiusMultiplier == Defaults.occluderRadius
+            && occluderModeIndex == Defaults.occluders && occluderRadiusMultiplier.Equals(Defaults.occluderRadius)
             && includeCollisionOccluders == Defaults.collisionOccludes;
 
         void ResetBakeTuning()
@@ -383,10 +383,10 @@ namespace SashaRX.UnityMeshLab
             includeCollisionOccluders = Defaults.collisionOccludes;
         }
 
-        bool AdjustIsDefault => faceAreaStrength == Defaults.faceArea && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
-            && topoBlurStr == Defaults.surfaceStrength && spatialBlurStr == Defaults.spaceStrength && spatialBlurRadius == Defaults.spaceRadius
+        bool AdjustIsDefault => faceAreaStrength.Equals(Defaults.faceArea) && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
+            && topoBlurStr.Equals(Defaults.surfaceStrength) && spatialBlurStr.Equals(Defaults.spaceStrength) && spatialBlurRadius.Equals(Defaults.spaceRadius)
             && topoCrossHardEdges == Defaults.crossHardEdges && topoCrossUvSeams == Defaults.crossUvSeams
-            && ppBrightness == Defaults.brightness && ppContrast == Defaults.contrast && matchLods == Defaults.matchLods;
+            && ppBrightness.Equals(Defaults.brightness) && ppContrast.Equals(Defaults.contrast) && matchLods == Defaults.matchLods;
 
         void ResetAdjust()
         {

@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("deletes it", issues[orphan].repair);
 
             var left = issues[orphan];
-            left.leftOut = true;
+            left.LeftOut = true;
             issues[orphan] = left;
             CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
 
