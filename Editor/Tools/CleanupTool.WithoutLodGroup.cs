@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (UiEmptyState.Draw("'" + selected.name + "' has no LODGroup",
                     "Cleanup can check " + (meshes == 1 ? "its mesh" : "its " + MeshCount(meshes)) + " as LOD0. The checks of the LOD levels need a LODGroup.",
-                    "Check " + (meshes == 1 ? "This Mesh" : "These " + meshes + " Meshes"), TakeWithoutLodGroupTooltip(selected)))
+                    meshes == 1 ? "Check This Mesh" : $"Check These {meshes} Meshes", TakeWithoutLodGroupTooltip(selected), ctx.ModelKeptBy))
                 TakeWithoutLodGroup(selected);
             DrawAddLodGroup(selected, meshes > 1);
         }
@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
             // Still counted: which of the two the button would take, or how many it would take, is not known yet.
             if (wholeMeshes < 0) return;
             if (whole != null && wholeMeshes > 1
-                && UiActions.Button("All " + wholeMeshes + " Meshes Under '" + whole.name + "'", TakeWithoutLodGroupTooltip(whole)))
+                && UiActions.Button($"All {wholeMeshes} Meshes Under '{whole.name}'", TakeWithoutLodGroupTooltip(whole), blockedBy: ctx.ModelKeptBy))
                 TakeWithoutLodGroup(whole);
         }
 

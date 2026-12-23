@@ -155,6 +155,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ImportDefaultsThatHarmNothingLeaveTheRowOk()
+        {
+            var harmless = new MeshHygieneUtility.ImportSettingsIssue { assetPath = "Assets/Crate.fbx", description = "Weld Vertices is on. No fault now." };
+            var row = CleanupTool.ImportRow(new List<MeshHygieneUtility.ImportSettingsIssue> { harmless });
+            Assert.AreEqual(UiState.Ok, UiCheckRow.State(row));
+            Assert.AreEqual(UiCheckRow.OkWords, UiCheckRow.StatusText(row));
+            Assert.IsFalse(UiCheckRow.OffersFix(row));
+            StringAssert.Contains("Weld Vertices", row.StatusTooltip, "what was read is still there to look up");
+
+            var harmful = harmless;
+            harmful.isHardIssue = true;
+            row = CleanupTool.ImportRow(new List<MeshHygieneUtility.ImportSettingsIssue> { harmless, harmful });
+            Assert.AreEqual(1, row.Found);
+            Assert.IsTrue(UiCheckRow.OffersFix(row));
+        }
+
+        [Test]
         public void UnitysImportDefaultsAreAnErrorOnlyWithLightmapUvsToLose()
         {
             folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "__MeshLabCleanupFindings_" + System.Guid.NewGuid().ToString("N")));

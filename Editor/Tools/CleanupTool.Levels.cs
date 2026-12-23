@@ -70,7 +70,8 @@ namespace SashaRX.UnityMeshLab
             return (errors, (materialIssues?.Count ?? 0) - errors);
         }
 
-        // The rows of the Mesh check table with findings, by level; Split / Merge candidates are observations.
+        // The rows of the Mesh check table with findings, by level. What Split and Merge may take is no finding: they
+        // are offers, on a sound model too.
         (int errors, int observations) MeshCounts()
         {
             int errors = 0, observations = 0;
@@ -80,15 +81,11 @@ namespace SashaRX.UnityMeshLab
                     if (StateOf(check) == CheckState.NotChecked || !HasIssues(check)) continue;
                     if (RowLevel(check) == UiState.Error) errors++; else observations++;
                 }
-            observations += (splitCandidates?.Count(s => s.include) ?? 0) + (mergeCandidates?.Count(g => g.include) ?? 0);
             return (errors, observations);
         }
 
-        (int errors, int observations) ImportCounts()
-        {
-            int errors = importIssues?.Count(i => i.isHardIssue) ?? 0;
-            return (errors, (importIssues?.Count ?? 0) - errors);
-        }
+        // Unity's own defaults on a model without lightmap UVs of the tool are no finding (ImportRow).
+        (int errors, int observations) ImportCounts() => (importIssues?.Count(i => i.isHardIssue) ?? 0, 0);
 
         /// <summary>A group's closed header: what its checks found, by level, or "not checked" before any ran.</summary>
         static string Summary(bool scanned, (int errors, int observations) counts)
