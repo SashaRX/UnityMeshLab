@@ -662,7 +662,10 @@ namespace SashaRX.UnityMeshLab
         void DrawProgressStrips()
         {
             float height = ProgressStripsHeight;
-            GUILayout.BeginArea(new Rect(0, position.height - height, position.width, height));
+            var strips = new Rect(0, position.height - height, position.width, height);
+            UiLandmarks.Column(strips);
+            UiLandmarks.DrawnByWindow(true);
+            GUILayout.BeginArea(strips);
             DrawOwnWorkStrips();
             DrawProgressStrip();
             GUILayout.EndArea();
@@ -777,7 +780,7 @@ namespace SashaRX.UnityMeshLab
                 DrawStripBackground(rect, true);
                 string phase = work.OwnWorkPhase;
                 DrawWorkRow(rect, string.IsNullOrEmpty(phase) ? tool.ToolName : tool.ToolName + " · " + phase, null, work.OwnWorkFraction, null,
-                    true, work.OwnWorkStopping, work.StopOwnWork);
+                    true, work.OwnWorkStopping, CancelTooltip(false), work.StopOwnWork);
             }
         }
 
@@ -855,14 +858,26 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(detail) && !string.IsNullOrEmpty(snap.phase)
                 && detail.StartsWith(snap.phase, System.StringComparison.Ordinal))
                 detail = null;
-            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested, UvProgress.RequestCancel);
+            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested,
+                CancelTooltip(UiEscapeStop.Works), UvProgress.RequestCancel);
             // An unknown fraction is a band that moves: keep it moving.
             if (snap.fraction < 0f) Repaint();
         }
 
+        const string CancelLabel = "Cancel";
+
+        /// <summary>
+        /// What the strip's Cancel does. <paramref name="escapeStops"/>: the work may hold the editor, when the button cannot
+        /// be pressed, and Escape held down stops it here (<see cref="UiEscapeStop"/>).
+        /// </summary>
+        internal static string CancelTooltip(bool escapeStops) =>
+            "Stop this work. It can take a moment to end."
+            + (escapeStops ? "\nWhen Unity does not answer and the button cannot be pressed, hold Escape down: it does the same." : "");
+
         // Work in flight as a row of the strip, a job's and a tab's own run alike: the fill, what runs and where
         // it is, the time it took so far, and Cancel in its slot at the right edge.
-        static void DrawWorkRow(Rect rect, string primary, string detail, float fraction, string elapsed, bool cancelable, bool cancelRequested, Action cancel)
+        static void DrawWorkRow(Rect rect, string primary, string detail, float fraction, string elapsed, bool cancelable, bool cancelRequested,
+            string cancelTooltip, Action cancel)
         {
             // Fill — determinate fraction or animated marquee for indeterminate.
             var innerRect = new Rect(rect.x, rect.y + 1, rect.width, rect.height - 1);
@@ -935,8 +950,13 @@ namespace SashaRX.UnityMeshLab
                 var btnRect = new Rect(rect.xMax - kBtnW - kBtnPad,
                                        rect.y + (rect.height - btnH) * 0.5f,
                                        kBtnW, btnH);
-                if (GUI.Button(btnRect, "Cancel", EditorStyles.miniButton))
+                bool pressed = GUI.Button(btnRect, UiContent.Temp(CancelLabel, cancelTooltip), EditorStyles.miniButton);
+                UiLandmarks.Mark(CancelLabel, cancelTooltip, btnRect);
+                if (pressed)
+                {
+                    UiLandmarks.Pressed(CancelLabel);
                     cancel();
+                }
             }
             else if (cancelRequested)
             {

@@ -147,11 +147,14 @@ namespace SashaRX.UnityMeshLab
 
         string ToolNameOf(string toolId) => tools.Find(tool => tool.ToolId == toolId)?.ToolName ?? toolId;
 
+        // Over the pane itself: right of the tab, under the rows of tabs and over the strips, which are as wide as the window.
+        bool OverGuide(Vector2 at) => at.x >= BodyWidth && at.y > HubToolbarHeight && at.y < position.height - ProgressStripsHeight;
+
         // The control under the pointer; past the tab's edge the last one stays, to be read in the pane.
         void TakeUnderPointer()
         {
             if (Event.current.type != EventType.MouseMove) return;
-            if (Event.current.mousePosition.x >= BodyWidth && Event.current.mousePosition.y > HubToolbarHeight) return;
+            if (OverGuide(Event.current.mousePosition)) return;
             if (!UiLandmarks.At(UiLandmarks.Shown, Event.current.mousePosition, out var now)) return;
             if (underPointer.HasValue && underPointer.Value.Key == now.Key && underPointer.Value.Label == now.Label) return;
             underPointer = now;

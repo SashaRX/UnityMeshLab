@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.update -= Frame;
             EditorApplication.update += Frame;
             Frame();
-            if (timer == null && IsWindows) timer = new Timer(_ => { if (!Paused) Look(); }, null, LookMilliseconds, LookMilliseconds);
+            if (timer == null && Works) timer = new Timer(_ => { if (!Paused) Look(); }, null, LookMilliseconds, LookMilliseconds);
             AssemblyReloadEvents.beforeAssemblyReload -= Unhook;
             AssemblyReloadEvents.beforeAssemblyReload += Unhook;
         }
@@ -99,11 +99,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static bool IsWindows => Environment.OSVersion.Platform == PlatformID.Win32NT;
+        /// <summary>Whether Escape held down stops work on this computer: the keyboard's state is read on Windows only.</summary>
+        internal static bool Works => Environment.OSVersion.Platform == PlatformID.Win32NT;
 
         static bool KeyboardEscapeDown()
         {
-            if (!IsWindows) return false;
+            if (!Works) return false;
             IntPtr front = GetForegroundWindow();
             if (front == IntPtr.Zero) return false;
             GetWindowThreadProcessId(front, out uint process);

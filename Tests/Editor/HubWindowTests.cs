@@ -42,6 +42,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CancelSpeaksOfEscapeOnlyWhereItStopsWork()
+        {
+            StringAssert.Contains("hold Escape", UvToolHub.CancelTooltip(true));
+            StringAssert.DoesNotContain("Escape", UvToolHub.CancelTooltip(false), "It is read from the keyboard on Windows only, and never for a tab's own run");
+        }
+
+        [Test]
         public void ClosingWithUnsavedWorkSaysWhatWouldBeLostAndWhereToSaveIt()
         {
             string message = UvToolHub.UnsavedMessage("the baked occlusion (Baking)", "Barrel");
