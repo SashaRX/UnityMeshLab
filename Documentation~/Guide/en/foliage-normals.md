@@ -1,4 +1,4 @@
-<!-- page tab=foliage_normals order=110 -->
+<!-- page tab=foliage_normals order=120 -->
 # Foliage Normals: light the leaves of a plant softly
 
 Takes a tree, a bush or a clump of grass and gives its leaves new normals, so that the crown is lit as one soft volume. The new normals are written into the model's FBX.

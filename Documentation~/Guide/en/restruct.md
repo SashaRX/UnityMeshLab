@@ -1,4 +1,4 @@
-<!-- page tab=pivot order=50 -->
+<!-- page tab=pivot order=20 -->
 # reStruct: change what is inside an FBX
 
 Moves pivots, renames, regroups, splits and merges the objects inside an FBX, and writes the result into that file. You do not go back to Blender, Maya or 3ds Max. Scenes and prefabs that use the model are changed to fit.

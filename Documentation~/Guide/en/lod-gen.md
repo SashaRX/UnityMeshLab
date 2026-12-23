@@ -1,4 +1,4 @@
-<!-- page tab=lod_generation order=10 -->
+<!-- page tab=lod_generation order=30 -->
 # LOD Gen: make lighter copies of a model for the distance
 
 Takes a model with its full mesh (LOD0) and makes one to four simpler copies of it: LOD1, LOD2 and so on. It puts them into a LODGroup, the Unity component that shows a simpler copy when the model is small on the screen.

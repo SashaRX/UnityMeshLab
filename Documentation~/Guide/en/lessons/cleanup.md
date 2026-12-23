@@ -1,4 +1,4 @@
-<!-- lesson tab=cleanup order=60 minutes=8 -->
+<!-- lesson tab=cleanup order=10 minutes=8 -->
 # Check a model and decide what to fix
 
 You will check a model of yours in every way the tab knows, read what was found, see a fault on the model and learn which button repairs what. Take any model from the scene. The checks only read. The lesson does not ask you to fix anything, and no file changes.

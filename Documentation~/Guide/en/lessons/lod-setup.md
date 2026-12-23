@@ -1,4 +1,4 @@
-<!-- lesson tab=prefab_builder order=40 minutes=7 -->
+<!-- lesson tab=prefab_builder order=60 minutes=7 -->
 # Set when each LOD level is shown
 
 You will look at what stands in each level of a model, set the distances at which the levels change, watch the change in the Scene view and run the check before a save. Take a model that has at least two LOD levels. Everything happens in the open scene, and Ctrl+Z takes it back. No file changes unless you save.

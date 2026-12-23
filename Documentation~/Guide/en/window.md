@@ -16,7 +16,15 @@ While a tab holds work on the model that is not saved, a click on another object
 | **Work on** | Drops the unsaved work and shows the object you selected. |
 | **Go Back** | Selects the model again. Nothing is lost. |
 
+When you close the window with such work, Unity asks. Save keeps the window open and shows the tab that holds the work: save it there. Discard closes the window, and the work is lost.
+
 The tabs of the group **Level** work on the open scenes, not on the selected object. Texture Packer works on image files.
+
+### Where a change goes
+
+Over the tab stands the fold **Target**: the selected object, the prefab it is a copy of, and the FBX under them. A change on the object stays with this copy, a change of the prefab reaches every copy, a change of the FBX reaches everything that uses the file. A click on a row shows the file or the object in Unity.
+
+Where a tab can write to more than one of them, a setting beside its button asks which. On a prefab it warns: "Changes Crate.prefab at once. No Undo."
 
 ## The rows at the top
 
@@ -36,18 +44,20 @@ A tab whose work goes on in the background shows its progress on its own button.
 
 | Control | What it does |
 |---|---|
-| **LOD0** | Shows that LOD level. There is a button for each level. (S) marks the source: the level the others are made from. |
+| **LOD0** | Shows that LOD level. There is a button for each level. (S) marks the source: the level the others are made from. The Scene view is held on the same level. |
+| **Auto** | Lets the Scene view switch the levels by distance again, as the game does. |
 | **UV0** | Shows the texture UVs: where the model's textures lie. |
-| **UV1** | Shows the lightmap UVs: where the baked light lies. Scripts, the import setting Generate Lightmap UVs and the tab UV2 Transfer call the same set UV2; the Inspector of a mesh lists it as UV1. |
+| **UV1 (lightmap)** | Shows the lightmap UVs: where the baked light lies. Scripts, the import setting Generate Lightmap UVs and the tab UV2 Transfer call the same set UV2; the Inspector of a mesh lists it as UV1. |
 | **Spot** | Lights the UV island under the pointer. A click picks it: it stays lit when you turn between UV and 3D. In UV2 Transfer the Scene view shows the place too. |
 | **Lock** | Keeps the picked island while the pointer moves on. |
 | **Clear** | Lets go of what is picked. |
 | **Zoom** | Zoom of the UV view. The mouse wheel does the same. |
 | **Fit** | Brings the whole UV layout into view. |
 | **Lit** | Lights the model, or shows its colours flat. |
-| **Floor** | Shows or hides the reference grid. |
+| **Floor**, **Grid** | Shows or hides the reference grid. |
 | **Up axis** | Which axis of the model points up in the 3D view. It turns only the view: the mesh and what is saved stay as they are. |
 | **Frame** | Brings the whole model into view. |
+| **Flat view** | In the view UV: the UV layout, or the model seen straight from the front, the top or the side. |
 | **Shading** | What the surface shows: the model shaded, or its vertex colours, normals, tangents or UVs as colours. Only what the meshes have is listed. |
 | **Inspect** | Lists what a mesh holds: its size, channels, submeshes and bounds. |
 | **UV quality** | A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Press it for the parts of the mark: packing, stretch, density, defects, match with LOD0. |
@@ -68,6 +78,9 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Wire** | Draws the edges of the triangles. |
 | **Borders** | Outlines the UV islands and marks the seams. |
 | **Scene preview** | What the model wears in the Scene view: its own materials, a checker that shows the stretch of the UVs, a colour per UV island, or its baked lightmap. It is only a preview: nothing is saved. |
+| **Exposure** | With the preview Lightmap: how bright the lightmap is shown. Drag the bar. |
+| **Squares**, **Color** | With the preview Checker: squares, or the place in the UV square as a colour. |
+| **R**, **G** | With **Color**: shows U (across) in red and V (up) in green, or only one of them. |
 
 Mouse and keys:
 
@@ -85,6 +98,8 @@ Mouse and keys:
 | **Get Version from main** | Only in a git project: saves the FBX as it is on the branch main beside this one, with _main at the end of its name. |
 
 What a tab makes stands in the open scene first. The line over the buttons says what a save from this tab writes. With nothing to save, a press writes no file and says so in the Console. While the buttons are off, the line under them says why.
+
+In a tab whose result is a new file (Remesh & Bake, Prepare, Texture Packer) the save stands beside the result, not at the bottom.
 
 > Keep the project in version control before you overwrite files. No tab can bring back an FBX that was written.
 

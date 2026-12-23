@@ -1,4 +1,4 @@
-<!-- page tab=prefab_builder order=40 -->
+<!-- page tab=prefab_builder order=60 -->
 # LOD Setup: arrange a model's LOD levels
 
 Takes a model in the scene that has a LODGroup, the Unity component that shows a lighter copy (a LOD level) when the model is small on the screen. Here you decide when each level is shown and which objects stand in it, put names and hierarchy in order, and check the model before a save.

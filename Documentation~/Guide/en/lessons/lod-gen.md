@@ -1,4 +1,4 @@
-<!-- lesson tab=lod_generation order=1 minutes=7 -->
+<!-- lesson tab=lod_generation order=30 minutes=7 -->
 # Make two lighter levels of a model
 
 You make LOD1 and LOD2 of a model of yours, look at them and see why each came out as it did. Take a model of a few thousand triangles, without bones. Everything stays in the open scene, and Undo takes it back. No file is written unless you press a save button yourself.

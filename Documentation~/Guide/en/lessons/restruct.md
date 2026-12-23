@@ -1,4 +1,4 @@
-<!-- lesson tab=pivot order=1 minutes=5 -->
+<!-- lesson tab=pivot order=20 minutes=5 -->
 # Look inside a model and place a new pivot
 
 You open the tree of a model's parts, place a new pivot at its bottom, add a node and take it back. Any FBX without bones will do: a chair, a door, a crate. The lesson writes nothing: the two buttons that change the file are shown and left to you.

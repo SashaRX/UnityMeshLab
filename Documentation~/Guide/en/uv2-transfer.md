@@ -1,4 +1,4 @@
-<!-- page tab=uv2_transfer order=20 -->
+<!-- page tab=uv2_transfer order=40 -->
 # UV2 Transfer: make lightmap UVs for a model and all its LODs
 
 Takes a model with texture UVs and makes its lightmap UVs: the second UV layout, by which Unity lays baked light on the surface. All LODs of the model get the same layout, so one island lies in one place on each of them.

@@ -1,4 +1,4 @@
-<!-- lesson tab=remesh_bake order=120 minutes=8 -->
+<!-- lesson tab=remesh_bake order=110 minutes=8 -->
 # Make one light mesh out of a heavy model
 
 You will turn a model of several parts into one mesh with one material and compare it with the original. Take a small prop with textures, made of a few parts and without glass: a crate, a bench, a market stall. Nothing is written to disk until you press **Save as New Model**, and the lesson does not need that.

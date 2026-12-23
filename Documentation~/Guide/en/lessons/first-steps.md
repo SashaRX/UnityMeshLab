@@ -23,7 +23,7 @@ Mesh Lab works on the object you select in Unity's **Hierarchy**.
 1. If the scene has no model, drag an FBX from the **Project** window into it.
 2. Click the model in the **Hierarchy**.
 
-It appears in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Clean Up**.
+It appears in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Check These N Meshes** (N is how many there are).
 
 ## Run a check
 <!-- step tab=cleanup target="Mesh Data > Check All" done=finish -->

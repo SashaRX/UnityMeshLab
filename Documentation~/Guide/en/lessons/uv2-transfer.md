@@ -1,4 +1,4 @@
-<!-- lesson tab=uv2_transfer order=20 minutes=7 -->
+<!-- lesson tab=uv2_transfer order=40 minutes=7 -->
 # Make lightmap UVs for a model with LODs
 
 You will make the second UV layout, the one baked light needs, for LOD0 of a model and give it to its other LODs. Then you check if it is good for a bake. Take a model from an FBX with two or three LODs and texture UVs: a crate, a door, a rock.

@@ -1,4 +1,4 @@
-<!-- lesson tab=collision_mesh order=30 minutes=6 -->
+<!-- lesson tab=collision_mesh order=50 minutes=6 -->
 # Make collision for a prop
 
 You take one model that stands still in the scene, such as a chair, a cabinet or a barrier, and make the simple meshes physics uses in its place. Everything stays in memory: no file changes until you save, and the lesson leaves that to you.

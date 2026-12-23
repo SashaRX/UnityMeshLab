@@ -1,4 +1,4 @@
-<!-- page tab=cleanup order=60 -->
+<!-- page tab=cleanup order=10 -->
 # Cleanup: check a model and fix it
 
 Reads a model in the scene and lists what is wrong with its levels, colliders, materials, meshes and import settings, a line for each finding. What can be repaired safely it repairs at the press of a button; the rest it shows on the model.

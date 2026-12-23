@@ -1,4 +1,4 @@
-<!-- page tab=remesh_bake order=120 -->
+<!-- page tab=remesh_bake order=110 -->
 # Remesh & Bake: make one light mesh out of a heavy model
 
 Takes a model of many meshes and materials and builds one new mesh with one material that looks like it. The original is not changed: the result is saved as a new model beside it.

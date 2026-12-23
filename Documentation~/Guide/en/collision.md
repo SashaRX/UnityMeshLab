@@ -1,4 +1,4 @@
-<!-- page tab=collision_mesh order=30 -->
+<!-- page tab=collision_mesh order=50 -->
 # Collision: give a model a simple shape for physics
 
 Takes a model and makes simple meshes of it, which physics uses in place of the drawn ones. They are written into the model's FBX, and one more step, in another tab, turns them into colliders.

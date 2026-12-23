@@ -1,4 +1,4 @@
-<!-- lesson tab=foliage_normals order=1 minutes=6 -->
+<!-- lesson tab=foliage_normals order=120 minutes=6 -->
 # Light a tree's leaves softly
 
 You give the leaves of a tree or a bush new normals and compare the light before and after. Take a plant whose leaves have a material of their own. The result stays in memory: the scene changes only if you apply it, and no file is written unless you press a save button yourself.
