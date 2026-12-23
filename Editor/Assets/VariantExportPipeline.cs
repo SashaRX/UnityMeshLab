@@ -48,6 +48,13 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
+        /// <summary>The FBX file a variant is written to, beside its source.</summary>
+        internal static string OutputFbxPath(string sourceFbxPath, string suffix)
+        {
+            string dir = System.IO.Path.GetDirectoryName(sourceFbxPath)?.Replace('\\', '/');
+            return $"{dir}/{System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath)}_{suffix}.fbx";
+        }
+
         // The meshes a variant paints: every mesh variant of an included, non-collision
         // entry (originalMesh, repackedMesh, transferredMesh, fbxMesh), each once.
         internal static List<Mesh> PaintableMeshes(IEnumerable<MeshEntry> entries)
@@ -630,7 +637,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            string MakeFbx(string s) => $"{fbxDir}/{fbxBase}_{s}.fbx";
+            string MakeFbx(string s) => OutputFbxPath(sourceFbxPath, s);
             string MakePrefab(string s) => prefabBase == null ? null : $"{prefabDir}/{prefabBase}_{s}.prefab";
 
             string finalSuffix = suffix;
