@@ -4,6 +4,8 @@ A Unity editor window that takes a model from a raw FBX to a game-ready asset: l
 
 [Русская версия](README.ru.md) · [Guide](Documentation~/Guide/en/README.md) · [Changelog](CHANGELOG.md)
 
+![The Mesh Lab window: a barrel with its LOD levels in the LOD Gen tab, and beside it a lesson that frames the setting it is about](https://raw.githubusercontent.com/SashaRX/UnityMeshLab/main/Documentation~/Images/window-en.png)
+
 ## Who it is for
 
 Artists and technical artists who prepare models and levels in Unity 6. No scripting is needed: everything is done in one window, and the result is written back into the model's own FBX, a new FBX, a prefab or a texture.

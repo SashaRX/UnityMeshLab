@@ -4,6 +4,8 @@
 
 [English version](README.md) · [Руководство](Documentation~/Guide/ru/README.md) · [История изменений](CHANGELOG.md)
 
+![Окно Mesh Lab: бочка с уровнями LOD на вкладке LOD Gen, а рядом урок, который обводит рамкой нужную настройку](https://raw.githubusercontent.com/SashaRX/UnityMeshLab/main/Documentation~/Images/window-ru.png)
+
 ## Для кого
 
 Для художников и технических художников, которые готовят модели и уровни в Unity 6. Программировать не нужно: всё делается в одном окне, а результат записывается в FBX самой модели, в новый FBX, в префаб или в текстуру.
