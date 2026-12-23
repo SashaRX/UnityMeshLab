@@ -35,6 +35,8 @@ namespace SashaRX.UnityMeshLab
             public string closureSelectionWarning, closureLoopRanges;
             public bool closureReady, closureStale;
             public int sourceVertices, sourceTriangles;
+            /// <summary>An original is chosen, read for its preview or not.</summary>
+            public bool hasSource;
             public Matrix4x4 spaceToWorld = Matrix4x4.identity;
             /// <summary>The holes' preview holds every part in one mesh: its place, whichever part is looked at.</summary>
             public Matrix4x4 closureSpace = Matrix4x4.identity;
@@ -146,7 +148,11 @@ namespace SashaRX.UnityMeshLab
 
         public void Draw(Data data)
         {
-            view = (View)UiActions.Segments((int)view, ViewNames);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                view = (View)UiActions.Segments((int)view, ViewNames);
+                GUILayout.FlexibleSpace();
+            }
             EditorGUILayout.Space(UiTheme.RowGap);
             if (view == View.Mesh) DrawMesh(data); else DrawMaps(data);
         }
@@ -226,9 +232,10 @@ namespace SashaRX.UnityMeshLab
             else if (cagePending != cageWork.IsPending) RequestRepaint?.Invoke();
             if (cageView && cage && cagePending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];
-            string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices, {Triangles(mesh):N0} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : "Not made yet.";
+            // Of a stage with nothing to count its tile says so.
+            string meshSummary = mesh ? $"{UiNumber.Count(mesh.vertexCount)} vertices, {UiNumber.Count(Triangles(mesh))} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : null;
             if (stage == Stage.Source && data.sourceVertices > 0)
-                meshSummary = $"{data.sourceVertices:N0} vertices, {data.sourceTriangles:N0} triangles";
+                meshSummary = $"{UiNumber.Count(data.sourceVertices)} vertices, {UiNumber.Count(data.sourceTriangles)} triangles";
             UiStatus.Note(meshSummary);
             if (ShowTrimMask(data)) UiStatus.Note("Green stays; red, the back of a sheet, and orange, its rim, are removed.");
             if (ShowsSyntheticFaces && data.syntheticMask)
@@ -241,8 +248,8 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Message(UiState.Warning, "The original shows both sides of its sheets, but the result's shader draws only the front, also after the save. Give the saved material a two-sided shader.");
             var g = data.geometry;
             if (g != null) {
-                string coverage = data.maps != null ? $", {100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size):0.#}% of the texture used" : "";
-                UiStatus.Note($"{g.chartCount:N0} UV islands{coverage}");
+                string coverage = data.maps != null ? $", {UiNumber.Of(100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size), "0.#")}% of the texture used" : "";
+                UiStatus.Note($"{UiNumber.Count(g.chartCount)} UV islands{coverage}");
             }
             if (GUI.changed) RequestRepaint?.Invoke();
         }
@@ -320,7 +327,7 @@ namespace SashaRX.UnityMeshLab
                     EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2, r.width, 2), border);
                 }
                 string state = working ? (data.runningStage == RemeshPipeline.Stage.Unwrap ? "Unwrapping…" : data.runningStage == RemeshPipeline.Stage.Bake ? "Baking…" : "Working…") :
-                    stale[i] ? "Out of date" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UVs made" : "Ready") : "Not made yet";
+                    stale[i] ? "Out of date" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UVs made" : "Ready") : NotThereWords(value, data.hasSource);
                 if (working && data.progress >= 0) state += $" {data.progress * 100:0}%";
                 titleStyle.normal.textColor = ready[i] || working ? Color.white : new Color(.75f, .75f, .75f);
                 stateStyle.normal.textColor = new Color(.8f, .8f, .8f);
@@ -335,6 +342,9 @@ namespace SashaRX.UnityMeshLab
                     }
             }
         }
+
+        /// <summary>What a tile with nothing to show says. The original is the user's own: it is chosen and read, never made.</summary>
+        internal static string NotThereWords(Stage stage, bool hasSource) => stage != Stage.Source ? "Not made yet" : hasSource ? "Not read yet" : "No model";
 
         bool ShowTrimMask(Data data) => trimMaskView && stage == Stage.Remesh && data.trimMask;
 
@@ -408,7 +418,7 @@ namespace SashaRX.UnityMeshLab
             }
             int current = UiFields.Popup("Hole", "The hole to mark in the canvas.", Mathf.Max(0, choices.IndexOf(closureContour)), names.ToArray());
             using (new EditorGUILayout.HorizontalScope()) {
-                UiStatus.Note(choices.Count == 2 ? "1 hole listed. X-ray shows the hidden ones." : $"{choices.Count - 1:N0} holes listed. X-ray shows the hidden ones.");
+                UiStatus.Note(choices.Count == 2 ? "1 hole listed. X-ray shows the hidden ones." : $"{UiNumber.Count(choices.Count - 1)} holes listed. X-ray shows the hidden ones.");
                 string none = choices.Count <= 1 ? "No hole is listed." : null;
                 if (UiActions.Row("<", "The hole before.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current <= 1 ? choices.Count - 1 : current - 1;
                 if (UiActions.Row(">", "The next hole.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current >= choices.Count - 1 ? 1 : current + 1;

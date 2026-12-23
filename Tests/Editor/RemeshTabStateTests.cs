@@ -126,12 +126,58 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             finally { tool.OnWindowClosing(); Object.DestroyImmediate(empty); }
         }
 
+        // The guide waits for a model to be chosen, and asks the tab: the window knows no model without a LODGroup.
+        [Test]
+        public void ARootOfSeveralMeshesIsTheTabsModelWithoutALodGroup()
+        {
+            var stall = new GameObject("Stall"); var tool = new RemeshBakeTool();
+            try
+            {
+                for (int i = 0; i < 2; ++i) GameObject.CreatePrimitive(PrimitiveType.Cube).transform.SetParent(stall.transform);
+                Assert.IsTrue(((IUvToolOwnModel)tool).Model == null);
+                tool.SetSource(stall);
+                Assert.AreSame(stall, ((IUvToolOwnModel)tool).Model);
+            }
+            finally { tool.OnWindowClosing(); Object.DestroyImmediate(stall); }
+        }
+
+        [Test]
+        public void BeforeARunTheStatusSaysNothingAndTheButtonSaysWhatItNeeds()
+        {
+            var tool = new RemeshBakeTool();
+            try { Assert.IsEmpty(Field<RemeshPipeline>(tool, "pipeline").Status); }
+            finally { tool.OnWindowClosing(); }
+        }
+
+        [Test]
+        public void TheTileOfTheOriginalSaysThatNoneIsChosenAndNotThatItIsNotMade()
+        {
+            Assert.AreEqual("No model", RemeshPreview.NotThereWords(RemeshPreview.Stage.Source, false));
+            Assert.AreEqual("Not read yet", RemeshPreview.NotThereWords(RemeshPreview.Stage.Source, true));
+            Assert.AreEqual("Not made yet", RemeshPreview.NotThereWords(RemeshPreview.Stage.Result, true));
+            Assert.AreEqual("Not made yet", RemeshPreview.NotThereWords(RemeshPreview.Stage.Closure, false));
+        }
+
+        // Reset All Settings is off while nothing is changed: that is how a user sees that the settings are of an earlier model.
+        [Test]
+        public void ASettingChangedInAnyStageIsNoDefaultAndAResetIsOne()
+        {
+            var s = new RemeshSettings();
+            Assert.IsTrue(s.IsDefault);
+            Assert.IsTrue(RemeshSettings.FromSavedJson(JsonUtility.ToJson(s)).IsDefault, "as it comes back from the last session");
+            s.targetTriangles = 500; Assert.IsFalse(s.IsDefault, "a main setting");
+            s.targetTriangles = 0; Assert.IsTrue(s.IsDefault);
+            s.dilationRadius = 0; Assert.IsFalse(s.IsDefault, "one in the Fine-tuning of a closed stage");
+            JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(new RemeshSettings()), s);
+            Assert.IsTrue(s.IsDefault);
+        }
+
         [Test]
         public void AStageSaysWhatItWillDoBeforeItRan()
         {
             var s = new RemeshSettings();
             Assert.AreEqual("128 voxels", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Remesh, s));
-            s.planarCap = true; Assert.AreEqual("128 voxels, holes closed", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Remesh, s));
+            s.planarCap = true; Assert.AreEqual("128 voxels, closes holes", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Remesh, s));
             s.shell = true; Assert.AreEqual("128 voxels", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Remesh, s), "a two-sided shell leaves holes open");
             s.sourceShape = RemeshShape.BoundingBox; Assert.AreEqual("a box per part", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Remesh, s));
             Assert.AreEqual("as few triangles as the shape needs", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Simplify, s));

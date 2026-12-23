@@ -126,7 +126,7 @@ The textures, the material and a prefab go into the folder `remesh`, as with a n
 | **Stop at triangles** | Simplify stops as soon as the mesh is down to this many triangles. 0 (default): it goes on until Maximum error stops it. So a number here never gives fewer triangles than 0 does: for fewer, raise Maximum error. With Keep hierarchy it counts for each part. |
 | **Texture size** | Width and height of each new texture, 2048 by default. Larger is sharper and takes more memory in the game. |
 | **Bake mode** | Materials (default): colour, normals, metallic, occlusion and emission, lit by the game. Lit look: the model as the scene lights it now, in one texture with an unlit material. |
-| **Reset All Settings** | Puts every setting of the tab back, the four stages' too. It asks first. Use it when the last model needed unusual settings: the same ones serve every model. |
+| **Reset All Settings** | Puts every setting of the tab back, the four stages' too. It asks first. Use it when the last model needed unusual settings: the same ones serve every model. Off while nothing is changed. |
 
 ### Run and result
 
