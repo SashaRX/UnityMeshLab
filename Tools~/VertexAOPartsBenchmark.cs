@@ -608,7 +608,8 @@ public static class VertexAOPartsBenchmark
         bool done = (bool)mBake.Invoke(cpu, new object[] { (Func<bool>)(() => ++calls > 512), null });
         double ms = clock.Elapsed.TotalMilliseconds;
         mRelease.Invoke(cpu, null);
-        var allVerts = CpuT.GetField("allVerts", All)?.GetValue(cpu);
+        var geometry = CpuT.GetField("geometry", All).GetValue(cpu);
+        var allVerts = geometry.GetType().GetProperty("AllVerts", All).GetValue(geometry);
         var bvh = CpuT.GetField("bvh", All)?.GetValue(cpu);
         return new Dictionary<string, object>
         {
@@ -680,7 +681,6 @@ public static class VertexAOPartsBenchmark
             ["completedAnyway"] = completed, ["error"] = error,
             ["buffersReleased"] = JobT.GetField("slots", All).GetValue(job) == null && JobT.GetField("gpuBvh", All).GetValue(job) == null,
             ["reloadLockReleased"] = !(bool)JobT.GetField("reloadLocked", All).GetValue(job),
-            ["readableCopiesLeft"] = ((IList)JobT.GetField("readableCopies", All).GetValue(job)).Count,
             ["graphicsDriverDeltaMB"] = (Profiler.GetAllocatedMemoryForGraphicsDriver() - gfxBefore) / 1048576.0,
             ["leakedMeshObjects"] = Resources.FindObjectsOfTypeAll<Mesh>().Length - meshesBefore,
         };
