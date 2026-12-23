@@ -9,7 +9,7 @@ namespace SashaRX.UnityMeshLab
     /// Per-renderer mesh state shared across all tools.
     /// Created by <see cref="UvToolContext.Refresh"/> when a LODGroup is selected.
     /// Working meshes are destroyed by <see cref="UvToolHub.OnDisable"/> and
-    /// <c>LightmapTransferTool.ResetPipelineState</c>.
+    /// <c>UvTransferWorkflow.ResetWorkingCopies</c>.
     /// </summary>
     public class MeshEntry
     {
@@ -83,11 +83,11 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         public Texture previewTexture;
 
-        /// <summary>Pipeline step flag — true after UV0 false-seam welding. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after UV0 false-seam welding. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasWelded;
-        /// <summary>Pipeline step flag — true after edge-seam welding. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after edge-seam welding. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasEdgeWelded;
-        /// <summary>Pipeline step flag — true after symmetry-split. Prevents re-running the step. Reset on ResetPipelineState.</summary>
+        /// <summary>Pipeline step flag — true after symmetry-split. Prevents re-running the step. Reset on ResetWorkingCopies.</summary>
         public bool wasSymmetrySplit;
 
         /// <summary>

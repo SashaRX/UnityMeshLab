@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
         void IBenchmarkHost.Bind(LODGroup lodGroup) { ctx.Refresh(lodGroup); OnRefresh(); }
 
         // ── Internal tab ──
-        enum Tab { Setup, Transfer }
+        enum Tab { Setup, Check }
         Tab tab = Tab.Setup;
 
         // ── UV0 analysis ──
@@ -182,9 +182,8 @@ namespace SashaRX.UnityMeshLab
         readonly StageStatus[] stageOutcome = new StageStatus[kStageCount];
 
         // In-flight gate for fire-and-forget async pipeline operations.
-        // The "Run Full Pipeline", "Run Repack only", "Run Transfer only",
-        // "Repack All" (Repack tab), and "Transfer All Targets" (Transfer
-        // tab) buttons all schedule async work that yields during native
+        // The buttons Make Lightmap UVs, Repack Only, Transfer to LODs and
+        // ↻ all schedule async work that yields during native
         // pack / shell transfer. Without a gate, a second click while the
         // first run is in flight launches an interleaving second run that
         // mutates shared state (stageOutcome, MeshEntries, caches,
@@ -282,11 +281,14 @@ namespace SashaRX.UnityMeshLab
                         var ex = t.Exception?.GetBaseException();
                         UvtLog.Error($"[Pipeline] '{label}' failed: {ex?.Message}");
                         if (ex != null) UvtLog.Error(ex.StackTrace);
+                        RunStopped(ex);
                         // If the inner code didn't already close its
                         // UvProgress scope, fail it so the strip stops
                         // showing a stale "running…" state.
                         if (UvProgress.IsActive) UvProgress.Fail(ex?.Message ?? "error");
                     }
+                    else if (t.IsCanceled && runProblem == null) fullPipelineCancelled = true;
+                    importChangesRead = false;
                     RequestRepaint?.Invoke();
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
@@ -295,6 +297,7 @@ namespace SashaRX.UnityMeshLab
                 // Synchronous throw before the Task even starts.
                 EndPipelineOperation();
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
+                RunStopped(ex);
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
                 RequestRepaint?.Invoke();
             }
@@ -302,7 +305,7 @@ namespace SashaRX.UnityMeshLab
         Vector2 reportScroll;
 
         // ── Sidecar ──
-        string selectedSidecarPath, selectedResetLabel;
+        string selectedSidecarPath;
         int setupLodSelectionId = -1;
         int setupRendererSelectionId = -1;
         bool setupSelectionHasRenderers;
@@ -375,13 +378,20 @@ namespace SashaRX.UnityMeshLab
             this.ctx = ctx;
             this.canvas = canvas;
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
+            importChangesRead = false;
+            ReadOwnSettings();
             UpdateSelectedSidecar();
             TryLoadSettingsFromSidecar();
+            wasAway = false;
+            // What another tab did with the result meanwhile, a save or a drop, is not told apart here.
+            heldWhenDrawn = false;
+            ReadUv2Place();
             TryRestoreShellMatchFromSidecar();
         }
 
         public void OnDeactivate()
         {
+            LeaveOwnSettings();
             RestoreAllPreviews();
             DestroySpotMaterials();
         }
@@ -422,9 +432,12 @@ namespace SashaRX.UnityMeshLab
             setupStandaloneSelectionId = -1;
             cachedSetupDetectedLods.Clear();
             fillData.Clear();
+            importChangesRead = false;
             TryRestoreShellMatchFromSidecar();
             UpdateSelectedSidecar();
             if (reloadSettings) TryLoadSettingsFromSidecar();
+            NoteDropped();
+            ReadUv2Place();
         }
 
         // ════════════════════════════════════════════════════════════
@@ -433,9 +446,9 @@ namespace SashaRX.UnityMeshLab
 
         public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes()
         {
-            yield return new UvCanvasView.FillModeEntry { name = "Shells", drawCallback = DrawFillShells, shellColors = true };
+            yield return new UvCanvasView.FillModeEntry { name = "Islands", drawCallback = DrawFillShells, shellColors = true };
             yield return new UvCanvasView.FillModeEntry { name = "Status", drawCallback = DrawFillStatus };
-            yield return new UvCanvasView.FillModeEntry { name = "Shell Match", drawCallback = DrawFillShellMatch };
+            yield return new UvCanvasView.FillModeEntry { name = "Island Match", drawCallback = DrawFillShellMatch };
             yield return new UvCanvasView.FillModeEntry { name = "Validation", drawCallback = DrawFillValidation };
             yield return new UvCanvasView.FillModeEntry { name = "None", drawCallback = null };
         }
@@ -540,6 +553,9 @@ namespace SashaRX.UnityMeshLab
 
         // A stage a Cancel stopped part-way is not shown done: it goes back to not run.
         static StageStatus Ran(bool completed) => completed ? StageStatus.Success : StageStatus.Idle;
+
+        // A stage that left no result: a Cancel is the user's choice, never a failure.
+        static StageStatus StoppedOrFailed => UvProgress.CancelRequested ? StageStatus.Idle : StageStatus.Failed;
 
         /// <summary>meshopt cache/overdraw triangle ordering with original
         /// vertex identity and every vertex channel preserved. Position/UV0
@@ -872,6 +888,7 @@ namespace SashaRX.UnityMeshLab
                             try { batch?.FinishReached(); }
                             catch (Exception ex) { UvtLog.Warn($"[UV Input] Rebinding the models already imported failed: {ex.Message}"); }
                             UvtLog.Warn($"[UV Input] Preparing the import {outcome.ToString().ToLowerInvariant()}: the run did not start. Models not reached keep their import.");
+                            if (outcome != UiJobOutcome.Cancelled) runProblem = "The model could not be reimported, so the run did not start.";
                             done.TrySetCanceled();
                         }
                     }
@@ -900,8 +917,8 @@ namespace SashaRX.UnityMeshLab
 
         static void ThrowInputsPrepared()
         {
-                throw new InvalidOperationException("UV inputs were reimported without mesh compression, optimization or importer welding. "
-                    + "Previous working meshes and atlases were invalidated. Run Full Pipeline (or repeat Weld/Symmetry and Repack) before Transfer.");
+                throw new InvalidOperationException("The model was reimported with Mesh Compression, Optimize Mesh and Weld Vertices off, "
+                    + "and what was made before is gone with the old import. Press Make Lightmap UVs again before Transfer to LODs.");
         }
 
         /// <summary>Rewind all owned working/derived meshes to their imported
@@ -1043,6 +1060,7 @@ namespace SashaRX.UnityMeshLab
                 copy.reverseTransferJson = copied.reverseTransferJson;
                 copy.shellTransferResult = copied.shellTransferResult;
                 copy.validationReport = copied.validationReport;
+                ProblemOf(copy, meshProblems.TryGetValue(copied, out string why) ? why : null);
                 var result = copied.repackedMesh ? copied.repackedMesh : copied.transferredMesh;
                 if (!result) continue;
                 if (copy.lodIndex == ctx.SourceLodIndex)
@@ -1075,6 +1093,7 @@ namespace SashaRX.UnityMeshLab
 
             // Reset per-stage outcome state — fresh run, fresh icons. The settings each stage runs with are taken
             // here, so every way into the pipeline (the button, a captured run) can tell a result out of date later.
+            ForgetRunProblems();
             for (int i = 0; i < stageOutcome.Length; i++)
             {
                 stageOutcome[i] = StageStatus.Idle;
@@ -1121,7 +1140,7 @@ namespace SashaRX.UnityMeshLab
             using var best = new AutoTuneChoice();
 
             bool aborted = false;
-            UvProgress.Begin("Auto-tune Pipeline", cancelable: true);
+            UvProgress.Begin("Make Lightmap UVs", cancelable: true);
             try
             {
                 aborted = await RunAutoTuneAttempts(separationConfigs, savedMeshes, best, hasTransferTargets, useAsync);
@@ -1161,7 +1180,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (ForwardPerformance?.Measure("Forward analyze UV0")) stageOutcome[1] = Ran(await RunSteps(AnalyzeUv0Steps(), useAsync));
                 }
-                catch { stageOutcome[1] = StageStatus.Failed; throw; }
+                catch (Exception error) { FailStage(1, error); throw; }
             }
             else
             {
@@ -1177,7 +1196,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (ForwardPerformance?.Measure("Forward weld UV0")) stageOutcome[2] = Ran(await RunSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync));
                 }
-                catch { stageOutcome[2] = StageStatus.Failed; throw; }
+                catch (Exception error) { FailStage(2, error); throw; }
             }
             else
             {
@@ -1194,7 +1213,7 @@ namespace SashaRX.UnityMeshLab
             {
                 stageOutcome[3] = StageStatus.Running;
                 try { stageOutcome[3] = Ran(await RunSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync)); }
-                catch { stageOutcome[3] = StageStatus.Failed; throw; }
+                catch (Exception error) { FailStage(3, error); throw; }
             }
             else
             {
@@ -1214,13 +1233,15 @@ namespace SashaRX.UnityMeshLab
                 {
                     var src = ctx.ForLod(ctx.SourceLodIndex);
                     if (src.Count == 0)
+                    {
+                        stageProblems[4] = $"no mesh of LOD{ctx.SourceLodIndex} is ticked, so there is nothing to pack.";
                         UvtLog.Error($"[Pipeline] No mesh of the source LOD{ctx.SourceLodIndex} is ticked: there is nothing to repack. Tick a mesh (the list at the right of the canvas).");
+                    }
                     if (ctx.RepackPerMesh) await ExecRepackPerMeshImpl(src, useAsync);
                     else                   await ExecRepackImpl(src, useAsync);
-                    stageOutcome[4] = src.Count > 0 && src.All(e => e.repackedMesh != null)
-                        ? StageStatus.Success : StageStatus.Failed;
+                    stageOutcome[4] = src.Count > 0 && src.All(e => e.repackedMesh != null) ? StageStatus.Success : StoppedOrFailed;
                 }
-                catch { stageOutcome[4] = StageStatus.Failed; throw; }
+                catch (Exception error) { FailStage(4, error); throw; }
             }
             else
             {
@@ -1243,9 +1264,9 @@ namespace SashaRX.UnityMeshLab
                 try
                 {
                     await ExecTransferAllImpl(useAsync);
-                    stageOutcome[5] = ctx.HasTransfer ? StageStatus.Success : StageStatus.Failed;
+                    stageOutcome[5] = ctx.HasTransfer ? StageStatus.Success : StoppedOrFailed;
                 }
-                catch { stageOutcome[5] = StageStatus.Failed; throw; }
+                catch (Exception error) { FailStage(5, error); throw; }
                 finally { scoringAttempt = false; }
             }
             else if (hasSource)
@@ -1374,7 +1395,7 @@ namespace SashaRX.UnityMeshLab
 
                 UvProgress.Report(
                     (float)ci / separationConfigs.Length,
-                    $"Config {ci + 1}/{separationConfigs.Length} (separation={sepThresh:P0})");
+                    $"Try {ci + 1} of {separationConfigs.Length}: mirrored halves {sepThresh:P0} of an island apart");
                 if (UvProgress.CancelRequested)
                 {
                     UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
@@ -1540,7 +1561,7 @@ namespace SashaRX.UnityMeshLab
             bool ownsSession = _bench is BenchmarkRecorder;
             bool ownsProgress = !UvProgress.IsActive;
             if (ownsProgress)
-                UvProgress.Begin($"Repack ({entries.Count} mesh{(entries.Count == 1 ? "" : "es")})",
+                UvProgress.Begin($"{StageTitles[4]} ({entries.Count} mesh{(entries.Count == 1 ? "" : "es")})",
                                  cancelable: true);
             BenchmarkRecorder.Current?.StageBegin("repack");
             try { await ExecRepackCoreImpl(entries, useAsync); }
@@ -1593,9 +1614,15 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in entries)
             {
                 DropRepackResult(e);
+                ProblemOf(e, null);
                 if (e.originalMesh == null) continue;
                 var uv0 = e.originalMesh.uv;
-                if (uv0 == null || uv0.Length == 0) { UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0"); continue; }
+                if (uv0 == null || uv0.Length == 0)
+                {
+                    ProblemOf(e, NoTextureUv);
+                    UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0");
+                    continue;
+                }
                 var cp = UnityEngine.Object.Instantiate(e.originalMesh);
                 cp.name = e.originalMesh.name + "_repack";
                 validEntries.Add(e);
@@ -1720,7 +1747,11 @@ namespace SashaRX.UnityMeshLab
                     {
                         // A cancel request is the user's choice, not a failure of the pack.
                         if (results[i].cancelled) UvtLog.Warn("[Repack] " + validEntries[i].renderer.name + ": cancelled");
-                        else UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
+                        else
+                        {
+                            ProblemOf(validEntries[i], results[i].error);
+                            UvtLog.Error("[Repack] " + validEntries[i].renderer.name + ": " + results[i].error);
+                        }
                         UnityEngine.Object.DestroyImmediate(meshCopies[i]);
                         handedOver = i + 1;
                         validEntries[i].repackedAtlasWidth = 0;
@@ -1870,9 +1901,9 @@ namespace SashaRX.UnityMeshLab
                 ++outside; overshoot = Mathf.Max(overshoot, distance);
             }
             if (!XatlasRepack.ClampSquashes(overshoot, (uint)Math.Max(1, atlasSide))) return;
-            throw new InvalidOperationException($"{label}: its own UV2 lies outside [0,1] (U {min.x:F3}..{max.x:F3}, V {min.y:F3}..{max.y:F3}; "
-                + $"{outside} vertices, up to {overshoot * atlasSide:F1} px at {atlasSide} px). Its LODs would be clamped flat against the atlas edge. "
-                + "Turn Repack on to lay the lightmap out inside [0,1].");
+            throw new InvalidOperationException($"{label}: its own UV2 lies outside the lightmap's square, [0,1] (U {min.x:F3}..{max.x:F3}, V {min.y:F3}..{max.y:F3}; "
+                + $"{outside} vertices, up to {overshoot * atlasSide:F1} px at {atlasSide} px). The other LODs would be pressed flat against its edge. "
+                + "Switch Repack Islands on in Fine-tuning to lay the lightmap UV out inside it.");
         }
 
         /// <summary>A source entry whose own UV2 Transfer reads because the pipeline runs without Repack.</summary>
@@ -1897,7 +1928,8 @@ namespace SashaRX.UnityMeshLab
         static void RequireForwardSourceAtlas(List<MeshEntry> sources)
         {
             if (sources.Any(e=>!e.repackedMesh && !string.IsNullOrEmpty(e.reverseTransferJson)))
-                throw new InvalidOperationException("Reverse UV is a separate transfer mode. Repack the selected forward source LOD or run Full Pipeline before ordinary Transfer.");
+                throw new InvalidOperationException($"The lightmap UV of LOD{sources[0].lodIndex} was made by Reverse UV, which " + TransferToLods
+                    + " cannot start from. Press Make Lightmap UVs, or " + RepackOnly + " first.");
         }
 
         async Task ExecTransferAllImpl(bool useAsync)
@@ -1916,7 +1948,7 @@ namespace SashaRX.UnityMeshLab
             for (int li = 0; li < ctx.LodCount; li++)
                 if (li != ctx.SourceLodIndex) targetLodCount++;
             if (ownsProgress)
-                UvProgress.Begin($"UV2 Transfer ({targetLodCount} target LOD{(targetLodCount == 1 ? "" : "s")})",
+                UvProgress.Begin($"{TransferToLods} ({targetLodCount} LOD{(targetLodCount == 1 ? "" : "s")})",
                                  cancelable: true);
             BenchmarkRecorder.Current?.StageBegin("transfer");
             // Mirrors the completedSuccessfully guard in ExecFullPipelineImpl:
@@ -1941,7 +1973,8 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Info($"[Transfer] '{source.originalMesh.name}' LOD{source.lodIndex} has no repacked atlas; Transfer reads its own UV2 "
                         + $"(texel tolerances at {SourceAtlasSide(source)} px)");
                 await TransferTargetLods(useAsync, targetLodCount);
-                ctx.HasTransfer = !UvProgress.CancelRequested;
+                // "A transferred mesh exists now", as HasRepack: with none, there is nothing to save.
+                ctx.HasTransfer = !UvProgress.CancelRequested && ctx.MeshEntries.Any(e => e.transferredMesh != null);
                 completedSuccessfully = !UvProgress.CancelRequested;
                 RequestRepaint?.Invoke();
             }
@@ -2071,6 +2104,7 @@ namespace SashaRX.UnityMeshLab
             List<(MeshEntry source, Mesh mesh, Vector2[] corners)> atlasFaces, Dictionary<MeshEntry, int> pendingTargets)
         {
             EnsureTransferWorkingMesh(tgt);
+            ProblemOf(tgt, null);
 
             MeshEntry srcEntry = SourceFor(tgt, sources, copySources);
 
@@ -2078,6 +2112,7 @@ namespace SashaRX.UnityMeshLab
             Mesh tgtMesh = tgt.originalMesh;
             if (srcMesh == null || tgtMesh == null)
             {
+                ProblemOf(tgt, tgtMesh == null ? "its mesh is missing" : $"the mesh of LOD{ctx.SourceLodIndex} is missing");
                 if (scoringAttempt) ++attemptScore.failedTargets;
                 return;
             }
@@ -2094,6 +2129,7 @@ namespace SashaRX.UnityMeshLab
 
             if (!HasSourceUvChannels(srcMesh))
             {
+                ProblemOf(tgt, $"LOD{ctx.SourceLodIndex} has no lightmap UV to give");
                 if (scoringAttempt) ++attemptScore.failedTargets;
                 return;
             }
@@ -2117,6 +2153,7 @@ namespace SashaRX.UnityMeshLab
             if (tr.uv2 == null) {
                 if (scoringAttempt) ++attemptScore.failedTargets;
                 ctx.DiagnosticCapture?.AfterPair(pair, tgt, tr);
+                ProblemOf(tgt, tgtMesh.HasVertexAttribute(VertexAttribute.TexCoord0) ? $"no island of it matches LOD{ctx.SourceLodIndex}" : NoTextureUv);
                 UvtLog.Warn($"[Transfer] Failed for '{tgt.renderer.name}'"); return;
             }
 
@@ -2442,14 +2479,19 @@ namespace SashaRX.UnityMeshLab
         public void ExportIsolatedChannelsToFbx(string path, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
             => ctx.Assets.ExportIsolatedChannelsToFbx(path, entries, intent);
 
-        public void BeforeAssetWrite() => RestoreAllPreviews();
+        public void BeforeAssetWrite()
+        {
+            heldAtWrite = HoldsResult;
+            RestoreAllPreviews();
+        }
+
         // The write was made with the session's settings: they are saved, not replaced by the
         // sidecar's older ones, which would undo every change since the previous save.
         public void AfterAssetWrite()
         {
+            NoteSaved();
             RefreshState(reloadSettings: false);
             SaveSettingsToSidecar();
-            lodsShareLod0LightmapChanged = false;
             RequestRepaint?.Invoke();
         }
 
@@ -2521,7 +2563,7 @@ namespace SashaRX.UnityMeshLab
             RestoreAllPreviews();
             canvas.CurrentPreviewMode = mode;
             // Destroy all working mesh copies and restore fbxMesh on MeshFilters.
-            // Does NOT delete sidecar assets — use ResetUv2FromFbx for that.
+            // Does NOT touch a saved UV2: that is RemoveSavedUv2.
             foreach (var e in ctx.MeshEntries)
             {
                 // Restore the baseline mesh (the scene edit when there is one, else the
@@ -2547,6 +2589,7 @@ namespace SashaRX.UnityMeshLab
             uv0Reports.Clear();
             ctx.ClearAllCaches();
             canvas.ClearHoverState(false);
+            importChangesRead = false;
             RequestRepaint?.Invoke();
         }
 
@@ -2555,42 +2598,6 @@ namespace SashaRX.UnityMeshLab
             if (mesh == null) return;
             UnityEngine.Object.DestroyImmediate(mesh);
             mesh = null;
-        }
-
-        void ResetUv2FromFbx()
-        {
-            if (!HasModel) return;
-            DeleteSidecarsAndReimport("Reset UV2 from FBX");
-        }
-
-        // The sidecars of the model's FBX files deleted and the files reimported without them, together in one pass
-        // (ModelReimport), the sidecars deleted in that same step. DeleteAsset needs no project-wide Refresh.
-        void DeleteSidecarsAndReimport(string title)
-        {
-            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            var fbxPaths = SidecarStore.FbxPaths(ctx.MeshEntries).ToList();
-            bool started = ModelReimport.Start(title, fbxPaths, () => ctx.Assets.BeforeWrite?.Invoke(),
-                _ =>
-                {
-                    try
-                    {
-                        RefreshModel();
-                        OnRefresh();
-                        RequestRepaint?.Invoke();
-                    }
-                    finally { previewWrite?.Dispose(); }
-                },
-                // The sidecars deleted in the import's own step: a Cancel before it leaves every file whole.
-                fbx => SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx }));
-            if (!started) previewWrite?.Dispose();
-        }
-
-        void ResetPipelineState()
-        {
-            if (!HasModel) return;
-            if (!UiDialogs.Ask("Reset Pipeline State", "Delete all sidecars and reset?", "Reset", CancelButton)) return;
-
-            DeleteSidecarsAndReimport("Reset Pipeline State");
         }
 
         /// <summary>
@@ -2628,81 +2635,10 @@ namespace SashaRX.UnityMeshLab
         //  Sidecar Management
         // ════════════════════════════════════════════════════════════
 
+        // The sidecar the settings are read from and saved to: any of the model's, a UV2 in it or not.
         void UpdateSelectedSidecar()
         {
-            selectedSidecarPath = selectedResetLabel = null;
-            if (!SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx?.MeshEntries), out string selectedFbxPath, out selectedSidecarPath))
-                return;
-            selectedResetLabel = System.IO.Path.GetFileNameWithoutExtension(selectedFbxPath);
-        }
-
-        void TryLoadSettingsFromSidecar()
-        {
-            // Another model without stored settings must not inherit the shared-lightmap
-            // option: it changes the transferred UV2. A refresh of the same model keeps it.
-            UnityEngine.Object model = ctx.LodGroup;
-            if (!model) model = ctx.StandaloneRoot;
-            if (!model && ctx.MeshEntries.Count > 0) model = ctx.MeshEntries[0].renderer;
-            if (model != settingsModel)
-            {
-                settingsModel = model;
-                lodsShareLod0LightmapChanged = false;
-                ctx.LodsShareLod0Lightmap = false;
-            }
-            var s = SidecarStore.LoadSettings(selectedSidecarPath);
-            if (s == null) return;
-            ctx.AtlasResolution = SanitizeAtlasResolution(s.atlasResolution);
-            ctx.ShellPaddingPx = SanitizePadding(s.shellPaddingPx);
-            ctx.BorderPaddingPx = SanitizePadding(s.borderPaddingPx);
-            ctx.RepackPerMesh = s.repackPerMesh;
-            if (!lodsShareLod0LightmapChanged) ctx.LodsShareLod0Lightmap = s.lodsShareLod0Lightmap;
-            SymmetrySplitMode = Enum.IsDefined(typeof(SymmetrySplitShells.ThresholdMode), s.symmetrySplitThresholdMode)
-                ? (SymmetrySplitShells.ThresholdMode)s.symmetrySplitThresholdMode
-                : SymmetrySplitShells.ThresholdMode.LegacyFixed;
-            SymmetrySplitShells.CurrentThresholdMode = SymmetrySplitMode;
-            ctx.SourceLodIndex = Mathf.Clamp(s.sourceLodIndex, 0, Mathf.Max(0, ctx.LodCount - 1));
-            ctx.PipeSettings.saveNewMeshAssets = s.saveNewMeshAssets;
-            if (IsSafeAssetFolderPath(s.savePath)) ctx.PipeSettings.savePath = s.savePath;
-        }
-
-        // The UI exposes atlas resolution as a free IntField, so the ceiling is
-        // only here to keep a forged sidecar (or a typo) from turning into an
-        // absurd xatlas allocation. It is deliberately far above the 4096 the
-        // presets offer so manually typed values are never silently reduced.
-        internal static int SanitizeAtlasResolution(int resolution) => Mathf.Clamp(resolution, 64, 16384);
-
-        internal static int SanitizePadding(int padding) => Mathf.Clamp(padding, 0, 16);
-
-        internal static bool IsSafeAssetFolderPath(string path)
-        {
-            if (string.IsNullOrWhiteSpace(path)) return false;
-            string normalized = path.Replace('\\', '/').TrimEnd('/');
-            if (normalized != "Assets" && !normalized.StartsWith("Assets/", StringComparison.Ordinal))
-                return false;
-
-            var segments = normalized.Split('/');
-            foreach (string segment in segments)
-                if (segment.Length == 0 || segment == "." || segment == "..") return false;
-            return true;
-        }
-
-        UnityEngine.Object settingsModel;
-        bool lodsShareLod0LightmapChanged;
-
-        void SaveSettingsToSidecar()
-        {
-            SidecarStore.SaveSettings(selectedSidecarPath, s =>
-            {
-                s.atlasResolution = ctx.AtlasResolution;
-                s.shellPaddingPx = ctx.ShellPaddingPx;
-                s.borderPaddingPx = ctx.BorderPaddingPx;
-                s.repackPerMesh = ctx.RepackPerMesh;
-                s.lodsShareLod0Lightmap = ctx.LodsShareLod0Lightmap;
-                s.symmetrySplitThresholdMode = (int)SymmetrySplitMode;
-                s.sourceLodIndex = ctx.SourceLodIndex;
-                s.saveNewMeshAssets = ctx.PipeSettings.saveNewMeshAssets;
-                s.savePath = ctx.PipeSettings.savePath;
-            });
+            SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx?.MeshEntries), out _, out selectedSidecarPath);
         }
 
         void TryRestoreShellMatchFromSidecar()
@@ -3192,26 +3128,44 @@ namespace SashaRX.UnityMeshLab
             if (canvas.FillModes.Count > fillIdx && fillIdx >= 0)
             {
                 string mode = canvas.FillModes[fillIdx].name;
-                if (mode == "Validation")
-                {
-                    Sw("\u2713", UvCanvasView.cValClean); Sw("Str", UvCanvasView.cValStretch);
-                    Sw("0A", UvCanvasView.cValZero); Sw("OB", UvCanvasView.cValOOB);
-                    Sw("Txl", UvCanvasView.cValTexel); Sw("Ov", UvCanvasView.cValOverlap);
-                    StatusNote(ValidationSummary(), "The shown meshes' lightmap UV (UV2): triangles with each problem. A transferred LOD shows the transfer's own check, any other mesh a check of its current UV2.");
-                }
+                if (mode == "Validation") DrawValidationLegend();
                 else if (mode == "Status")
                 {
-                    Sw("Ok", UvCanvasView.cAccept); Sw("Am", UvCanvasView.cAmbig);
-                    Sw("Mi", UvCanvasView.cMis); Sw("Rj", UvCanvasView.cReject);
+                    UiStatus.Swatch(UvCanvasView.cAccept, "Good", "The island came across from the source LOD with no fault.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cAmbig, "Small faults", "Up to a third of the island's faces have a fault: usable, look at it after the bake.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cMis, "Bad", "More than a third of the island's faces have a fault: its light is likely wrong.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cReject, "No place", "The island fitted nowhere on the source LOD: its faces have no lightmap UV.", small: true);
                     if (!AnyStatusShown())
-                        StatusNote("No transfer", "Status shows how each chart of a transferred LOD came across (Ok, Degraded, Poor, Rejected); run Transfer to see it.");
+                        StatusNote("Nothing to show yet", "Status shows how each island of another LOD came across from the source LOD. Run Transfer to LODs to see it.");
                 }
-                else if (mode == "Shell Match")
-                {
-                    EditorGUILayout.LabelField("ShellMatch", EditorStyles.miniLabel, GUILayout.Width(70));
-                }
+                else if (mode == "Island Match")
+                    StatusNote("One colour: one island of LOD" + ctx.SourceLodIndex,
+                        "Each island of another LOD is in the colour of the island of the source LOD it took its place from.");
             }
         }
+
+        // The colours the canvas shows now, each with its word and how many faces have it.
+        void DrawValidationLegend()
+        {
+            var (faces, found) = UvTransferQuality.Found(ShownReports());
+            UiStatus.Swatch(UvCanvasView.cValClean, UvTransferQuality.Good, UvTransferQuality.GoodHelp, small: true);
+            foreach (var (issue, count) in found)
+                UiStatus.Swatch(IssueColour(issue), UvTransferQuality.Name(issue) + " " + count, UvTransferQuality.Help(issue), small: true);
+            if (faces == 0) return;
+            StatusNote((found.Count == 0 ? "in " : "of ") + faces + " faces", "The lightmap UV (UV2) of the meshes shown. A LOD that took its "
+                + "UV from the source LOD shows the check made then, any other mesh a check of the UV2 it has.");
+        }
+
+        static Color IssueColour(TransferValidator.TriIssue issue) => issue switch
+        {
+            TransferValidator.TriIssue.ZeroArea => UvCanvasView.cValZero,
+            TransferValidator.TriIssue.OutOfBounds => UvCanvasView.cValOOB,
+            TransferValidator.TriIssue.Overlap => UvCanvasView.cValOverlap,
+            TransferValidator.TriIssue.Stretched => UvCanvasView.cValStretch,
+            TransferValidator.TriIssue.TexelDensity => UvCanvasView.cValTexel,
+            TransferValidator.TriIssue.Inverted => UvCanvasView.cValInverted,
+            _ => UvCanvasView.cValClean,
+        };
 
         // ════════════════════════════════════════════════════════════
         //  UI Helpers
@@ -3224,8 +3178,8 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Label(content, EditorStyles.miniLabel, GUILayout.Width(EditorStyles.miniLabel.CalcSize(content).x));
         }
 
-        // The Validation counts of what the canvas shows (the isolated group only) (each mesh is checked once, then kept).
-        string ValidationSummary()
+        // The checks of what the canvas shows, the isolated group only (each mesh is checked once, then kept).
+        List<TransferValidator.ValidationReport> ShownReports()
         {
             var reports = new List<TransferValidator.ValidationReport>();
             foreach (var e in canvas.FilteredEntries(ctx))
@@ -3234,7 +3188,7 @@ namespace SashaRX.UnityMeshLab
                 if (m == null) continue;
                 reports.Add(fillData.Validation(e, m, canvas.RdUvCached(m, 1), canvas.GetTrianglesCached(m)));
             }
-            return UvFillData.Summary(reports);
+            return reports;
         }
 
         bool AnyStatusShown()
@@ -3246,14 +3200,6 @@ namespace SashaRX.UnityMeshLab
                 if (tri != null && fillData.Status(e, tri.Length / 3) != null) return true;
             }
             return false;
-        }
-
-        void Sw(string l, Color c)
-        {
-            var r = GUILayoutUtility.GetRect(30, 16, GUILayout.Width(30));
-            EditorGUI.DrawRect(new Rect(r.x, r.y+2, 10, 12), c);
-            var style = new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(.85f,.85f,.85f) } };
-            GUI.Label(new Rect(r.x+12, r.y, 18, 16), l, style);
         }
     }
 }

@@ -270,9 +270,9 @@ namespace SashaRX.UnityMeshLab
         public bool PostResetColoring;
 
         // ── Pipeline state ──
-        /// <summary>True after successful UV2 repack of the source LOD. Enables the Transfer tab and affects <see cref="DMesh"/> selection. Reset on Refresh or ResetPipelineState.</summary>
+        /// <summary>True after successful UV2 repack of the source LOD. Lets Transfer to LODs run and affects <see cref="DMesh"/> selection. Reset on Refresh or ResetWorkingCopies.</summary>
         public bool HasRepack;
-        /// <summary>True after successful UV2 transfer to target LODs. Enables the Apply button. Reset on Refresh or ResetPipelineState.</summary>
+        /// <summary>True after successful UV2 transfer to target LODs. There is a new UV2 to save. Reset on Refresh or ResetWorkingCopies.</summary>
         public bool HasTransfer;
 
         /// <summary>

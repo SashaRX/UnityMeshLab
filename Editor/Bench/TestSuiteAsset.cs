@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab
             public SymmetrySplitShells.ThresholdMode[] symSplitThresholdModeVariants =
                 { SymmetrySplitShells.ThresholdMode.LegacyFixed };
 
-            [Tooltip("Call ResetPipelineState between sweep cells so each cell starts from the " +
+            [Tooltip("Drop the working copies between sweep cells so each cell starts from the " +
                      "unmodified FBX meshes. Disable only for debugging a single cell.")]
             public bool resetBetweenRuns = true;
         }

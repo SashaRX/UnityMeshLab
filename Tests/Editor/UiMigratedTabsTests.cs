@@ -59,6 +59,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Textures/TextureChannelPackerPanel.cs",
             // UV2 Transfer: the sidebar of the shared UV workflow (its canvas and Scene view drawing stay in UvTransferWorkflow.cs).
             "Editor/Uv/UvTransferWorkflow.Panel.cs",
+            "Editor/Uv/UvTransferWorkflow.Stages.cs",
+            "Editor/Uv/UvTransferWorkflow.Result.cs",
+            "Editor/Uv/UvTransferWorkflow.Settings.cs",
             // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).
             "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
             // Cleanup, every file of the tab.

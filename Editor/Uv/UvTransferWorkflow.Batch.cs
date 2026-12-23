@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
                 // One step: the new UV2 stored for the import and the model reimported, which Unity does not split.
                 context.Assets.ApplyUv2Public();
                 result.applied = ModelUv2.Has(modelPath) || !ModelUv2.Kept;
-                if (!result.applied) result.refusal = "Apply UV2 stored nothing (see the Console)";
+                if (!result.applied) result.refusal = "the new UV2 could not be stored (see the Console)";
                 over(result);
             }
             finally

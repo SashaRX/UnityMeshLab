@@ -86,11 +86,11 @@ namespace SashaRX.UnityMeshLab
             {
                 var entries = ReverseSourceEntries();
                 if (!runPipeline && ctx.RepackPerMesh)
-                    throw new InvalidOperationException("Reverse regrouping needs a shared forward atlas. Enable ordinary Transfer preparation.");
+                    throw new InvalidOperationException("Reverse UV needs one layout for all meshes. Turn '" + PrepareWithTransfer + "' on, or Atlas per mesh off.");
                 if (runPipeline) entries = await PrepareForwardEntries(result, entries, useAsync, token);
                 token.ThrowIfCancellationRequested();
                 if (entries.Any(e => !(e.repackedMesh || e.transferredMesh) || !string.IsNullOrEmpty(e.reverseTransferJson)))
-                    throw new InvalidOperationException("Reverse regrouping requires ordinary Transfer results for every included LOD. Enable preparation or run the full forward pipeline first.");
+                    throw new InvalidOperationException("Reverse UV needs the new lightmap UVs of every ticked LOD. Turn '" + PrepareWithTransfer + "' on, or press Make Lightmap UVs first.");
                 result.atlasSize = (int)entries.Max(e => e.repackedAtlasWidth);
                 if (result.atlasSize < 16) throw new InvalidOperationException("Ordinary Transfer atlas dimensions are missing.");
                 result.levels = entries.GroupBy(e => e.lodIndex).OrderByDescending(g => g.Key)

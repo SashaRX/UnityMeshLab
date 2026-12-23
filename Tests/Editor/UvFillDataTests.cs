@@ -37,16 +37,6 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SummaryNamesTheProblems()
-        {
-            var clean = new TransferValidator.ValidationReport { totalTriangles = 12 };
-            Assert.AreEqual("UV2 clean (12 tri)", UvFillData.Summary(new[] { clean }));
-            var bad = new TransferValidator.ValidationReport { totalTriangles = 4, overlapTriangleCount = 2, oobCount = 1 };
-            Assert.AreEqual("Overlap 2, Outside 0-1 1 tri", UvFillData.Summary(new[] { clean, bad, null }));
-            Assert.AreEqual("", UvFillData.Summary(new TransferValidator.ValidationReport[0]));
-        }
-
-        [Test]
         public void AMeshsOwnUv2OverlapsAreFound()
         {
             // Two separate quads laid on the same place in UV2: every triangle overlaps.

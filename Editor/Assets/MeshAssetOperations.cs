@@ -82,7 +82,7 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[Apply] Not applied: " + string.Join(", ", unstored) +
                     (unstored.Count == 1 ? " is" : " are") + " not from a model file, so the new UV2 cannot be stored there " +
                     "and would be lost after the write. Turn " + (unstored.Count == 1 ? "it" : "them") +
-                    " off under Meshes and apply again.");
+                    " off in the list of meshes and save again.");
                 return;
             }
             RestoreAllPreviews();
@@ -122,8 +122,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The included meshes with a result Apply cannot store (a mesh with no file, a .asset mesh), and
-        // whether it stores any: one from a model file.
-        List<string> ResultsApplyCannotStore(out bool writesAny)
+        // whether it stores any: one from a model file. UV2 Transfer says it at its button.
+        internal List<string> ResultsApplyCannotStore(out bool writesAny)
         {
             var names = new List<string>();
             writesAny = false;

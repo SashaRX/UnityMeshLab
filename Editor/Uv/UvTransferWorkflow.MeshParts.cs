@@ -1,16 +1,14 @@
 // UvTransferWorkflow.MeshParts.cs — a model of many meshes in UV2 Transfer: the meshes listed by name
 // (a mesh with its LODs together) in a column at the right of the canvas (IUvToolMeshPanel), with
-// Atlas per mesh over them, each ticked on or off for the pipeline, all of them at once, its atlas
-// shown alone, and one mesh run through the whole pipeline again while the others keep their results.
+// Atlas per mesh over them. The ticks here are the only ones: a mesh with all its LODs, one LOD of a
+// mesh (the row opened), or a LOD of every mesh at once. A click on a name shows that mesh alone.
 //
-// A run over one mesh is the full pipeline with every other mesh switched off for the run
-// (MeshEntry.include, which every stage already honours) and pipelineScope set: the rewind to the
-// imported meshes, the auto-tune's saved copies, its score and its chosen result then leave the other
-// meshes alone. It needs Atlas per mesh: in one shared atlas a mesh packed alone would lie over the others.
-// Run Full Pipeline with some meshes unticked is the same run over the ticked ones (Run Ticked Only): the
-// unticked keep their UV2; without Atlas per mesh the ticked ones share an atlas of their own. The mesh picked
-// in the list (its name clicked), else meshes selected in the Hierarchy, run alone the same way (Run Selected
-// Only), whatever else is ticked.
+// Make Lightmap UVs follows the ticks: with some meshes unticked it is the full pipeline with those
+// switched off for the run (MeshEntry.include, which every stage already honours) and pipelineScope set:
+// the rewind to the imported meshes, the auto-tune's saved copies, its score and its chosen result then
+// leave the other meshes alone. Without Atlas per mesh the ticked ones share an atlas of their own.
+// ↻ redoes one mesh the same way. That needs Atlas per mesh: in one shared atlas a mesh packed alone would
+// lie over the others, so there it asks whether to make the whole model again instead.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -21,7 +19,6 @@ namespace SashaRX.UnityMeshLab
 {
     public partial class UvTransferWorkflow : IUvToolMeshPanel
     {
-
         // The entries a run over one mesh may change; null: the run changes every entry.
         HashSet<MeshEntry> pipelineScope;
         Vector2 meshPartsScroll;
@@ -82,23 +79,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Why the mesh <paramref name="key"/> cannot be run alone now, or null.</summary>
-        string RegenerateBlockedBy(string key, List<MeshEntry> part)
+        /// <summary>Why a mesh, its entries in <paramref name="part"/>, cannot be redone now, or null.</summary>
+        string RedoBlockedBy(List<MeshEntry> part)
         {
-            if (PipelineBusy != null) return PipelineBusy;
-            if (!ctx.RepackPerMesh)
-                return "Atlas per mesh is off: every mesh shares one atlas, so one mesh cannot be packed again alone. "
-                    + "Tick Atlas per mesh above the list, or Run Full Pipeline.";
-            if (!part.Any(e => e.include)) return "The mesh is off. Tick it first.";
+            if (RunBlockedBy != null) return RunBlockedBy;
+            if (!part.Any(e => e.include)) return "The mesh is not ticked. Tick it first.";
             if (!part.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
-                return "Its LOD" + ctx.SourceLodIndex + " mesh (the source) is off: there is nothing to pack.";
-            return null;
+                return "Its LOD" + ctx.SourceLodIndex + " is not ticked, and the layout is made from it. Open the row and tick it.";
+            return NothingToMake;
         }
 
         const string AtlasPerMeshPanelTooltip =
-            "On: each mesh (its LODs together) gets a UV2 atlas of its own over the whole [0,1] square, a lightmap per mesh; "
-            + "a mesh can then be packed again alone (↻) and its atlas seen alone (click its name).\n"
-            + "Off: every mesh shares one atlas, one lightmap for the model; Run Full Pipeline packs them together.";
+            "On: each mesh with its LODs gets a layout of its own over the whole square, one lightmap for each mesh. A mesh can then be redone alone (↻).\n"
+            + "Off: all meshes share one layout, one lightmap for the model. Right for a model that is one object.";
 
         // The right column beside the canvas: the model's meshes, read once per layout event.
         List<(string key, List<MeshEntry> entries)> panelParts;
@@ -111,13 +104,14 @@ namespace SashaRX.UnityMeshLab
                 if (Event.current == null || Event.current.type == EventType.Layout || panelParts == null)
                 {
                     panelParts = MeshParts(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
-                    ReadSelectedOnly();
                 }
                 return panelParts.Count > 1;
             }
         }
 
-        void IUvToolMeshPanel.DrawMeshPanel(float width)
+        void IUvToolMeshPanel.DrawMeshPanel(float width) => WatchSettings(() => DrawMeshPanel(width));
+
+        void DrawMeshPanel(float width)
         {
             var parts = panelParts;
             if (parts == null || parts.Count <= 1) return;
@@ -130,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int on = parts.Count(p => p.entries.Any(e => e.include));
                 GUILayout.Label(new GUIContent("Meshes  " + on + " / " + parts.Count,
-                    "The model's meshes, each with its LODs. Click a name to see that mesh alone; the tick puts it in the pipeline."),
+                    "The model's meshes, each with its LODs. Ticked: Make Lightmap UVs works on it. Not ticked: it keeps the UV2 it has. Click a name to see that mesh alone."),
                     EditorStyles.boldLabel);
 
                 using (new EditorGUI.DisabledScope(_pipelineInFlight))
@@ -153,6 +147,7 @@ namespace SashaRX.UnityMeshLab
                             options: GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
                         SetIncluded(ctx.MeshEntries, false);
                 }
+                DrawLodTickChips(parts);
                 EditorGUILayout.Space(UiTheme.RowGap);
 
                 bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
@@ -161,7 +156,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
                     if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
-                    GUILayout.Space(UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
+                    GUILayout.Space(2f * UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
                     if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
                         ShowMeshAtlas(null);
                     RevealMeshPart(0);
@@ -172,7 +167,29 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // A LOD of every mesh ticked or unticked at once, as a row of chips; none for a model without LODs.
+        void DrawLodTickChips(List<(string key, List<MeshEntry> entries)> parts)
+        {
+            if (WithoutLodGroup || ctx.LodCount < 2) return;
+            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                for (int li = 0; li < ctx.LodCount; li++)
+                {
+                    int lod = li;
+                    var entries = parts.SelectMany(p => p.entries).Where(e => e.lodIndex == lod).ToList();
+                    if (entries.Count == 0) continue;
+                    bool on = entries.All(e => e.include);
+                    if (UiActions.Chip(ref on, "LOD" + li, "LOD" + li + " of every mesh: pressed while all are ticked. A click ticks or unticks them together."))
+                        SetIncluded(entries, on);
+                }
+                GUILayout.FlexibleSpace();
+            }
+        }
+
         const string MeshPartKeys = "UvTransfer.Meshes";
+        // The meshes whose rows are open, their LODs under them.
+        readonly HashSet<string> openParts = new HashSet<string>();
         // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet. A row to scroll into view.
         int meshPartFocus = -1, meshPartReveal = -1;
 
@@ -224,14 +241,22 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
-        // A row: the tick, ↻ (one mesh again), then the mesh's colour and name, which a click picks.
-        // ↻ stands before the name so a narrow column clips the name, never the button.
+        // A row: the arrow that opens its LODs, the tick, ↻ (one mesh again), then the mesh's colour and name, which a
+        // click picks. ↻ stands before the name so a narrow column clips the name, never the button.
         void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused)
         {
             using (var scope = new EditorGUILayout.HorizontalScope())
             {
                 if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = row;
                 if (meshPartFocus == row) UiList.Focus(scope.rect, windowFocused);
+                if (part.Count > 1)
+                {
+                    bool open = openParts.Contains(key);
+                    bool now = GUILayout.Toggle(open, UiContent.Temp("", "Show its LODs, each with a tick of its own."), EditorStyles.foldout,
+                        GUILayout.Width(UiTheme.CheckWidth));
+                    if (now != open && !openParts.Remove(key)) openParts.Add(key);
+                }
+                else GUILayout.Space(UiTheme.CheckWidth + UiTheme.RowGap);
                 bool wasOn = part.Any(e => e.include);
                 bool mixed = wasOn && part.Any(e => !e.include);
                 // A run switches meshes off for its length (a run over one mesh): the switches wait for it.
@@ -252,11 +277,11 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
 
-                string blockedBy = RegenerateBlockedBy(key, part);
-                if (UiActions.Row("↻", "Pack '" + key + "' again alone: the whole pipeline (Analyze, Weld, Symmetry Split, Repack of its atlas, "
-                        + "Transfer to its LODs) with the settings at the left. The other meshes keep their results.",
-                        UiTheme.RowIconButtonWidth, UiRole.Primary, blockedBy))
-                    FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Regenerate '" + key + "'");
+                if (UiActions.Row("↻", ctx.RepackPerMesh
+                            ? "Redo '" + key + "': make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
+                            : "Redo '" + key + "'. It shares one layout with the other meshes, so it asks whether to make them all again.",
+                        UiTheme.RowIconButtonWidth, UiRole.Neutral, RedoBlockedBy(part)))
+                    RedoMesh(key);
 
                 Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight, GUILayout.Width(UiTheme.SwatchSize));
                 if (Event.current.type == EventType.Repaint)
@@ -271,6 +296,25 @@ namespace SashaRX.UnityMeshLab
                         ShowMeshAtlas(picked ? null : key);
                 RevealMeshPart(row);
             }
+            if (part.Count < 2 || !openParts.Contains(key)) return;
+            using (new EditorGUI.DisabledScope(_pipelineInFlight))
+                foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
+        }
+
+        void RedoMesh(string key)
+        {
+            if (ctx.RepackPerMesh)
+            {
+                FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Redo '" + key + "'");
+                return;
+            }
+            bool all = TickedOnly == null;
+            if (UiDialogs.Ask("Redo '" + key + "'", "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
+                    + "Make the lightmap UVs of " + (all ? "the whole model" : "every ticked mesh") + " again?\n\n"
+                    + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once.",
+                    all ? "Redo the Whole Model" : "Redo the Ticked Meshes", CancelButton))
+                FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
+            GUIUtility.ExitGUI();
         }
 
         static string PartLods(List<MeshEntry> part)
@@ -291,6 +335,7 @@ namespace SashaRX.UnityMeshLab
                 changed = true;
             }
             if (!changed) return;
+            importChangesRead = false;
             if (!include && ctx.IsolatedMeshGroupKey != null && !ctx.MeshEntries.Any(e => e.include && PartKey(e) == ctx.IsolatedMeshGroupKey))
             {
                 ctx.IsolatedMeshGroupKey = null;
@@ -298,20 +343,6 @@ namespace SashaRX.UnityMeshLab
             }
             ctx.ClearAllCaches();
             RequestRepaint?.Invoke();
-        }
-
-        /// <summary>A LOD's row of All / None, under its fold in Setup.</summary>
-        void DrawLodIncludeRow(int lod, List<MeshEntry> entries)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Space(UiTheme.CheckWidth);
-                if (UiActions.Row("All", "Switch every mesh of LOD" + lod + " on.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
-                    SetIncluded(entries, true);
-                if (UiActions.Row("None", "Switch every mesh of LOD" + lod + " off.", UiTheme.RowButtonWidth, blockedBy: PipelineBusy))
-                    SetIncluded(entries, false);
-                GUILayout.FlexibleSpace();
-            }
         }
 
         /// <summary>
@@ -336,60 +367,19 @@ namespace SashaRX.UnityMeshLab
         List<string> TickedOnly => ctx?.MeshEntries == null ? null
             : TickedOnlyKeys(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
 
-        /// <summary>
-        /// Run Full Pipeline: every mesh, or with some meshes unticked in the list only the ticked ones, the
-        /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take).
-        /// </summary>
-        /// <summary>
-        /// The meshes selected in the Hierarchy (a renderer of the model, any LOD) that are ticked: a run then takes
-        /// them only, whatever else is ticked. Null when none is selected (the model's root selected, say), or the
-        /// model is one mesh.
-        /// </summary>
-        internal static List<string> SelectedOnlyKeys(IEnumerable<MeshEntry> entries, System.Func<MeshEntry, bool> selected)
-        {
-            var parts = MeshParts(entries.Where(e => e != null));
-            if (parts.Count <= 1) return null;
-            var keys = parts.Where(p => p.entries.Any(e => e.include && selected(e))).Select(p => p.key).ToList();
-            return keys.Count > 0 ? keys : null;
-        }
-
-        // The meshes a run takes alone, read with the list once per layout event: the row picked in the Meshes
-        // list (its name clicked, shown alone), else the model's meshes selected in the Hierarchy.
-        List<string> selectedOnly;
-
-        void ReadSelectedOnly()
-        {
-            selectedOnly = null;
-            if (ctx?.MeshEntries == null) return;
-            var valid = ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null).ToList();
-            string pickedKey = ctx.IsolatedMeshGroupKey;
-            if (!string.IsNullOrEmpty(pickedKey))
-                selectedOnly = SelectedOnlyKeys(valid, e => PartKey(e) == pickedKey);
-            if (selectedOnly != null) return;
-            var picked = new HashSet<GameObject>(Selection.gameObjects);
-            if (picked.Count > 0) selectedOnly = SelectedOnlyKeys(valid, e => picked.Contains(e.renderer.gameObject));
-        }
-
         // Why the last run over some meshes did not start, shown under the run button until the next run.
         string partialRunRefused;
 
-        /// <summary>Run Full Pipeline: every mesh, or with some meshes unticked the ticked ones only.</summary>
+        /// <summary>
+        /// Make Lightmap UVs: every mesh, or with some meshes unticked in the list only the ticked ones, the
+        /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take).
+        /// </summary>
         Task ExecRunPipelineAsync()
         {
-            partialRunRefused = null;
+            ForgetRunProblems();
             var keys = TickedOnly;
             if (keys == null) return ExecFullPipelineAsync();
             return ExecMeshPartsAsync(keys, keys.Count + " ticked meshes");
-        }
-
-        /// <summary>Run Selected Only: the mesh picked in the list (else those selected in the Hierarchy), isolated.</summary>
-        Task ExecRunSelectedAsync()
-        {
-            partialRunRefused = null;
-            ReadSelectedOnly();
-            var keys = selectedOnly;
-            if (keys == null || keys.Count == 0) return Task.CompletedTask;
-            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " selected meshes");
         }
 
         // The full pipeline over the meshes partKeys (their LODs, the copies of one FBX mesh among them),
@@ -415,9 +405,8 @@ namespace SashaRX.UnityMeshLab
                     || SidecarStore.TryFindFirst(SidecarStore.FbxPaths(ctx.MeshEntries), out _, out _, withUv2: true);
                 if (othersHaveResults)
                 {
-                    partialRunRefused = "Not run: the model's import must be prepared first (mesh compression, optimisation and "
-                        + "welding off). That reimports it and drops every mesh's UV2 result, the UV2 saved in its sidecar too. Run every mesh once "
-                        + "(All meshes, every mesh ticked), then meshes alone.";
+                    partialRunRefused = "Not run. The model must first be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off, "
+                        + "and that drops the UV2 of the other meshes too. Tick every mesh and make the lightmap UVs once; then redo single meshes.";
                     UvtLog.Warn($"[Pipeline] {what}: " + partialRunRefused);
                     RequestRepaint?.Invoke();
                     return;
@@ -427,6 +416,7 @@ namespace SashaRX.UnityMeshLab
             var scope = MeshPartScope(ctx.MeshEntries, partKeys, MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex));
             if (!scope.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
             {
+                partialRunRefused = $"Not run: no ticked mesh has its LOD{ctx.SourceLodIndex} ticked, and the layout is made from it.";
                 UvtLog.Warn($"[Pipeline] {what}: no ticked mesh on the source LOD{ctx.SourceLodIndex}, nothing to pack.");
                 return;
             }
