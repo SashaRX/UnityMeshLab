@@ -5,7 +5,7 @@ description: Audit the UnityMeshLab repository for what CI does not check (skill
 
 # repo-auditor
 
-CI already checks `.meta` files, GUIDs, JSON, the compile, the tests, the assembly boundaries, main-thread holds and the contents of the package: read its last run on main and do not repeat it. This audit is for the rest, which goes stale without a sign.
+CI already checks that each `.meta` file exists, the JSON, the compile, the tests, the assembly boundaries, main-thread holds and the contents of the package: read its last run on main and do not repeat it. This audit is for the rest, which goes stale without a sign.
 
 ## What to look at
 
@@ -14,6 +14,7 @@ CI already checks `.meta` files, GUIDs, JSON, the compile, the tests, the assemb
 | `CLAUDE.md`, `AGENTS.md`, `.claude/skills/` | Does each type, method, file and script they name exist? Do two of them say different things? |
 | `Documentation~/Dev/` | Does a document describe what the code does today? Is it a status report, or a plan that was carried out or dropped? Is it in the index? |
 | `Documentation~/EXPERIMENTS.md` | Does each experiment still say what was tried and why it was dropped? It is kept so that nobody repeats it: never cut for length. |
+| `.meta` files | Do two of them have the same GUID? Did a file that was moved or edited get a new one? No check in CI looks at GUIDs. |
 | `README.md`, the guide, `package.json` | Are the words those of the interface? Are the version, the install line and the list of tabs right? |
 | comments and headers in `Editor/`, `Tools~/`, `.github/` | A size, a time or a count that was true once; a pull request number where the reason should stand |
 | the lists | `Tools~/main_thread_holds.txt`, `Tools~/editmode-shard-weights.txt`, `SHIP` and `KEEP` in `Tools~/upm_package.sh`, `.npmignore`, `.github/CODEOWNERS`, `paths` in the workflows: entries for things that are gone |
@@ -36,6 +37,9 @@ PY
 # paths in backticks that do not exist (some are examples: read the list)
 git grep -ohE '`[A-Za-z~._-]+(/[A-Za-z0-9~._-]+)+\.(cs|py|ps1|md|yml|sh|mjs|txt)`' -- '*.md' | tr -d '`' | sort -u |
   while read -r f; do [ -e "$f" ] || echo "$f"; done
+
+# GUIDs that two .meta files share
+git grep -hE '^guid: ' -- '*.meta' | sort | uniq -d
 
 # paths of somebody's machine
 git grep -nIE '[A-Z]:\\(Users|Projects)|/home/|/Users/' -- ':!*.meta'

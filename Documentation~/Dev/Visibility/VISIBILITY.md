@@ -171,6 +171,7 @@ the objects two paths judge differently first, the false "Never seen" above all.
 
 - An object is judged at its sampled points (32 by default). A small visible corner of a large object can be missed;
   raise **Points per object** for such a level.
-- Moving objects and doors are read as they stand in the editor. A skinned mesh is read in the pose of its bones.
+- Moving objects are read as they stand in the editor. A door counts as open however it stands while **Doors are
+  open** is on; with it off a door is read as it stands too. A skinned mesh is read in the pose of its bones.
 - A terrain blocks with at most 512 quads a side.
 - Beyond **Max view distance** nothing is seen.

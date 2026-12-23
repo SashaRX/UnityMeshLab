@@ -43,7 +43,7 @@ A project on the old version can no longer install the package, so this needs th
 The sidecar `_uv2data.asset` and the project settings outlive every version. Rules and examples are in `unity-serialized-workflow/SKILL.md`. In a plan:
 
 - A renamed field takes `[FormerlySerializedAs]` in the same commit.
-- A field missing from an old file is read as zero, not as its initializer. If zero means something, raise the schema version and set the value on load, as `Uv2DataAsset.OnAfterDeserialize` does.
+- A field of a nested class in a list that is missing from an old file is read as zero, not as its initializer. If zero means something, raise the schema version and set the value on load, as `Uv2DataAsset.OnAfterDeserialize` does.
 - A calculation that is replayed from saved settings on import keeps its old way for old entries (`EdgeRelativeWeldSchemaVersion`). Otherwise each model changes on its next import, without anyone asking for it.
 - A test reads a file of the old form.
 

@@ -3,7 +3,8 @@
 How the **UV quality** badge of the canvas counts its score. The calculation is `Editor/Diagnostics/LightmapUvQuality.cs`
 (`Measure`), pure data on a worker. The window's side, `Editor/Framework/UvToolHub.UvQuality.cs`, copies the displayed
 meshes a mesh a step, starts the worker and draws the badge and its panel. A new run starts when the preview's cache, the
-channel, the LOD, the meshes or their matrices change.
+channel, the LOD, the meshes or their matrices change. A mesh edited in place with no change notice keeps its old score:
+**Recheck** in the panel measures again.
 
 The score is an approximate diagnostic. It is no gate for a transfer and no proof that a model bakes well, and it changes
 nothing: not the mesh, the FBX, the transfer or the packer.
@@ -36,11 +37,12 @@ A good mean over the area can hide a few very bad triangles, so some findings ca
 | A channel missing or with invalid values, or no triangles | 0 |
 | Collapsed faces, faces without world area, any stretch over 100 | 39 |
 | An unexpected overlap, any stretch over 16 | 49 |
-| Packing below 20, LOD0 match below 60 | 59 |
-| Any stretch over 4, density below 40, a scan that ran out of its budget | 69 |
+| Packing below 20 (a packing scan that ran out of its budget counts as 0), LOD0 match below 60 | 59 |
+| Any stretch over 4, density below 40, an overlap scan that ran out of its budget | 69 |
 | Packing below 40, LOD0 match below 80 | 79 |
 
-Green starts at 80, yellow at 60; below is red. A scan stops at 16 million grid samples or 2 million triangle comparisons.
+Green starts at 80, yellow at 60; below is red. The packing scan stops after 16 million visits of a grid cell (four samples
+each), the overlap scan after 2 million triangle comparisons.
 
 ## Which overlaps are allowed
 

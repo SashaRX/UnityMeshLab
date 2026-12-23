@@ -16,6 +16,19 @@ and without losing a file. The panel, its texts and its settings are in `Editor/
 - **A file that changes while it is read is refused.** On Windows the file is held open for reading and its identity is
   compared; elsewhere its contents are hashed before and after.
 
+What the decoders take. A file they refuse can be saved again as an RGB PNG or as a plain TIFF.
+
+| Format | Read | Refused |
+|---|---|---|
+| TGA | Raw or RLE; 24 or 32 bits, or 8-bit grey; up to 16,384 pixels a side | Palettes |
+| PSD | The merged image saved in the file, RGB or grey, with its alpha; 8, 16 or 32 bits; raw, RLE or ZIP | CMYK, Lab and indexed colour, PSB; a file without a merged image: Photoshop writes one only with **Maximize Compatibility** on |
+| TIFF | The first image, RGB or grey, with at most one alpha; strips or tiles; 8 or 16 bits or 32-bit float; raw, PackBits, LZW or Deflate; up to 16,384 pixels a side | CMYK and palettes, BigTIFF, JPEG inside a TIFF, prediction on float data, reversed bit order |
+| PNG, JPEG | What Unity reads | |
+| BMP, EXR and others | | Always |
+
+Everything becomes 8 bits a channel: 16 bits are reduced, floats are clamped to 0..1. Unsaved edits of a PSD's layers are not
+in its merged image.
+
 ## Building the output
 
 `TexturePackingImage.Compose` scales every source over its whole area with bilinear sampling of the stored bytes: no gamma

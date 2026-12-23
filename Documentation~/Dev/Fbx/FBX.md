@@ -35,7 +35,9 @@ Two ways still build a file from Unity's meshes, through the one call of `ModelE
 `FbxExport.ExportFile`: new geometry (Remesh & Bake, `WriteModelResultSteps`), which has no source polygons to keep, and
 the **rebuild**, offered in a dialog when the document edit refuses a file. The rebuild normalises the hierarchy,
 triangulates, splits points at seams, writes 8-bit colours, warns of the quads and n-gons lost and keeps a backup under
-`Library/MeshLab/`. A save that asks nothing (batch, Prepare) never takes it.
+`Library/MeshLab/`. A save that asks nothing (batch, Prepare) never takes it. The dialog has a third answer, **Save
+channels only** (`FbxChannelWrite.ChannelsOnly`): the UV sets and the vertex colours go into the file as an edit, the
+refused structure and the normals do not, and the rest of the file stays as it was.
 
 ### The save of the footer
 
@@ -48,6 +50,9 @@ tab's meshes, and never adds a save button or a file writer of its own.
 The full save first finds the files with nothing to write and leaves them out, asks one question for all the rest,
 writes every file and then imports them together. When the save stops before that import (Cancel, an error), the files
 already written are put back.
+
+Saving a scene or a prefab is no export. `FbxSceneSaveGuard` puts the imported FBX meshes into what Unity saves and gives
+the open editor its edits back afterwards. An edit that was not saved into the FBX lives in the open session only.
 
 ## 1. Materials
 
@@ -77,13 +82,13 @@ already written are put back.
 |---|---|
 | **Never clamp UV0** | It destroys tiled textures |
 | The lightmap UV lies in `[0, 1]` | Outside it the lightmap is wrong; Validate checks it |
-| No gap in the UV sets | Unity renumbers the sets on import: UV3 without UV2 becomes UV2. A save that would leave a gap is refused |
+| No gap in the UV sets | Unity renumbers the sets on import: UV3 without UV2 becomes UV2. A channel that would leave a gap is not written: the editor asks whether to save the rest without it, batch mode refuses the save |
 | No empty layer element | Unity and Max warn of an invalid index table |
 | An element's array fits its mapping: one value per point, per corner, per polygon, or one | Readers fill the gap with anything |
 | A texture's `UVSet` is the name of the mesh's UV set 0 | Max finds the set by its name |
 | **`_COL` meshes carry no UVs and no colours** | They are never rendered |
 | One colour layer, on layer 0 | Unity reads only layer 0; Max shows the others as unnamed map channels |
-| Normals are per corner where the mesh has smoothing; without it, per point when each point has one normal | Max reads the two cases differently. A hard edge cannot be held per point and stays per corner (`FbxSourceDocument.WriteNormals`) |
+| Normals are per corner where the mesh has smoothing; without it, per point when each point has one normal | Max reads the two cases differently. A hard edge cannot be held per point and stays per corner (`FbxLayerChannels.WriteNormals`) |
 
 ## 4. Vertex colours
 
@@ -244,8 +249,9 @@ Read this before changing any code that writes an FBX.
 **Refusing.** A write that cannot prove its result refuses the file before anything is written and names the node. What
 it refuses, so that nobody "fixes" one of these into a silent guess:
 
-- Channels: a corner with no vertex or with two; a new UV set with a corner unmatched; a gap in the UV sets; one mesh
-  instanced and edited in two ways; meshes that import under one name.
+- Channels: a corner with no vertex or with two; a new UV set with a corner unmatched; a gap in the UV sets, unless the
+  user agrees to save the rest without that channel; one mesh instanced and edited in two ways; meshes that import under
+  one name.
 - Structure: a source with a skin, blend shapes or an animated transform; a source that is the file's only top node
   (Unity takes it for the model's root) unless Preserve Hierarchy is on; geometry that leaves the plane of a flat mesh,
   where the plane does not tell the map; a generated LOD whose source cannot be told; a new node that would not stand

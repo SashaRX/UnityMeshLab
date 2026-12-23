@@ -25,7 +25,7 @@ To import again after a sidecar or an import setting changed: `ModelReimport.Sta
 
 `Tools~/check_main_thread.py` (CI) refuses a new `AssetDatabase.Refresh`, `ImportAsset`, `SaveAndReimport`, `LoadPrefabContents`, `SaveAsPrefabAsset`, `ModelExporter` call, `FindAssets`, `GetDependencies`, `GetAllAssetPaths`, `CollectDependencies`, `SaveAssets` and every modal progress bar. `Tools~/main_thread_holds.txt` lists the places that stay, each with its reason. Its rules:
 
-- An import is one step of a `UiJob`, never inside a loop of a step, and once per written file.
+- An import is one step of a `UiJob`, never inside a loop of a step, and once per written file. The imports queued in one `AssetEditingScope` (below) count as one.
 - Import the path that was written. `Refresh` imports whatever else changed in the project.
 - `importer.SaveAndReimport()` runs every postprocessor of the project. Set all the settings first, compare them with what is there, and import only when one differs.
 - A temporary copy is not imported where a read of the file would do. Reading and editing a file is work for a worker; only the import is the main thread's.

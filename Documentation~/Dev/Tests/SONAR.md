@@ -34,9 +34,13 @@ first failed export and skips the rest.
 
 1. The plan job fixes the commit. A run from another branch refuses to scan as main.
 2. The self-hosted runner (`vars.CI_RUNNER`, a WSL host) starts PowerShell 7 on Windows with
-   `run-unity-coverage.ps1`. Only code of main runs there.
+   `run-unity-coverage.ps1`. This job runs only code of main.
 3. The script copies the package and a template project into a new folder under `D:/Temp/UnityMeshLab-Coverage`, runs
-   the suites it lists and deletes the folder. It fails when a listed suite did not run or has no passed case.
+   the suites it lists and deletes the folder. It fails when a test failed, when a suite of `$requiredSuites` has no
+   passed case, or when one of the regression cases it names did not pass. Six suites stand only in the filter
+   (`$testFilter`) and are not checked this way: `LodChainTests`, `LodCoreGenerateTests`, `LodMeasureTests`,
+   `LodGenerationToolTests`, `CollisionElementTests` and `CollisionMeshToolTests`. If one of them is renamed, the
+   script still passes.
 4. The artifact `unity-main-coverage` holds the raw OpenCover reports, `tests.xml`, `unity.log` and a SHA-256 of every
    C# file of `Editor`, `Tests` and `Runtime`.
 5. `sonar-unity-coverage.py` refuses a run with a failed test and a run whose hashes differ from the scanned checkout.

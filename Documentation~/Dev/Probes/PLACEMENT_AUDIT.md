@@ -19,7 +19,7 @@ scheme; it still stands in the code as the *(old)* choice of **Placement**, to b
 
 | Step of section 5 | State |
 |---|---|
-| 1. Roles | Done: `ProbeRoles`. One reader of reason words is left beside it: `ProbeResultSummary.ClassOf`, for a probe's colour |
+| 1. Roles | Done: `ProbeRoles`. A few readers of reason words are left beside it: `ProbeResultSummary.ClassOf` (a probe's colour), `ProbeMovingCentres.IsCentre`, the count of repairs in `ProbeRun`, the count of the shadow volumes' probes in `ProbeStructurePlacement`, and in `ProbeOutdoorOptimizer` `IsEnvelope` and the mark of a support (`SetCause`) |
 | 2. Openings joined | Open. A room still puts its own pairs (`ProbeCandidateGenerator.AddOpenings`), and `ProbeQuality` counts the two sides of an opening apart |
 | 3. Object corners outside; the windows' outer face left to the open space | The corners are done in both ways of placing. The outer face is still the room's (`AddOutsideOpenings`) |
 | 4. The air as one volume | Done for the open space over its columns of floors (`ProbeAirField`, `ProbeOutline`, `ProbeStructurePlacement`), not as one voxel grid of the level. There is no `ProbeSites` type: the sites live inside the placement |

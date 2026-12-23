@@ -19,15 +19,15 @@ PowerShell 7 and Unity **6000.2.6f2** (`-UnityEditor`; the scripts and the captu
 them runs `Tools~/run-editmode-tests.ps1`, which copies the package and a template project into a generated project
 and runs the tests there. Do not add `-quit` to its command: the Test Runner ends Unity itself.
 
-- The source project is copied and hashed, never opened in Unity, and hashed again at the end. A change of it while
-  the script runs fails the run. Nothing is applied, saved or baked in it.
-- Links in the copied folders and local packages that depend on further local packages are refused, so that Unity
-  cannot follow them back to the source.
+- The package is copied and hashed, and hashed again at the end. A change of it while the script runs fails the run.
+- Links in the copied folders are refused, so that Unity cannot follow them back to the source.
 - Every run makes a new folder and never reuses old evidence. Keep `-ArtifactsPath` short: a path over 260
-  characters fails on Windows, and the scripts check that before they copy.
-- `-TimeoutSeconds` is 7200 by default, 14400 at most. NUnit's own 180 seconds do not apply to the capture test.
-- Large copies are removed at the end unless `-KeepInputSnapshot`; the evidence stays.
+  characters fails on Windows.
+- `-TimeoutSeconds` is 7200 by default, 14400 at most.
 - A skipped test, a missing file or half a run is a failure, never a pass.
+
+The two scripts for a real level also take a game project; what they do with it is under
+[A/B on a real level](#ab-on-a-real-level). The stair script makes its own small project.
 
 The number in the first script's name is history. It compares a feature off and on at one revision.
 
@@ -54,6 +54,17 @@ The tests make their own scenes under `Assets/MeshLabStructureIntegration_*` and
 `tests.xml` and `unity.log`. The script fails when the filter matches no test.
 
 ## The stair matrix
+
+**The script does not complete today.** `Tools~/run-probe-stair-tests.ps1` and the tests went apart when the repair
+limit went from 0.5 to 0.25 (pull request 991):
+
+- it demands 43 cases, and `ProbeDiagonalStairTests` has 44;
+- it demands a `heavyLeakThreshold` of 0.5 in the metrics, and the tests write 0.25;
+- its default baseline is older than the change. The tests check for 0.25 before they save, so run `A` writes none of
+  the 39 flight metrics. A baseline from after the change does not have this problem.
+
+So `validation.json` says `completed: false`, whatever the placement does. The metrics of `B` and the results of the
+tests are still written and can be read. The rest of this section describes the script as it is meant to work.
 
 A flight of stairs under its own slab, at an angle to the grid, is the hardest small case of a room: a probe over
 the slab lights the player under it. `ProbeDiagonalStairTests` (with `ProbeDiagonalStairFixture`) builds such
@@ -87,8 +98,12 @@ Read the results in `C:\UST\t-<id>\`:
 - `comparison.json`: per flight the probes (by kind), rays, the largest leak, places outside, probes in solids,
   seconds, for A and B. The script checks that both used the same sample places and limits.
 
-The script demands the exact number of stair cases (`expectedStairCases` and the two checks beside it). A case added
-to or taken from `ProbeDiagonalStairTests` has to be counted there too, or the comparison never completes.
+The script holds its numbers as constants, and a change of the tests has to be made there too, or the comparison never
+completes:
+
+- the number of stair cases: `expectedStairCases` and the checks for 43;
+- the number of flights that write metrics: `expectedFlightMetrics` and the checks for 39. A case that calls
+  `CheckFlight` changes this number as well as the first one.
 
 ## A/B on a real level
 
@@ -97,6 +112,13 @@ and run one test in it,
 `ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene`. The test presses the
 tab's Calculate, waits for the whole run, writes what it measured and checks that the scene did not change. In an
 ordinary run of the suite it is ignored.
+
+- The game project is copied and hashed, never opened in Unity, and hashed again at the end. A change of it while
+  the script runs fails the run. Nothing is applied, saved or baked in it.
+- A local package of the project that depends on further local packages is refused.
+- The length of the copied paths is checked before the copy.
+- NUnit's own 180 seconds do not apply to the capture test.
+- Large copies are removed at the end unless `-KeepInputSnapshot`; the evidence stays.
 
 ### Two revisions
 

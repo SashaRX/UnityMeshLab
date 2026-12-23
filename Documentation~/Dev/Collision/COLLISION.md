@@ -98,7 +98,7 @@ few hundred for a gate. A gap a player cannot enter is closed. `CollisionProxy.B
   was. It is simplified with the edges along it kept as edges, and then only within half its thickness.
 - **No part goes missing.** The simplifier's own error does not count a part it collapsed to nothing, so each surface is
   measured against its result; where some of it is farther than twice the error, it is simplified again at half the
-  error, up to four times, and kept as it is in the end.
+  error, four tries in all. If none of them holds, it is kept as it is.
 - **The tolerance decides, the triangles are reported.** With *Max Triangles* set, the tolerance is raised by half,
   twice at most, and the result says how far it went and whether the limit was met.
 
@@ -177,6 +177,9 @@ thinner than a cell is thickened to one or lost, an opening narrower than a cell
 sheet of two sides. Asking for a shell with no such fold cost six times the triangles on the reference models, so it is
 not asked.
 
+It needs the Remesh library of Project Settings ▸ Mesh Lab. With that library off the row of a part set to Wrap says so
+and nothing is built for it.
+
 By the cells along the longest side, tolerance 2%:
 
 | Collider | Triangles | Miss p95 | Miss max | Air p95 | Air max | Time, all models |
@@ -211,6 +214,9 @@ One shape per mesh, on the 23 models:
 |---|---:|---:|---:|---:|---:|
 | **hull** (16 corners) | 42 | 5.34 | 8.03 | 8.64 | 11.16 |
 | **primitive** | 25 | 6.82 | 9.20 | 12.94 | 15.64 |
+
+Every primitive here came out a box: none of the models is a ball or a rod. The sphere and the capsule are not measured on
+a real model.
 
 A chair's hull closes the space under the seat. That is the price of one cheap collider, and the answer to it is a shape
 per part, not a cut through the parts.
@@ -336,6 +342,8 @@ The save goes through the FBX's document (`FbxStructureWrite`, see [FBX](../Fbx/
   stays, with the reason said, when one of its parts keeps it, was not built, is left out in Setup, or got no collider
   because **Auto** found it too small: only a None the user named is a decision about the hand-made mesh.
 - It leaves with its own hulls. One that holds a node that is no collision node, or another part's, stays.
+- A MeshCollider in a prefab or a scene that used the removed mesh has no mesh afterwards, until the colliders are made
+  again: Prepare's Colliders step makes them from the collision nodes of the file.
 - The plan is saved in the model's sidecar. With Sidecar UV2 Mode off and no sidecar beside the model, nothing keeps it:
   the tab then reads the collision it wrote as one made by hand.
 - An entry is keyed by the mesh's name and its path below the root, so two nodes that share a mesh keep their own

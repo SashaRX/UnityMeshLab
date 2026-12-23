@@ -75,10 +75,17 @@ internal sealed class MyTool : MeshLabTab
 ```
 
 - `MeshLabModuleRegistry` (`Framework/MeshLabModules.cs`) takes every type derived from `IUvTool`. The attribute names
-  the libraries the tab calls. A disabled library takes its tabs out and no others; a tab whose constructor or activation
-  throws is logged and left out. The user turns tabs and libraries off in Project Settings ▸ Mesh Lab; the **Modules**
-  button of the hub opens that page. Tabs never call each other: shared work goes into a library.
-- `Tools~/check_tool_dependencies.py` (CI) compares each declaration with the code.
+  the libraries the tab calls. The list of ids is `MeshLabLibraries` in the same file; the registry adds `mesh_view` (the
+  shared 2D and 3D view) by itself to every tab that is not an `IUvToolFullWindow`.
+- A library can need others (`UvTransfer` needs `Uv`, `Assets` and `Simplification`). Turning one off therefore also takes
+  out the tabs that reach it through another library and never named it. A tab without the attribute, or with an id that
+  another tab has too, is left out without a line in the log. A tab whose constructor or activation throws is logged and
+  left out.
+- The user turns tabs and libraries off in Project Settings ▸ Mesh Lab; the **Modules** button of the hub opens that page.
+  Tabs never call each other: shared work goes into a library, and so does a type that a library and a tab share.
+- `Tools~/check_tool_dependencies.py` (CI) refuses a tab without the attribute, any code that names another tab's class,
+  and code outside `Editor/Tools/` that uses a top-level type declared there. It does not check that the libraries listed
+  are the ones the tab calls: that is for the review.
 - `MeshLabTab` gives `Context`, `Canvas`, `Repaint`, `Later`, `Run(job)`, `LoadPreferences` / `SavePreferences`, and the
   gate through which the hub sees a busy tab. `OnActivated` and `OnDeactivating` are called as the tab is shown and left.
   Leaving a tab never stops its work; closing the window does (`OnClosing`). `OnRefresh` tells a tab that the model changed,
@@ -110,8 +117,11 @@ A watchdog ends a stage that hangs: a worker with no sign of life for its `stall
 main-thread step over 0.05 s is named in the log. A worker that ignores Cancel for 5 s is left behind and never killed: it
 may hold a native library's state.
 
-A background preview (LOD Gen, Collision, Visibility's places) is no job. It is a tab's own work (`IUvToolOwnWork`),
-stepped from the editor's update through `UiPreviewScheduler` or `PreviewWork`, and a newer change drops the older run.
+A background preview is no job. It is stepped from the editor's update with a worker for the calculation, and a newer
+change drops the older run. LOD Gen's goes through `PreviewWork`; Collision (`PreviewStep`) and Visibility's places
+(`VisibilityPlacePreview.Step`) have a stepper of their own. LOD Gen's and Collision's show in the strip as the tab's own
+work (`IUvToolOwnWork`), Visibility's places do not. The reads for a tab's picture in the 3D view (Remesh & Bake, Foliage
+Normals, Baking) share one small budget per frame through `UiPreviewScheduler`.
 
 `Tools~/check_main_thread.py` (CI) refuses calls that hold the editor. `Tools~/main_thread_holds.txt` lists the places that
 may, each with its reason; the list only shrinks. Work put off past the current event goes through `UiLater.Run`:
@@ -146,26 +156,37 @@ Tabs never call `ModelExporter` and never open a `Uv2DataAsset` themselves.
 
 | Library | Source | Called by |
 |---|---|---|
-| `xatlas-unity` | `Native~/xatlas-unity-bridge.cpp`, `Native~/src/` | `XatlasNative` (pack and unwrap: one session at a time in the process), `MeshoptNative` (simplify, optimise), `ConvexDecompNative` (CoACD, V-HACD), `RemeshNative` (voxel remesh, unwrap), `ReverseUvOccupancySearch`, `MeshGeometry` |
+| `xatlas-unity` | `Native~/xatlas-unity-bridge.cpp`, `Native~/src/` | `XatlasNative` (pack and unwrap: one session at a time in the process), `MeshoptNative` (simplify, optimise), `MeshSimplifier` (simplify bare geometry, for Remesh & Bake), `ConvexDecompNative` (CoACD, V-HACD), `RemeshNative` (voxel remesh, unwrap), `ReverseUvOccupancySearch`, `MeshGeometry` |
 | `meshlab-rays` | `Native~/src/meshlab_rays.cpp` (Embree) | `TriangleRays` ([EMBREE_RAYS](Native/EMBREE_RAYS.md)); Windows and Linux, elsewhere `TriangleBvh` |
 | `meshlab_foil` | `Native~/foil/` (Rust) | `FoilNative`, for the Foil unwrap of Remesh & Bake |
 
-Each wrapper checks the version its library reports and says what to rebuild when the binary is too old. The binaries in
-`Plugins/` are built by the **Build Native Libraries** workflow and committed. A local CMake build copies its result into
-`Plugins/` unless `MESHLAB_COPY_PLUGINS` is off.
+What happens with a binary that is missing or older than the code differs by the caller:
+
+| Caller | With an old or a missing binary |
+|---|---|
+| `RemeshNative`, `FoilNative` | Compare the version the library reports and refuse with a message that says what to install |
+| The LOD generator | Asks `meshoptConstraintVersion` in `LodReducer.NativeReady` and refuses with the reason |
+| `TriangleRays` | Falls back to `TriangleBvh`; the log only says that the rays are managed |
+| `ReverseUvOccupancySearch`, `MeshGeometry` | Fall back to C# without a word |
+| `XatlasNative`, `ConvexDecompNative` | Check no version. A missing export ends in an `EntryPointNotFoundException`, which some callers catch: without CoACD a part goes to V-HACD, without the stop call a pack runs to its end after Cancel |
+
+The binaries in `Plugins/` are built by the **Build Native Libraries** workflow and committed. A local CMake build copies
+its result into `Plugins/` unless `MESHLAB_COPY_PLUGINS` is off.
 
 ## Known debts
 
 What is left open of the December 2026 audit of the code, checked again on 23 December 2026:
 
-- **Transfer core.** 43 files, 30,389 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files moved
+- **Transfer core.** 43 files, about 30,400 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files moved
   along, and no other change in the same pull request.
 - **Mesh work inside tabs.** `NormalizeHierarchy`, `GroupMeshChildrenByMaterial` and `NormalizeChildScales` are methods of
   `PrefabBuilderTool`; hull reports and convex or simplified colliders are made in `CollisionMeshTool`. They belong in
   `Mesh/` and `Collision/`, where a test can reach them without a window.
 - **A second name rule.** `PrefabBuilderTool` cuts a level's suffix with its own `_LOD\d+$`. `MeshNaming` also takes a dash
   or a space before `LOD`. Taking the shared rule changes which names Normalize keeps, so it needs a test first.
-- **Libraries that name the hub.** `TextureChannelPackerWindow` and `MeshLabProjectSettings` call `UvToolHub`.
+- **Libraries that name the hub.** `TextureChannelPackerWindow` and `MeshLabProjectSettings` call static methods of
+  `UvToolHub`. `CheckerTexturePreview`, `UvTransferWorkflow` (`UvTransferWorkflow.MeshParts.cs`) and
+  `TransferDiagnosticCommands` look for its open window by type.
 - **Small copies.** About 14 private 2-D cross products and several triangle areas differ in precision or sign: each caller
   must keep its own meaning when they are joined. `ShellFillSeams` welds positions by value, `MeshGeometry.WeldPositions`
   by bits, which tells -0 from +0. `VisibilityCellHashes` has its own `Finite`. `"_LOD" + n` is put together by hand in a

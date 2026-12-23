@@ -113,8 +113,12 @@ These are samples. They prove neither a distance nor the absence of a self-inter
 
 With **Automatic triangle budget** the proxy may have up to 2,000,000 triangles, the hard cap. Without it the limit is the
 tab's own number (100,000 until changed); a voxel surface over it stops the run before Smooth, and the tab offers to raise the
-budget to what the proxy needs. The remesh needs about 1 KiB of memory a triangle. Further caps: 50,000 spheres, a million
-candidate points, and 128 MiB of sphere geometry.
+budget to what the proxy needs. The remesh needs about 1 KiB of memory a triangle.
+
+The spheres have caps of their own (`FoliagePrimitiveBuilder.Build`): 50,000 spheres, 2,000,000 triangles of sphere
+geometry and 128 MiB of it. At the default **Sphere subdivision** a sphere has 80 triangles, so the triangles are what
+counts and a run is refused above 25,000 spheres; at subdivision 0 it is the 50,000. The points the spheres are chosen
+from are capped at a million.
 
 ## Transfer
 

@@ -103,8 +103,8 @@ behind a shut door is a place to stand that nobody comes to.
 Several rooms that fit one grid (40 million cells) are read together. Else `RoomByRoom`: each room alone, a room
 that fails does not stop the others, `ProbeAssembly` puts them together, each room is laid out again against the
 assembled set and then measured on the final one. The next room is read ahead while one is calculated. A single room
-too large for a grid takes the coarsest cell that fits, up to 0.25 m, and the notes say so (Level_Plan: the Market's
-hall 0.06 m, the Univer's 0.13 m).
+too large for a grid takes a coarser cell, the finest that fits, up to 0.25 m, and the notes say so (Level_Plan: the
+Market's hall 0.06 m, the Univer's 0.13 m).
 
 ### The open ground
 
@@ -293,9 +293,9 @@ limit, the ray lengths are halved, down to 50 m, and the summary says so.
 ## The draft
 
 `ProbeDraft` stands between a result and a `LightProbeGroup`, per scene under `Library/`. A new result replaces only
-generated probes nobody touched. Added, moved, loaded and pinned probes stay, and a place a probe was deleted from
-stays empty (within 0.1 m). A group carries no rooms and no purposes, so probes loaded from one count as placed by
-hand until the next result covers their place. A write is one Undo step and is read back and compared.
+generated probes nobody touched. Added, moved and pinned probes stay, and a place a probe was deleted from stays empty
+(within 0.1 m). A group carries no rooms and no purposes, so probes loaded from one count as placed by hand until the
+next result covers their place: a loaded probe that is not pinned stays only where the calculation did not work. A write is one Undo step and is read back and compared.
 
 `ProbeSceneChanges` says whether an editor change touches what a run read (geometry, colliders, the Hierarchy); a
 group or a light does not. A result out of date cannot be taken into the draft.

@@ -36,7 +36,7 @@ A split in the normals alone, at an angle below the shape angle, holds nothing: 
 their normals averaged. A vertex that two submeshes use is split first, so the reducer sees a material's border.
 
 From *Free shape edges from* (LOD1) on, a level that shape edges alone hold above its ceiling is run again without them and
-without locked corners. It is taken when it is lighter and still within its error.
+without locked corners. It is taken when it is lighter and within its allowance (twice its error by default).
 
 **Naming what holds.** A level above its ceiling is asked by trying: one run at its error with each kind let go, then each
 pair, then all, until one is lighter. One kind alone often frees nothing: meshoptimizer locks a protected vertex
@@ -73,7 +73,8 @@ Nothing is made in the scene before the last stage.
   the full mesh: the other levels are made from that one, also in the next run. Turned off, it puts the full mesh back. It works
   only when the generated levels follow LOD0 directly, and not while LOD0 holds UV work that is not saved.
 - **One level again** (`LodPipelineOps.RegenerateLevelJob`). The renderers of the level take new meshes made from the LOD0
-  mesh with the same name key. The objects stay.
+  mesh with the same name key. The objects stay. With LOD0 reduced it takes the reduced mesh the renderers show and measures
+  against it; only Generate takes the full one behind it.
 - **Prepare** makes the levels on an instance of the model in a preview scene and writes them into the FBX. A model that has
   levels is left as it is.
 
@@ -105,7 +106,8 @@ below 3.
 | `Editor/LodPipelineOps.cs` | The run in stages, one level again |
 | `Editor/Tools/LodGenerationTool.cs`, `.Preview.cs` | The tab |
 
-Everything from `LodSurface` to `LodReport` is pure data and runs on a worker.
+Everything from `LodSurface` to `LodReport` is pure data and runs on a worker, except `LodMeshIo`: it reads and makes Unity
+meshes, on the main thread.
 
 Tests: `LodChainTests`, `LodMeasureTests` and `LodDistanceFallbackTests` work on shapes made in code (`LodTestShapes`,
 `LodFurnitureShapes`). `LodCoreGenerateTests`, `LodGenerationToolTests`, `LodLivePreviewTests`, `LodReduceSourceTests` and

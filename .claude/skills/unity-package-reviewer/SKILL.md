@@ -21,7 +21,7 @@ A review before a tag. It reports and changes nothing. The list to work through 
 5. **The package.** `bash "Tools~/upm_package.sh"` prints what is kept on main only and the size. A shipped file must not link to a document that stays on main with a relative path.
 6. **What CI did not run**, from `unity-ci-validation/SKILL.md`. Name what the release touches of it.
 
-What CI checks by itself (`.meta` files, GUIDs, JSON, the compile, the guards) needs no second look: read its result.
+What CI checks by itself (a missing `.meta` file, the JSON, the compile, the guards) needs no second look: read its result. It does not look at GUIDs: `git diff <last tag> -- '*.meta' | grep '^[-+]guid'` shows each one that changed.
 
 ## The report
 

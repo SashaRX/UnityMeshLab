@@ -41,8 +41,9 @@ with a soft edge, invert. Linear, radial and spherical fields run in the 0..1 co
 the model's units, so its grain does not change with the size of the model. `VertexNoise` has its own permutation table:
 the same settings give the same colours on every machine.
 
-Blurs are in `VertexSmoothing`: along edges, with vertices split by a seam joined again (same position, normals within
-0.9 by dot product), and in space by radius. Both cap the candidates per vertex (256 neighbours, 4,096 seam comparisons), since
+Blurs are in `VertexSmoothing`: along edges, and in space by radius. The edge blur joins vertices at the same position
+again, by default across hard edges and UV seams. With **Cross Hard Edges** off it joins them only where the normals are
+within 0.9 by dot product, with **Cross UV Seams** off only where UV0 is the same, with both off not at all. Both blurs cap the candidates per vertex (256 neighbours, 4,096 seam comparisons), since
 a dense cluster of vertices at one place otherwise makes them quadratic.
 
 **Lighting** (`VertexSceneLighting`) is read from the scene on the main thread: lights, ambient, the shadow casters
@@ -75,7 +76,7 @@ else by a name that occurs once.
 For each vertex:
 
 - the ray starts at `position + normal * 0.001 * extent`, and a hit nearer than `0.003 * extent` is not counted, where
-  `extent` is the size of the batch;
+  `extent` is half the diagonal of the bounds of the meshes baked together;
 - the directions are one set turned about Y by an angle from the vertex's index, so neighbours do not share a pattern;
 - a hit at distance `t` takes `1 - t / radius` of its direction's weight, or all of it with Binary Hit; the weight is the
   cosine to the normal, or 1;
