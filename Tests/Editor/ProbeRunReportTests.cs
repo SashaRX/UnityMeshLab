@@ -73,6 +73,8 @@ namespace SashaRX.UnityMeshLab.Tests
             open.Quality = new ProbeQualityReport();
             open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(2f, 0f, 0f), zone = "Area_A" }, false, 0f, -1));
             open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(4f, 0f, 0f), zone = "Area_A" }, true, .3f, -1));
+            // A room beside it has a place at the same point: its fault does not stand in for this room's.
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(2f, 0f, 0f), zone = "Area_B" }, true, .2f, -1));
             // The same place of another zone, and an object's: neither is the room's place.
             open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(1f, 0f, 0f), zone = "Open space" }, false, 0f, -1));
             open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(3f, 0f, 0f), zone = "Area_A", name = "Barrel" }, false, 0f, -1));

@@ -245,16 +245,16 @@ namespace SashaRX.UnityMeshLab
         // is measured otherwise there and stays. Copies: the rooms' own half keeps its points as they came out.
         private static IEnumerable<ProbeUsePoint> InWholeSet(IEnumerable<ProbeUsePoint> places, ProbeQualityReport quality)
         {
-            var faults = new Dictionary<Vector3, (string zone, bool inside, float leak)>(ExactVector3Comparer.Instance);
-            foreach (var problem in quality.Problems)
-                if (!problem.receiver.IsObject)
-                    faults[problem.receiver.position] = (problem.receiver.zone, problem.inside, problem.leak);
+            // Two rooms may have a place at one point: each keeps its own.
+            var faults = quality.Problems.Where(problem => !problem.receiver.IsObject).ToLookup(problem => problem.receiver.position, ExactVector3Comparer.Instance);
             return places.Select(place =>
             {
                 if (place.name != null)
                     return place;
-                bool fault = faults.TryGetValue(place.position, out var found) && found.zone == place.zone;
-                return new ProbeUsePoint { position = place.position, zone = place.zone, inside = !fault || found.inside, leak = fault ? found.leak : 0f };
+                var measured = new ProbeUsePoint { position = place.position, zone = place.zone, inside = true };
+                foreach (var problem in faults[place.position].Where(problem => problem.receiver.zone == place.zone))
+                    (measured.inside, measured.leak) = (problem.inside, problem.leak);
+                return measured;
             });
         }
     }
