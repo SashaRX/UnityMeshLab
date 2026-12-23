@@ -456,11 +456,21 @@ namespace SashaRX.UnityMeshLab
                 bool hull = IsHull(node.name);
                 var mesh = node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).FirstOrDefault(m => m != null);
                 if (mesh == null && node.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
+                if (AnyDepth && mesh != null && CollidesAbove(root.transform, node.transform, mesh)) continue;
                 var primitive = mesh == null && hull ? Primitive(node.transform) : null;
                 if (mesh != null || primitive != null)
                     sources.Add(new Source { node = node.transform, mesh = mesh, primitive = primitive, collisionNode = true, hull = hull });
             }
             return sources;
+        }
+
+        // Deep in a model can stand an object with a collider of its own (a lamp in a street): the collision mesh under it
+        // that this collider has collides already, and its node stays as it is. The root's collider is KeepRootCollider's.
+        static bool CollidesAbove(Transform root, Transform node, Mesh mesh)
+        {
+            for (var over = node.parent; over != null && over != root; over = over.parent)
+                if (over.GetComponents<MeshCollider>().Any(c => c.sharedMesh == mesh)) return true;
+            return false;
         }
 
         /// <summary>

@@ -160,6 +160,23 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnyDepth_LeavesAnObjectWithAColliderOfItsOwnAsItIs()
+        {
+            var root = Root("Street");
+            Node(root, "Kerb_COL", Box("Kerb_COL", 2));
+            var lamp = Hulls(Hulls(root, "Props"), "Lamp");
+            var mesh = Box("Lamp_COL", 4);
+            var node = Node(lamp, "Lamp_COL", mesh);
+            lamp.AddComponent<MeshCollider>().sharedMesh = mesh;
+
+            var result = Apply(root, new ColliderStep { AnyDepth = true });
+
+            Assert.AreEqual("Kerb_COL", root.GetComponent<MeshCollider>().sharedMesh.name, result.ToString());
+            Assert.AreEqual(2, root.GetComponentsInChildren<Collider>(true).Length, "the lamp collides by its mesh once, not twice");
+            Assert.IsTrue(node != null && node.GetComponent<MeshFilter>() != null, "nothing of the lamp was changed");
+        }
+
+        [Test]
         public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
         {
             var root = Root("Wall");
