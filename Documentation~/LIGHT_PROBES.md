@@ -302,8 +302,8 @@ tooltip holds the detail.
   their boxes.
 * **Min probe distance, m**: of two probes of one room in line of sight closer
   than this one is unneeded.
-* **Unneeded: off by less**: how much the light at the places the player can be at
-  may change when a probe is removed. 0: none is.
+* **Openness off by less**: a probe is unneeded when the others tell how open its
+  place is to within this. 0: none is.
 * **Fill every, m** (3 by default; 0: off): volume fill. The corners, openings
   and furniture put probes along the walls and round objects; the open middle
   of a room gets a probe wherever a place is further than this from every other
@@ -331,8 +331,8 @@ tooltip holds the detail.
   same switch prefers the brightest active Bakery Direct Light as the single
   sun, with an approximate angular width from Shadow Spread; otherwise the
   Unity sun is used. The Bakery sun skips the reference root and ignored objects.
-  **Defaults** of Fine-tuning leave the switch as it is. Bakery Sky Light has no local probe and its cubemap is not
-  sampled by this visibility solver.
+  **Defaults** of Fine-tuning turn the switch on again. Bakery Sky Light has no local
+  probe and its cubemap is not sampled by this visibility solver.
 
 **Open ground**: on view, what of it is calculated (below) and **Open ground
 density**:
