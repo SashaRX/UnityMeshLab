@@ -100,13 +100,14 @@ namespace SashaRX.UnityMeshLab
         {
             string words = null;
             for (int i = 0; i < (tools?.Count ?? 0); i++)
-            {
-                string unsaved = (tools[i] as IUvToolUnsaved)?.Unsaved;
-                if (string.IsNullOrEmpty(unsaved) || WorksOn(tools[i], selected)) continue;
-                words = (words == null ? "" : words + ", ") + unsaved + " (" + tools[i].ToolName + ")";
-            }
+                if (HeldBy(tools[i]) is string held && !WorksOn(tools[i], selected)) words = Named(words, held, tools[i]);
             return words;
         }
+
+        // One tab's work that is not saved; null for none.
+        static string HeldBy(IUvTool tool) => tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) ? holder.Unsaved : null;
+
+        static string Named(string words, string held, IUvTool tool) => (words == null ? "" : words + ", ") + held + " (" + tool.ToolName + ")";
 
         // The tab's work is on a root of its own and the object is that root or a part of it.
         static bool WorksOn(IUvTool tool, GameObject go)
@@ -133,10 +134,21 @@ namespace SashaRX.UnityMeshLab
 
         // ── Closing the window ──
 
+        const double UnsavedLookSeconds = 1.0;
+        double unsavedLookDue;
+
+        // A window that stands behind another one of its dock is not laid out, and a run of a tab may end there: Unity is
+        // told from the editor's update then.
+        void LookBehindOtherWindows()
+        {
+            if (EditorApplication.timeSinceStartup >= unsavedLookDue) TellUnityWhatIsNotSaved();
+        }
+
         // Unity asks before it closes a window with unsaved changes, and marks its tab with a star. The words are the
         // tabs' own, read on the layout pass.
         void TellUnityWhatIsNotSaved()
         {
+            unsavedLookDue = EditorApplication.timeSinceStartup + UnsavedLookSeconds;
             string words = HeldWords(tools);
             if (words != null) saveChangesMessage = UnsavedMessage(words, ShownModelName);
             if (hasUnsavedChanges != (words != null)) hasUnsavedChanges = words != null;
@@ -167,6 +179,13 @@ namespace SashaRX.UnityMeshLab
             return words == null ? null : $"Not saved yet: {words}. Save it, or drop it in its tab: this reads the model again, and it would be lost.";
         }
 
+        // For the question of an action that reads the model again: what goes with it.
+        string WhatReadingAgainDrops()
+        {
+            string words = HeldWords(tools);
+            return words == null ? "" : $"\n\nThe model is read again, and what is not saved goes too: {words}.";
+        }
+
         // Whether the step just undone was a tab's own settings. Every tab is asked: each takes back what is its own.
         internal static bool TabTookUndo(IReadOnlyList<IUvTool> tools)
         {
@@ -186,13 +205,31 @@ namespace SashaRX.UnityMeshLab
         }
 
         // An Undo or Redo reads the model again, and what a tab had made of it and not saved goes: said, never in silence.
-        // before: HeldWords before the model was read again.
-        void SayUndoDropped(string before)
+        // before: WorkByTab before the model was read again.
+        void SayUndoDropped(IReadOnlyList<string> before)
         {
-            if (before == null || HeldWords(tools) == before) return;
-            string words = "Undo read the model again: work that was not saved is gone: " + before + ".";
+            string gone = GoneSince(tools, before);
+            if (gone == null) return;
+            string words = "Undo read the model again: work that was not saved is gone: " + gone + ".";
             UvtLog.Warn(words);
             ShowNotification(new GUIContent(words));
+        }
+
+        // What each tab holds that is not saved, in the order of the tabs.
+        internal static List<string> WorkByTab(IReadOnlyList<IUvTool> tools)
+        {
+            var work = new List<string>();
+            for (int i = 0; i < (tools?.Count ?? 0); i++) work.Add(HeldBy(tools[i]));
+            return work;
+        }
+
+        // The work of the tabs that hold it no more, named as in HeldWords; null when every tab kept its own.
+        internal static string GoneSince(IReadOnlyList<IUvTool> tools, IReadOnlyList<string> before)
+        {
+            string gone = null;
+            for (int i = 0; i < before.Count; i++)
+                if (before[i] != null && HeldBy(tools[i]) == null) gone = Named(gone, before[i], tools[i]);
+            return gone;
         }
 
         // The line's words wrap in a narrow window: the strip is as tall as they need, read once for a layout and its event.
@@ -213,7 +250,8 @@ namespace SashaRX.UnityMeshLab
                     "The window follows the object selected in the Hierarchy. This model holds work that is only in memory: it would be lost with the model.");
                 if (UiActions.Row($"Work on '{Short(heldBack.name)}'", $"Drop what is not saved of '{ShownModelName}' and work on the selected object.",
                         HeldButtonWidth, UiRole.Danger, ToolBusy() ? "Work on this model is in flight: wait for it or cancel it." : null)) DropHeldModel();
-                if (UiActions.Row("Go Back", $"Select '{ShownModelName}' again. Nothing is lost.", UiTheme.RowWideButtonWidth)) SelectShownModel();
+                if (UiActions.Row("Go Back", $"Select '{ShownModelName}' again. Nothing is lost.", UiTheme.RowWideButtonWidth,
+                        blockedBy: HeldModel ? null : "The model is no longer in the scene. Its work can still be saved in its tab.")) SelectShownModel();
             }
             GUILayout.EndArea();
         }
@@ -270,8 +308,9 @@ namespace SashaRX.UnityMeshLab
         void SelectShownModel()
         {
             var model = HeldModel;
-            // A model that was deleted meanwhile is nothing to go back to: the window takes what is selected.
-            if (model == null) { DropHeldModel(); return; }
+            // Deleted meanwhile, it is nothing to go back to. What was made of it may still be saved (a remeshed model): only
+            // the other button drops it.
+            if (!model) return;
             Selection.activeGameObject = model;
             EditorGUIUtility.PingObject(model);
         }

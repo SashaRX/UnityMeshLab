@@ -219,6 +219,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void GoBackDropsNothingWhenTheModelIsGone()
+        {
+            holder.Unsaved = "the remeshed model";
+            Object.DestroyImmediate(crate);
+            Select(barrel);
+            Call("SelectShownModel");
+            Assert.AreEqual("the remeshed model", holder.Unsaved, "Only the button that says so drops the work");
+            Assert.AreSame(barrel, Selection.activeGameObject);
+        }
+
+        [Test]
+        public void AnUndoNamesOnlyTheWorkThatWentWithIt()
+        {
+            var tools = new IUvTool[] { new Holder { Unsaved = "a bake" }, new Holder(), new Holder { Unsaved = "the hulls" } };
+            var before = UvToolHub.WorkByTab(tools);
+            Assert.IsNull(UvToolHub.GoneSince(tools, before));
+            ((Holder)tools[2]).Unsaved = null;
+            Assert.AreEqual("the hulls (Holder)", UvToolHub.GoneSince(tools, before));
+        }
+
+        [Test]
         public void EveryTabsWorkIsNamed()
         {
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));

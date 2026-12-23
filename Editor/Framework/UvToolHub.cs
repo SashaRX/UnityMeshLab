@@ -174,6 +174,7 @@ namespace SashaRX.UnityMeshLab
             ObjectChangeEvents.changesPublished += OnObjectChanges;
             EditorApplication.projectChanged -= ForgetEditTarget;
             EditorApplication.projectChanged += ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, true);
         }
 
         // A drag in the Scene view publishes changes every frame: what they do to the Target fold is gathered and done
@@ -255,6 +256,7 @@ namespace SashaRX.UnityMeshLab
             WaitForObjectChangesToStop(false);
             objectChangesEffect = EditTargetChanges.Effect.None;
             EditorApplication.projectChanged -= ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, false);
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             // A save between two files stops here and finishes its bookkeeping (the files written are imported and
@@ -427,7 +429,7 @@ namespace SashaRX.UnityMeshLab
             // A slider of a tab taken back changes nothing of the model: what other tabs made of it stays.
             if (TabTookUndo(tools) && ModelStandsAsRead()) { Repaint(); return; }
             ctx.Assets?.StopSave();
-            string held = HeldWords(tools);
+            var held = WorkByTab(tools);
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,
@@ -2249,7 +2251,7 @@ namespace SashaRX.UnityMeshLab
 
             if (!UiDialogs.Ask("Remove Saved UV2",
                 $"Remove the lightmap UVs that Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
-                "Saved collision and the tab settings of the model stay. Undo does not bring the UVs back.",
+                "Saved collision and the tab settings of the model stay. Undo does not bring the UVs back." + WhatReadingAgainDrops(),
                 "Remove", "Cancel"))
                 return;
 
