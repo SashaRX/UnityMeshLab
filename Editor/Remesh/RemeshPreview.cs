@@ -128,6 +128,9 @@ namespace SashaRX.UnityMeshLab
         string resultShaderWarning;
         Mesh cageOuter, cageInner; int cageMeshId; string cageKey;
         bool cageReady;
+        // The search distance is being prepared, as this column laid itself out: the canvas asks for it at its repaint,
+        // between this column's layout and its repaint.
+        bool cagePending;
         RemeshNative.Geometry cageGeometryRef;
         readonly PreviewWork<CageData> cageWork = new PreviewWork<CageData>("[Remesh] Cage preview");
         RemeshSource cageSourceRef; TriangleBvh cageSourceBvh;
@@ -219,7 +222,9 @@ namespace SashaRX.UnityMeshLab
             bool cage = result && data.geometry != null && data.cageDistance > 0;
             if (cage)
                 cageView = UiFields.Check("Show search distance", "Draws how far the bake looks for the original from each point: orange is where it starts, blue where it stops. The original has to lie between the two; what lies outside is missed.", cageView);
-            if (cageView && result && cageWork.IsPending) UiStatus.Note("Preparing the search distance…");
+            if (Event.current.type == EventType.Layout) cagePending = cageWork.IsPending;
+            else if (cagePending != cageWork.IsPending) RequestRepaint?.Invoke();
+            if (cageView && cage && cagePending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];
             string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices, {Triangles(mesh):N0} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : "Not made yet.";
             if (stage == Stage.Source && data.sourceVertices > 0)

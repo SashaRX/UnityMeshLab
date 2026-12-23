@@ -141,7 +141,7 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnDrawSidebar()
         {
-            if (Event.current.type == EventType.Layout) { ReadStale(); staleIsRead = true; }
+            if (Event.current.type == EventType.Layout) ReadForLayout();
             bool busy = pipeline.IsRunning;
             using (new EditorGUI.DisabledScope(busy))
             {
@@ -159,6 +159,17 @@ namespace SashaRX.UnityMeshLab
                 DrawUnwrapStage();
                 DrawBakeStage();
             }
+        }
+
+        // Everything this column says is read here, once, before any of it is laid out. The window draws this column
+        // first: what the canvas or the right column read later in the same pass (a source preview let go, a folder
+        // found) would add or take a line of this one between its layout and its repaint, which IMGUI answers with an error.
+        void ReadForLayout()
+        {
+            ReadStale();
+            staleIsRead = true;
+            SyncPreviewData();
+            FindSaveFolder();
         }
 
         void DrawModel()

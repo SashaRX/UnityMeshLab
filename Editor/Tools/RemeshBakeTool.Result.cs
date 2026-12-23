@@ -28,6 +28,15 @@ namespace SashaRX.UnityMeshLab
             placed = null;
         }
 
+        // Read at the start of the layout pass, before anything of the column says it: the line under the save button
+        // stands over the box Result.
+        void FindSaveFolder()
+        {
+            if (saveFolderKnown || !pipeline.Has(RemeshPipeline.Stage.Bake)) return;
+            saveFolder = RemeshExporter.FolderToBe(pipeline.CapturedFbxPath, pipeline.CapturedSource, pipeline.ResultName);
+            saveFolderKnown = true;
+        }
+
         // ── Not saved ──
 
         string IUvToolUnsaved.Unsaved => pipeline.Unsaved ? "the remeshed model" : null;
@@ -65,11 +74,6 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult(bool busy)
         {
-            if (Event.current.type == EventType.Layout && !saveFolderKnown)
-            {
-                saveFolder = RemeshExporter.FolderToBe(pipeline.CapturedFbxPath, pipeline.CapturedSource, pipeline.ResultName);
-                saveFolderKnown = true;
-            }
             using var saving = new EditorGUI.DisabledScope(Busy || busy);
             UiSection.Draw($"Result of {pipeline.ResultName}" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
                 "The new model as the last run made it.", foldKey: "RemeshBake.Result");

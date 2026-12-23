@@ -456,6 +456,8 @@ namespace SashaRX.UnityMeshLab
                 "Paints the original in the Scene view, and in the canvas under Source, by what the remesh will read. It follows the two sliders above.", highlightFilterPreview);
             if (on != highlightFilterPreview) ShowLeftOutParts(on);
             if (!on) return;
+            // Asked for before the key is drawn: asked for later, by the canvas, its line would come after the layout.
+            EnsureHighlight();
             DrawLeftOutKey();
         }
 
