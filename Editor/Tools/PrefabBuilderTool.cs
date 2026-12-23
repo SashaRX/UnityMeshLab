@@ -1290,6 +1290,8 @@ namespace SashaRX.UnityMeshLab
             requestRepaint?.Invoke();
         }
 
+        const string ShowCollisionTip = "Show the collision mesh in the scene. It is for physics only: normally off. One Undo step.";
+
         void DrawCollisionObjectRow(GameObject colGo, MeshCollider rootCollider, int index)
         {
             var mf = colGo.GetComponent<MeshFilter>();
@@ -1309,8 +1311,9 @@ namespace SashaRX.UnityMeshLab
                 if (mr != null)
                 {
                     bool vis = mr.enabled;
-                    bool newVis = EditorGUILayout.Toggle(new GUIContent(string.Empty, "Show the collision mesh in the scene. It is for physics only: normally off. One Undo step."), vis,
-                        GUILayout.Width(UiTheme.CheckWidth));
+                    bool newVis = GUILayout.Toggle(vis, UiContent.Temp("", ShowCollisionTip), GUILayout.Width(UiTheme.CheckWidth));
+                    // The box has no words of its own on screen: the guide knows it by these.
+                    UiLandmarks.MarkLast("Show collision mesh", ShowCollisionTip);
                     if (newVis != vis)
                     {
                         Undo.RecordObject(mr, "Toggle COL Visibility");

@@ -1016,6 +1016,10 @@ namespace SashaRX.UnityMeshLab
         // The focused row of each list with ticks (the keys move it, Space ticks it); -1: none yet.
         int splitFocus = -1, mergeFocus = -1;
 
+        // The ticks have no words of their own on screen: what they do is said here, and the guide knows them by a name.
+        const string SplitTip = "With the tick, Split Selected takes this mesh apart by its materials. Without it, the mesh stays whole.";
+        const string MergeTip = "With the tick, Merge Selected joins these objects into one. Without it, they stay apart.";
+
         // The meshes Split may take, each with what it removes and creates, and the button for the chosen ones.
         void DrawSplitCandidates()
         {
@@ -1032,7 +1036,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (UiList.Pressed(SplitKeys, scope.rect)) splitFocus = i;
                     if (i == splitFocus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
-                    sc.include = EditorGUILayout.Toggle(sc.include, GUILayout.Width(UiTheme.CheckWidth));
+                    sc.include = GUILayout.Toggle(sc.include, UiContent.Temp("", SplitTip), GUILayout.Width(UiTheme.CheckWidth));
+                    UiLandmarks.MarkLast("Tick to split", SplitTip);
                     splitCandidates[i] = sc;
                     EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
                 }
@@ -1074,7 +1079,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (UiList.Pressed(MergeKeys, scope.rect)) mergeFocus = i;
                     if (i == mergeFocus) UiList.Focus(scope.rect, EditorWindow.focusedWindow is UvToolHub);
-                    g.include = EditorGUILayout.Toggle(g.include, GUILayout.Width(UiTheme.CheckWidth));
+                    g.include = GUILayout.Toggle(g.include, UiContent.Temp("", MergeTip), GUILayout.Width(UiTheme.CheckWidth));
+                    UiLandmarks.MarkLast("Tick to merge", MergeTip);
                     mergeCandidates[i] = g;
                     EditorGUILayout.LabelField($"LOD{g.lodIndex} \"{g.material.name}\": {g.entries.Count} objects", EditorStyles.miniLabel);
                 }
