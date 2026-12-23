@@ -230,7 +230,6 @@ namespace SashaRX.UnityMeshLab
             return wash;
         }
         const float TabProgressWashDim = .14f, TabProgressWashBright = .46f;
-        /// <summary>The glint that runs along the bar of a tab at work.</summary>
         /// <summary>
         /// A step's work in flight on its button (UiSteps): the done part washed in the colour of the step's state,
         /// the primary colour while the state says only that it runs; the wash pulses as a tab's does.
@@ -250,6 +249,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A pipeline stage's header (UiStageRow): its icon, switch and fold on one line.</summary>
         internal const float StageHeaderHeight = 20f;
 
+        /// <summary>The glint that runs along the bar of a tab at work.</summary>
         internal static Color TabProgressGlint => Color.Lerp(PrimaryColor, Color.white, .65f);
 
         // ── The guide: its pane beside a tab, and what it points at in the tab ──
