@@ -1041,7 +1041,7 @@ namespace SashaRX.UnityMeshLab
             // what is selected when the job ends.
             var selection = Selection.gameObjects.Append(selected).ToList();
             var sourcePrefab = VariantExportPipeline.SourcePrefabOf(selected);
-            toExport = VariantsToWrite(toExport, sourceFbxPath, sourcePrefab != null);
+            toExport = VariantsToWrite(toExport, sourceFbxPath, sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null);
             if (toExport.Count == 0) return;
 
             // One variant a step, the window live: its FBX, its import and its Prefab Variant, whole. Cancel in the
@@ -1069,16 +1069,40 @@ namespace SashaRX.UnityMeshLab
 
         // Files of these names that are there are replaced only as the user picks them, in the window every overwrite asks
         // in; a variant with no file yet is written either way. Nothing when the user cancels.
-        List<VariantExportPipeline.Variant> VariantsToWrite(List<VariantExportPipeline.Variant> variants, string sourceFbxPath, bool withPrefab)
+        internal static List<VariantExportPipeline.Variant> VariantsToWrite(List<VariantExportPipeline.Variant> variants, string sourceFbxPath,
+            string sourcePrefabPath, Func<string, bool> exists = null)
         {
-            string PathOf(VariantExportPipeline.Variant v) => VariantExportPipeline.OutputFbxPath(sourceFbxPath, v.suffix);
-            var there = variants.Where(v => System.IO.File.Exists(PathOf(v))).ToList();
+            var there = VariantFilesThere(variants, sourceFbxPath, sourcePrefabPath, exists ?? System.IO.File.Exists);
             if (there.Count == 0) return variants;
-            var picked = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
-                "the model in each variant's vertex colours" + (withPrefab ? ", with the variant's prefab replaced too" : ""),
-                there.Select(v => (PathOf(v), -1, "variant " + v.suffix)));
-            return picked.Count == 0 ? new List<VariantExportPipeline.Variant>()
-                : variants.Where(v => !there.Contains(v) || picked.Contains(PathOf(v))).ToList();
+            // A Prefab Variant there may hold work of its own, which its new version does not.
+            var prefabs = there.Where(t => t.prefab != null).Select(t => System.IO.Path.GetFileName(t.prefab)).ToList();
+            var picked = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title, "the model in each variant's vertex colours",
+                there.Select(t => (t.file, -1, t.words)), rewrites: true,
+                loses: prefabs.Count == 0 ? null
+                    : "These prefabs are replaced whole, and what was added to them by hand (components, changed values) is gone: " + string.Join(", ", prefabs) + ".");
+            if (picked.Count == 0) return new List<VariantExportPipeline.Variant>();
+            var left = new HashSet<string>(there.Where(t => !picked.Contains(t.file)).Select(t => t.suffix), StringComparer.OrdinalIgnoreCase);
+            return variants.Where(v => !left.Contains(v.suffix)).ToList();
+        }
+
+        /// <summary>
+        /// The variants an export would write over something: the file that stands for each in the question, its FBX or,
+        /// where only that is there, its Prefab Variant (<paramref name="exists"/> tells), and the prefab, null when it is not there.
+        /// </summary>
+        internal static List<(string suffix, string file, string words, string prefab)> VariantFilesThere(
+            IEnumerable<VariantExportPipeline.Variant> variants, string sourceFbxPath, string sourcePrefabPath, Func<string, bool> exists)
+        {
+            var there = new List<(string, string, string, string)>();
+            foreach (var v in variants)
+            {
+                string fbx = VariantExportPipeline.OutputFbxPath(sourceFbxPath, v.suffix);
+                string prefab = VariantExportPipeline.OutputPrefabPath(sourcePrefabPath, v.suffix);
+                if (!exists(fbx)) fbx = null;
+                if (prefab != null && !exists(prefab)) prefab = null;
+                if (fbx == null && prefab == null) continue;
+                there.Add((v.suffix, fbx ?? prefab, "variant " + v.suffix + (fbx != null && prefab != null ? ", and " + System.IO.Path.GetFileName(prefab) : ""), prefab));
+            }
+            return there;
         }
 
         /// <summary>What an export of <paramref name="count"/> variants came to, in a line under its button.</summary>

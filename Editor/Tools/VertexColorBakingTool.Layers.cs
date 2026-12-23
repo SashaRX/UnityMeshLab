@@ -260,9 +260,11 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // The files there are looked for about once a second while the list is drawn, not every event.
+        // The files there are looked for about once a second while the list is drawn, not every event, and so is the prefab
+        // the variants are made from.
         readonly Dictionary<string, bool> variantFiles = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         double variantFilesUntil;
+        string variantPrefabPath;
 
         string VariantFileWords(string sourceFbxPath, string suffix)
         {
@@ -270,10 +272,24 @@ namespace SashaRX.UnityMeshLab
             {
                 variantFiles.Clear();
                 variantFilesUntil = EditorApplication.timeSinceStartup + LayerRecheckSeconds;
+                var prefab = ResolveSourcePrefab();
+                variantPrefabPath = prefab != null ? AssetDatabase.GetAssetPath(prefab) : null;
             }
-            string path = VariantExportPipeline.OutputFbxPath(sourceFbxPath, suffix);
-            if (!variantFiles.TryGetValue(path, out bool there)) variantFiles[path] = there = System.IO.File.Exists(path);
-            return System.IO.Path.GetFileName(path) + (there ? " (replaces the file there)" : "");
+            return VariantFileWords(sourceFbxPath, variantPrefabPath, suffix, path =>
+            {
+                if (!variantFiles.TryGetValue(path, out bool there)) variantFiles[path] = there = System.IO.File.Exists(path);
+                return there;
+            });
+        }
+
+        /// <summary>A variant's file and, in brackets, what of it is there already and would be replaced.</summary>
+        internal static string VariantFileWords(string sourceFbxPath, string sourcePrefabPath, string suffix, Func<string, bool> exists)
+        {
+            string fbx = VariantExportPipeline.OutputFbxPath(sourceFbxPath, suffix);
+            string prefab = VariantExportPipeline.OutputPrefabPath(sourcePrefabPath, suffix);
+            string replaced = exists(fbx) ? "the file there" : null;
+            if (prefab != null && exists(prefab)) replaced = (replaced == null ? "" : replaced + " and ") + System.IO.Path.GetFileName(prefab);
+            return System.IO.Path.GetFileName(fbx) + (replaced == null ? "" : $" (replaces {replaced})");
         }
 
         // A variant's own stack in the editor, or with -1 the model's again, on the model or not as it was before.

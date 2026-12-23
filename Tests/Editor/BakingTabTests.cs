@@ -26,6 +26,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             foreach (var o in owned) if (o != null) Object.DestroyImmediate(o);
             owned.Clear();
+            FbxOverwritePrompt.Answer = null;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
 
@@ -529,6 +530,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(VertexColorBakingTool.VariantSource(new string[] { null }, out problem));
             Assert.IsNotNull(problem);
             Assert.AreEqual("Assets/Props/Crate_Red.fbx", VariantExportPipeline.OutputFbxPath("Assets/Props/Crate.fbx", "Red"));
+        }
+
+        static VariantExportPipeline.Variant Suffixed(string name) => new VariantExportPipeline.Variant { suffix = name };
+
+        [Test]
+        public void AVariantsPrefabThereIsNamedBeforeItIsReplaced()
+        {
+            const string Fbx = "Assets/Props/Crate.fbx", Prefab = "Assets/Prefabs/Crate.prefab";
+            Assert.AreEqual("Assets/Prefabs/Crate_Red.prefab", VariantExportPipeline.OutputPrefabPath(Prefab, "Red"));
+            Assert.IsNull(VariantExportPipeline.OutputPrefabPath(Fbx, "Red"), "The scene shows the model itself: no prefab is saved");
+            Assert.IsNull(VariantExportPipeline.OutputPrefabPath(null, "Red"));
+
+            // Red has both files there, Blue only its prefab, Green none.
+            var there = new HashSet<string> { "Assets/Props/Crate_Red.fbx", "Assets/Prefabs/Crate_Red.prefab", "Assets/Prefabs/Crate_Blue.prefab" };
+            var variants = new List<VariantExportPipeline.Variant> { Suffixed("Red"), Suffixed("Blue"), Suffixed("Green") };
+            Assert.AreEqual("Crate_Red.fbx (replaces the file there and Crate_Red.prefab)", VertexColorBakingTool.VariantFileWords(Fbx, Prefab, "Red", there.Contains));
+            Assert.AreEqual("Crate_Blue.fbx (replaces Crate_Blue.prefab)", VertexColorBakingTool.VariantFileWords(Fbx, Prefab, "Blue", there.Contains));
+            Assert.AreEqual("Crate_Green.fbx", VertexColorBakingTool.VariantFileWords(Fbx, Prefab, "Green", there.Contains));
+
+            FbxOverwriteChoice asked = null;
+            FbxOverwritePrompt.Answer = choice => { asked = choice; return new HashSet<string> { "Assets/Prefabs/Crate_Blue.prefab" }; };
+            var written = VertexColorBakingTool.VariantsToWrite(variants, Fbx, Prefab, there.Contains);
+            CollectionAssert.AreEquivalent(new[] { "Assets/Props/Crate_Red.fbx", "Assets/Prefabs/Crate_Blue.prefab" }, asked.rows.Select(r => r.path));
+            StringAssert.Contains("Crate_Red.prefab, Crate_Blue.prefab", asked.Loses);
+            CollectionAssert.AreEqual(new[] { "Blue", "Green" }, written.Select(v => v.suffix), "Red was unticked, Green replaces nothing");
+
+            FbxOverwritePrompt.Answer = _ => null;
+            Assert.IsEmpty(VertexColorBakingTool.VariantsToWrite(variants, Fbx, Prefab, there.Contains), "Cancelled");
+            FbxOverwritePrompt.Answer = _ => { Assert.Fail("Nothing is replaced: nothing to ask"); return null; };
+            Assert.AreEqual(1, VertexColorBakingTool.VariantsToWrite(new List<VariantExportPipeline.Variant> { Suffixed("Green") }, Fbx, Prefab, there.Contains).Count);
         }
 
         [Test]
