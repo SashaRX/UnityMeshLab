@@ -1242,9 +1242,11 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // A window's bar, between two of its lights: how far apart two lights of one window stand, and how far their edges
-        // may be out of line.
+        // A window's bar, between two of its lights: how far apart two lights of one window stand.
         internal const float WindowBar = .25f;
+        // How far the edges of two lights of one window may be out of line: under a cell of the grid they are read on. The
+        // sashes of a window share their sill and lintel; windows in a row, each its own height, do not.
+        internal const float InLine = .04f;
 
         // The openings as the light passes them: the lights of one window (its sashes beside a mullion, the transom light over
         // them, the frame read once more as a whole) are one opening over them all, with one set of jamb probes, not a set per
@@ -1254,7 +1256,7 @@ namespace SashaRX.UnityMeshLab
         // with their jambs in line, or one within the other. What they make is a light in its turn, so two sashes and then
         // the transom over both join; windows of different heights in a row, a pier's width apart, stay each its own opening
         // (joined by nearness alone, a real level's row of four basement windows became one opening 5.4 m wide with probes at
-        // one end only). The joined opening is a window only when every light is.
+        // one end only; with lintels 0.08 m out of line allowed, three of them still one of 4.1 m). The joined opening is a window only when every light is.
         internal static List<ProbeSpaceLeak> WholeOpenings(IReadOnlyList<ProbeSpaceLeak> openings)
         {
             var whole = openings.Select(opening => (box: opening, parts: new List<ProbeSpaceLeak> { opening })).ToList();
@@ -1327,8 +1329,8 @@ namespace SashaRX.UnityMeshLab
             float at = Vector3.Dot(between, one.along);
             float left = at - other.width * .5f + one.width * .5f, right = at + other.width * .5f - one.width * .5f;
             float under = other.bottom - one.bottom, above = other.top - one.top;
-            bool jambs = Mathf.Abs(left) <= WindowBar && Mathf.Abs(right) <= WindowBar;
-            bool heights = Mathf.Abs(under) <= WindowBar && Mathf.Abs(above) <= WindowBar;
+            bool jambs = Mathf.Abs(left) <= InLine && Mathf.Abs(right) <= InLine;
+            bool heights = Mathf.Abs(under) <= InLine && Mathf.Abs(above) <= InLine;
             float apart = Mathf.Abs(at) - (one.width + other.width) * .5f;
             float over = Mathf.Max(one.bottom, other.bottom) - Mathf.Min(one.top, other.top);
             if (heights && apart <= WindowBar || jambs && over <= WindowBar)

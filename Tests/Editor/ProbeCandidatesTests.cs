@@ -626,6 +626,11 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 Light(0f, 1f, 1.2f, .4f), Light(1.5f, .5f, 1.52f, 1.52f), Light(3f, 1f, 1.12f, .72f), Light(4.25f, 1f, 1.12f, .72f + .4f),
             }).Count, "Windows of different heights in a row");
+            // The same sill, each lintel a cell higher than the last: three windows, as a real level's basement row.
+            Assert.AreEqual(3, ProbeCandidateGenerator.WholeOpenings(new[]
+            {
+                Light(0f, 1.24f, 1.44f, .56f), Light(1.5f, 1.24f, 1.28f, .64f), Light(2.8f, 1.24f, 1.04f, .72f),
+            }).Count, "Lintels a cell out of line");
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, depth: 1f) }).Count, "A window in another wall");
         }
 
