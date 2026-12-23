@@ -219,7 +219,25 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Line(state, $"→ {UiNumber.Count(triangles)} tris{error}", worst != null ? LodReport.Note(worst) : null);
             // The reason of a warning where the slider is: a limit that looks ignored is held by something.
             if (worst != null && state != UiState.Ok) UiStatus.Note(LodReport.Short(worst));
+            // The chain is held to its source and to its own levels: the level of the model before them is not among them.
+            var before = LevelBefore(baselineStartLod);
+            string heavy = level >= 0 ? NotLighter(triangles, before.lod, before.triangles) : null;
+            if (heavy != null) UiStatus.Note($"It is {heavy}: raise its pixel error, or leave this level out.");
         }
+
+        // The level of the model before this one; none where that is the source, or the group holds none.
+        LevelRow LevelBefore(int lod)
+        {
+            int at = levelRows.FindLastIndex(row => row.lod < lod);
+            return at >= 0 && !levelRows[at].source ? levelRows[at] : default;
+        }
+
+        /// <summary>
+        /// A level that saves nothing over the one before it, in words; null for one that is lighter, and where there is none
+        /// before it (no triangles).
+        /// </summary>
+        internal static string NotLighter(int triangles, int lodBefore, int trianglesBefore) =>
+            trianglesBefore > 0 && triangles >= trianglesBefore ? $"not lighter than LOD{lodBefore} ({UiNumber.Count(trianglesBefore)} tris)" : null;
 
         /// <summary>Which level the tab's 3D view shows, and whether levels are made as the settings change.</summary>
         void DrawPreviewChoice(int count)

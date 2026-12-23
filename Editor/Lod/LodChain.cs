@@ -118,6 +118,11 @@ namespace SashaRX.UnityMeshLab
         public LodLimit[] alsoHeldBy;
         /// <summary>What the level let go to come nearer its ceiling (<see cref="LodChainSettings.reachRatio"/>): seams no longer kept; shape edges are <see cref="shapeEdgesFreed"/>.</summary>
         public LodFeatures.Holds released;
+        /// <summary>
+        /// Seams that a try let go for the ceiling and that came back: without them the level was no lighter within its error,
+        /// so they are not what holds it.
+        /// </summary>
+        public LodFeatures.Holds refused;
         /// <summary>Small parts were pruned to come nearer its ceiling (a level before LOD2 keeps them otherwise).</summary>
         public bool pruned;
         /// <summary>How many triangles the level had before it let anything go for its ceiling; zero when it let nothing go.</summary>
@@ -336,6 +341,8 @@ namespace SashaRX.UnityMeshLab
                     bestRelease = release;
                     bestPruned = trial.prune && !pass.prune;
                 }
+                // Shape edges are left out: a larger hard edge angle is what helps a level they hold.
+                if (best.triangles > best.ceiling * Near) best.refused = release & ~bestRelease & ~LodFeatures.Holds.ShapeEdge;
                 if (best == level) return level;
                 best.shapeEdgesFreed = (bestRelease & LodFeatures.Holds.ShapeEdge) != 0;
                 best.released = bestRelease & ~LodFeatures.Holds.ShapeEdge;
@@ -411,6 +418,14 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (holder == null) continue;
                     if (!Holds(level.triangles, best, level.ceiling)) { littleGained = true; continue; }
+                    var held = LodFeatures.Holds.None;
+                    foreach (int k in holder) held |= kinds[k].hold;
+                    // Counted in triangles they hold it; let go for the ceiling, the level went past its error: that holds it.
+                    if ((held & ~level.refused) == 0)
+                    {
+                        level.limit = LodLimit.Tolerance;
+                        return;
+                    }
                     level.limit = kinds[holder[0]].limit;
                     level.alsoHeldBy = holder.Length > 1 ? new LodLimit[holder.Length - 1] : null;
                     for (int k = 1; k < holder.Length; k++) level.alsoHeldBy[k - 1] = kinds[holder[k]].limit;

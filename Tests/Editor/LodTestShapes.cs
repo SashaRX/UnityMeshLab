@@ -289,6 +289,67 @@ namespace SashaRX.UnityMeshLab.Tests
             return builder.Surface();
         }
 
+        /// <summary>
+        /// A barrel as an artist's file may hold it: a bulging side and hoops standing out of it in a second material, two lids,
+        /// every face of the side with vertices of its own, and no lightmap UVs.
+        /// </summary>
+        internal static LodSurface HoopedBarrel(int sides = 40, int rows = 16)
+        {
+            var points = new List<Vector3>();
+            var normals = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var body = new List<int>();
+            var hoops = new List<int>();
+            static float Radius(float y) => .34f + .08f * Mathf.Sin(Mathf.PI * y);
+            void Around(List<int> into, float y0, float r0, float y1, float r1, float v0, float v1)
+            {
+                for (int s = 0; s < sides; s++)
+                {
+                    int at = points.Count;
+                    for (int k = 0; k < 4; k++)
+                    {
+                        float angle = 2 * Mathf.PI * (s + (k & 1)) / sides, radius = k < 2 ? r0 : r1;
+                        points.Add(new Vector3(Mathf.Cos(angle) * radius, k < 2 ? y0 : y1, Mathf.Sin(angle) * radius));
+                        uv.Add(new Vector2(.02f + .96f * (s + (k & 1)) / sides, k < 2 ? v0 : v1));
+                    }
+                    var normal = Vector3.Cross(points[at + 2] - points[at], points[at + 1] - points[at]).normalized;
+                    for (int k = 0; k < 4; k++) normals.Add(normal);
+                    into.AddRange(new[] { at, at + 2, at + 1, at + 1, at + 2, at + 3 });
+                }
+            }
+            void Lid(float y, float radius, bool up, Vector2 center)
+            {
+                int middle = points.Count;
+                for (int s = -1; s <= sides; s++)
+                {
+                    float angle = 2 * Mathf.PI * s / sides;
+                    var side = s < 0 ? Vector2.zero : new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+                    points.Add(new Vector3(side.x * radius, y, side.y * radius));
+                    normals.Add(up ? Vector3.up : Vector3.down);
+                    uv.Add(center + side * .13f);
+                }
+                for (int s = 0; s < sides; s++)
+                    body.AddRange(up ? new[] { middle, middle + 2 + s, middle + 1 + s } : new[] { middle, middle + 1 + s, middle + 2 + s });
+            }
+            for (int i = 0; i < rows; i++)
+            {
+                float y0 = i / (float)rows, y1 = (i + 1) / (float)rows;
+                Around(body, y0, Radius(y0), y1, Radius(y1), .02f + .5f * y0, .02f + .5f * y1);
+            }
+            Around(body, 1, Radius(1), 1, .3f, .53f, .55f);
+            Around(body, 1, .3f, .96f, .3f, .55f, .57f);
+            Lid(.96f, .3f, true, new Vector2(.16f, .85f));
+            Lid(0, Radius(0), false, new Vector2(.46f, .85f));
+            for (int hoop = 0; hoop < 4; hoop++)
+            {
+                float y = new[] { .08f, .32f, .68f, .92f }[hoop], low = y - .025f, high = y + .025f, v = .58f + .03f * hoop;
+                Around(hoops, low, Radius(low), low, Radius(low) + .014f, v, v + .004f);
+                Around(hoops, low, Radius(low) + .014f, high, Radius(high) + .014f, v + .004f, v + .02f);
+                Around(hoops, high, Radius(high) + .014f, high, Radius(high), v + .02f, v + .024f);
+            }
+            return new LodSurface(points.ToArray(), new[] { body.ToArray(), hoops.ToArray() }, normals.ToArray(), uv.ToArray());
+        }
+
         /// <summary>A UV sphere, smooth all over: a curved surface whose levels get lighter as their error grows.</summary>
         internal static LodSurface Sphere(int columns = 64, int rows = 32, float radius = .5f)
         {
