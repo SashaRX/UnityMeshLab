@@ -306,7 +306,7 @@ namespace SashaRX.UnityMeshLab
                        "A collider that uses its mesh is left without one";
             if (!made.stays)
                 return $"'{made.name}', already in the model, leaves the FBX with the save: the collision made here takes its place. " +
-                       "A collider that uses its mesh is left without one until it is made again (Prepare)";
+                       "A collider that uses its mesh is left without one until it is made again (Make Colliders, after the save)";
             string stays = $"'{made.name}', already in the model, stays in the FBX" + (made.nothingMade ? "" : " beside the collision made here");
             if (made.holds != null)
                 return stays + $": it holds '{made.holds}', " + (made.holdsCollision ? "which is the collision of another part" : "which is no collision node");

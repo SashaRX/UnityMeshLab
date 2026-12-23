@@ -261,6 +261,64 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
         }
 
+        // ── Make Colliders ──
+
+        GameObject CollisionNode(Transform parent, string name)
+        {
+            CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 2, out var positions, out var indices);
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(positions);
+            mesh.SetTriangles(indices, 0);
+            owned.Add(mesh);
+            var node = Child(parent, name);
+            node.AddComponent<MeshFilter>().sharedMesh = mesh;
+            node.AddComponent<MeshRenderer>();
+            return node;
+        }
+
+        [Test]
+        public void EveryCollisionMeshGetsItsCollider_AlsoDeepInTheModel_AndWithNoRecipeForIt()
+        {
+            Model(2);
+            var root = ctx.LodGroup.transform;
+            CollisionNode(root, "Block0_COL");
+            var group = Child(root, "Group").transform;
+            var hulls = Child(group, "Block1_COL").transform;
+            CollisionNode(hulls, "Block1_COL_Hull0");
+            CollisionNode(hulls, "Block1_COL_Hull1");
+            CollectionAssert.AreEqual(new[] { root.gameObject, group.gameObject }, CollisionMeshTool.ColliderRoots(root),
+                "the step looks two levels below the object it is given: the hulls stand deeper");
+
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            Assert.AreEqual(3, root.GetComponentsInChildren<Collider>(true).Length, "one for every mesh, not for the first alone");
+            Assert.IsTrue(root.TryGetComponent(out MeshCollider main) && main.sharedMesh != null, "the largest on the root");
+            foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
+                Assert.IsFalse(MeshNaming.IsCollision(renderer.name), renderer.name + " is still drawn");
+            Assert.IsNull(tool.MakeCollidersJob(), "none is left without a collider");
+        }
+
+        [Test]
+        public void AMeshTheStepCannotReach_IsNoReasonToCollideWithALevelOfTheModel()
+        {
+            Model(1);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            Assert.IsEmpty(CollisionMeshTool.ColliderRoots(ctx.LodGroup.transform), "an empty object is no collision mesh");
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
+        }
+
+        [Test]
+        public void TheEndOfMakeCollidersIsSaidByWhatIsLeft()
+        {
+            Assert.AreEqual((UiState.Ok, "All 3 collision meshes have their colliders, 10:00"), CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 0, false, "10:00"));
+            Assert.AreEqual(UiState.Warning, CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 1, 0, true, "10:00").state);
+            var (state, words) = CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 1, false, "10:00");
+            Assert.AreEqual(UiState.Warning, state);
+            StringAssert.StartsWith("2 of 3", words);
+            Assert.AreEqual(UiState.NotRun, CollisionMeshTool.CollidersMade(UiJobOutcome.Cancelled, 3, 3, false, "10:00").state);
+            Assert.AreEqual(UiState.Error, CollisionMeshTool.CollidersMade(UiJobOutcome.Done, 3, 3, true, "10:00").state);
+        }
+
         // ── The collision meshes in the model ──
 
         [Test]

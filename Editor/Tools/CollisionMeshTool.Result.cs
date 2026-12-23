@@ -150,6 +150,7 @@ namespace SashaRX.UnityMeshLab
                 partRowsStale = true;
                 droppedWords = null;
                 if (ctx?.LodGroup != removeOf) removeWords = null;
+                if (ctx?.LodGroup != collidersOf) collidersWords = null;
             }
             if (HasResult && (resultOf == null || resultOf.meshes != meshes)) DropResult();
             LookAtResult();
@@ -342,45 +343,142 @@ namespace SashaRX.UnityMeshLab
                         Repaint();
                     });
             }
-            if (savedToFile) DrawMakeColliders();
+            if (savedToFile) DrawMakeColliders(true);
             else if (savedToNewFile)
                 UiStatus.Note("Next: put the new file's model into the scene, select it, and make colliders of its collision meshes. The model selected now has none in its own file: Overwrite FBX puts them there.");
             else if (generatedMeshes.Count > 0)
                 UiStatus.Note("Next: 1. Overwrite FBX at the foot of this column puts these meshes into the file. 2. Make colliders of them: the button for it stands here after the save.");
         });
 
-        // The tab makes meshes; the components on the model are Prepare's work, or Prefab Builder's.
-        void DrawMakeColliders()
+        // ── The colliders ──
+
+        // How the last Make Colliders ended; for the model it was of.
+        LODGroup collidersOf;
+        UiState collidersState;
+        string collidersWords;
+
+        // The tab makes meshes; what collides is a component on the model in the scene. Prepare's step Colliders makes
+        // it, run here on its own: for every collision mesh, whether one of the project's recipes takes the model or not.
+        void DrawMakeColliders(bool saved)
         {
-            UiStatus.Note("The file has the collision meshes now, but nothing collides with them yet: they need collider components.");
-            var off = MeshLabProjectSettings.Instance.disabledToolIds;
-            string blocked = off.Contains(PrepareId) && off.Contains(PrefabBuilderId)
-                ? "Prepare and Prefab Builder are turned off in Project Settings ▸ Mesh Lab" : null;
-            if (UiActions.Button("Make Colliders…",
-                    "Selects this model and opens the tab that makes collider components of its collision meshes: Prepare (its step Colliders) for a model one of the project's recipes is for, " +
-                    "by its name (SM_… at first), else Prefab Builder, where you add them by hand under Collision.", UiRole.Apply, blocked))
-                Later(MakeColliders);
+            if (collidersWords != null) UiStatus.Line(collidersState, collidersWords);
+            if (bareMeshes == 0)
+            {
+                if (collidersWords != null) return;
+                if (existingObjects.Exists(o => o.collides)) UiStatus.Line(UiState.Ok, "Every collision mesh under this model has its collider.");
+                else if (rootCollides) UiStatus.Line(UiState.Ok, "The model collides by the collider on its root.");
+                else UiStatus.Note("The file has the collision meshes now, but this object in the scene has none of them under it. Put the model's file into the scene, select that object, and make their colliders here.");
+                return;
+            }
+            UiStatus.Note(saved ? "The file has the collision meshes now, but nothing collides with them yet: they need collider components."
+                : "Nothing collides with a collision mesh that has no collider component.");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Make Colliders",
+                        "Gives every collision mesh under this model in the scene its collider: a Mesh Collider, convex for a hull; a hull shaped like a box, a sphere or a capsule gets that simple collider. " +
+                        "The largest one goes on the model's root, and the collision meshes are no longer drawn. Only this object in the scene changes, not its file or its prefab. Undo takes it back.",
+                        UiRole.Apply, MakeCollidersBlockedBy))
+                    Later(MakeColliders);
+                if (!MeshLabProjectSettings.Instance.disabledToolIds.Contains(PrepareId) && UiActions.Button("Open Prepare…",
+                        "Selects this model and opens the tab Prepare, where colliders are one step of several. Its Apply does every step ticked there, not the colliders alone: " +
+                        "it checks the model and can change its FBX, its import settings, its materials and the object itself (its name, Static). Untick what you do not want. " +
+                        "A model that none of the project's recipes is for needs a recipe there first."))
+                    Later(OpenPrepare);
+            }
         }
 
-        const string PrepareId = "prepare", PrefabBuilderId = "prefab_builder";
+        const string PrepareId = "prepare";
+
+        string MakeCollidersBlockedBy => JobBlockedBy ??
+            (EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object: put it into the scene and select it there"
+                : unsaved ? "Save the result first, or clear it: the save changes the collision meshes" : null);
+
+        void OpenPrepare()
+        {
+            if (ctx?.LodGroup == null) return;
+            Selection.activeGameObject = ctx.LodGroup.gameObject;
+            UvToolHub.OpenWithTool(PrepareId);
+        }
 
         void MakeColliders()
         {
-            if (ctx?.LodGroup == null) return;
-            var model = ctx.LodGroup.gameObject;
-            Selection.activeGameObject = model;
-            var settings = MeshLabProjectSettings.Instance;
-            bool prepares = !settings.disabledToolIds.Contains(PrepareId) &&
-                (settings.disabledToolIds.Contains(PrefabBuilderId) || HasRecipe(model));
-            UvToolHub.OpenWithTool(prepares ? PrepareId : PrefabBuilderId);
+            // Asked again: a run may have begun since the click.
+            if (ctx?.LodGroup == null || MakeCollidersBlockedBy != null) return;
+            var job = MakeCollidersJob();
+            if (job == null) return;
+            jobMeshes = null;
+            Run(job);
         }
 
-        static bool HasRecipe(GameObject model)
+        /// <summary>
+        /// A job that gives every collision mesh under the model in the scene its collider, by Prepare's step Colliders
+        /// alone; null with none to give.
+        /// </summary>
+        internal UiJob MakeCollidersJob()
         {
-            // As the tab itself takes a selected object: by the instance it is part of.
-            var target = PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(model)) ?? PrepareTarget.ForAsset(AssetDatabase.GetAssetPath(model));
-            return target != null && PrepareRecipes.Match(PrepareRecipes.Subjects(target), MeshLabProjectSettings.Instance.recipes).recipe != null;
+            var model = ctx.LodGroup;
+            ReadExisting();
+            if (bareMeshes == 0 || !model.gameObject.scene.IsValid()) return null;
+            var chain = new PrepareChain(null, null, new IPrepareStep[] { CollidersStep(model.gameObject) });
+            var targets = ColliderRoots(model.transform).ConvertAll(root => (target: PrepareTarget.ForSceneObject(root), chain));
+            if (targets.Count == 0) return null;
+            LookAtResult();
+            int bare = bareMeshes, version = resultVersion;
+            // The colliders are no change of a result that is in the file: only one that stood stays so.
+            bool stood = resultChanged == null && savedToFile && !unsaved;
+            return PrepareJob.Make("Make colliders", targets, true, (outcome, results) =>
+            {
+                ReadExisting();
+                if (ctx?.LodGroup == model)
+                {
+                    collidersOf = model;
+                    (collidersState, collidersWords) = CollidersMade(outcome, bare, bareMeshes, results.Any(result => result.Level >= PrepareLevel.Warning),
+                        DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+                    if (stood && version == resultVersion) StandsAsSaved();
+                }
+                Repaint();
+            });
         }
+
+        /// <summary>How Make Colliders ended: how many collision meshes had none before it, and how many have none now.</summary>
+        internal static (UiState state, string words) CollidersMade(UiJobOutcome outcome, int before, int left, bool warned, string time)
+        {
+            if (left <= 0)
+                return (warned ? UiState.Warning : UiState.Ok,
+                    (before == 1 ? "The collision mesh has its collider" : $"All {before} collision meshes have their colliders") + $", {time}" + (warned ? ". The Console says what to look at" : ""));
+            if (left < before) return (UiState.Warning, $"{before - left} of {before} collision meshes have their colliders, {time}. The Console says what happened to the others");
+            return outcome == UiJobOutcome.Cancelled ? (UiState.NotRun, "No colliders were made: cancelled") : (UiState.Error, "No colliders were made. The Console says why");
+        }
+
+        // The step as the recipe for the model sets it (which surface a collider gets), as it is where there is no such recipe.
+        static ColliderStep CollidersStep(GameObject model)
+        {
+            var target = PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(model));
+            var recipe = target != null ? PrepareRecipes.Match(PrepareRecipes.Subjects(target), MeshLabProjectSettings.Instance.recipes).recipe : null;
+            return recipe?.Steps().OfType<ColliderStep>().FirstOrDefault() ?? new ColliderStep();
+        }
+
+        /// <summary>
+        /// The objects the step is run on, so that it comes to every collision mesh: it looks two levels below the one it
+        /// is given. The model first, then what holds the collision that stands deeper (the hulls of a mesh in a group).
+        /// </summary>
+        internal static List<GameObject> ColliderRoots(Transform model)
+        {
+            var roots = new List<GameObject>();
+            var seen = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(model));
+            if (seen.Any(node => HasMesh(node))) roots.Add(model.gameObject);
+            foreach (var collision in FindExistingCollisionObjects(model))
+            {
+                if (collision.GetComponentsInChildren<Transform>(true).All(node => seen.Contains(node.gameObject) || !MeshNaming.IsCollision(node.name) || !HasMesh(node.gameObject))) continue;
+                var holder = collision.transform.parent;
+                roots.Add(holder.gameObject);
+                seen.UnionWith(MeshHygieneUtility.FindCollisionObjects(holder));
+            }
+            return roots;
+        }
+
+        static bool HasMesh(GameObject node) => node.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null ||
+            node.GetComponents<MeshCollider>().Any(collider => collider.sharedMesh != null);
 
         static UiState ReportState(CollisionReport.Node node)
         {
@@ -436,12 +534,17 @@ namespace SashaRX.UnityMeshLab
         struct ExistingObject
         {
             internal string name, info;
+            // It has a collider, or one is made of it elsewhere; how many of its meshes have none.
             internal bool collides;
+            internal int bare;
         }
 
         // The collision objects under the model and in its file, read on an event, never while drawing.
         readonly List<ExistingObject> existingObjects = new List<ExistingObject>();
         int existingInFile;
+        // Of them, the meshes that nothing collides with; and whether the model's own object has a collider.
+        int bareMeshes;
+        bool rootCollides;
         // How the last Remove from FBX ended; for the model it was of.
         LODGroup removeOf;
         UiState removeState;
@@ -450,24 +553,24 @@ namespace SashaRX.UnityMeshLab
 
         void DrawExisting()
         {
-            // Read between two passes of drawing, never inside one: the number of rows is the layout's.
-            if (existingStale && Event.current.type == EventType.Layout) ReadExisting();
             if (existingObjects.Count == 0 && existingInFile == 0 && removeWords == null) return;
             UiSection.Gap();
             UiSection.Draw("Already in the Model", () =>
             {
-                int without = existingObjects.Count(o => !o.collides);
+                bool any = existingObjects.Exists(o => o.collides);
                 if (existingObjects.Count > 0)
                 {
-                    UiStatus.Line(without > 0 ? UiState.Warning : UiState.Ok, CountOf(existingObjects.Count, "collision object in the scene", "collision objects in the scene") +
-                        (without == 0 ? ", with colliders" : without == existingObjects.Count ? ", no collider yet" : $", {without} with no collider yet"));
+                    UiStatus.Line(bareMeshes > 0 ? UiState.Warning : UiState.Ok, CountOf(existingObjects.Count, "collision object in the scene", "collision objects in the scene") +
+                        (bareMeshes == 0 ? any ? ", with colliders" : "" : any ? $", {CountOf(bareMeshes, "mesh", "meshes")} with no collider yet" : ", no collider yet"));
                     if (UiSection.Fold("Collision.Existing", "Objects", false, $"{existingObjects.Count}"))
                         foreach (var existing in existingObjects)
                             GUILayout.Label(new GUIContent($"  {existing.name}: {existing.info}", existing.name), EditorStyles.miniLabel);
-                    if (without > 0 && !savedToFile) DrawMakeColliders();
                 }
+                else if (rootCollides && existingInFile > 0)
+                    UiStatus.Line(UiState.Ok, $"The model collides by the collider on its root; {CountOf(existingInFile, "collision mesh", "collision meshes")} in the FBX");
                 else UiStatus.Line(UiState.NotRun, existingInFile == 0 ? "The model has no collision mesh"
                     : $"None in the scene, {CountOf(existingInFile, "collision mesh", "collision meshes")} in the FBX");
+                if (!savedToFile && (bareMeshes > 0 || collidersWords != null)) DrawMakeColliders(false);
                 if (removeWords != null) UiStatus.Line(removeState, removeWords);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -502,14 +605,22 @@ namespace SashaRX.UnityMeshLab
         {
             existingStale = false;
             existingObjects.Clear();
-            existingInFile = 0;
+            existingInFile = bareMeshes = 0;
+            rootCollides = false;
             if (ctx?.LodGroup == null) return;
+            rootCollides = Collides(ctx.LodGroup.gameObject);
             // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
             var users = new Dictionary<Mesh, string>();
             foreach (var collider in PrepareTarget.InstanceRoot(ctx.LodGroup.gameObject).GetComponentsInChildren<MeshCollider>(true))
                 if (collider.sharedMesh != null && !users.ContainsKey(collider.sharedMesh)) users[collider.sharedMesh] = collider.name;
             foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
-                existingObjects.Add(ExistingInfo(go, users));
+            {
+                var one = ExistingInfo(go, users);
+                existingObjects.Add(one);
+                bareMeshes += one.bare;
+            }
+            // Made, and then taken back by an Undo: the words are not true any more.
+            if (bareMeshes > 0 && collidersState == UiState.Ok) collidersWords = null;
             foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
             {
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
@@ -521,14 +632,16 @@ namespace SashaRX.UnityMeshLab
         static ExistingObject ExistingInfo(GameObject go, Dictionary<Mesh, string> users)
         {
             long triangles = 0;
-            int meshes = 0;
+            int meshes = 0, bare = 0;
             string user = null;
             foreach (var filter in go.GetComponentsInChildren<MeshFilter>(true))
             {
                 if (filter.sharedMesh == null) continue;
                 meshes++;
                 triangles += TriangleCount(filter.sharedMesh);
-                if (user == null) users.TryGetValue(filter.sharedMesh, out user);
+                bool used = users.TryGetValue(filter.sharedMesh, out string by);
+                if (user == null) user = by;
+                if (!used && !Collides(filter.gameObject)) bare++;
             }
             var kinds = new List<string>();
             foreach (var collider in go.GetComponentsInChildren<Collider>(true))
@@ -543,11 +656,15 @@ namespace SashaRX.UnityMeshLab
             string size = triangles == 0 ? "" : FormattableString.Invariant($"{triangles:N0} tris") + (meshes > 1 ? $" in {meshes} meshes" : "") + ", ";
             return new ExistingObject
             {
-                name = go.name, collides = kinds.Count > 0 || user != null,
+                name = go.name, collides = kinds.Count > 0 || user != null, bare = bare,
                 info = size + (kinds.Count > 0 ? string.Join(" and ", kinds) : user != null ? $"used by the Mesh Collider on '{user}'"
-                    : meshes > 0 ? "mesh, no collider yet" : "empty"),
+                    : meshes > 0 ? "mesh, no collider yet" : "empty") + (bare > 0 && (kinds.Count > 0 || user != null) ? $", {bare} of {meshes} with no collider yet" : ""),
             };
         }
+
+        // Whether an object has a collider that stops things: not a trigger, nor a Mesh Collider with no mesh.
+        static bool Collides(GameObject go) => go.GetComponents<Collider>().Any(collider =>
+            !collider.isTrigger && (!(collider is MeshCollider mesh) || mesh.sharedMesh != null));
 
         // Counted from the submesh index counts: no copy of the triangle array.
         static long TriangleCount(Mesh mesh)

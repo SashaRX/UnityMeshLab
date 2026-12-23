@@ -263,7 +263,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // Read between two passes of drawing, never inside one. The line over Generate needs them in every mode.
-            if (Event.current.type == EventType.Layout) ReadRowsWhenStale();
+            if (Event.current.type == EventType.Layout)
+            {
+                ReadRowsWhenStale();
+                if (existingStale) ReadExisting();
+            }
 
             UiSection.Gap();
             DrawKind();

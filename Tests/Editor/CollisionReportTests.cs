@@ -484,7 +484,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var leaves = new CollisionReport.HandMade { name = "Chair_COL" };
             StringAssert.Contains("'Chair_COL', already in the model, leaves the FBX with the save", CollisionReport.Line(leaves));
-            StringAssert.Contains("Prepare", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
+            StringAssert.Contains("Make Colliders", CollisionReport.Line(leaves), "what uses its mesh as a collider has to be made again");
 
             string forNothing = CollisionReport.Line(new CollisionReport.HandMade { name = "Chair_COL", nothingMade = true });
             StringAssert.Contains("leaves the FBX with the save, and nothing is made in its place", forNothing);
