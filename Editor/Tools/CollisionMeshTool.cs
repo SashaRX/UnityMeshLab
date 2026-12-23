@@ -24,6 +24,11 @@ namespace SashaRX.UnityMeshLab
         public override string ToolId => "collision_mesh";
         public override int ToolOrder => 40;
 
+        // First in the menu its two rarer siblings stand in, a line apart from them: whoever looks for collision there
+        // looks for this tab.
+        [MenuItem("Tools/Mesh Lab/Collision/Open Collision Tab", false, 29)]
+        static void OpenTab() => UvToolHub.OpenWithTool("collision_mesh");
+
         // ── Mode ──
         // The values of Simplified and ConvexDecomposition are the sidecar's (one mesh, hulls): never renumbered.
         // A part of the plan is kept as one or the other by what it is (GeneratedCollisionInfo.kept).

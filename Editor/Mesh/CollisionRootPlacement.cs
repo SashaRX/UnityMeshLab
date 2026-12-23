@@ -25,10 +25,13 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CollisionRootPlacement
     {
-        const string PlaceMenu = "Assets/Mesh Lab/Place Collision at Root (Sidecar)";
-        const string ClearMenu = "Assets/Mesh Lab/Clear Collision Placement (Sidecar)";
-        const string ToolsPlaceMenu = "Tools/Mesh Lab/Collision/Place at Root (Sidecar)";
-        const string ToolsClearMenu = "Tools/Mesh Lab/Collision/Clear Root Placement (Sidecar)";
+        // The same names in both menus, beside FbxCollisionPlacement's: one moves the collision in the file, one on every import.
+        const string PlaceItem = "Move Collision to Model Origin on Import (Sidecar)";
+        const string ClearItem = "Stop Moving Collision on Import (Sidecar)";
+        const string PlaceMenu = "Assets/Mesh Lab/" + PlaceItem;
+        const string ClearMenu = "Assets/Mesh Lab/" + ClearItem;
+        const string ToolsPlaceMenu = "Tools/Mesh Lab/Collision/" + PlaceItem;
+        const string ToolsClearMenu = "Tools/Mesh Lab/Collision/" + ClearItem;
 
         // ── On import ──
 
