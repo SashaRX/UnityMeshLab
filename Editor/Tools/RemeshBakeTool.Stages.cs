@@ -360,7 +360,7 @@ namespace SashaRX.UnityMeshLab
             settings.planarCap = UiFields.Check("Close holes",
                 "Puts lids on the open edges, so the model becomes solid. Use it when walls have no thickness or the bottom is open and the remesh comes out torn or hollow. " +
                 "Every hole then has to be closed: one that cannot be stops the whole run. Before a long run press Read Model, which only reads the model and puts the lids on, and look at Holes on the right.\n\n" +
-                "The lids take their colour from the original next to them.", settings.planarCap);
+                "The lids take their colour from the original next to them. Where nothing of it is within the search distance they come out magenta.", settings.planarCap);
             if (!settings.planarCap) return;
             int method = Math.Max(0, Array.IndexOf(ClosureModes, settings.closureMode));
             settings.closureMode = ClosureModes[UiFields.Popup("Method",

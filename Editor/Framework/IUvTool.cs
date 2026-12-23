@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
         // ── Identity ──
         string ToolName  { get; }   // "UV2 Transfer", "Atlas Pack", etc.
         string ToolId    { get; }   // unique key for serialization
-        int    ToolOrder { get; }   // position in toolbar (0, 10, 20...)
+        int    ToolOrder { get; }   // order among the tabs HubTabGroups does not place (0, 10, 20...)
 
         // ── Lifecycle ──
 

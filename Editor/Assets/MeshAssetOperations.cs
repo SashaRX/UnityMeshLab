@@ -1677,8 +1677,8 @@ namespace SashaRX.UnityMeshLab
         // delegates per group to the isolated channel re-save (atomic write, preflight,
         // nothing but the intended channels touched). The hub's All edits the FBX document
         // (channels plus generated LODs, sidecar collision and edited faces as nodes next to
-        // their source). Other wide intents (LOD Setup's explicit Hierarchy / LodGroup)
-        // are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
+        // their source). Other wide intents (Hierarchy or LodGroup named by a caller outside the package:
+        // no tab passes them, LOD Setup saves with All) are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
         // child pruning, hierarchy normalisation, collision injection from the sidecar.
         // The mechanics live in FbxExport; the policy — dialogs, backups, importer lock,
         // sidecar storage, relink, what to refresh — stays here.

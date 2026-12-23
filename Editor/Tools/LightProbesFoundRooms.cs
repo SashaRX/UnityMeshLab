@@ -549,8 +549,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var box in room.Boxes)
                 {
                     float y = box.center.y - box.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + lift.y;
-                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y),
-                        new Color(color.r, color.g, color.b, picked ? .3f : .12f * color.a), Color.clear);
+                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y), ProbePalette.FoundRoomFloor(color, picked), Color.clear);
                 }
                 Handles.color = color;
                 for (int p = 0; p + 1 < room.Outline.Length; p += 2)

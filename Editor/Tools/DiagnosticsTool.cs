@@ -1,6 +1,6 @@
 // DiagnosticsTool.cs — the Diagnostics tab: a UV2 run captured for the developer and replayed, the parameter sweep and
 // the benchmark over a suite's models (run through the shared UV workflow library), reports on models, log filters.
-// Shown only with Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI; the production tabs stay clean.
+// Shown only with Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI; the production tabs stay clean.
 //
 // A sweep runs on the model shown and a benchmark on models of its own (BenchmarkStage). Both go on when the tab is
 // left, as the work of every tab does. What the last capture, sweep or report came to stands under its buttons with

@@ -76,7 +76,7 @@ namespace SashaRX.UnityMeshLab
                     var mesh = SceneEditRegistry.FindImported(binding.path, binding.id, binding.name);
                     if (!mesh)
                     {
-                        UvtLog.Warn($"[UV Input] Cannot rebind '{binding.name}' in '{binding.path}' after the stop. Run Setup again.");
+                        UvtLog.Warn($"[UV Input] Cannot rebind '{binding.name}' in '{binding.path}' after the stop. Press Make Lightmap UVs again.");
                         continue;
                     }
                     Rebind(binding.entry, mesh);
@@ -262,7 +262,7 @@ namespace SashaRX.UnityMeshLab
                 // sub-asset ids after changing welding.
                 binding.mesh = SceneEditRegistry.FindImported(binding.path, binding.id, binding.name);
                 if (!binding.mesh)
-                    throw new InvalidOperationException($"Cannot uniquely rebind UV input '{binding.name}' in '{binding.path}'. Run Setup again.");
+                    throw new InvalidOperationException($"Cannot uniquely rebind UV input '{binding.name}' in '{binding.path}'. Press Make Lightmap UVs again.");
                 if (!(AssetImporter.GetAtPath(binding.path) is ModelImporter importer) || NeedsPreparation(importer))
                     throw new InvalidOperationException($"UV input '{binding.path}' is still compressed or optimized after reimport.");
             }

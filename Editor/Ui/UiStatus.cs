@@ -1,6 +1,6 @@
 // UiStatus.cs — a state shown the same way in every tab: an icon in the state's
-// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, a message that asks for action, or
-// the bar of work in flight with Cancel beside it.
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+// Work in flight stands in the strip at the bottom of the window (UvToolHub), never in a tab.
 using UnityEditor;
 using UnityEngine;
 

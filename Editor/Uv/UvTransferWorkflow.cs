@@ -1785,7 +1785,7 @@ namespace SashaRX.UnityMeshLab
             }
             BenchmarkRecorder.Current?.SetResolvedAtlasResolution((int)packedResolution);
 
-            // HasRepack gates the Apply UV2 UI, so it must mean "a repacked mesh
+            // HasRepack gates the buttons that save and show UV2, so it must mean "a repacked mesh
             // exists right now", not "a repack was attempted". Setting it
             // unconditionally let a failed or cancelled run leave the button
             // enabled, applying the original UV2 to the FBX. Derive it from the
@@ -1830,7 +1830,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Drops an entry's previous repack before a new one: otherwise a failed or cancelled
-        /// re-run leaves a stale repackedMesh that Apply UV2 would write to the FBX (and the
+        /// re-run leaves a stale repackedMesh that Save UV2 would write to the FBX (and the
         /// successful path used to overwrite the reference, leaking the old mesh).
         /// </summary>
         void DropRepackResult(MeshEntry e)
