@@ -521,8 +521,14 @@ namespace SashaRX.UnityMeshLab
             var lods = new LOD[siblings.Count];
             for (int i = 0; i < siblings.Count; i++)
             {
-                lods[i] = new LOD(Transition(i, siblings.Count), SiblingRenderers(siblings[i].go));
+                var sibling = siblings[i].go;
+                lods[i] = new LOD(Transition(i, siblings.Count), SiblingRenderers(sibling));
+                // A collision mesh under a level that was off was not drawn: with the level on it still is not.
+                var hidden = sibling.GetComponentsInChildren<Renderer>(true)
+                    .Where(r => UvToolContext.UnderCollisionNode(r.transform, sibling.transform) && !IsOn(r, lodRoot.transform)).ToList();
                 foreach (var r in lods[i].renderers) Show(r, lodRoot.transform, CreateByNameUndo);
+                foreach (var r in hidden)
+                    if (IsOn(r, lodRoot.transform)) Hide(r);
             }
             var lodGroup = GroupOn(lodRoot);
             lodGroup.SetLODs(lods);

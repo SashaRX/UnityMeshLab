@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
     internal static class UvChartMerge
     {
         internal const int Revision = 1;
-        // Gate constants (Experiment #1; protocol in Documentation~/EXPERIMENTS.md).
+        // Gate constants (Experiment #1; protocol in Documentation~/Dev/EXPERIMENTS.md).
         // Seam fit error, relative to the acceptor's UV bbox diagonal.
         internal const float MaxSeamResidual = 0.02f;
         // Fit scale bounds: a merge must not change texel density by more than 2×.
@@ -917,7 +917,7 @@ namespace SashaRX.UnityMeshLab
         /// native re-pack inputs are dumped to %TEMP%/meshlab-uvmerge before the pack.
         /// The merge re-pack has produced editor crashes that depend on the model's
         /// data and could not be reproduced synthetically; with the inputs on disk a
-        /// crash becomes replayable in a native harness (Documentation~/EXPERIMENTS.md).
+        /// crash becomes replayable in a native harness (Documentation~/Dev/EXPERIMENTS.md).
         /// Best-effort: diagnostics must never break the stage.</summary>
         static void DumpRepackInputs(float[] flatUv, uint[] indices,
             uint[] faceMaterials, uint resolution, uint padding, int rotateCharts, int rotateToAxis,
