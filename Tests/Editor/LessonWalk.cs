@@ -56,14 +56,38 @@ namespace SashaRX.UnityMeshLab.Tests
             var lessons = GuideLibrary.Book.Lessons.Select(l => l.Id).ToList();
             Say("lessons: " + string.Join(", ", lessons));
             // The lessons of this run; none named: all of them.
-            string[] only = { "remesh", "texture", "visibility", "baking" };
+            string[] only = { };
             foreach (string id in lessons)
             {
                 if (only.Length > 0 && !only.Any(id.Contains)) continue;
                 if (EditorApplication.timeSinceStartup > budgetUntil) { Say("OUT OF TIME before " + id); break; }
                 yield return Walk(id);
             }
+            yield return Narrow();
             Finish();
+        }
+
+        // The tabs with a model in a window as narrow as a docked one, the guide closed: what does not fit.
+        IEnumerator Narrow()
+        {
+            where = "narrow";
+            CloseWindow();
+            yield return Wait(.5);
+            Open();
+            yield return Wait(1);
+            Try("the size", () => hub.position = new Rect(60, 60, 760, 850));
+            Try("the barrel", () =>
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+                Selection.activeGameObject = (GameObject)PrefabUtility.InstantiatePrefab(barrelAsset);
+                Call(hub, "OnSelectionChange");
+            });
+            foreach (string tab in new[] { "cleanup", "pivot", "lod_generation", "uv2_transfer", "collision_mesh", "prefab_builder", "prepare", "vertex_color_baking", "remesh_bake", "foliage_normals", "texture_channel_packer", "light_probes", "visibility" })
+            {
+                Try(tab, () => Call(hub, "SelectToolById", tab));
+                yield return Wait(1.5);
+                yield return Shot("narrow-" + tab);
+            }
         }
 
         IEnumerator Walk(string id)
@@ -120,6 +144,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (Same(i) && step.Tab != null && ((IUvTool)Property(hub, "ActiveTool"))?.ToolId != step.Tab) Fault("the tab did not open");
                 bool found = false, reached = false;
                 UiLandmark mark = default;
+                if (name == "texture-packer" && step.Title.StartsWith("Drop", StringComparison.Ordinal))
+                {
+                    yield return Shot($"{name}-{i + 1:00}a");
+                    yield return DropMasks();
+                }
                 if (target.Length > 0 && Same(i))
                 {
                     // A closed fold on the way is opened, as the callout says.
@@ -141,11 +170,6 @@ namespace SashaRX.UnityMeshLab.Tests
                     }
                 }
                 yield return Shot($"{name}-{i + 1:00}");
-                if (name == "texture-packer" && step.Title.StartsWith("Drop", StringComparison.Ordinal))
-                {
-                    yield return DropMasks();
-                    yield return Shot($"{name}-{i + 1:00}b");
-                }
                 string seen = target.Length == 0 ? "no target" : !found ? "NOT FOUND" : !reached ? $"only '{mark.Label}'" : $"'{mark.Label}'{(mark.OnScreen ? "" : " NOT IN VIEW")} at {mark.Rect.x:F0},{mark.Rect.y:F0} {mark.Rect.width:F0}x{mark.Rect.height:F0}";
                 Say($"  {i + 1}. {step.Title} [{step.Done}] {target}: {seen}");
                 if (target.Length > 0 && Same(i) && (!found || !reached || !mark.OnScreen)) Fault($"'{step.Title}': target '{target}' {seen}");
