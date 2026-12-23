@@ -33,9 +33,9 @@ Thumbs.db
 *.exp
 
 # Native plugins are tracked (needed for UPM git install)
-# Rebuild with Native~/build_native.bat if needed
+# They are built from Native~/ by .github/workflows/build-native.yml
 
-# CMake build output (xatlas fetched automatically)
+# CMake build output (meshoptimizer, CoACD and Embree are fetched into it)
 Native~/_deps/
 
 # Local agent/session state and generated experiment output

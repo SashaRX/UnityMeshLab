@@ -120,6 +120,14 @@ Fix: add `.claude/skills/**/SKILL.md` to `.prettierignore` or pin each descripti
 Root cause: the statement goes stale; Claude keeps citing outdated guidance.
 Fix: move version-scoped text into collapsible `<details>` blocks keyed by Unity version or package version.
 
+**28. Descriptions too long for the listing.**
+Root cause: a description is limited to 1,024 characters, and `description` + `when_to_use` is cut at 1,536 in the skill listing; past the listing's whole budget (`SLASH_COMMAND_TOOL_CHAR_BUDGET`) the descriptions of the least used skills are dropped and only their names stay.
+Fix: 200–300 characters per description, the trigger words first.
+
+**29. "ALWAYS invoke this skill" on every skill.**
+Root cause: the directive form triggers more reliably than "Use when …", until every skill has it and none stands out.
+Fix: keep it for the three or four skills whose rules are broken most often.
+
 ## Further reading
 
 - `_shared/naming-conventions.md`

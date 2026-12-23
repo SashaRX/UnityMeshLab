@@ -4,8 +4,8 @@
 # for deciding, rule by rule, fix / exclude in configuration / Accept / False positive.
 # Nothing on the server or in the repo is changed: the job only reads the web API
 # (Tools~/sonar-pr-check.mjs report) and uploads report.md + the full JSON lists.
-# Modelled on SashaRX/Space's sonar-backlog-report.yml; the Sonar runbook in SashaRX/Space (docs/sonar-autofix.md; here the tools live in Tools~/ and the config in ~/.config/meshlab/)
-# is the runbook.
+# Modelled on SashaRX/Space's sonar-backlog-report.yml; its docs/sonar-autofix.md is the
+# runbook (here the tools live in Tools~/ and the config in ~/.config/meshlab/).
 
 name: Sonar Backlog Report
 

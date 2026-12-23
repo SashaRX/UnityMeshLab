@@ -68,21 +68,25 @@ investigating failures.
 
 ## Acceptance and retained evidence
 
-The runner checks the exact case count for each selected fixture and requires
-every case to be `Passed`. A skipped or inconclusive case, missing AI fixture,
+The runner requires at least the listed number of cases in each selected fixture
+and every case to be `Passed`. A skipped or inconclusive case, missing AI fixture,
 missing XML, nonzero Unity exit code, or a log from a different Unity version
 fails the run. `-quit` is deliberately omitted so Test Runner can finish writing
 its results before the editor exits.
 
-| Fixture | Required cases |
+| Fixture | Cases, at least |
 |---|---:|
-| `VisibilityNavMeshTests` | 9 |
+| `VisibilityNavMeshTests` | 11 |
 | `ProbeNavMeshCaptureTests` | 13 |
-| `VisibilityAnalysisTests` | 11 |
-| `VisibilityRoomWalkTests` | 8 |
+| `VisibilityAnalysisTests` | 28 |
+| `VisibilityRoomWalkTests` | 10 |
 | `VisibilityRoomWalkPhysicsTests` | 12 |
-| `VisibilityParkourTests` | 12 |
-| **Total** | **62** |
+| `VisibilityParkourTests` | 15 |
+| `VisibilityWalkingReadTests` | 10 |
+| `VisibilityWallsTests` | 4 |
+| `VisibilityIncrementalTests` | 8 |
+| `VisibilityCacheIntegrationTests` | 6 |
+| **Total** | **117** |
 
 The GUID-named result directory contains:
 

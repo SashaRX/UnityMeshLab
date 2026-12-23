@@ -38,12 +38,12 @@ if ($navPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath mu
 $navExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 11
     'SashaRX.UnityMeshLab.Tests.ProbeNavMeshCaptureTests' = 13
-    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 11
+    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 28
     'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 10
     'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
-    'SashaRX.UnityMeshLab.Tests.VisibilityParkourTests' = 12
+    'SashaRX.UnityMeshLab.Tests.VisibilityParkourTests' = 15
     'SashaRX.UnityMeshLab.Tests.VisibilityWalkingReadTests' = 10
-    'SashaRX.UnityMeshLab.Tests.VisibilityWallsTests' = 3
+    'SashaRX.UnityMeshLab.Tests.VisibilityWallsTests' = 4
     'SashaRX.UnityMeshLab.Tests.VisibilityIncrementalTests' = 8
     'SashaRX.UnityMeshLab.Tests.VisibilityCacheIntegrationTests' = 6
 }
@@ -163,8 +163,8 @@ if (!(Test-Path -LiteralPath $navLogPath) -or !(Select-String -LiteralPath $navL
 $navCases = @()
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navFixtureCases = @($navXml.SelectNodes("//test-case[starts-with(@fullname,'$navFixture.')]"))
-    if ($navFixtureCases.Count -ne $navExpectedCases[$navFixture]) {
-        throw "Expected $($navExpectedCases[$navFixture]) cases in $navFixture, found $($navFixtureCases.Count). Inspect $navXmlPath and $navLogPath"
+    if ($navFixtureCases.Count -lt $navExpectedCases[$navFixture]) {
+        throw "Expected at least $($navExpectedCases[$navFixture]) cases in $navFixture, found $($navFixtureCases.Count). Inspect $navXmlPath and $navLogPath"
     }
     $navCases += $navFixtureCases
     Write-Output "$navFixture : $($navFixtureCases.Count) case(s)"
