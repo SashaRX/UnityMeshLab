@@ -1008,7 +1008,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 foreach (string note in keepNotes) backup.AddNote(note);
-                if (leftBehind.Count > 0) backup.AddNote("not open, so the copies they place shifted with the pivot: " + string.Join(", ", leftBehind));
+                if (leftBehind.Count > 0) backup.AddNote("not open, so the copies they place, or what they add to them, stand off by the move: " + string.Join(", ", leftBehind));
+                if (ClosedUnread) backup.AddNote("scenes that were not open were not looked for: the project does not save them as text");
                 if (Line != null) backup.AddNote(Line);
                 backup.Dispose();
                 if (backup.Any) BackupFolder = backup.Folder;
@@ -1028,9 +1029,12 @@ namespace SashaRX.UnityMeshLab
             leftBehind = found;
             if (goOn) return;
             Waits = found;
-            End($"Not written yet: {found.Count} scene(s) that are not open place this model, and their copies would shift by the move: " +
+            End($"Not written yet: {found.Count} scene(s) that are not open place this model or add something to it, which would stand off by the move: " +
                 $"{PivotClosedScenes.Names(found)}. Open them beside this scene, so that they are set right too, or move the pivot anyway.", UiState.Warning);
         }
+
+        /// <summary>The scenes that are not open could not be looked for (<see cref="PivotClosedScenes.CanLook"/>): said with the result.</summary>
+        internal bool ClosedUnread { get; set; }
 
         /// <summary>The scenes the write waits for the user's word about; null when it does not.</summary>
         internal IReadOnlyList<string> Waits { get; private set; }
@@ -1338,7 +1342,8 @@ namespace SashaRX.UnityMeshLab
                 + Count(prefabs, "prefab(s) saved with the model in place")
                 + Count(added, "added object(s) or collider(s) kept where they were")
                 + Count(consumers.Unpacked, "unpacked object(s) show its meshes and moved with them")
-                + (leftBehind.Count > 0 ? $"; in {leftBehind.Count} scene(s) that are not open the model's copies shifted with it: {PivotClosedScenes.Names(leftBehind)}" : "")
+                + (leftBehind.Count > 0 ? $"; in {leftBehind.Count} scene(s) that are not open the model's copies, or what was added to them, stand off by the move: {PivotClosedScenes.Names(leftBehind)}" : "")
+                + (ClosedUnread ? "; scenes that are not open were not looked for (the project does not save them as text): copies of the model placed in one stand off by the move" : "")
                 + (unsaved.Count > 0 ? $"; prefab(s) that could not be saved, so the model shifted in them: {string.Join(", ", unsaved)}" : "")
                 + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
                 + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "")
@@ -1346,7 +1351,7 @@ namespace SashaRX.UnityMeshLab
             if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
             else UvtLog.Info(LogPrefix + line + ".");
             End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0
-                || leftBehind.Count > 0 || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
+                || leftBehind.Count > 0 || ClosedUnread || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
         }
 
         static string Count(int n, string what) => n > 0 ? $"; {n} {what}" : "";

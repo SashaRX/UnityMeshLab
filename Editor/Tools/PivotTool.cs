@@ -821,7 +821,12 @@ namespace SashaRX.UnityMeshLab
                 "The point the picked node's pivot moves to: click it in the 3D view or the Scene view, or type it. Click another row of the tree to move another pivot.",
                 "reStruct.Pivot");
             UiSection.Gap();
-            if (UiActions.Primary(edited == 0 ? "Move Pivot of the Model in FBX" : $"Move Pivot of {Whose} in FBX", WriteTooltip, WriteBlockedBy()))
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (!PivotClosedScenes.CanLook)
+                UiStatus.Line(UiState.Warning, "Scenes that are not open are not looked for: this project does not save them as text. A copy of the model placed in one will stand off by the move",
+                    "To have them looked for, choose Force Text in Project Settings > Editor > Asset Serialization. Or open the scenes that hold the model beside this one before you move the pivot.");
+#endif
+            if (UiActions.Primary(edited == 0 ? "Move Pivot of the Model in FBX" : $"Move Pivot of '{Short(Node.name)}' in FBX", WriteTooltip, WriteBlockedBy()))
                 Later(() => StartWrite());
             DrawResult(Place.Pivot);
         }
@@ -978,7 +983,7 @@ namespace SashaRX.UnityMeshLab
                 }
             if (closedScenes.Count > ClosedScenesListed) UiStatus.Note($"and {closedScenes.Count - ClosedScenesListed} more");
             UiStatus.Note("To open one beside this scene, press Show and drag it into the Hierarchy. Then press Move Pivot again.");
-            if (UiActions.Button("Move Pivot Anyway", "Writes the pivot now. In the scenes listed the model's copies stand off by the move until you set them right by hand; " +
+            if (UiActions.Button("Move Pivot Anyway", "Writes the pivot now. In the scenes listed the model's copies, or what was added to them, stand off by the move until you set them right by hand; " +
                 "you are not asked about these scenes again for this model.", UiRole.Danger, WriteBlockedBy()))
             {
                 var goOn = closedScenes;
@@ -1002,7 +1007,7 @@ namespace SashaRX.UnityMeshLab
             // few a frame (with progress and Cancel), the FBX is edited on a worker; its save, its import and the few
             // prefabs and scene objects that follow it are one step, with nothing in between that could change the instances.
             var node = edited == 0 ? null : Node.model;
-            var writing = new PivotWriting(target, pivot, node);
+            var writing = new PivotWriting(target, pivot, node) { ClosedUnread = !PivotClosedScenes.CanLook };
             var closed = PivotClosedScenes.For(target.model, modelPath, node);
             string file = writing.File, whose = edited == 0 ? "the model's pivot" : $"the pivot of '{Node.name}'";
             closedScenes = null;
