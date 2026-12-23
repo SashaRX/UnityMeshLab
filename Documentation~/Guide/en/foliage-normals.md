@@ -248,7 +248,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - "The spheres need too much memory.": lower **Sphere count**, or set **Sphere roundness** to 0.
 - "No closed shape came out.": raise **Sphere size**, or change **Detail**.
 - "Smoothing changed the shape too much.": lower **Softness** or **Strength**.
-- "Evening out moved the shape too far.": lower **Triangle size** or **Slide**, or turn the stage off.
+- **Even Out the Shape** says "left as smoothed": the evened shape came out too far from the smoothed one, so it was not taken. The normals are made from the smoothed shape and can be used as they are. Open the stage to read why. To have it evened out, lower **Triangle size** or **Slide** there and press **Make Leaf Normals** again.
 - A red message that begins with the name of the plant you had before, such as "'Oak': No leaves found.": its run stopped after you had selected this one. Select the first plant again and follow the message.
 - "No leaves found.": tick the material of the leaves. If **Choose objects** is on, tick an object too.
 - "The leaves ticked in 'Oak_LOD0' cannot be found in 'Oak_LOD1'": the leaves need a material of their own, the same one in every LOD.

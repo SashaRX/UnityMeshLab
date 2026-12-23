@@ -86,6 +86,11 @@ namespace SashaRX.UnityMeshLab
         {
             get; private set;
         }
+        /// <summary>Why the evened shape was not taken and the leaves read the smoothed one; null when it was, and while the stage is off.</summary>
+        internal string RemeshRefused
+        {
+            get; private set;
+        }
         internal FoliageNormalTransfer.Diagnostics TransferDiagnostics
         {
             get; private set;
@@ -451,15 +456,12 @@ namespace SashaRX.UnityMeshLab
 
         async Task RemeshProxy(FoliageNormalsSettings options, CancellationToken token)
         {
-            if (options.normalSource != FoliageNormalSource.VoxelEnvelope || !options.remeshProxy)
+            bool voxels = options.normalSource == FoliageNormalSource.VoxelEnvelope;
+            Remeshed = Smoothed;
+            if (voxels && options.remeshProxy && await EvenOut(options, token) is FoliageProxyRemesher.Result evened)
             {
-                Remeshed = Smoothed;
-            }
-            else
-            {
-                var remeshResult = await Task.Run(() => remesher.Remesh(Smoothed, options, token), token);
-                Remeshed = remeshResult.mesh;
-                RemeshDiagnostics = remeshResult.diagnostics;
+                Remeshed = evened.mesh;
+                RemeshDiagnostics = evened.diagnostics;
                 if (RemeshDiagnostics.volumeChange > .1)
                 {
                     UvtLog.Warn($"[Foliage] Proxy remesh volume changed {RemeshDiagnostics.volumeChange:P1}; reduce target edge length.");
@@ -472,7 +474,20 @@ namespace SashaRX.UnityMeshLab
 
                 UvtLog.Info("[Foliage] " + RemeshDiagnostics);
             }
-            RemeshedMesh = PreviewMesh(options.normalSource == FoliageNormalSource.VoxelEnvelope ? "Remeshed Volume Proxy" : ProxyName, Remeshed);
+            RemeshedMesh = PreviewMesh(voxels ? "Remeshed Volume Proxy" : ProxyName, Remeshed);
+        }
+
+        // Even triangles make the directions a little better; without them the leaves still have a shape to read. So one that
+        // did not come out is said and left out, and the run goes on.
+        async Task<FoliageProxyRemesher.Result> EvenOut(FoliageNormalsSettings options, CancellationToken token)
+        {
+            try { return await Task.Run(() => remesher.Remesh(Smoothed, options, token), token); }
+            catch (FoliageRemeshRefusedException e)
+            {
+                RemeshRefused = e.Message;
+                UvtLog.Warn($"[Foliage] The leaves read the smoothed shape. {e.Message} {e.InnerException?.Message}");
+                return null;
+            }
         }
 
         async Task Capture(GameObject root, FoliageNormalsSettings options, CancellationToken token)
@@ -720,6 +735,7 @@ namespace SashaRX.UnityMeshLab
                 RemeshedMesh = null;
                 Remeshed = null;
                 RemeshDiagnostics = null;
+                RemeshRefused = null;
             }
             if (stage <= Stage.Smooth)
             {

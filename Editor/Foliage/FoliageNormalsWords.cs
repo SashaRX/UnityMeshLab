@@ -84,6 +84,9 @@ namespace SashaRX.UnityMeshLab
             (nameof(FoliageNormalsSettings.remeshRelaxation), Slide),
         };
 
+        /// <summary>Why the shape was not evened out, and what the leaves read instead.</summary>
+        internal static string NotEvened(string message) => $"{Failure(message)} The leaves take their direction from the smoothed shape.";
+
         const string OutOfRange = " must be finite and between ";
 
         /// <summary>What stopped a run or a save, in the user's words; a message this table does not know as it is.</summary>

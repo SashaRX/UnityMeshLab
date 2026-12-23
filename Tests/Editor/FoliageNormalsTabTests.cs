@@ -5,6 +5,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -459,6 +460,23 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith(whole, dropped);
             StringAssert.Contains("press Make Leaf Normals again before the next save", dropped);
             Assert.AreEqual(dropped, FoliageNormalsWords.Failure(dropped), "said as it is");
+        }
+
+        [UnityTest]
+        public IEnumerator AShapeLeftAsSmoothedIsAWarningInItsRow()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.SetRoot(leaf.root);
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.AreEqual(UiState.Ok, tool.StageRow(Stage.Remesh, null).State);
+            typeof(FoliageNormalsPipeline).GetProperty(nameof(FoliageNormalsPipeline.RemeshRefused), BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(tool.pipeline, "Proxy remesh deviates too far from the smoothed surface.");
+            var row = tool.StageRow(Stage.Remesh, null);
+            Assert.AreEqual(UiState.Warning, row.State);
+            Assert.AreEqual("left as smoothed", row.Summary);
         }
 
         [UnityTest]
