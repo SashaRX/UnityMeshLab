@@ -2476,7 +2476,9 @@ namespace SashaRX.UnityMeshLab
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
         public void ExportFbxPublic(bool overwriteSource, FbxExportIntent intent) => ctx.Assets.ExportFbxPublic(overwriteSource, intent);
         public void ApplyUv2Public() => ctx.Assets.ApplyUv2Public();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx() => ctx.Assets.ExportVertexColorsToFbx();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx(string path, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
             => ctx.Assets.ExportVertexColorsToFbx(path, entries, uvChannelOverride);
         public bool ExportVertexColorsToFbxAs(string sourcePath, string outputPath, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)

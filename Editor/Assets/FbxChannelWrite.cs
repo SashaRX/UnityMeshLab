@@ -1098,13 +1098,6 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException($"'{name}' is instanced in the FBX. Capture every source-model node using this mesh with compatible foliage edits; excluded or unidentifiable instances cannot be changed. Nothing was written.");
         }
 
-        static List<Donor> CaptureDonors(IEnumerable<MeshEntry> entries, Capture capture, ICollection<string> skip)
-        {
-            var donors = new List<Donor>();
-            Drain(CaptureDonorsSteps(entries as IList<MeshEntry> ?? entries.ToList(), capture, skip, donors));
-            return donors;
-        }
-
         static void Drain(IEnumerator<float> steps)
         {
             using (steps) while (steps.MoveNext()) { }
@@ -1186,15 +1179,7 @@ namespace SashaRX.UnityMeshLab
             return file.Length + ":" + file.LastWriteTimeUtc.Ticks + ":" + (meta.Exists ? meta.Length + ":" + meta.LastWriteTimeUtc.Ticks : "-");
         }
 
-        /// <summary>The content of the working meshes a save of <paramref name="entries"/> reads, for <paramref name="intent"/>.</summary>
-        internal static Hash128 SavedContent(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
-        {
-            var content = new Hash128();
-            Drain(SavedContentSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, h => content = h));
-            return content;
-        }
-
-        /// <summary><see cref="SavedContent"/> one mesh a step.</summary>
+        /// <summary>The content of the working meshes a save of <paramref name="entries"/> reads, for <paramref name="intent"/>, one mesh a step.</summary>
         static IEnumerator<float> SavedContentSteps(string sourceFbxPath, IList<MeshEntry> entries, FbxExportIntent intent, Action<Hash128> answer)
         {
             var hash = new Hash128();

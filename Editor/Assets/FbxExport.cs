@@ -1238,10 +1238,6 @@ namespace SashaRX.UnityMeshLab
 #endif
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // The count is only for a warning: a file that is not there or cannot be read gives none.
-        internal static Dictionary<string, (int quads, int ngons)> LargePolygonsOrNull(string fbxPath)
-            => CountOrNull(PhysicalOrNull(fbxPath), fbxPath);
-
         // The source's counts under the names the export gives its meshes.
         static Dictionary<string, (int quads, int ngons)> RenamedCounts(Dictionary<string, (int quads, int ngons)> counts,
             Dictionary<string, string> renames)
@@ -1262,9 +1258,6 @@ namespace SashaRX.UnityMeshLab
         /// into triangles in the file now at <paramref name="targetFbxPath"/>; nothing when either
         /// count is missing.
         /// </summary>
-        internal static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before)
-            => WarnOfTriangulation(targetFbxPath, before, before != null ? LargePolygonsOrNull(targetFbxPath) : null);
-
         static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before,
             Dictionary<string, (int quads, int ngons)> after)
         {

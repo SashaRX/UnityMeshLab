@@ -329,12 +329,9 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        /// <summary>Tests: run every save in the caller's call, as a job would run it, without waiting for frames.</summary>
-        internal static bool InlineSaves { get; set; }
-
         // A save runs in the call where nothing can draw a frame (batch mode), where a tool decides the paths (tests,
         // automation that reads the result right after), or where another job holds the editor.
-        internal bool SavesInline => InlineSaves || ToolExportPathChooser != null || Application.isBatchMode || UiJob.BusyReason != null;
+        internal bool SavesInline => ToolExportPathChooser != null || Application.isBatchMode || UiJob.BusyReason != null;
 
         // The files the user picked in the one question before this save (FbxOverwritePrompt); null outside such a save,
         // where an overwrite asks for its own file.
@@ -830,6 +827,7 @@ namespace SashaRX.UnityMeshLab
         /// UV2 pipeline. Copies vertex colors from scene meshes onto the FBX clone
         /// and overwrites the source FBX. Only updates included mesh entries.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx()
         {
             using var previewWrite = PreservePreviewDuringWrite();
@@ -864,6 +862,7 @@ namespace SashaRX.UnityMeshLab
         // entry list. Caller (VertexColorBakingTool) owns user confirmation. The FBX
         // structure is preserved as-is (no LOD-style hierarchy normalization)
         // so unrelated submeshes / instanced refs are not mutated.
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx(string sourceFbxPath, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
         {
             using var previewWrite = PreservePreviewDuringWrite();

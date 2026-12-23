@@ -57,19 +57,5 @@ namespace SashaRX.UnityMeshLab
             if ((uint)channel > 7u) return false;
             return (intent & (FbxExportIntent)(1 << channel)) != 0;
         }
-
-        /// <summary>
-        /// True if the intent writes any per-vertex channel that depends on
-        /// stable vertex order (any UV, vertex colors, normals, tangents).
-        /// Used to decide whether the source FBX importer must lock weld /
-        /// compression / mesh-optimization before the snapshot is taken.
-        /// </summary>
-        public static bool TouchesPerVertex(this FbxExportIntent intent)
-        {
-            return (intent & (FbxExportIntent.AnyUv
-                              | FbxExportIntent.VertexColors
-                              | FbxExportIntent.Normals
-                              | FbxExportIntent.Tangents)) != 0;
-        }
     }
 }
