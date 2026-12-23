@@ -176,8 +176,17 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type != EventType.Repaint) return false;
             if (widths.Count > part + 1) widths.RemoveRange(part + 1, widths.Count - part - 1);
             Settle(widths, room, wanted);
-            for (int i = 0; i < wanted.Count; i++)
-                if (wanted[i] != (i < starts.Count && starts[i])) return true;
+            return TakesOtherRows(wanted, starts);
+        }
+
+        /// <summary>
+        /// Whether the parts begin rows elsewhere than they were drawn: a further row whose only part is gone counts too, its
+        /// place is still held.
+        /// </summary>
+        internal static bool TakesOtherRows(IReadOnlyList<bool> wanted, IReadOnlyList<bool> shown)
+        {
+            for (int i = 0; i < Mathf.Max(wanted.Count, shown.Count); i++)
+                if ((i < wanted.Count && wanted[i]) != (i < shown.Count && shown[i])) return true;
             return false;
         }
 

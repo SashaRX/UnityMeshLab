@@ -1078,7 +1078,7 @@ namespace SashaRX.UnityMeshLab
             float width = Mathf.Min(180f, canvasRect.width - 16f);
             return new Rect(canvasRect.center.x - width * .5f, canvasRect.yMax - 32f, width, 24f);
         }
-        internal static bool CanvasModeSwitchFits(Rect canvasRect) => canvasRect.width >= 100f && canvasRect.height >= 60f;
+        internal static bool CanvasModeSwitchFits(Rect canvasRect) => canvasRect.width >= 72f && canvasRect.height >= 60f;
         static readonly string[] CanvasModeLabels = { "UV", "3D" };
         static readonly string[] CanvasModeTooltips = {
             "Show the UV layout of the model (Tab over the canvas switches the view).",

@@ -75,7 +75,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The canvas is 200 px wide at the least with the guide open: the way to the other view is there all the same.
-        [TestCase(100f)]
+        [TestCase(72f)]
         [TestCase(198f)]
         [TestCase(700f)]
         public void TheViewSwitchFitsANarrowCanvas(float width)
@@ -86,6 +86,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.GreaterOrEqual(place.xMin, canvas.xMin);
             Assert.LessOrEqual(place.xMax, canvas.xMax);
             Assert.LessOrEqual(place.width, 180f);
+        }
+
+        [Test]
+        public void TheViewSwitchFitsBesideTheMeshListInTheNarrowestWindow()
+        {
+            const float column = 200f;
+            float canvas = UvToolHub.MeshGroupCanvasWidth(column, UvToolHub.MeshGroupPanelWidth(column, UvToolHub.MeshGroupPanelDefault));
+            Assert.Less(canvas, column * .5f, "the list takes half of the column");
+            Assert.IsTrue(UvToolHub.CanvasModeSwitchFits(new Rect(0f, 0f, canvas, 400f)));
         }
 
         [Test]
