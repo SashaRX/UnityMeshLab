@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The renderers the Visibility tab turned on or off itself, with what of them bears on the view: such a change is no
-        /// change to the scenes the walking is read from (VisibilityScene.Outdated). Set by the tab.
+        /// change to the scenes the walking is read from (VisibilityWalkingChanges.Touch, VisibilitySceneChanges). Set by the tab.
         /// </summary>
         internal static Dictionary<int, string> OwnToggles;
 

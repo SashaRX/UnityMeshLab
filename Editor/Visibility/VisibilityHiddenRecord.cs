@@ -9,11 +9,20 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.UnityMeshLab
 {
     internal sealed class VisibilityHiddenRecord
     {
+        /// <summary>A renderer that stayed on for its shadow alone (VisibilityRendererSwitch), with the shadow mode it had.</summary>
+        [Serializable]
+        internal sealed class KeptShadow
+        {
+            public string renderer;
+            public int former;
+        }
+
         /// <summary>One object the tab turned off: its renderers, and what the list shows of it.</summary>
         [Serializable]
         internal sealed class Entry
@@ -22,10 +31,19 @@ namespace SashaRX.UnityMeshLab
             public string id;
             // The renderers turned off with it, by GlobalObjectId.
             public List<string> renderers = new List<string>();
+            // Those of them that were not turned off but left as casters of shadows only.
+            public List<KeptShadow> shadows = new List<KeptShadow>();
             // Its name and Hierarchy path when it was turned off.
             public string name, path;
             // What the run found ("Never seen", "Mostly hidden", ...), and when it was turned off (UTC, ISO 8601).
             public string state, when;
+
+            /// <summary>The shadow mode the renderer had before its shadow alone was kept; Shadows Only when that is not known.</summary>
+            internal ShadowCastingMode Former(string rendererId)
+            {
+                var kept = shadows.Find(s => s.renderer == rendererId);
+                return kept == null ? ShadowCastingMode.ShadowsOnly : (ShadowCastingMode)kept.former;
+            }
         }
 
         [Serializable]
@@ -61,7 +79,10 @@ namespace SashaRX.UnityMeshLab
                 if (saved?.entries == null || saved.entries.Exists(e => e == null || string.IsNullOrEmpty(e.id)))
                     throw new InvalidDataException("Invalid Visibility record entries.");
                 foreach (var entry in saved.entries)
-                    if (entry.renderers == null) entry.renderers = new List<string>();
+                {
+                    entry.renderers ??= new List<string>();
+                    entry.shadows ??= new List<KeptShadow>();
+                }
                 record.entries.AddRange(saved.entries);
             });
             record.keepOldFile = read == ProbeJsonRead.Unreadable;
@@ -98,8 +119,13 @@ namespace SashaRX.UnityMeshLab
             if (entry == null || string.IsNullOrEmpty(entry.id)) return;
             int at = entries.FindIndex(e => e.id == entry.id);
             if (at < 0) { entries.Add(entry); return; }
-            foreach (var rid in entries[at].renderers)
-                if (!entry.renderers.Contains(rid)) entry.renderers.Add(rid);
+            var before = entries[at];
+            foreach (var rid in before.renderers)
+            {
+                if (entry.renderers.Contains(rid)) continue;
+                entry.renderers.Add(rid);
+                entry.shadows.AddRange(before.shadows.FindAll(s => s.renderer == rid));
+            }
             entries[at] = entry;
         }
 
@@ -116,7 +142,11 @@ namespace SashaRX.UnityMeshLab
             if (at < 0) return false;
             var entry = entries[at];
             int before = entry.renderers.Count;
-            foreach (var rid in rendererIds) entry.renderers.Remove(rid);
+            foreach (var rid in rendererIds)
+            {
+                entry.renderers.Remove(rid);
+                entry.shadows.RemoveAll(s => s.renderer == rid);
+            }
             if (entry.renderers.Count == 0) { entries.RemoveAt(at); return true; }
             return entry.renderers.Count != before;
         }
@@ -131,6 +161,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var entry = new Entry { id = Rebind(e.id, oldGuid, newGuid), name = e.name, path = e.path, state = e.state, when = e.when };
                 foreach (var rid in e.renderers) entry.renderers.Add(Rebind(rid, oldGuid, newGuid));
+                foreach (var kept in e.shadows)
+                    entry.shadows.Add(new KeptShadow { renderer = Rebind(kept.renderer, oldGuid, newGuid), former = kept.former });
                 if (entries.FindIndex(x => x.id == entry.id) < 0) entries.Add(entry);
             }
         }
@@ -171,9 +203,11 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The entry for an object the tab turns off: its id and its renderers' ids, its name and path now. Null when the
-        /// object has no lasting id (its scene was never saved).
+        /// object has no lasting id (its scene was never saved). former: the shadow mode, by instance id, of each renderer
+        /// that stayed on for its shadow alone.
         /// </summary>
-        internal static Entry EntryFor(GameObject gameObject, IEnumerable<Renderer> renderers, string path, string state)
+        internal static Entry EntryFor(GameObject gameObject, IEnumerable<Renderer> renderers, string path, string state,
+            IReadOnlyDictionary<int, ShadowCastingMode> former = null)
         {
             string id = IdOf(gameObject);
             if (id == null) return null;
@@ -181,7 +215,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in renderers)
             {
                 string rid = IdOf(r);
-                if (rid != null && !entry.renderers.Contains(rid)) entry.renderers.Add(rid);
+                if (rid == null || entry.renderers.Contains(rid)) continue;
+                entry.renderers.Add(rid);
+                if (former != null && r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && former.TryGetValue(r.GetInstanceID(), out var mode))
+                    entry.shadows.Add(new KeptShadow { renderer = rid, former = (int)mode });
             }
             return entry;
         }

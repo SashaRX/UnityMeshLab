@@ -35,7 +35,8 @@ namespace SashaRX.UnityMeshLab
         public int samplesPerObject = 32;
         // An object seen at fewer than this share of its points is mostly hidden.
         public float mostlyHiddenShare = .1f;
-        // A face seen from behind counts (double-sided materials, foliage).
+        // A face seen from behind counts on every object. Off: only on one whose material draws both faces
+        // (VisibilityTarget.bothSides), as far as its settings tell.
         public bool backFaces;
         // Alpha-cutout materials (VisibilityCutout.IsCutout: the alpha-test queue, a clip switch or keyword) block the view
         // but where their texture's alpha is under the cutoff; off, they never block. Transparent ones (3000+) never do.
@@ -80,6 +81,86 @@ namespace SashaRX.UnityMeshLab
         // of 4 m/s against gravity 10 m/s² stays 0.8 s in the air, 4.4 m at a 5.5 m/s sprint; a fall faster than 9 m/s (4 m)
         // hurts.
         public float climbHeight = 2.1f, jumpGap = 4f, dropHeight = 4f;
+
+        /// <summary>The boxes of the tab's settings, each with its own way back to the defaults.</summary>
+        internal enum Part { Player, Places, Objects, Blockers }
+
+        internal bool IsDefault(Part part)
+        {
+            var d = new VisibilitySettings();
+            switch (part)
+            {
+                case Part.Player:
+                    return eyeHeight == d.eyeHeight && crouchEyeHeight == d.crouchEyeHeight && jumpHeight == d.jumpHeight
+                        && playerRadius == d.playerRadius && maxDistance == d.maxDistance && parkour == d.parkour
+                        && climbHeight == d.climbHeight && jumpGap == d.jumpGap && dropHeight == d.dropHeight;
+                case Part.Places:
+                    return denserAtEdges == d.denserAtEdges && edgeSpacing == d.edgeSpacing && viewpointSpacing == d.viewpointSpacing
+                        && walkIntoRooms == d.walkIntoRooms;
+                case Part.Objects:
+                    return layers == d.layers && staticOnly == d.staticOnly && lodParts == d.lodParts && mostlyHiddenShare == d.mostlyHiddenShare;
+                default:
+                    return cutoutOccludes == d.cutoutOccludes && terrainOccludes == d.terrainOccludes && glassClear == d.glassClear
+                        && doorsOpen == d.doorsOpen && string.Join(",", doorWords ?? d.doorWords) == string.Join(",", d.doorWords);
+            }
+        }
+
+        internal void Reset(Part part)
+        {
+            var d = new VisibilitySettings();
+            switch (part)
+            {
+                case Part.Player:
+                    (eyeHeight, crouchEyeHeight, jumpHeight) = (d.eyeHeight, d.crouchEyeHeight, d.jumpHeight);
+                    (playerRadius, maxDistance, parkour) = (d.playerRadius, d.maxDistance, d.parkour);
+                    (climbHeight, jumpGap, dropHeight) = (d.climbHeight, d.jumpGap, d.dropHeight);
+                    break;
+                case Part.Places:
+                    (denserAtEdges, walkIntoRooms) = (d.denserAtEdges, d.walkIntoRooms);
+                    (edgeSpacing, viewpointSpacing) = (d.edgeSpacing, d.viewpointSpacing);
+                    break;
+                case Part.Objects:
+                    (layers, staticOnly, lodParts, mostlyHiddenShare) = (d.layers, d.staticOnly, d.lodParts, d.mostlyHiddenShare);
+                    break;
+                default:
+                    (cutoutOccludes, terrainOccludes) = (d.cutoutOccludes, d.terrainOccludes);
+                    (glassClear, doorsOpen, doorWords) = (d.glassClear, d.doorsOpen, d.doorWords);
+                    break;
+            }
+        }
+
+        /// <summary>What the player does to get about, as a choice of the crouch, the jump and the parkour reach together.</summary>
+        internal enum Movement { Walks, WalksCrouchesJumps, ClimbsAndDrops, Own }
+
+        /// <summary>The movement the values amount to: one of the three, or the user's own.</summary>
+        internal Movement Moves
+        {
+            get
+            {
+                foreach (var movement in new[] { Movement.Walks, Movement.WalksCrouchesJumps, Movement.ClimbsAndDrops })
+                {
+                    var set = Clone();
+                    set.Move(movement);
+                    if (set.crouchEyeHeight == crouchEyeHeight && set.jumpHeight == jumpHeight && set.parkour == parkour
+                        && set.climbHeight == climbHeight && set.jumpGap == jumpGap && set.dropHeight == dropHeight)
+                        return movement;
+                }
+                return Movement.Own;
+            }
+        }
+
+        /// <summary>Sets the crouch, the jump and the parkour reach for the movement; Own leaves them. The eye height stays.</summary>
+        internal void Move(Movement movement)
+        {
+            if (movement == Movement.Own) return;
+            var d = new VisibilitySettings();
+            bool low = movement != Movement.Walks;
+            crouchEyeHeight = low ? d.crouchEyeHeight : 0f;
+            jumpHeight = low ? d.jumpHeight : 0f;
+            parkour = movement == Movement.ClimbsAndDrops;
+            // The reach plays no part without parkour, and stays as the user set it.
+            if (parkour) (climbHeight, jumpGap, dropHeight) = (d.climbHeight, d.jumpGap, d.dropHeight);
+        }
 
         public VisibilitySettings Clone()
         {
@@ -153,6 +234,10 @@ namespace SashaRX.UnityMeshLab
         // Some of the judged triangles do not block the view (glass, an open door): a render, which draws only blocking ones,
         // can miss it.
         internal bool seeThrough;
+        // A material of it draws both faces (VisibilityScene.BothSides): a face seen from behind counts.
+        internal bool bothSides;
+        // It, or a renderer it is judged by, carries a static flag. Without one it may move into view, or away, in the game.
+        internal bool isStatic;
     }
 
     internal sealed partial class VisibilityScene
@@ -173,7 +258,14 @@ namespace SashaRX.UnityMeshLab
         // ReleaseGeometry.
         public Vector3[] eyes = Array.Empty<Vector3>();
         public float spacingUsed;
-        public readonly List<string> notes = new List<string>();
+        // What the run read and took as open, and what of it makes the result worse than it could be (meshes left out, holes
+        // not read, places further apart): the second is the user's to act on.
+        public readonly List<string> notes = new List<string>(), warnings = new List<string>();
+        // Every renderer the run read, by instance id, with a hash of what of it bears on the view (ViewSignature), and every
+        // material with how it blocks (SurfaceSignature): whether a later edit changes any of it (VisibilitySceneChanges).
+        // Null in a result kept from an earlier session: not known.
+        internal Dictionary<int, int> readRenderers = new Dictionary<int, int>();
+        internal Dictionary<int, string> readMaterials = new Dictionary<int, string>();
 
         const int TerrainGridMax = 512;
 
@@ -241,6 +333,9 @@ namespace SashaRX.UnityMeshLab
             /// <summary>Why there is nothing to work on; null while the read goes well.</summary>
             internal string Error { get; private set; }
 
+            /// <summary>The read failed for want of a place the player walks: the scene rules (the player layer) may be why.</summary>
+            internal bool NoWalking { get; private set; }
+
             /// <summary>
             /// The objects' triangles, then the terrains': a step each, its value the share done. An object destroyed between
             /// two steps is left out. Dispose (also of a read given up half-way) drops the mesh cache and the baked mesh.
@@ -287,10 +382,14 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 AddNotes(scene, unreadable, reader);
+                scene.readMaterials = reader.surfaces;
                 // The triangles are put together on a worker (Places): a level's run to hundreds of megabytes, whose copies
                 // held the editor in one step.
                 gathered = collected;
-                if (scene.targets.Count == 0) Error = "No renderers to judge in the open scenes (check Layers and Static only).";
+                if (scene.targets.Count == 0)
+                    Error = settings.staticOnly
+                        ? "Nothing to judge: Static only is on, and no object of the open scenes on the chosen Layers is marked static."
+                        : "Nothing to judge: the open scenes have no object with a mesh, turned on, on the chosen Layers.";
             }
 
             // What Objects read, put together by Places.
@@ -306,7 +405,17 @@ namespace SashaRX.UnityMeshLab
                     path = PathOf(go.transform), gameObject = go, renderers = listed.all, group = listed.group, groupRest = listed.groupRest,
                     groupParts = listed.groupParts,
                 };
+                Note(listed.all);
+                Note(listed.groupRest);
                 AddTarget(scene, target, listed.judged, listed.isTarget, reader, into, unreadable, ref baked);
+            }
+
+            // The renderers read, as they stand (Listing took each: on, on a wanted layer).
+            void Note(Renderer[] renderers)
+            {
+                if (renderers == null) return;
+                foreach (var r in renderers)
+                    if (r != null) scene.readRenderers[r.GetInstanceID()] = ViewSignature(r).GetHashCode();
             }
 
             /// <summary>
@@ -319,6 +428,7 @@ namespace SashaRX.UnityMeshLab
                 var read = new WalkingRead(settings, inSteps: false, reader.Walls);
                 read.Drain();
                 walking = read.Walking;
+                NoWalking = read.Error != null;
                 Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
             }
 
@@ -343,6 +453,7 @@ namespace SashaRX.UnityMeshLab
                     walkingRead = null;
                 }
                 walking = read.Walking;
+                NoWalking = read.Error != null;
                 Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
             }
 
@@ -380,7 +491,8 @@ namespace SashaRX.UnityMeshLab
                 scene.floor = layout.floor;
                 scene.floorSpacing = layout.edgeSpacing;
                 if (layout.widened)
-                    scene.notes.Add($"The NavMesh gave more than {settings.maxViewpoints} places; spacing widened to {PlaceSpacing(layout)}.");
+                    scene.warnings.Add($"The level is too large for the Place limit ({settings.maxViewpoints:N0}): the places stand further apart, " +
+                        $"{PlaceSpacing(layout)}, and an object seen only through a small gap can be missed. Raise Place limit under Fine-tuning for a closer look.");
                 scene.ground = layout.places;
                 placed = scene.ground != null;
             }
@@ -393,7 +505,7 @@ namespace SashaRX.UnityMeshLab
         static void AddNotes(VisibilityScene scene, List<string> unreadable, Reader reader)
         {
             if (unreadable.Count > 0)
-                scene.notes.Add($"{unreadable.Count} object(s) skipped, their meshes cannot be read: " +
+                scene.warnings.Add($"{unreadable.Count} object(s) left out, their meshes cannot be read: they are not listed and do not block the view: " +
                     string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : ""));
             if (reader.doors.Count > 0)
                 scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
@@ -405,8 +517,8 @@ namespace SashaRX.UnityMeshLab
                     ? $"{cutout.cutout.Count} cutout material(s), the view passes through their holes: " + Sample(cutout.cutout)
                     : $"{cutout.cutout.Count} cutout material(s) taken as see-through (Cutout blocks the view is off): " + Sample(cutout.cutout));
             if (cutout.unread.Count > 0)
-                scene.notes.Add($"{cutout.unread.Count} cutout material(s) let the view through, their holes cannot be read (a texture " +
-                    "that cannot be read, an atlas cell picked per object): " + Sample(cutout.unread));
+                scene.warnings.Add($"{cutout.unread.Count} cutout material(s) let the view through whole, their holes cannot be read (a texture " +
+                    "that cannot be read, an atlas cell picked per object), so more can show as Visible than is: " + Sample(cutout.unread));
         }
 
         // An object of the open scenes as a run takes it: a LODGroup (every LOD's renderers, judged by its first LOD with any),
@@ -588,6 +700,9 @@ namespace SashaRX.UnityMeshLab
             readonly Dictionary<Material, bool> clear = new Dictionary<Material, bool>();
             // The cutout materials' masks, read as they are met.
             public readonly VisibilityCutout cutout = new VisibilityCutout();
+            // Every material met, by instance id, with how it blocks the view.
+            public readonly Dictionary<int, string> surfaces = new Dictionary<int, string>();
+            readonly Dictionary<Material, bool> bothSides = new Dictionary<Material, bool>();
             // Names for the notes: the doors' objects, the glass materials.
             public readonly SortedSet<string> doors = new SortedSet<string>(StringComparer.Ordinal), glass = new SortedSet<string>(StringComparer.Ordinal);
 
@@ -632,6 +747,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     isGlass = settings.glassClear && (rules.IsGlass(material) || SetUpTransparent(material));
                     clear[material] = isGlass;
+                    surfaces[material.GetInstanceID()] = SurfaceSignature(material);
                     if (isGlass) glass.Add(material.name);
                 }
                 if (isGlass || material.renderQueue >= (int)RenderQueue.Transparent) return VisibilityCutout.Clear;
@@ -641,20 +757,51 @@ namespace SashaRX.UnityMeshLab
                 return VisibilityCutout.Clear;
             }
 
-            // A material the pipeline draws as transparent whatever queue it was given: URP's _Surface 1, HDRP's _SurfaceType 1,
-            // or a "Transparent" RenderType tag.
-            static bool SetUpTransparent(Material material)
+            /// <summary>Whether one of the materials draws both faces, each asked once.</summary>
+            public bool BothSides(Material[] materials)
             {
-                if (material.HasProperty("_Surface") && material.GetFloat("_Surface") > .5f) return true;
-                if (material.HasProperty("_SurfaceType") && material.GetFloat("_SurfaceType") > .5f) return true;
-                return string.Equals(material.GetTag("RenderType", false, ""), "Transparent", StringComparison.OrdinalIgnoreCase);
+                foreach (var material in materials)
+                {
+                    if (material == null) continue;
+                    if (!bothSides.TryGetValue(material, out bool both)) bothSides[material] = both = VisibilityScene.BothSides(material);
+                    if (both) return true;
+                }
+                return false;
             }
 
             /// <summary>Whether a collider of the scene stops the player in a NavMesh built from the colliders: not an open door's.</summary>
             public bool Walls(Collider collider) => !Open(collider.transform);
         }
 
-        static bool Renderable(Renderer r)
+        // A material the pipeline draws as transparent whatever queue it was given: URP's _Surface 1, HDRP's _SurfaceType 1,
+        // or a "Transparent" RenderType tag.
+        static bool SetUpTransparent(Material material)
+        {
+            if (material.HasProperty("_Surface") && material.GetFloat("_Surface") > .5f) return true;
+            if (material.HasProperty("_SurfaceType") && material.GetFloat("_SurfaceType") > .5f) return true;
+            return string.Equals(material.GetTag("RenderType", false, ""), "Transparent", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Where a shader keeps which face it leaves undrawn, and a switch that draws both.
+        static readonly string[] CullNames = { "_Cull", "_CullMode", "_CullingMode" };
+        static readonly string[] BothSidesNames = { "_DoubleSidedEnable", "_TwoSided", "_DoubleSided", "_DoubleSidedMode" };
+
+        /// <summary>
+        /// Whether the material shows a face from behind, as its settings tell: a cull mode that is not the back's, or a
+        /// double-sided switch. A shader that culls nothing with no property for it cannot be told
+        /// (VisibilitySettings.backFaces covers it).
+        /// </summary>
+        internal static bool BothSides(Material material)
+        {
+            if (material == null) return false;
+            foreach (var name in CullNames)
+                if (material.HasProperty(name) && Mathf.RoundToInt(material.GetFloat(name)) != (int)CullMode.Back) return true;
+            foreach (var name in BothSidesNames)
+                if (material.HasProperty(name) && material.GetFloat(name) > .5f) return true;
+            return false;
+        }
+
+        internal static bool Renderable(Renderer r)
         {
             if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) return false;
             if (r.shadowCastingMode == ShadowCastingMode.ShadowsOnly) return false;
@@ -662,7 +809,7 @@ namespace SashaRX.UnityMeshLab
             return r is SkinnedMeshRenderer skinned && skinned.sharedMesh != null;
         }
 
-        static bool Wanted(GameObject go, VisibilitySettings settings)
+        internal static bool Wanted(GameObject go, VisibilitySettings settings)
         {
             if (go.CompareTag("EditorOnly") || (go.hideFlags & HideFlags.HideInHierarchy) != 0) return false;
             return (settings.layers & (1 << go.layer)) != 0;
@@ -891,6 +1038,8 @@ namespace SashaRX.UnityMeshLab
             target.vertexStart = vertexStart;
             target.vertexEnd = gathered.vertexCount;
             target.seeThrough = seeThrough;
+            target.isStatic = target.gameObject.isStatic || target.group != null && target.group.isStatic
+                || Array.Exists(judged, r => r != null && r.gameObject.isStatic);
             scene.targets.Add(target);
         }
 
@@ -921,6 +1070,7 @@ namespace SashaRX.UnityMeshLab
                 surfaces = new int[submeshes.Length][], target = target,
             };
             var materials = r.sharedMaterials;
+            if (target != null && reader.BothSides(materials)) target.bothSides = true;
             bool open = reader.Open(r.transform);
             // The UVs are read for the first cutout submesh; without them its holes are not known, and its cutout triangles let
             // the view through, as with cutout off.
@@ -1432,35 +1582,30 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Whether the editor's object changes can alter what a run read: anything but a property change of a renderer the
-        /// tab itself turned on or off whose view signature (ViewSignature) is still the one recorded with the toggle.
+        /// What of a renderer, besides being shown at all (on, its shadow mode not Shadows Only), bears on the view: its
+        /// materials and a skinned one's mesh.
         /// </summary>
-        internal static bool Outdated(ref ObjectChangeEventStream stream, Dictionary<int, string> toggled)
-        {
-            for (int i = 0; i < stream.length; i++)
-            {
-                if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
-                {
-                    stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                    if (toggled != null && toggled.TryGetValue(properties.instanceId, out var signature)
-                        && EditorUtility.InstanceIDToObject(properties.instanceId) is Renderer renderer && ViewSignature(renderer) == signature)
-                        continue;
-                }
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>What of a renderer, besides being on, bears on the view: its materials, shadow mode and a skinned one's mesh.</summary>
         internal static string ViewSignature(Renderer renderer)
         {
-            var parts = new List<string> { renderer.shadowCastingMode.ToString() };
+            var parts = new List<string>();
             // A skinned renderer holds its mesh itself (a MeshRenderer's is on its MeshFilter, another component's change).
             if (renderer is SkinnedMeshRenderer skinned)
                 parts.Add(skinned.sharedMesh == null ? "mesh:0" : "mesh:" + skinned.sharedMesh.GetInstanceID());
             foreach (var material in renderer.sharedMaterials)
                 parts.Add(material == null ? "0" : material.GetInstanceID() + ":" + material.renderQueue);
             return string.Join("|", parts);
+        }
+
+        /// <summary>What of a material bears on the view: whether it blocks, where its holes are cut, which faces it shows.</summary>
+        internal static string SurfaceSignature(Material material)
+        {
+            string surface = material.renderQueue + "|" + (SetUpTransparent(material) ? "clear" : "") + "|" + (BothSides(material) ? "both" : "");
+            if (!VisibilityCutout.IsCutout(material)) return surface;
+            var (texture, property) = VisibilityCutout.AlphaTexture(material);
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            return string.Join("|", surface, VisibilityCutout.Cutoff(material).ToString("R", invariant),
+                VisibilityCutout.ColourAlpha(material).ToString("R", invariant),
+                texture == null ? "" : texture.GetInstanceID() + "|" + VisibilityCutout.Tiling(material, property).ToString("F4"));
         }
 
         internal static string PathOf(Transform t)
