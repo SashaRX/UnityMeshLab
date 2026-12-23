@@ -1,5 +1,9 @@
-// PivotTool.Meshes.cs — what reStruct writes into the FBX at once: a mesh split into its elements, meshes merged, a scale
-// baked, a leaning part made straight.
+// PivotTool.Meshes.cs — reStruct's part Meshes: what is written into the FBX the moment its button is pressed. A mesh
+// split into its elements, meshes merged, a scale baked, a leaning part straightened (and, in PivotTool.Elements.cs,
+// picked elements taken out).
+//
+// Every button is there for the row picked in the tree and says under itself what it does to that row, or why it cannot.
+// What stops them all alike (edits of the tree that wait, Prefab Mode, a mesh with unsaved changes) is said once, on top.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,28 +14,147 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class PivotTool
     {
-        const string SplitTooltip =
-            "Splits the picked node's mesh into its elements (the pieces whose polygons share no point) in the FBX, up to 64 of them: each becomes a mesh of its " +
-            "own on a new child named {name}_Part{N}, at the node's place, with its materials and its polygons, UVs, normals and colours as the " +
-            "file has them. The node stays as the parts' container, without a mesh. What used the node's mesh, renderer or filter in scenes " +
-            "and prefabs is named in the result. The file cannot be undone.";
-
-        string SplitBlockedBy(PivotHierarchyDraft.Item item)
+        void DrawMeshesPart()
         {
-            if (item.source < 0 || !item.hasMesh) return "Pick a node that shows a mesh";
-            if (item.source == 0)
-                return "The model's root shows this mesh: with parts below it Unity would take another node as the root. Put the mesh on a child node first";
-            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
+            DrawMeshesBlock();
+            UiSection.Draw("Change the meshes", () =>
+            {
+                var item = PickedRow ?? draft.Root;
+                DrawWrite("Split Elements", SplitTooltip, $"'{Short(item.name)}' becomes one node per element (separate piece) of its mesh.",
+                    SplitProblem(item), WriteNowBlockedBy(item.source), () => StartSplit(item.source));
+                if (item.source == 0 && item.hasMesh) DrawRootMeshWay();
+
+                var others = MergedAway();
+                DrawWrite(others.Count > 0 ? $"Merge {others.Count + 1} Meshes" : "Merge Meshes", MergeTooltip,
+                    $"{Listed(others.Select(id => draft.Items[id].name))} {(others.Count == 1 ? "goes" : "go")} into '{Short(item.name)}', which stays: the row clicked last.",
+                    MergeProblem(item, others), WriteNowBlockedBy(others.Select(id => draft.Items[id].source).Append(item.source).ToArray()),
+                    () => StartMerge(item.source, others.Select(id => draft.Items[id].source).ToList()));
+
+                DrawWrite("Bake Scale", BakeScaleTooltip, item.source == 0
+                        ? $"The scale {ScaleWords(SetScale(item))} the prefab or the scene gives the model goes into the FBX; it looks as before."
+                        : $"The scale {ScaleWords(SetScale(item))} of '{Short(item.name)}' goes into its mesh; it looks as before.",
+                    BakeScaleProblem(item), WriteNowBlockedBy(item.source), () => StartBakeScale(item.source));
+            }, "Each button changes the FBX at once, for the row picked in the tree.", "reStruct.Meshes");
+            DrawResult(Place.Meshes);
+            UiSection.Gap();
+            DrawStraighten();
+            DrawResult(Place.Straighten);
+            UiSection.Gap();
+            DrawElements();
+            DrawResult(Place.Elements);
+        }
+
+        // What stops every button of the part, with the way out where there is one.
+        void DrawMeshesBlock()
+        {
+            // A job in flight is seen in the strip under the window, and ends by itself.
+            if (JobBlockedBy != null || ReadingBlockedBy != null || MeshesBlockedBy is not string why) return;
+            UiStatus.Line(UiState.Warning, why);
+            if (draft.Changed && UiActions.Button("Go to " + TreePart, "Shows the edits of the tree with Apply Names & Hierarchy and Revert."))
+                ShowPart(Part.Tree);
+            UiSection.Gap();
+        }
+
+        // A button that writes the FBX at once, and under it what it does to the picked row, or why it cannot be pressed for it.
+        void DrawWrite(string label, string tooltip, string does, string problem, string blocked, Action start)
+        {
+            if (UiActions.Button(label, tooltip, UiRole.Overwrite, problem ?? blocked)) Later(() => start());
+            UiStatus.Note(problem ?? does);
+        }
+
+        // Names in a line, no more than fit there.
+        static string Listed(IEnumerable<string> names)
+        {
+            var all = names.ToList();
+            return string.Join(", ", all.Take(3).Select(n => $"'{Short(n)}'")) + (all.Count > 3 ? $" and {all.Count - 3} more" : "");
+        }
+
+        // Why no mesh can be changed now, whichever row is picked; null when one can.
+        string MeshesBlockedBy
+        {
+            get
+            {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            if (CopyBlockedBy(new[] { item.source }) is string copyBlock) return copyBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
-            return null;
+                if (JobBlockedBy != null) return JobBlockedBy;
+                if (ReadingBlockedBy != null) return ReadingBlockedBy;
+                if (draft != null && draft.Changed)
+                    return $"{draft.ChangeCount} edit(s) of the tree wait: write them first (Apply Names & Hierarchy) or press Revert, both in {TreePart}";
+                return EditBlockedBy;
 #else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+                return NoExporter;
 #endif
+            }
+        }
+
+        string WriteNowBlockedBy(params int[] nodes) => MeshesBlockedBy ?? CopyBlockedBy(nodes);
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        /// <summary>
+        /// One change of the meshes, written into the FBX: <paramref name="doing"/> while it runs, then what came of it under its
+        /// own box, <paramref name="failed"/> with the reason or <paramref name="done"/> with the files updated to fit.
+        /// </summary>
+        void RunMeshWrite(Place at, string doing, Func<FbxNodeRename.Outcome> change, string failed, Func<FbxNodeRename.Outcome, string> done, string backupOf,
+            FbxNodeRename.IAhead ahead = null)
+        {
+            string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
+            FbxNodeRename.Outcome outcome = null;
+            string backupBefore = FileBackup.Last;
+            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"{doing} in {file}", change, took => outcome = took, ahead)
+                .Then((_, error) =>
+                {
+                    bool written = outcome?.Done == true || FbxNodeRename.WrittenBefore(error);
+                    if (error is OperationCanceledException || (error == null && outcome == null)) Say(at, UiState.NotRun, "Cancelled: nothing was written", true);
+                    else if (error != null)
+                    {
+                        Say(at, UiState.Error, written
+                            ? $"The FBX is written, but bringing it back into Unity failed: {error.Message}. See the Console"
+                            : $"{failed}: {error.Message}", true);
+                        UvtLog.Error("[reStruct] " + error);
+                    }
+                    else if (!outcome.Done) Say(at, UiState.Error, $"{failed}: {outcome.refusal}", true);
+                    else Say(at, outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok, done(outcome) + Updated(outcome) + Warned(outcome), true);
+                    if (FileBackup.Last != backupBefore) TookBackup(FileBackup.Last, $"{backupOf} in '{file}'");
+                    if (written && target != null && target.fbxPath == modelPath)
+                    {
+                        // The node a pivot was placed on is another now: the point would stand elsewhere on it.
+                        if (Placed) resultLine += "; the new pivot placed before it was not written: place it again";
+                        pivot = Vector3.zero;
+                        leastBox = null;
+                        draft = null;
+                        DropElements();
+                    }
+                    if (written) Context?.RefreshShown();
+                    stale = true;
+                    Repaint();
+                    SceneView.RepaintAll();
+                }));
+        }
+#endif
+
+        // The file's path of a node (escaped names with their ordinals), as the FBX writes look nodes up.
+        string FilePath(int node) => CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[node].model);
+
+        // ── Split ──
+
+        const string SplitTooltip =
+            "Each element of the mesh (a piece whose polygons touch no other piece's), up to 64 of them, becomes a mesh of its own on a new node {name}_Part{N} " +
+            "under the picked one, at the same place, with its materials, UVs, normals and colours. The picked node stays, without a mesh.\n\n" +
+            "Scenes and prefabs that use the node's mesh themselves are named in the result. Undo does not take the file back (Show Backup).";
+
+        string SplitProblem(PivotHierarchyDraft.Item item)
+            => item.source < 0 || !item.hasMesh ? $"'{Short(item.name)}' shows no mesh: click a node that does"
+                : item.source == 0 ? RootMeshProblem : null;
+
+        const string RootMeshProblem = "The model is a single object, so its mesh stands on the root and nothing can stand beside it.";
+
+        // A file with one object: Unity makes that object the root. An import setting gives the file a root of its own, and the
+        // mesh a node below it. It is the user's to turn on: the mesh's object is another one then, in every scene.
+        void DrawRootMeshWay()
+        {
+            UiStatus.Note("To give the mesh a node of its own, turn on Preserve Hierarchy in the FBX's import settings (tab Model) and press Apply there. " +
+                "Then look over the copies in your scenes: materials and components changed on them may have to be set again.");
+            if (UiActions.Button("Open Import Settings", $"Opens the import settings of '{System.IO.Path.GetFileName(target.fbxPath)}' in a window of their own. Changes nothing."))
+                EditorUtility.OpenPropertyEditor(AssetDatabase.LoadMainAssetAtPath(target.fbxPath));
         }
 
         void StartSplit(int source)
@@ -39,138 +162,79 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source);
-            if (item == null || SplitBlockedBy(item) != null) return;
-            string modelPath = target.fbxPath;
-            // The file's path of the node (escaped names with their ordinals), as the FBX writes look nodes up.
-            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
-            string name = target.nodes[source].name;
-            FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Splitting '{name}' into its elements in {System.IO.Path.GetFileName(modelPath)}",
-                    () => FbxNodeRename.SplitElements(modelPath, path), took => outcome = took)
-                .Then((_, error) =>
-                {
-                    if (error is OperationCanceledException) { resultState = UiState.NotRun; resultLine = "Stopped: the file was not changed"; }
-                    else if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"'{name}' was not split: {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not split: {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"'{name}' split into {outcome.renamed} element(s); {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    draft = null;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
+            if (item == null || SplitProblem(item) != null || WriteNowBlockedBy(source) != null) return;
+            string modelPath = target.fbxPath, path = FilePath(source), name = target.nodes[source].name;
+            RunMeshWrite(Place.Meshes, $"Splitting '{name}' into its elements", () => FbxNodeRename.SplitElements(modelPath, path),
+                $"'{name}' was not split", outcome => $"'{name}' is split into {outcome.renamed} element(s)", $"'{name}' split");
 #endif
         }
 
-        const string AlignTooltip =
-            "Turns the picked node onto the least box of its own mesh, in the FBX: the node's rotation takes the box's turn and the mesh's " +
-            "points, normals and tangents turn back, so the mesh stands square with its node. Nothing moves in the scene: its children " +
-            "keep their places. Refused for a skinned, shared or animated mesh, a node scaled differently along its axes, and where a scene " +
-            "or prefab sets, adds to or places what the turn would move.";
+        // ── Merge ──
 
-        const string TurnTooltip =
-            "Turns the picked part itself so that it stands square with the model's axes, in the FBX: its mesh is made square with the " +
-            "least box of its own mesh, and its node takes the model's axes, so the part turns in the scene (by the least turn), its " +
-            "children with it. Refused for a LOD level (it would part from its other levels), a mirrored node, and where a scene or " +
-            "prefab places the node itself.";
+        const string MergeTooltip =
+            "Puts the meshes of the rows picked together (Ctrl / Cmd or Shift + click) into the mesh of the row clicked last: polygons with their UVs, normals " +
+            "and colours, each on its own material, where they are now. That node keeps its name; the other nodes leave the FBX.\n\n" +
+            "Not possible for nodes with children, skinned meshes, a mesh several nodes show, LODs of different levels, and where a scene or prefab uses what " +
+            "would leave. Undo does not take the file back (Show Backup).";
 
-        string AlignBlockedBy(bool toWorld)
+        // The rows picked beside the one that stays, in the tree's order.
+        List<int> MergedAway() => draft.Walk().Select(w => w.item.id).Where(id => id != selectedItem && picked.Contains(id)).ToList();
+
+        string MergeProblem(PivotHierarchyDraft.Item item, List<int> others)
         {
-            if (edited <= 0) return "Pick a part of the model: its root stands for the file";
-            if (!Node.hasMesh) return $"'{Node.name}' shows no mesh of its own";
-            if (!toWorld && leastBox is MeshGeometry.OrientedBounds box && !MinimalBox.IsTurned(box))
-                return $"The least box is along the axes of '{Node.name}' already: nothing to turn";
-            if (draft != null && draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            if (CopyBlockedBy(new[] { edited }) is string copyBlock) return copyBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
-            return null;
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
+            if (others.Count == 0) return "Ctrl / Cmd + click several mesh rows: they go into the one clicked last.";
+            foreach (var at in others.Select(id => draft.Items[id]).Append(item))
+                if (at.source <= 0 || !at.hasMesh) return $"'{Short(at.name)}' shows no mesh to merge: Ctrl / Cmd + click it to leave it out";
+            int level = MeshNaming.LodIndex(item.name);
+            var otherLevel = others.Select(id => draft.Items[id]).FirstOrDefault(i => MeshNaming.LodIndex(i.name) != level);
+            if (otherLevel != null) return $"'{Short(otherLevel.name)}' and '{Short(item.name)}' are of different LOD levels";
+            var parent = others.Select(id => draft.Items[id]).FirstOrDefault(i => i.children.Count > 0);
+            return parent != null ? $"'{Short(parent.name)}' has nodes below it, which would go with it: move them out first ({TreePart})" : null;
         }
 
-        void StartAlign(bool toWorld)
+        void StartMerge(int kept, List<int> others)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || edited <= 0 || edited >= target.nodes.Count || AlignBlockedBy(toWorld) != null) return;
-            string modelPath = target.fbxPath, name = Node.name;
-            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, Node.model);
-            string verb = toWorld ? "turned to the model's axes" : "aligned to its least box";
-            FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Turning '{name}' in {System.IO.Path.GetFileName(modelPath)}",
-                    () => FbxNodeRename.AlignToBox(modelPath, path, toWorld), took => outcome = took)
-                .Then((_, error) =>
-                {
-                    if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"'{name}' was not {verb}: {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"'{name}' was not {verb}: {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"'{name}' {verb}; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    leastBox = null;
-                    draft = null;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
+            if (target == null || draft == null || others.Count == 0 || others.Append(kept).Any(o => o <= 0 || o >= target.nodes.Count)
+                || WriteNowBlockedBy(others.Append(kept).ToArray()) != null) return;
+            string modelPath = target.fbxPath, name = target.nodes[kept].name, keptPath = FilePath(kept);
+            var otherPaths = others.Select(FilePath).ToList();
+            RunMeshWrite(Place.Meshes, $"Merging {otherPaths.Count} mesh(es) into '{name}'", () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths),
+                $"Nothing merged into '{name}'", _ => $"{otherPaths.Count} mesh(es) merged into '{name}'", $"meshes merged into '{name}'");
 #endif
         }
+
+        // ── Bake Scale ──
 
         const string BakeScaleTooltip =
-            "Bakes the picked node's scaling into its mesh, in the FBX: the node's scale becomes 1 and its mesh's points, normals and " +
-            "tangents take the size instead, so the part looks as it did; its children keep their places. Refused for the root, a node " +
-            "at scale 1 or mirrored, a skinned, shared or animated mesh, a parent scaled differently along its axes, and where a scene or " +
-            "prefab sets, adds to or places what the bake would change.\n\n" +
-            "On the root: bakes the scale the prefab (or the scene) gives the model into the FBX. The model's points and its nodes' " +
-            "positions grow by it, the prefab holds the model at scale 1 again, and what the prefab added to it (child objects, " +
-            "box/sphere/capsule colliders, a LODGroup) is resized to stand as before. Where the scene, or a prefab nesting the prefab, " +
-            "scales it again, that scale stays there divided by the one baked, in every scene and prefab, so every instance looks as " +
-            "before (a prefab at scale 1 under a scaled scene instance: the instance's scale is baked and the prefab takes its inverse). " +
-            "Refused for a baked scale that differs along its axes, a model used by another prefab or scene, skinned meshes and sidecar data.";
+            "Gives the picked node the scale 1: its mesh takes the size instead, so it looks as before and its children keep their places.\n\n" +
+            "On the root it takes the scale the prefab or the scene gives the model: the whole model takes the size in the FBX, the prefab holds it at scale 1, " +
+            "and every copy in scenes and prefabs looks as before. Only for the same scale along every axis, and a model no other prefab or scene uses.\n\n" +
+            "Not possible for a mirrored node, a skinned or animated mesh, a mesh several nodes show, a parent scaled differently along its axes, and where a scene " +
+            "or prefab sets what would change. Undo does not take the file back (Show Backup).";
 
-        string BakeScaleBlockedBy(PivotHierarchyDraft.Item item)
+        // The scale Bake Scale takes: a node's own, the root's as the prefab or the scene sets it over the file's.
+        Vector3 SetScale(PivotHierarchyDraft.Item item)
         {
-            if (item.source < 0) return "Pick a node of the model";
-            var node = item.source == 0 ? target.instance : target.nodes[item.source].model;
-            if (node == null) return "Pick a node of the model";
-            var scale = item.source == 0 ? Vector3.Scale(node.localScale, Inverse(target.nodes[0].model.localScale)) : node.localScale;
-            if (Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1))
-                return $"'{node.name}' is at scale 1 already: nothing to bake";
-            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            if (CopyBlockedBy(new[] { item.source }) is string copyBlock) return copyBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
-            return null;
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
+            if (item.source < 0) return Vector3.one;
+            if (item.source > 0) return target.nodes[item.source].model.localScale;
+            return Vector3.Scale(target.instance.localScale, Inverse(target.nodes[0].model.localScale));
+        }
+
+        static bool IsOne(Vector3 scale) => Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1);
+
+        static string ScaleWords(Vector3 scale)
+            => Mathf.Approximately(scale.x, scale.y) && Mathf.Approximately(scale.y, scale.z) ? $"{scale.x:0.###}" : $"({scale.x:0.###}, {scale.y:0.###}, {scale.z:0.###})";
+
+        string BakeScaleProblem(PivotHierarchyDraft.Item item)
+        {
+            if (item.source < 0) return $"'{Short(item.name)}' is not in the FBX yet: write it first ({TreePart})";
+            if (!IsOne(SetScale(item))) return null;
+            // The Inspector shows the file's own scale on the root (100 from Blender): saying it is 1 would contradict it.
+            var ofFile = target.nodes[0].model.localScale;
+            return item.source > 0 ? $"'{Short(item.name)}' has the scale 1 already."
+                : IsOne(ofFile) ? "The model has the scale 1 already."
+                : $"The scale {ScaleWords(ofFile)} comes from the FBX itself. On the root, Bake Scale only takes a scale set in the prefab or the scene.";
         }
 
         static Vector3 Inverse(Vector3 scale) => new Vector3(1 / scale.x, 1 / scale.y, 1 / scale.z);
@@ -180,100 +244,67 @@ namespace SashaRX.UnityMeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (target == null || draft == null || source < 0 || source >= target.nodes.Count) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source);
-            if (item == null || BakeScaleBlockedBy(item) != null) return;
-            string modelPath = target.fbxPath, name = target.nodes[source].name;
-            string path = CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, target.nodes[source].model);
+            if (item == null || BakeScaleProblem(item) != null || WriteNowBlockedBy(source) != null) return;
+            string modelPath = target.fbxPath, name = target.nodes[source].name, path = FilePath(source);
             var instance = target.instance;
-            FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Baking the scale of '{name}' in {System.IO.Path.GetFileName(modelPath)}",
-                    () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path), took => outcome = took,
-                    source == 0 ? FbxNodeRename.BakeModelScaleAhead(modelPath, instance) : null)
-                .Then((_, error) =>
-                {
-                    if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"The scale of '{name}' was not baked: {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"The scale of '{name}' was not baked: {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = (source == 0 ? $"The scale of '{name}' baked into the FBX; {outcome.rebound.Count} scene/prefab file(s) updated to show it as before"
-                            : $"The scale of '{name}' baked into its mesh; {outcome.rebound.Count} scene/prefab file(s) rebound")
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    leastBox = null;
-                    draft = null;
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
+            RunMeshWrite(Place.Meshes, $"Baking the scale of '{name}'",
+                () => source == 0 ? FbxNodeRename.BakeModelScale(modelPath, instance) : FbxNodeRename.BakeScale(modelPath, path),
+                $"The scale of '{name}' was not baked", _ => source == 0 ? $"The scale of '{name}' is baked into the FBX" : $"The scale of '{name}' is baked into its mesh",
+                $"scale of '{name}' baked", source == 0 ? FbxNodeRename.BakeModelScaleAhead(modelPath, instance) : null);
 #endif
         }
 
-        const string MergeTooltip =
-            "Puts the meshes of the rows picked with Ctrl / Cmd + click into the mesh of the picked node, in the FBX: their polygons with " +
-            "their UVs, normals and colours, where the file shows them, each on its own material (the picked node takes the materials it " +
-            "lacks). The picked node and its mesh keep their names and IDs; the other nodes leave the file. Refused for nodes with children " +
-            "(move them out first), skinned or shared meshes, LOD levels mixed, and where a scene or prefab refers to what leaves.";
+        // ── Straighten a part ──
 
-        string MergeBlockedBy(PivotHierarchyDraft.Item item)
+        const string StraightenTooltip =
+            "For a part that leans in its file, or whose axes do not follow its shape. The smallest box around the part shows how it leans; the part, or only its axes, " +
+            "is then turned to that box.";
+
+        const string AlignTooltip =
+            "Turns the part's axes to its smallest box. The part itself does not move in the scene, and its children keep their places.\n\n" +
+            "Not possible for a skinned or animated mesh, a mesh several nodes show, a node scaled differently along its axes, and where a scene or prefab sets what " +
+            "would turn. Undo does not take the file back (Show Backup).";
+
+        const string TurnTooltip =
+            "Turns the part itself, with its children, by the least turn that sets it straight with the model's axes. It is seen turned in every scene.\n\n" +
+            "Not possible for a LOD (it would part from its other levels), a mirrored node, and where a scene or prefab places the part itself. " +
+            "Undo does not take the file back (Show Backup).";
+
+        void DrawStraighten()
         {
-            if (item.source <= 0 || !item.hasMesh) return "Pick the node to keep: one below the root that shows a mesh";
-            if (mergePicked.Count == 0) return "Ctrl / Cmd + click the other mesh nodes whose meshes go into the picked one";
-            var notMesh = mergePicked.Select(id => draft.Items[id]).FirstOrDefault(i => i.source < 0 || !i.hasMesh);
-            if (notMesh != null) return $"'{notMesh.name}' shows no mesh of the model";
-            if (draft.Changed) return "Apply or revert the hierarchy edits first: one change of the file at a time";
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (JobBlockedBy != null) return JobBlockedBy;
-            if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            if (CopyBlockedBy(mergePicked.Select(id => draft.Items[id].source).Prepend(item.source)) is string copyBlock) return copyBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
-            return null;
-#else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
-#endif
+            UiSection.Draw("Straighten a part", () =>
+            {
+                string problem = StraightenProblem;
+                if (leastBox is not MeshGeometry.OrientedBounds box)
+                {
+                    if (UiActions.Button("Find Its Smallest Box", "Finds the smallest box around the part, at any angle, and draws it in the 3D view and the Scene view. Changes nothing.",
+                        UiRole.Check, problem ?? JobBlockedBy ?? ReadingBlockedBy)) Later(() => StartLeastBox(Place.Straighten));
+                    UiStatus.Note(problem ?? $"Shows how '{Short(Node.name)}' leans; then you choose what turns.");
+                    return;
+                }
+                UiStatus.Note(LeastBoxWords(box));
+                DrawWrite("Turn Only the Axes", AlignTooltip, "The part stays as it is, its axes follow its shape.",
+                    problem ?? (MinimalBox.IsTurned(box) ? null : "Its axes follow its shape already."), WriteNowBlockedBy(edited), () => StartAlign(false));
+                DrawWrite("Turn the Part", TurnTooltip, "The part is set straight with the model, and is seen turned in the scenes.",
+                    problem ?? (MeshNaming.LodIndex(Node.name) >= 0 ? "A LOD turned alone would part from its other levels." : null), WriteNowBlockedBy(edited), () => StartAlign(true));
+                if (UiActions.Button("Hide Box", "Puts the smallest box away; nothing is written.")) DropLeastBox();
+            }, StraightenTooltip, "reStruct.Straighten");
         }
 
-        void StartMerge(int kept, List<int> others)
+        string StraightenProblem
+            => PickedRow != null && PivotHierarchyDraft.IsNew(PickedRow) ? $"'{Short(PickedRow.name)}' is not in the FBX yet"
+                : edited <= 0 ? "Click a part in the tree: the root stands for the whole model."
+                : !Node.hasMesh ? $"'{Short(Node.name)}' shows no mesh of its own: click a part that does." : null;
+
+        void StartAlign(bool turnPart)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (target == null || draft == null || ReadingBlockedBy != null || JobBlockedBy != null || kept <= 0 || kept >= target.nodes.Count || others.Any(o => o <= 0 || o >= target.nodes.Count)) return;
-            var root = target.nodes[0].model;
-            string modelPath = target.fbxPath, name = target.nodes[kept].name;
-            string keptPath = CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[kept].model);
-            var otherPaths = others.Select(o => CollisionHierarchyAnalyzer.RelativePath(root, target.nodes[o].model)).ToList();
-            FbxNodeRename.Outcome outcome = null;
-            Run(FbxNodeRename.Stages(new UiJob("reStruct"), modelPath, $"Merging {otherPaths.Count} mesh(es) into '{name}' in {System.IO.Path.GetFileName(modelPath)}",
-                    () => FbxNodeRename.MergeNodes(modelPath, keptPath, otherPaths), took => outcome = took)
-                .Then((_, error) =>
-                {
-                    if (error != null)
-                    {
-                        resultState = UiState.Error;
-                        resultLine = $"Nothing merged into '{name}': {error.Message}";
-                        UvtLog.Error("[Pivot] " + error);
-                    }
-                    else if (outcome == null) { resultState = UiState.NotRun; resultLine = "Cancelled: nothing changed"; }
-                    else if (!outcome.Done) { resultState = UiState.Error; resultLine = $"Nothing merged into '{name}': {outcome.refusal}"; }
-                    else
-                    {
-                        resultState = outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok;
-                        resultLine = $"{otherPaths.Count} mesh(es) merged into '{name}'; {outcome.rebound.Count} scene/prefab file(s) rebound"
-                            + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "");
-                        Context?.RefreshShown();
-                    }
-                    draft = null;
-                    mergePicked.Clear();
-                    stale = true;
-                    Repaint();
-                    SceneView.RepaintAll();
-                }));
+            if (target == null || edited <= 0 || edited >= target.nodes.Count || StraightenProblem != null || WriteNowBlockedBy(edited) != null) return;
+            string modelPath = target.fbxPath, name = Node.name, path = FilePath(edited);
+            RunMeshWrite(Place.Straighten, $"Turning '{name}'", () => FbxNodeRename.AlignToBox(modelPath, path, turnPart),
+                turnPart ? $"'{name}' was not turned" : $"The axes of '{name}' were not turned",
+                _ => turnPart ? $"'{name}' is set straight with the model's axes" : $"The axes of '{name}' follow its shape now",
+                turnPart ? $"'{name}' turned" : $"axes of '{name}' turned");
 #endif
         }
     }

@@ -1,5 +1,10 @@
 // PivotTool.Tree.cs — reStruct's tree: the model's nodes like the Hierarchy, edited as a draft (names, parents, empty
 // nodes, deletions) and written into the FBX by one button.
+//
+// The tree stands over every part of the tab: the row picked in it is what they work on. An edit of it (a drag, a new
+// name, a deletion) shows the part Names & Tree, where its message and its Apply stand. Several rows picked together go
+// together in a drag and a deletion, and into each other in Merge Meshes (PivotTool.Meshes.cs). Each edit is kept for the
+// session (PivotDraftStore) and can be taken back (Undo Edit).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,16 +19,34 @@ namespace SashaRX.UnityMeshLab
 
         const string DragKey = "SashaRX.UnityMeshLab.PivotNode";
 
-        // The draft for the model's tree as read: kept while the model reads the same, built anew otherwise.
+        List<(string name, int parent, bool hasMesh)> DraftNodes() => target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList();
+
+        // The draft for the model's tree as read: kept while the model reads the same, else the edits kept for this model
+        // (another was shown meanwhile, the scripts recompiled, the window was closed), else a draft with nothing edited.
         void ReadDraft()
         {
-            string signature = target.fbxPath + "|" + string.Join("|", target.nodes.Select(n => $"{n.parent}:{n.name}"));
+            if (draft != null && ReferenceEquals(draftOf, target)) return;
+            string tree = PivotDraftStore.Signature(target.nodes.Select(n => (n.name, n.parent)));
+            string signature = target.fbxPath + "|" + tree;
+            draftOf = target;
             if (draft != null && draftFor == signature) return;
-            draft = new PivotHierarchyDraft(target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList());
+            var nodes = DraftNodes();
+            draft = PivotDraftStore.Take(target.fbxPath, tree, nodes, out int dropped) ?? new PivotHierarchyDraft(nodes);
             draftFor = signature;
             folded.Clear();
-            mergePicked.Clear();
-            selectedItem = 0;
+            ForgetPicks();
+            if (dropped > 0)
+                Say(Place.Tree, UiState.Warning, $"'{System.IO.Path.GetFileName(target.fbxPath)}' changed since its tree was edited here: {dropped} edit(s) no longer fit and are gone");
+        }
+
+        // Another tree: nothing picked in the old one, or edited before it, has a place in it.
+        void ForgetPicks()
+        {
+            history.Clear();
+            picked.Clear();
+            picked.Add(0);
+            selectedItem = pickedFrom = 0;
+            singleOnUp = -1;
             renaming = -1;
         }
 
@@ -32,48 +55,163 @@ namespace SashaRX.UnityMeshLab
         {
             if (draft == null) return;
             var item = draft.Items.FirstOrDefault(i => i.source == source && (i.parent >= 0 || i.id == 0));
-            if (item != null) selectedItem = item.id;
+            if (item == null) return;
+            // The row picked last in the tree keeps the others picked with it; a node picked elsewhere (its object in the
+            // Hierarchy, its pivot in a view) is picked alone.
+            if (selectedItem == item.id && picked.Contains(item.id)) return;
+            picked.Clear();
+            picked.Add(item.id);
+            selectedItem = pickedFrom = item.id;
         }
 
-        void DrawHierarchy()
+        // ── An edit of the draft ──
+
+        // The model whose tree is being written: an edit of it made now would be taken for a part of the write.
+        string writingPath;
+        bool WritingTree => writingPath != null && target != null && target.fbxPath == writingPath;
+
+        /// <summary>
+        /// One edit of the tree: done whole or not at all, kept for the session, to be taken back by Undo Edit; the part that
+        /// writes it is shown, with <paramref name="said"/> or the refusal.
+        /// </summary>
+        bool ChangeTree(Func<string> change, Func<string> said)
         {
-            ReadDraft();
-            UiSection.Draw("Hierarchy", () =>
+            if (draft == null || target == null) return false;
+            ShowPart(Part.Tree);
+            if (WritingTree)
             {
-                treeRows.Clear();
-                int hiddenBelow = int.MaxValue;
-                foreach (var (item, depth) in draft.Walk())
-                {
-                    if (depth > hiddenBelow) continue;
-                    hiddenBelow = int.MaxValue;
-                    treeRows.Add((item.id, depth));
-                    if (item.children.Count > 0 && folded.Contains(item.id)) hiddenBelow = depth;
-                }
-                float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, UiTheme.StackedListHeight);
-                treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
-                UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
-                GUILayout.Space(first * UiTheme.RowHeight);
-                int hoverBefore = hoverItem;
-                if (Event.current.type == EventType.MouseMove) hoverItem = -1;
-                bool focused = EditorWindow.focusedWindow is UvToolHub;
-                for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth, focused);
-                GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
-                EditorGUILayout.EndScrollView();
-                TreeKeys(height);
-                if (hoverItem != hoverBefore) Repaint();
-                if (Event.current.type == EventType.DragExited) dropTarget = -1;
+                Say(Place.Tree, UiState.Warning, "The tree is being written into the FBX: edit it again once that is over");
+                return false;
+            }
+            var before = draft.Save();
+            string refusal = change();
+            if (refusal != null)
+            {
+                // Several nodes may have been moved before the one refused.
+                draft = PivotHierarchyDraft.Load(DraftNodes(), before);
+                Say(Place.Tree, UiState.Error, refusal);
+                return false;
+            }
+            Remember(before);
+            KeepDraft();
+            Say(Place.Tree, UiState.Stale, said());
+            return true;
+        }
+
+        void Remember(PivotHierarchyDraft.Saved before)
+        {
+            history.Add(before);
+            if (history.Count > UndoSteps) history.RemoveAt(0);
+        }
+
+        const int UndoSteps = 100;
+
+        // The draft as it stands now, for the session; a row that left the tree is picked no more.
+        void KeepDraft()
+        {
+            picked.RemoveWhere(id => !InTree(id));
+            if (InTree(selectedItem)) picked.Add(selectedItem);
+            else PickRow(draft.Items.FirstOrDefault(i => i.source == edited && InTree(i.id))?.id ?? 0);
+            PivotDraftStore.Keep(target.fbxPath, PivotDraftStore.Signature(target.nodes.Select(n => (n.name, n.parent))),
+                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft);
+        }
+
+        bool InTree(int id) => id == 0 || (id > 0 && id < draft.Items.Count && draft.Items[id].parent >= 0);
+
+        void UndoEdit()
+        {
+            if (history.Count == 0 || WritingTree) return;
+            var before = PivotHierarchyDraft.Load(DraftNodes(), history[history.Count - 1]);
+            history.RemoveAt(history.Count - 1);
+            if (before == null) return;
+            draft = before;
+            renaming = -1;
+            KeepDraft();
+            resultLine = null;
+            Repaint();
+        }
+
+        void Revert()
+        {
+            if (draft == null || !draft.Changed || WritingTree) return;
+            Remember(draft.Save());
+            draft = new PivotHierarchyDraft(DraftNodes());
+            renaming = -1;
+            KeepDraft();
+            Say(Place.Tree, UiState.NotRun, "The tree is as the FBX has it. Undo Edit brings the edits back");
+        }
+
+        // ── The edits waiting for another model ──
+
+        // Each model whose tree was edited and not written, with the way back to it: they are kept, but not seen here.
+        void DrawWaiting(string shown)
+        {
+            foreach (var kept in PivotDraftStore.Waiting(shown).ToList())
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Swatch(PivotPalette.Node, "Node pivots", "Every node's pivot, joined to its parent's: click one to pick it.", true);
-                    GUILayout.FlexibleSpace();
+                    string file = System.IO.Path.GetFileName(kept.path);
+                    UiStatus.Line(UiState.Stale, $"{kept.changes} edit(s) of the tree of '{file}' are not written yet", kept.path);
+                    if (UiActions.Row("Select It", "Selects the object whose tree you were editing, with the edits as you left them. They stay kept until Unity is closed.", UiTheme.RowWideButtonWidth))
+                    {
+                        var back = kept;
+                        Later(() => SelectKept(back));
+                    }
+                    if (UiActions.Row("Drop", $"Forgets the edits of '{file}'. The file was not changed by them.", UiTheme.RowButtonWidth, UiRole.Danger))
+                    {
+                        PivotDraftStore.Forget(kept.path);
+                        Repaint();
+                    }
                 }
-                DrawTreeActions();
-            }, "The model's nodes. Pick one (here, in the 3D view or the Scene view, or its object in the Hierarchy) to place its pivot. " +
-               "The eye at the left hides a node with all below it in the Scene view and the 3D view (Alt + click: the node alone). " +
-               "Drag a node onto another to put it under it, rename it (F2), add empty nodes (right click for the row's menu): the edits " +
-               "wait for Apply Names & Hierarchy. A double click frames the node's object. " +
-               "Keys as in the Hierarchy: Up / Down pick the node above or below, Left / Right close or open it (Alt: the whole branch), " +
-               "Home / End the first and the last, F frames, F2 renames, Delete removes.");
+        }
+
+        void SelectKept(PivotDraftStore.Kept kept)
+        {
+            var at = EditorUtility.InstanceIDToObject(kept.instance) as GameObject;
+            ShowPart(Part.Tree);
+            if (at != null)
+            {
+                Selection.activeGameObject = at;
+                return;
+            }
+            EditorGUIUtility.PingObject(AssetDatabase.LoadMainAssetAtPath(kept.path));
+            Say(Place.Tree, UiState.Warning, $"The object the edits of '{System.IO.Path.GetFileName(kept.path)}' were made on is not in the open scenes any more: " +
+                "select any other copy of the model, or drag it into a scene, and they are there again");
+        }
+
+        // ── The tree ──
+
+        const string TreeTooltip =
+            "Click a row to work on that node; Ctrl / Cmd or Shift + click picks several. Drag a row onto another to put it under it, " +
+            "F2 renames, Delete removes, right click for more: these edits wait for Apply Names & Hierarchy. The eye hides a node with all " +
+            "below it in the Scene view and the 3D view (Alt + click: the node alone). A double click frames it.\n\n" +
+            "Keys as in Unity's Hierarchy: Up / Down, Left / Right close or open (Alt: the whole branch), Home / End, F frames.";
+
+        void DrawTree()
+        {
+            treeRows.Clear();
+            int hiddenBelow = int.MaxValue;
+            foreach (var (item, depth) in draft.Walk())
+            {
+                if (depth > hiddenBelow) continue;
+                hiddenBelow = int.MaxValue;
+                treeRows.Add((item.id, depth));
+                if (item.children.Count > 0 && folded.Contains(item.id)) hiddenBelow = depth;
+            }
+            // The tree is what Names & Tree works in; the other parts pick a row in it, and leave their own fields in view.
+            float most = part == Part.Tree ? UiTheme.StackedListHeight : UiTheme.StackedListHeight * .5f;
+            float height = Mathf.Min(treeRows.Count * UiTheme.RowHeight + UiTheme.RowGap, most);
+            treeScroll = EditorGUILayout.BeginScrollView(treeScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUI.skin.scrollView, GUILayout.Height(height));
+            UiList.InView(treeScroll.y, height, treeRows.Count, out int first, out int last);
+            GUILayout.Space(first * UiTheme.RowHeight);
+            int hoverBefore = hoverItem;
+            if (Event.current.type == EventType.MouseMove) hoverItem = -1;
+            bool focused = EditorWindow.focusedWindow is UvToolHub;
+            for (int r = first; r < last; r++) DrawNodeRow(treeRows[r].id, treeRows[r].depth, focused);
+            GUILayout.Space((treeRows.Count - last) * UiTheme.RowHeight);
+            EditorGUILayout.EndScrollView();
+            TreeKeys(height);
+            if (hoverItem != hoverBefore) Repaint();
+            if (Event.current.type == EventType.DragExited) dropTarget = -1;
         }
 
         const string TreeKeysName = "reStruct.Tree";
@@ -97,8 +235,8 @@ namespace SashaRX.UnityMeshLab
                     UiKeys.Use(TreeKeysName);
                     return;
                 }
-                case UiKey.Delete when id > 0:
-                    Later(() => DeleteItem(id, false));
+                case UiKey.Delete when id > 0 || picked.Count > 1:
+                    Later(() => DeletePicked(false));
                     UiKeys.Use(TreeKeysName);
                     return;
                 case UiKey.Frame when id >= 0 && id < draft.Items.Count:
@@ -134,15 +272,62 @@ namespace SashaRX.UnityMeshLab
             }
             else if (move.pick >= 0 && move.pick != at)
             {
-                int picked = treeRows[move.pick].id;
-                mergePicked.Clear();
-                selectedItem = picked;
-                var source = draft.Items[picked].source;
-                if (source >= 0 && source != edited) Later(() => PickNode(source));
+                PickRow(treeRows[move.pick].id);
                 UiKeys.Reveal(ref treeScroll, viewHeight, move.pick);
             }
             UiKeys.Use(TreeKeysName);
             Repaint();
+        }
+
+        // The row picked alone: what every part works on.
+        void PickRow(int id)
+        {
+            picked.Clear();
+            pickedFrom = id;
+            PickBeside(id);
+        }
+
+        // The row picked with those picked before: it is the one the parts work on, the others go with it.
+        void PickBeside(int id)
+        {
+            picked.Add(id);
+            selectedItem = id;
+            int source = draft.Items[id].source;
+            if (source >= 0 && source != edited) Later(() => { if (selectedItem == id) PickNode(source); });
+        }
+
+        // Ctrl / Cmd + click: the row joins those picked, or leaves them. The root stands for the file and goes with none.
+        void ToggleRow(int id)
+        {
+            if (id == 0) return;
+            picked.Remove(0);
+            pickedFrom = id;
+            if (!picked.Contains(id)) { PickBeside(id); return; }
+            if (picked.Count == 1) return;
+            picked.Remove(id);
+            if (id == selectedItem) PickBeside(treeRows.Select(r => r.id).Where(picked.Contains).DefaultIfEmpty(picked.Min()).Last());
+        }
+
+        // Shift + click: every row from the one picked first to this one.
+        void PickRange(int id)
+        {
+            int from = treeRows.FindIndex(r => r.id == pickedFrom), to = treeRows.FindIndex(r => r.id == id);
+            if (from < 0 || to < 0 || id == 0) { PickRow(id); return; }
+            picked.Clear();
+            for (int r = Mathf.Min(from, to); r <= Mathf.Max(from, to); r++)
+                if (treeRows[r].id != 0) picked.Add(treeRows[r].id);
+            PickBeside(id);
+        }
+
+        // The rows an edit takes: those picked, without the root and without one that goes with a picked row above it; in the tree's order.
+        List<int> TopPicked()
+            => draft.Walk().Select(w => w.item).Where(i => i.id > 0 && picked.Contains(i.id) && !PickedAbove(i)).Select(i => i.id).ToList();
+
+        bool PickedAbove(PivotHierarchyDraft.Item item)
+        {
+            for (int at = item.parent; at > 0; at = draft.Items[at].parent)
+                if (picked.Contains(at)) return true;
+            return false;
         }
 
         void DrawNodeRow(int id, int depth, bool focused)
@@ -153,9 +338,9 @@ namespace SashaRX.UnityMeshLab
             var e = Event.current;
             if (e.type == EventType.MouseMove && row.Contains(e.mousePosition)) hoverItem = id;
             bool hovered = hoverItem == id;
-            bool picked = id == selectedItem || mergePicked.Contains(id);
+            bool lit = picked.Contains(id);
 
-            UiTree.Band(parts, picked, hovered, focused);
+            UiTree.Band(parts, lit, hovered, focused);
             if (dropTarget == id && e.type == EventType.Repaint) EditorGUI.DrawRect(parts.band, UiTheme.DropZoneHover);
 
             // The eye: Unity's own scene visibility of the node's object (none for a new empty node, which has no object yet).
@@ -192,11 +377,12 @@ namespace SashaRX.UnityMeshLab
                 : draft.IsRenamed(item) ? $"  was '{target.nodes[item.source].name}'" + (draft.IsMoved(item) ? ", moved" : "")
                 : draft.IsMoved(item) ? "  moved" : "";
             bool changed = change.Length > 0;
-            if (mergePicked.Contains(id)) change += "  + merge";
+            // Merge Meshes takes the rows picked together: which one stays is seen before it is pressed.
+            if (part == Part.Meshes && lit && picked.Count > 1) change += id == selectedItem ? "  stays" : $"  goes into '{Short(draft.Items[selectedItem].name)}'";
             var content = new GUIContent(item.name, id == 0
-                ? "The model's root: its pivot is the model's. Moving it moves every mesh of the file. Drop a node here to put it at the top."
+                ? "The model's root: it stands for the file, and its pivot is the model's. Drop a node here to put it at the top."
                 : item.source < 0 ? "A new empty node: it is made in the FBX by Apply Names & Hierarchy. Drag nodes onto it to group them."
-                : $"'{target.nodes[item.source].path}' ({kind}): click to place its pivot, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
+                : $"'{target.nodes[item.source].path}' ({kind}): click to work on it, F2 to rename, drag onto another node to move it under that one, double click to frame it, right click for its menu.");
             var label = parts;
             if (changed && e.type == EventType.Repaint)
             {
@@ -204,65 +390,70 @@ namespace SashaRX.UnityMeshLab
                 label.label.width = Mathf.Max(0f, label.label.width - UiTheme.RowHeight);
             }
             UiTree.Label(label, UiTree.Icon(id == 0 ? "PrefabModel Icon" : item.hasMesh ? "MeshFilter Icon" : "GameObject Icon"),
-                content, change, picked, focused, id == selectedItem);
+                content, change, lit, focused, id == selectedItem);
 
             switch (e.type)
             {
-                case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition) && EditorGUI.actionKey:
-                    // Ctrl / Cmd adds a row to the merge or takes it back; the picked row stays the one kept.
-                    UiKeys.Claim(TreeKeysName);
-                    if (id != selectedItem && id > 0 && !mergePicked.Remove(id)) mergePicked.Add(id);
-                    e.Use();
-                    Repaint();
-                    break;
                 case EventType.MouseDown when e.button == 0 && row.Contains(e.mousePosition):
                     UiKeys.Claim(TreeKeysName);
-                    if (id != selectedItem) mergePicked.Clear();
-                    selectedItem = id;
-                    dragCandidate = id;
-                    dragFrom = e.mousePosition;
-                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
-                    // A double click frames the node's object, as on every list's row.
-                    if (e.clickCount == 2) Later(() => FrameItem(id));
+                    singleOnUp = -1;
+                    if (EditorGUI.actionKey) ToggleRow(id);
+                    else if (e.shift) PickRange(id);
+                    else
+                    {
+                        // One of several picked rows: a drag takes them all; a click alone picks it once the button is up.
+                        if (picked.Count > 1 && picked.Contains(id)) singleOnUp = id;
+                        else PickRow(id);
+                        dragCandidate = id;
+                        dragFrom = e.mousePosition;
+                        // A double click frames the node's object, as on every list's row.
+                        if (e.clickCount == 2) Later(() => FrameItem(id));
+                    }
                     e.Use();
                     Repaint();
                     break;
                 case EventType.ContextClick when row.Contains(e.mousePosition):
                     UiKeys.Claim(TreeKeysName);
-                    selectedItem = id;
-                    if (item.source >= 0 && item.source != edited) { int source = item.source; Later(() => PickNode(source)); }
+                    if (!picked.Contains(id)) PickRow(id);
+                    else PickBeside(id);
                     RowMenu(id).ShowAsContext();
                     e.Use();
                     break;
                 case EventType.MouseDrag when dragCandidate == id && id > 0 && (e.mousePosition - dragFrom).magnitude > UiTheme.RowGap * 2:
-                    DragAndDrop.PrepareStartDrag();
-                    DragAndDrop.SetGenericData(DragKey, id);
-                    DragAndDrop.objectReferences = Array.Empty<UnityEngine.Object>();
-                    DragAndDrop.StartDrag(item.name);
+                    var taken = TopPicked();
+                    singleOnUp = -1;
                     dragCandidate = -1;
+                    if (taken.Count == 0) break;
+                    DragAndDrop.PrepareStartDrag();
+                    DragAndDrop.SetGenericData(DragKey, taken);
+                    DragAndDrop.objectReferences = Array.Empty<UnityEngine.Object>();
+                    DragAndDrop.StartDrag(taken.Count == 1 ? draft.Items[taken[0]].name : $"{taken.Count} nodes");
                     e.Use();
                     break;
                 case EventType.MouseUp:
+                    if (singleOnUp == id && row.Contains(e.mousePosition)) { PickRow(id); Repaint(); }
+                    if (row.Contains(e.mousePosition)) singleOnUp = -1;
                     dragCandidate = -1;
                     break;
-                case EventType.DragUpdated when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int dragged:
-                    bool fits = draft.MoveProblem(dragged, id) == null && draft.Items[dragged].parent != id;
+                case EventType.DragUpdated when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is List<int> dragged:
+                    bool fits = dragged.All(d => InTree(d) && draft.MoveProblem(d, id) == null) && dragged.Any(d => draft.Items[d].parent != id);
                     DragAndDrop.visualMode = fits ? DragAndDropVisualMode.Move : DragAndDropVisualMode.Rejected;
                     if (dropTarget != (fits ? id : -1)) { dropTarget = fits ? id : -1; Repaint(); }
                     e.Use();
                     break;
-                case EventType.DragPerform when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is int moved:
+                case EventType.DragPerform when row.Contains(e.mousePosition) && DragAndDrop.GetGenericData(DragKey) is List<int> moved:
                     DragAndDrop.AcceptDrag();
                     dropTarget = -1;
-                    string refusal = draft.Move(moved, id);
-                    resultState = refusal == null ? UiState.Stale : UiState.Error;
-                    resultLine = refusal ?? $"'{draft.Items[moved].name}' goes under '{item.name}' with Apply Names & Hierarchy";
-                    folded.Remove(id);
+                    if (ChangeTree(() => moved.Select(m => InTree(m) ? draft.Move(m, id) : "the tree changed while the node was dragged").FirstOrDefault(why => why != null),
+                        () => $"{Named(moved)} {(moved.Count == 1 ? "goes" : "go")} under '{draft.Items[id].name}' with Apply Names & Hierarchy"))
+                        folded.Remove(id);
                     e.Use();
                     Repaint();
                     break;
             }
         }
+
+        string Named(IReadOnlyList<int> ids) => ids.Count == 1 ? $"'{draft.Items[ids[0]].name}'" : $"{ids.Count} nodes";
 
         // The object a draft node stands for in the scene (the instance's), or null for a new empty node or a node the instance lacks.
         GameObject ShownAt(PivotHierarchyDraft.Item item)
@@ -289,19 +480,27 @@ namespace SashaRX.UnityMeshLab
             if (id > 0) menu.AddItem(new GUIContent("Rename  (F2)"), false, () => StartRenaming(id));
             else menu.AddDisabledItem(new GUIContent("Rename  (the root takes the file's name)"));
             menu.AddItem(new GUIContent("Create Empty Under It"), false, () => CreateEmpty(id));
-            if (PivotHierarchyDraft.IsNew(item)) menu.AddItem(new GUIContent("Remove Empty"), false, () => RemoveEmpty(id));
-            if (SplitBlockedBy(item) == null) menu.AddItem(new GUIContent("Split Elements (writes the FBX)"), false, () => { int source = item.source; Later(() => StartSplit(source)); });
-            else menu.AddDisabledItem(new GUIContent("Split Elements"));
-            if (BakeScaleBlockedBy(item) == null) menu.AddItem(new GUIContent("Bake Scale (writes the FBX)"), false, () => { int source = item.source; Later(() => StartBakeScale(source)); });
-            else menu.AddDisabledItem(new GUIContent("Bake Scale"));
-            if (id > 0)
+            int several = TopPicked().Count;
+            if (several > 0)
             {
-                menu.AddItem(new GUIContent("Delete  (Del)"), false, () => DeleteItem(id, false));
-                if (item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeleteItem(id, true));
+                menu.AddItem(new GUIContent(several > 1 ? $"Delete {several} Nodes  (Del)" : "Delete  (Del)"), false, () => DeletePicked(false));
+                if (several == 1 && item.children.Count > 0) menu.AddItem(new GUIContent("Delete, Keep Children"), false, () => DeletePicked(true));
             }
+            menu.AddSeparator("");
+            WritingItem(menu, "Split Elements", SplitProblem(item), item.source, StartSplit);
+            WritingItem(menu, "Bake Scale", BakeScaleProblem(item), item.source, StartBakeScale);
             menu.AddSeparator("");
             menu.AddItem(new GUIContent("Frame  (double click)"), false, () => FrameItem(id));
             return menu;
+        }
+
+        // A menu's item that writes the FBX at once: off, it says why, in the words the button's note has.
+        void WritingItem(GenericMenu menu, string label, string problem, int source, Action<int> start)
+        {
+            string why = problem ?? WriteNowBlockedBy(source);
+            if (why == null) menu.AddItem(new GUIContent(label + "  (writes the FBX at once)"), false, () => Later(() => { ShowPart(Part.Meshes); start(source); }));
+            // A slash would open a submenu, and a menu line holds a sentence at most.
+            else menu.AddDisabledItem(new GUIContent($"{label}  ({Short(why.Replace('/', '\u2215'), 70)})"));
         }
 
         // The node's object in the Scene view: a new empty node's parent stands for it.
@@ -320,33 +519,41 @@ namespace SashaRX.UnityMeshLab
 
         void CreateEmpty(int parent)
         {
-            int added = draft.AddEmpty(parent);
+            int added = -1;
+            if (!ChangeTree(() => { added = draft.AddEmpty(parent); return null; },
+                () => $"A new empty node under '{draft.Items[parent].name}': name it, then drag nodes onto it. It is made with Apply Names & Hierarchy")) return;
             folded.Remove(parent);
-            selectedItem = added;
+            PickRow(added);
             StartRenaming(added);
         }
 
-        void DeleteItem(int id, bool keepChildren)
+        void DeletePicked(bool keepChildren)
         {
-            if (draft == null || id <= 0 || id >= draft.Items.Count) return;
-            string name = draft.Items[id].name;
-            string refusal = draft.Delete(id, keepChildren);
-            resultState = refusal == null ? UiState.Stale : UiState.Error;
-            resultLine = refusal ?? $"'{name}'" + (keepChildren ? " (its children kept)" : " and all below it") + " leave the file with Apply Names & Hierarchy";
-            if (refusal == null) selectedItem = 0;
-            Repaint();
-        }
-
-        void RemoveEmpty(int id)
-        {
-            string refusal = draft.Remove(id);
-            if (refusal != null) { resultState = UiState.Error; resultLine = refusal; }
-            else selectedItem = 0;
-            Repaint();
+            if (draft == null) return;
+            var ids = TopPicked();
+            if (ids.Count == 0)
+            {
+                ShowPart(Part.Tree);
+                Say(Place.Tree, UiState.Error, "The model's root stands for the file: it cannot be deleted");
+                return;
+            }
+            string named = Named(ids);
+            bool allNew = ids.All(id => PivotHierarchyDraft.IsNew(draft.Items[id])), heldNodes = ids.Any(draft.HoldsModelNodes);
+            int below = keepChildren ? 0 : ids.Sum(id => draft.Walk(id).Count() - 1), above = draft.Items[ids[0]].parent;
+            ChangeTree(() =>
+            {
+                string why = ids.Select(id => draft.Delete(id, keepChildren)).FirstOrDefault(refusal => refusal != null);
+                // What stood over them is picked next, as in the Hierarchy.
+                if (why == null) PickRow(InTree(above) ? above : 0);
+                return why;
+            }, () => allNew
+                ? $"{named} {(ids.Count == 1 ? "is" : "are")} gone" + (heldNodes ? "; the model's nodes in it went back up" : "")
+                : $"{named}{(below > 0 ? $" and {below} node(s) below" : keepChildren ? " (its children kept)" : "")} leave the FBX with Apply Names & Hierarchy");
         }
 
         void StartRenaming(int id)
         {
+            ShowPart(Part.Tree);
             renaming = id;
             renameText = draft.Items[id].name;
             renameFocus = true;
@@ -378,100 +585,104 @@ namespace SashaRX.UnityMeshLab
             int id = renaming;
             renaming = -1;
             GUI.FocusControl(null);
-            if (keep && id > 0 && draft.Items[id].name != renameText)
+            if (keep && id > 0 && InTree(id) && draft.Items[id].name != renameText)
             {
-                string refusal = draft.Rename(id, renameText);
-                resultState = refusal == null ? UiState.Stale : UiState.Error;
-                resultLine = refusal ?? $"'{renameText}' is written with Apply Names & Hierarchy";
+                // After this event: the click that ended the name is still drawn to its end, and the message would come into it.
+                var named = draft;
+                string name = renameText;
+                Later(() =>
+                {
+                    if (ReferenceEquals(draft, named) && InTree(id)) ChangeTree(() => draft.Rename(id, name), () => $"'{name}' is written with Apply Names & Hierarchy");
+                });
             }
             Repaint();
         }
 
         // What changes the draft, and the one write that takes it into the FBX.
-        void DrawTreeActions()
+        void DrawTreePart()
         {
-            var item = selectedItem >= 0 && selectedItem < draft.Items.Count ? draft.Items[selectedItem] : draft.Root;
-            using (new EditorGUILayout.HorizontalScope())
+            var item = PickedRow ?? draft.Root;
+            UiSection.Draw("Edit the tree", () =>
             {
-                if (UiActions.Button("Create Empty", $"A new empty node under '{item.name}', at its place. Drag nodes onto it to group them; " +
-                    "it is made in the FBX by Apply Names & Hierarchy. Also in the row's menu (right click)."))
-                    CreateEmpty(item.id);
-                if (UiActions.Button("Rename", "Renames the picked node (F2, or the row's menu). Its mesh, where the mesh is the node's own " +
-                    "and named after it, takes the name too.", UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name" : null))
-                    StartRenaming(item.id);
-                if (UiActions.Button("Delete", "Takes the picked node and everything below it out of the tree (Del, or the row's menu, which " +
-                    "also deletes a node keeping its children). A node of the model leaves the FBX with Apply Names & Hierarchy, refused " +
-                    "where a scene or prefab overrides, adds to or refers to it; a new empty node is simply gone.", UiRole.Danger,
-                    item.id == 0 ? "The model's root stands for the file" : null))
-                    DeleteItem(item.id, false);
-                GUILayout.FlexibleSpace();
-            }
-            if (draft.DeletedCount > 0)
-                UiStatus.Line(UiState.Warning, $"{draft.DeletedCount} node(s) of the model deleted: they leave the FBX with Apply Names & Hierarchy");
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (UiActions.Button("Split Elements", SplitTooltip, UiRole.Overwrite, SplitBlockedBy(item)))
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    int source = item.source;
-                    Later(() => StartSplit(source));
+                    if (UiActions.Button("Create Empty", $"A new empty node under '{item.name}', at its place: drag nodes onto it to group them."))
+                        CreateEmpty(item.id);
+                    if (UiActions.Button("Rename", "Renames the picked node (F2). Its mesh takes the name too where it is the node's own and named after it.",
+                        UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name: rename the file instead" : null))
+                        StartRenaming(item.id);
+                    int several = TopPicked().Count;
+                    if (UiActions.Button(several > 1 ? $"Delete ({several})" : "Delete", DeleteTooltip, UiRole.Danger, several == 0 ? "The model's root stands for the file" : null))
+                        DeletePicked(false);
+                    GUILayout.FlexibleSpace();
                 }
-                mergePicked.RemoveWhere(id => id >= draft.Items.Count || draft.Items[id].parent < 0 || id == item.id);
-                if (UiActions.Button(mergePicked.Count > 0 ? $"Merge Meshes ({mergePicked.Count + 1})" : "Merge Meshes", MergeTooltip,
-                    UiRole.Overwrite, MergeBlockedBy(item)))
+                DrawDeleted();
+                using (new EditorGUILayout.HorizontalScope())
                 {
-                    int kept = item.source;
-                    var others = mergePicked.Select(id => draft.Items[id].source).ToList();
-                    Later(() => StartMerge(kept, others));
+                    if (UiActions.Button("Undo Edit", "Takes back the last edit of the tree. (Ctrl+Z is Unity's own Undo: it takes back changes of the scene, not these.)",
+                        UiRole.Neutral, history.Count == 0 ? "No edit to take back" : WritingTreeBlock))
+                        UndoEdit();
+                    if (UiActions.Button("Revert", "Drops every edit of the tree not yet written: it is as the FBX has it again.", UiRole.Danger,
+                        draft.Changed ? WritingTreeBlock : "Nothing edited"))
+                        Revert();
+                    GUILayout.FlexibleSpace();
                 }
-                if (UiActions.Button("Bake Scale", BakeScaleTooltip, UiRole.Overwrite, BakeScaleBlockedBy(item)))
-                {
-                    int source = item.source;
-                    Later(() => StartBakeScale(source));
-                }
-                GUILayout.FlexibleSpace();
-            }
+                UiStatus.Note(draft.Changed ? "The edits are kept while you select other objects, until Unity is closed." : "No edit waits.");
+            }, "Changes of the tree above. They are only noted until Apply Names & Hierarchy writes them all together.");
+            UiSection.Gap();
             int count = draft.ChangeCount;
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                if (UiActions.Button(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy",
-                    HierarchyTooltip, UiRole.Overwrite, HierarchyBlockedBy()))
-                    Later(StartHierarchyWrite);
-                if (UiActions.Button("Revert", "Drops every edit of the hierarchy not yet applied.", UiRole.Danger,
-                    draft.Changed ? null : "Nothing edited"))
-                {
-                    draft = null;
-                    ReadDraft();
-                    SelectSource(edited);
-                    resultLine = null;
-                }
-                GUILayout.FlexibleSpace();
-            }
+            if (UiActions.Primary(count > 0 ? $"Apply Names & Hierarchy ({count})" : "Apply Names & Hierarchy", HierarchyTooltip, HierarchyBlockedBy()))
+                Later(StartHierarchyWrite);
+            DrawResult(Place.Tree);
         }
 
+        string WritingTreeBlock => WritingTree ? "The tree is being written into the FBX" : null;
+
+        const string DeleteTooltip =
+            "Takes the picked node(s) and everything below them out of the tree (Delete key). They leave the FBX with Apply Names & Hierarchy, together with " +
+            "what scenes and prefabs added to them or set on them; the result names those files. A new empty node is simply gone, and the model's nodes in it " +
+            "go back up. The row's menu (right click) can keep the children.";
+
+        // The nodes deleted, each to be put back; what goes with them is said before the write.
+        void DrawDeleted()
+        {
+            var deleted = draft.Deleted();
+            if (deleted.Count == 0) return;
+            UiStatus.Line(UiState.Warning, $"{draft.DeletedCount} node(s) leave the FBX with Apply Names & Hierarchy. What scenes and prefabs added to them or set on them goes too.");
+            foreach (var (gone, count) in deleted.Take(DeletedListed))
+                using (UiList.Row())
+                {
+                    GUILayout.Label(UiContent.Temp(gone.name + (count > 1 ? $" and {count - 1} below" : ""), target.nodes[gone.source].path), EditorStyles.label);
+                    if (UiActions.Row("Restore", "Puts it back where it stood, with what was deleted below it.", UiTheme.RowWideButtonWidth))
+                    {
+                        int id = gone.id;
+                        Later(() => ChangeTree(() => draft.Restore(id), () => $"'{draft.Items[id].name}' is back"));
+                    }
+                }
+            if (deleted.Count > DeletedListed) UiStatus.Note($"and {deleted.Count - DeletedListed} more (Undo Edit takes them back one by one)");
+        }
+
+        const int DeletedListed = 6;
+
         const string HierarchyTooltip =
-            "Writes the complete edited hierarchy into the FBX as one transaction: new empty nodes, moves, removals and renames. A moved node keeps its " +
-            "place in the scene (its translation, rotation and scaling are set for its new parent), a renamed node's mesh takes its name where " +
-            "it is the node's own, and the scenes and prefabs that use the model are rebound to the final objects. The model is imported once after " +
-            "all edits succeed; preserving a renamed mesh's ID may need one additional final import. What scenes and prefabs set on a removed node " +
-            "(overrides, components and children added to it, references to it) leaves them with it, and the sidecar's UV2 and collision of its " +
-            "mesh too; the result names each file. Open scenes with unsaved changes that hold the model are saved first, and said so. A step refused before writing leaves the whole " +
-            "FBX unchanged; an error after the write (in the import or the rebind) is reported as such, the FBX already changed. Undo cannot take the write back: " +
-            "every file it changes (the FBX and its .meta, the sidecar, each scene and prefab rewritten or saved) is kept as it was just before, under " +
-            "Library/MeshLab/Backups (Show Backup; its README says how to put the files back).";
+            "Writes every edit of the tree into the FBX together: new empty nodes, moves, deletions and names. A moved node keeps its place in the scene, " +
+            "and the scenes and prefabs that use the model are changed to fit, those not open too. What they set on a deleted node or added to it goes with it, " +
+            "and so do its UV2 and collision made in Mesh Lab; the result names the files.\n\n" +
+            "Open scenes that hold the model and have unsaved changes are saved first. When something is in the way, nothing is written at all. " +
+            "Undo does not take the write back: every file it changes is kept as it was (Show Backup).";
 
         string HierarchyBlockedBy()
         {
-            if (!draft.Changed) return "Edit the hierarchy first: drag a node, rename one or add an empty node";
+            if (!draft.Changed) return "Edit the tree first: drag a node, rename one or add an empty node";
             if (renaming >= 0) return "Finish the name being typed";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (EditBlockedBy is string editBlock) return editBlock;
-            if (!PivotMove.IsNoMove(pivot, Bounds)) return "Apply or reset the pivot first: one change of the file at a time";
             draft.Steps(out string refusal);
             return refusal;
 #else
-            return "Writing into an FBX needs the FBX Exporter package (com.unity.formats.fbx)";
+            return NoExporter;
 #endif
         }
 
@@ -502,11 +713,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     // The scenes saved before this one stay saved: said, with the backup of their files before the save.
                     backup.Dispose();
-                    resultState = UiState.Error;
-                    resultLine = $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved"
-                        + (saved.Count > 0 ? $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)" : "");
+                    Say(Place.Tree, UiState.Error, $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved"
+                        + (saved.Count > 0 ? $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)" : ""), true);
+                    if (saved.Count > 0) TookBackup(backup.Folder, $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'");
                     UvtLog.Warn("[reStruct] " + resultLine + (saved.Count > 0 ? $" in '{backup.Folder}'" : ""));
-                    Repaint();
                     return false;
                 }
                 saved.Add(path);
@@ -525,6 +735,7 @@ namespace SashaRX.UnityMeshLab
             FileBackup.Carry(backup);
             if (StartHierarchyWrite(true)) return true;
             EndCarriedBackup();
+            TookBackup(backup.Folder, $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'");
             savedScenes = null;
             return false;
         }
@@ -557,13 +768,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     backup.Discard();
                     if (queuedIn != lifetime) return;
-                    resultState = how == UiJobOutcome.Cancelled ? UiState.NotRun : UiState.Error;
-                    resultLine = how == UiJobOutcome.Cancelled ? "Cancelled before the scenes were saved: nothing written"
-                        : $"Nothing written: the scenes' files could not be kept before saving them ({error?.Message})";
-                    Repaint();
+                    if (how == UiJobOutcome.Cancelled) Say(Place.Tree, UiState.NotRun, "Cancelled before the scenes were saved: nothing written", true);
+                    else Say(Place.Tree, UiState.Error, $"Nothing written: the scenes' files could not be kept before saving them ({error?.Message})", true);
                     return;
                 }
-                if (!SaveScenesAndWriteAgain(scenes, stepsKey, modelPath, backup) && resultState == UiState.NotRun)
+                if (!SaveScenesAndWriteAgain(scenes, stepsKey, modelPath, backup) && resultState == UiState.Running)
                     RefusedHierarchy(refused);
             })));
             if (!started)
@@ -595,29 +804,36 @@ namespace SashaRX.UnityMeshLab
                 // What scenes and prefabs set on the removed nodes is taken out of them with the write (named in the
                 // result), never a reason to write nothing.
                 () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true), took => outcome = took);
-            Run(job.Then((_, error) => TookHierarchy(outcome, error, scenesSaved, stepsKey, modelPath, submittedDraft)));
-            return true;
+            string backupBefore = FileBackup.Last;
+            bool started = Run(job.Then((_, error) =>
+            {
+                TookHierarchy(outcome, error, scenesSaved, stepsKey, modelPath, submittedDraft);
+                if (FileBackup.Last != backupBefore) TookBackup(FileBackup.Last, $"names and hierarchy of '{file}'");
+            }));
+            if (started) writingPath = modelPath;
+            return started;
 #else
             return false;
 #endif
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // What a write came to beside its own change: the scenes and prefabs changed to fit, and what it warns of.
+        static string Updated(FbxNodeRename.Outcome outcome) => outcome.rebound.Count > 0 ? $"; {outcome.rebound.Count} scene(s) and prefab(s) updated to fit" : "";
+        static string Warned(FbxNodeRename.Outcome outcome) => outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "";
+
         // The hierarchy write's end: its result in words; refused for unsaved scenes alone, those saved and the write run again.
         void TookHierarchy(FbxNodeRename.Outcome outcome, Exception error, bool scenesSaved, string stepsKey, string modelPath,
             PivotHierarchyDraft submittedDraft)
         {
+            writingPath = null;
             if (error is OperationCanceledException || (error == null && outcome == null))
-            {
-                resultState = UiState.NotRun;
-                resultLine = "Cancelled before the hierarchy write";
-            }
+                Say(Place.Tree, UiState.NotRun, "Cancelled: nothing was written, the edits still wait", true);
             else if (error != null)
             {
-                resultState = UiState.Error;
-                resultLine = FbxNodeRename.WrittenBefore(error)
-                    ? $"FBX written, but its import or rebind failed: {error.Message}; check the import status"
-                    : $"Hierarchy save failed: {error.Message}; the FBX is unchanged";
+                Say(Place.Tree, UiState.Error, FbxNodeRename.WrittenBefore(error)
+                    ? $"The FBX is written, but bringing it back into Unity failed: {error.Message}. See the Console"
+                    : $"Nothing written: {error.Message}. The FBX is as it was, the edits still wait", true);
                 UvtLog.Error("[reStruct] " + error);
             }
             else if (!outcome.Done)
@@ -628,8 +844,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var scenes = outcome.unsavedScenes.ToList();
                     int queuedIn = lifetime;
-                    resultState = UiState.NotRun;
-                    resultLine = "Keeping the scenes' files, saving the scenes that hold the model, then writing the hierarchy";
+                    Say(Place.Tree, UiState.Running, "Saving the open scenes that hold the model (their files are kept first), then writing the tree");
                     Later(() =>
                     {
                         // The window closed meanwhile: its work was stopped, nothing is saved or written after it.
@@ -643,11 +858,10 @@ namespace SashaRX.UnityMeshLab
             }
             else
             {
-                resultState = outcome.warnings.Count > 0 || savedScenes != null ? UiState.Warning : UiState.Ok;
-                resultLine = $"Names and hierarchy written ({outcome.renamed} step(s)); scene/prefab files rebound: {outcome.rebound.Count}"
+                Say(Place.Tree, outcome.warnings.Count > 0 || savedScenes != null ? UiState.Warning : UiState.Ok,
+                    $"The tree of '{System.IO.Path.GetFileName(modelPath)}' is written ({outcome.renamed} change(s))" + Updated(outcome)
                     + (savedScenes != null ? $"; saved with their unsaved changes first: {string.Join(", ", savedScenes)} (their files before that save are kept)" : "")
-                    + (outcome.warnings.Count > 0 ? "; " + string.Join("; ", outcome.warnings) : "")
-                    + (outcome.backup != null ? ". Every file changed is kept as it was before: Show Backup" : "");
+                    + Warned(outcome), true);
             }
             // Not written after the scenes were saved for it: the saves stand, and are said with the backup of their files.
             if (savedScenes != null && outcome?.Done != true)
@@ -659,7 +873,11 @@ namespace SashaRX.UnityMeshLab
             if (written || error != null) Context?.RefreshShown();
             // With the FBX unchanged (cancelled, refused, failed before the write) the draft stays for another try:
             // ReadDraft keeps it while the model reads as it did, and builds it anew if the model changed meanwhile.
-            if (ReferenceEquals(draft, submittedDraft) && (written || FbxNodeRename.WrittenBefore(error))) draft = null;
+            if (written || FbxNodeRename.WrittenBefore(error))
+            {
+                PivotDraftStore.Forget(modelPath);
+                if (ReferenceEquals(draft, submittedDraft)) draft = null;
+            }
             stale = true;
             Repaint();
             SceneView.RepaintAll();
@@ -667,8 +885,7 @@ namespace SashaRX.UnityMeshLab
 
         void RefusedHierarchy(FbxNodeRename.Outcome outcome)
         {
-            resultState = UiState.Error;
-            resultLine = "Nothing written: " + outcome.refusal;
+            Say(Place.Tree, UiState.Error, "Nothing written: " + outcome.refusal, true);
             UvtLog.Warn("[reStruct] " + resultLine);
         }
 #endif
