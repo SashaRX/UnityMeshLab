@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
             if (groupsBelow == 0) return "";
             return groupsBelow == 1
                 ? " The LODGroup below it is replaced by the new one, which takes its meshes as parts. Add LODGroup in LOD Setup leaves it as it is."
-                : $" The {groupsBelow:N0} LODGroups below it are replaced by the new one, which takes their meshes as parts. Add LODGroup in LOD Setup leaves them as they are.";
+                : $" The {UiNumber.Count(groupsBelow)} LODGroups below it are replaced by the new one, which takes their meshes as parts. Add LODGroup in LOD Setup leaves them as they are.";
         }
 
         /// <summary>
@@ -125,6 +125,6 @@ namespace SashaRX.UnityMeshLab
             return words + $", {Parts(shortChains)} with fewer LODs " + fate;
         }
 
-        static string Parts(int count) => count == 1 ? "1 part" : $"{count:N0} parts";
+        static string Parts(int count) => count == 1 ? "1 part" : $"{UiNumber.Count(count)} parts";
     }
 }

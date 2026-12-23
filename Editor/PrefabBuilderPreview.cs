@@ -45,7 +45,12 @@ namespace SashaRX.UnityMeshLab
             public EdgeAnalyzer.EdgeFlag flags;
         }
 
-        List<(List<EdgeSegment> segments, Matrix4x4 localToWorld, Matrix4x4 localToPreview)> edgeOverlays;
+        List<(int lod, List<EdgeSegment> segments, Matrix4x4 localToWorld, Matrix4x4 localToPreview)> edgeOverlays;
+
+        // The overlays are read of every level at once and drawn of the one the canvas shows (its LOD row): the levels of
+        // a model stand in one place, and the edges of all of them over each other cannot be told apart.
+        UvToolContext shownIn;
+        int ShownLod => shownIn != null ? shownIn.PreviewLod : 0;
 
         public bool HasEdgeOverlays => edgeOverlays != null && edgeOverlays.Count > 0;
 
@@ -53,6 +58,7 @@ namespace SashaRX.UnityMeshLab
 
         internal struct UnusedVertData
         {
+            public int lod;
             public Vector3[] positions;
             public bool[] mask;
             public Matrix4x4 localToWorld;
@@ -63,6 +69,8 @@ namespace SashaRX.UnityMeshLab
         readonly List<(Mesh mesh, Matrix4x4 matrix)> edgeBuffers = new List<(Mesh, Matrix4x4)>();
         readonly List<(Mesh mesh, Matrix4x4 matrix)> pointBuffers = new List<(Mesh, Matrix4x4)>();
         bool pointBuffersReady;
+        // The level each set of buffers was made of.
+        int edgeBuffersLod, pointBuffersLod;
         static void ClearBuffers(List<(Mesh mesh, Matrix4x4 matrix)> buffers)
         {
             for (int i = 0; i < buffers.Count; ++i)
@@ -325,6 +333,7 @@ namespace SashaRX.UnityMeshLab
             if (vertexColorMat == null || ctx?.MeshEntries == null) return;
 
             unusedVertOverlays = new List<UnusedVertData>();
+            shownIn = ctx;
 
             foreach (var e in ctx.MeshEntries)
             {
@@ -377,6 +386,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         unusedVertOverlays.Add(new UnusedVertData
                         {
+                            lod = e.lodIndex,
                             positions = mesh.vertices,
                             mask = unusedMask,
                             localToWorld = e.renderer.transform.localToWorldMatrix,
@@ -397,7 +407,8 @@ namespace SashaRX.UnityMeshLab
         public void BuildEdgeOverlays(UvToolContext ctx)
         {
             ClearBuffers(edgeBuffers);
-            edgeOverlays = new List<(List<EdgeSegment>, Matrix4x4, Matrix4x4)>();
+            edgeOverlays = new List<(int, List<EdgeSegment>, Matrix4x4, Matrix4x4)>();
+            shownIn = ctx;
             if (ctx?.MeshEntries == null) return;
 
             foreach (var e in ctx.MeshEntries)
@@ -443,7 +454,7 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 if (segments.Count > 0)
-                    edgeOverlays.Add((segments, e.renderer.transform.localToWorldMatrix, ctx.PreviewMatrix(e.renderer.transform)));
+                    edgeOverlays.Add((e.lodIndex, segments, e.renderer.transform.localToWorldMatrix, ctx.PreviewMatrix(e.renderer.transform)));
                 if (isCopy) Object.DestroyImmediate(mesh);
             }
         }
@@ -452,7 +463,7 @@ namespace SashaRX.UnityMeshLab
         public void DrawEdgeWireframe(SceneView sv)
         {
             if (edgeOverlays == null || Event.current.type != EventType.Repaint) return;
-            if (sceneEdgeRunsFor != edgeOverlays) BuildSceneEdgeRuns();
+            if (sceneEdgeRunsFor != edgeOverlays || sceneEdgeRunsLod != ShownLod) BuildSceneEdgeRuns();
             // The segments in their own order, each run of one colour in one call: what a line per segment drew.
             foreach (var (color, points) in sceneEdgeRuns)
             {
@@ -461,15 +472,17 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The edge overlays in world space, as runs of consecutive segments of one colour, made once per set of overlays
-        // (each holds its placement): the Scene view repaints often, and a call and two transforms per segment held it.
+        // The shown level's edges in world space, as runs of consecutive segments of one colour, made once per set of overlays
+        // and level (each holds its placement): the Scene view repaints often, and a call and two transforms per segment held it.
         readonly List<(Color color, Vector3[] points)> sceneEdgeRuns = new List<(Color, Vector3[])>();
         object sceneEdgeRunsFor;
+        int sceneEdgeRunsLod;
 
         void BuildSceneEdgeRuns()
         {
             sceneEdgeRuns.Clear();
             sceneEdgeRunsFor = edgeOverlays;
+            sceneEdgeRunsLod = ShownLod;
             var points = new List<Vector3>();
             Color current = default;
             void Flush()
@@ -477,8 +490,9 @@ namespace SashaRX.UnityMeshLab
                 if (points.Count > 0) sceneEdgeRuns.Add((current, points.ToArray()));
                 points.Clear();
             }
-            foreach (var (segments, matrix, _) in edgeOverlays)
+            foreach (var (lod, segments, matrix, _) in edgeOverlays)
             {
+                if (lod != sceneEdgeRunsLod) continue;
                 foreach (var seg in segments)
                 {
                     var color = GetEdgeColor(seg.flags);
@@ -495,8 +509,11 @@ namespace SashaRX.UnityMeshLab
         public void DrawEdgeWireframe(MeshViewport3D view)
         {
             if (edgeOverlays == null) return;
+            if (edgeBuffersLod != ShownLod) ClearBuffers(edgeBuffers);
             if (edgeBuffers.Count == 0) {
-                foreach (var (segments, _, matrix) in edgeOverlays) {
+                edgeBuffersLod = ShownLod;
+                foreach (var (lod, segments, _, matrix) in edgeOverlays) {
+                    if (lod != edgeBuffersLod) continue;
                     var positions = new List<Vector3>(); var colors = new List<Color>();
                     foreach (var segment in segments) {
                         var color = GetEdgeColor(segment.flags);
@@ -509,12 +526,15 @@ namespace SashaRX.UnityMeshLab
             foreach (var buffer in edgeBuffers) view.DrawLineMesh(buffer.mesh, buffer.matrix, Color.white);
         }
 
-        /// <summary>Unused-vertex dots: one cached cloud, billboard expansion on the GPU.</summary>
+        /// <summary>Unused-vertex dots of the shown level: one cached cloud a mesh, billboard expansion on the GPU.</summary>
         public void DrawUnusedVertexDots(MeshViewport3D view)
         {
             if (unusedVertOverlays == null) return;
-            if (!pointBuffersReady) {
+            if (!pointBuffersReady || pointBuffersLod != ShownLod) {
+                ClearBuffers(pointBuffers);
+                pointBuffersLod = ShownLod;
                 foreach (var data in unusedVertOverlays) {
+                    if (data.lod != pointBuffersLod) continue;
                     var positions = new List<Vector3>();
                     for (int i = 0; i < data.mask.Length && i < data.positions.Length; ++i) if (data.mask[i]) positions.Add(data.positions[i]);
                     pointBuffers.Add((OverlayMesh(positions, null, MeshTopology.Points), data.localToPreview));
@@ -532,6 +552,7 @@ namespace SashaRX.UnityMeshLab
             Handles.color = new Color(1f, 0.86f, 0.16f, 0.9f);
             foreach (var data in unusedVertOverlays)
             {
+                if (data.lod != ShownLod) continue;
                 for (int i = 0; i < data.mask.Length && i < data.positions.Length; i++)
                 {
                     if (!data.mask[i]) continue;
@@ -585,6 +606,7 @@ namespace SashaRX.UnityMeshLab
             ClearBuffers(edgeBuffers); ClearBuffers(pointBuffers); pointBuffersReady = false;
             edgeOverlays = null;
             unusedVertOverlays = null;
+            shownIn = null;
 
             if (isActive)
             {

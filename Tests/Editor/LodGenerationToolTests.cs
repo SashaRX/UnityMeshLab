@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
@@ -75,6 +76,33 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("2 objects under 'Asset' are named", LodGenerationTool.LodsHint("Asset", 2), "the parent is selected");
             StringAssert.StartsWith("'Asset_LOD0' has no other LOD", LodGenerationTool.LodsHint("Asset_LOD0", 1));
             StringAssert.StartsWith("One object under 'Asset'", LodGenerationTool.LodsHint("Asset", 1));
+        }
+
+        [Test]
+        public void AModelOfOneMeshIsNotAskedAboutPartsWithFewerLods()
+        {
+            CreateChild("Body").AddComponent<MeshRenderer>();
+            CreateChild("Body_COL").AddComponent<MeshRenderer>();
+            Assert.AreEqual(1, LodGenerationTool.MeshesTaken(root), "a collision mesh is no part of the LODGroup");
+            StringAssert.Contains("has one mesh", LodGenerationTool.NoGroupHint("Barrel", 1));
+
+            CreateChild("Lid").AddComponent<MeshRenderer>();
+            Assert.AreEqual(2, LodGenerationTool.MeshesTaken(root));
+            StringAssert.Contains("without such names all go to LOD0", LodGenerationTool.NoGroupHint("Barrel", 2));
+        }
+
+        [Test]
+        public void ASizeOnScreenIsWrittenToATenthAndTheSameOnEveryComputer()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");   // a decimal comma
+                Assert.AreEqual("50 %", LodGenerationTool.Percent(.5f));
+                Assert.AreEqual("12.5 %", LodGenerationTool.Percent(.125f));
+                Assert.AreEqual("0.25 %", LodGenerationTool.Percent(.0025f));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

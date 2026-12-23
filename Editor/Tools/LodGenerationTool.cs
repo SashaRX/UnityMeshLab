@@ -94,8 +94,8 @@ namespace SashaRX.UnityMeshLab
         GameObject foundFor;
         List<(GameObject go, int lodIndex)> foundSiblings;
         readonly List<string> foundLines = new List<string>();
-        // LODGroups below the selection, which Create LODGroup replaces by one.
-        int groupsBelow;
+        // LODGroups below the selection, which Create LODGroup replaces by one, and the meshes it takes.
+        int groupsBelow, meshesFound;
         bool selectionStale = true;
 
         // ── Lifecycle ──
@@ -326,8 +326,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>"LOD1–LOD3", or "LOD1" for one level.</summary>
         internal static string LevelRange(int first, int count) => count > 1 ? $"LOD{first}–LOD{first + count - 1}" : $"LOD{first}";
 
-        /// <summary>A share in percent, with a decimal where a whole number would say too little.</summary>
-        static string Percent(float share) => share.ToString(share < .1f ? "P1" : "P0");
+        /// <summary>A share in percent to a tenth: LOD3 starts at 12.5 % of the screen, and 12 % or 13 % would be another height.</summary>
+        internal static string Percent(float share) => UiNumber.Of(share * 100, share < .01f ? "0.##" : "0.#") + " %";
 
         // ── What a save from this tab writes ──
 
@@ -377,12 +377,11 @@ namespace SashaRX.UnityMeshLab
                     AddLodGroupOptions.DrawCheck();
                     break;
                 case Found.Renderers:
-                    if (UiEmptyState.Draw("No LODGroup",
-                            $"'{foundFor.name}' has meshes and no LODGroup. Create one: its meshes named _LOD{{N}} go to LOD N; without such names all " +
-                            "go to LOD0." + AddLodGroupOptions.ReplacedWords(groupsBelow),
+                    if (UiEmptyState.Draw("No LODGroup", NoGroupHint(foundFor.name, meshesFound) + AddLodGroupOptions.ReplacedWords(groupsBelow),
                             CreateLabel, AddLodGroupOptions.CreateTooltip, Context.ModelKeptBy))
                         Later(CreateByName);
-                    AddLodGroupOptions.DrawCheck();
+                    // Of one mesh no part can have fewer LODs than another: the switch would do nothing.
+                    if (meshesFound > 1) AddLodGroupOptions.DrawCheck();
                     break;
                 default:
                     UiEmptyState.Draw("No model selected",
@@ -404,7 +403,19 @@ namespace SashaRX.UnityMeshLab
                 return (itself ? $"'{selected}' has no other LOD of its name beside it." : $"One object under '{selected}' is named _LOD{{N}}.") +
                     " Create a LODGroup with this one level.";
             return (itself ? $"'{selected}' and the objects of its name beside it are named _LOD{{N}}."
-                    : $"{count:N0} objects under '{selected}' are named _LOD{{N}}.") + " Create the LODGroup that switches between them.";
+                    : $"{UiNumber.Count(count)} objects under '{selected}' are named _LOD{{N}}.") + " Create the LODGroup that switches between them.";
+        }
+
+        /// <summary>What the tab says of a selected object that has <paramref name="meshes"/> meshes, no LODGroup and no LODs by name.</summary>
+        internal static string NoGroupHint(string selected, int meshes) => meshes == 1
+            ? $"'{selected}' has one mesh and no LODGroup. Create one with this mesh as its first level."
+            : $"'{selected}' has meshes and no LODGroup. Create one: its meshes named _LOD{{N}} go to LOD N; without such names all go to LOD0.";
+
+        /// <summary>How many meshes <see cref="LodHierarchy.CreateByName(GameObject, bool, out int, out int, out int)"/> takes below <paramref name="root"/>: all but the collision ones.</summary>
+        internal static int MeshesTaken(GameObject root)
+        {
+            var collision = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root.transform));
+            return root.GetComponentsInChildren<Renderer>(true).Count(r => !collision.Contains(r.gameObject) && !MeshNaming.IsCollision(r.name));
         }
 
         // Read once after the selection or the hierarchy changed, never on a repaint.
@@ -414,7 +425,7 @@ namespace SashaRX.UnityMeshLab
             foundFor = Selection.activeGameObject;
             foundSiblings = null;
             foundLines.Clear();
-            groupsBelow = 0;
+            groupsBelow = meshesFound = 0;
             found = Found.Nothing;
             if (foundFor == null) return;
             var siblings = LodGroupUtility.FindLodSiblings(foundFor);
@@ -431,13 +442,14 @@ namespace SashaRX.UnityMeshLab
                         var mf = r.GetComponent<MeshFilter>();
                         tris += GetTriangleCount(mf != null ? mf.sharedMesh : null);
                     }
-                    foundLines.Add($"LOD{lodIndex}: {go.name} ({renderers.Length} renderer{(renderers.Length != 1 ? "s" : "")}, {tris:N0} tris)");
+                    foundLines.Add($"LOD{lodIndex}: {go.name} ({renderers.Length} renderer{(renderers.Length != 1 ? "s" : "")}, {UiNumber.Count(tris)} tris)");
                 }
             }
             else if (LodGroupUtility.HasAmbiguousLodChains(foundFor)) found = Found.Chains;
             else if (foundFor.GetComponentInChildren<Renderer>() != null) found = Found.Renderers;
-            if (found == Found.Chains || found == Found.Renderers)
-                groupsBelow = foundFor.GetComponentsInChildren<LODGroup>(true).Count(group => group.gameObject != foundFor);
+            if (found != Found.Chains && found != Found.Renderers) return;
+            groupsBelow = foundFor.GetComponentsInChildren<LODGroup>(true).Count(group => group.gameObject != foundFor);
+            meshesFound = MeshesTaken(foundFor);
         }
 
         void CreateFromSiblings()
@@ -605,8 +617,8 @@ namespace SashaRX.UnityMeshLab
             foreach (var row in levelRows)
             {
                 float share = sourceTris > 0 ? (float)row.triangles / sourceTris : 1f;
-                string text = $"LOD{row.lod}: {row.triangles:N0} tris" + (row.source ? "" : $" ({Percent(share)})") +
-                    $", {row.vertices:N0} verts, from {Percent(LodPipelineOps.EntryHeight(groupHeights, row.lod))} of the screen";
+                string text = $"LOD{row.lod}: {UiNumber.Count(row.triangles)} tris" + (row.source ? "" : $" ({Percent(share)})") +
+                    $", {UiNumber.Count(row.vertices)} verts, from {Percent(LodPipelineOps.EntryHeight(groupHeights, row.lod))} of the screen";
                 string whose = row.source ? "The new levels are made from this one."
                     : !row.made ? "Belongs to the model."
                     : row.lod < baselineStartLod ? $"Made here. It stays: the next Generate starts at LOD{baselineStartLod}."
@@ -734,7 +746,7 @@ namespace SashaRX.UnityMeshLab
             generateLodPixelErrors[i] = pixels;
             // What the user tunes is what the view shows.
             if (changed) previewShown = i;
-            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * limits[i]):N0} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
+            UiStatus.Note($"at most {UiNumber.Count(Mathf.RoundToInt(baselineSourceTris * limits[i]))} tris, from {Percent(LodPipelineOps.EntryHeight(plannedHeights ?? Array.Empty<float>(), lod))} of the screen");
             DrawPreviewLine(i);
         }
 
@@ -788,7 +800,7 @@ namespace SashaRX.UnityMeshLab
             changed |= !Mathf.Approximately(pixels, sourcePixelError);
             sourcePixelError = pixels;
             if (changed) previewShown = -1;
-            UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris");
+            UiStatus.Note($"at most {UiNumber.Count(Mathf.RoundToInt(baselineSourceTris * sourceRatio))} tris");
             DrawPreviewLine(-1);
         }
 
@@ -846,8 +858,8 @@ namespace SashaRX.UnityMeshLab
         static void DrawCoreResult(GeneratedLodInfo r)
         {
             var level = r.core;
-            UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {level.triangles:N0} tris ({Percent(r.actualRatio)} of the source)",
-                $"Limit {level.ceiling:N0} tris; {level.runs} runs, {level.milliseconds:0} ms.");
+            UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {UiNumber.Count(level.triangles)} tris ({Percent(r.actualRatio)} of the source)",
+                $"Limit {UiNumber.Count(level.ceiling)} tris; {level.runs} runs, {UiNumber.Of(level.milliseconds, "0")} ms.");
             if (LodReport.LightmapSeamsLetGo(level))
                 UiStatus.Line(UiState.Warning, $"Lightmap UVs changed: run UV2 Transfer for LOD{r.lodLevel} before baking.",
                     "The level gave up its lightmap seams to come near its triangle limit (If still too heavy: Give Up Seams).");

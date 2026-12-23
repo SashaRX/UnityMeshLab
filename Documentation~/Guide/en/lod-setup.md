@@ -128,6 +128,8 @@ If the model has no collision mesh, make one in [Collision](collision.md). **Use
 - Edges: open edges white, UV seams yellow, hard edges blue, edges shared by three or more faces red, edges split although their UVs agree magenta. **Edges Found** counts them for each mesh.
 - Problems: faces without area red, tiny faces orange, short edges magenta, false seams cyan, unused vertices as yellow dots, the rest green. **Problems Found** counts them.
 
+The lines of Edges and the yellow dots are drawn for one level at a time, the one chosen over the canvas (LOD0, LOD1). The numbers are there for every mesh.
+
 **Open Cleanup** leads to the repairs. Tiny faces and short edges have none: only you know if they are meant.
 
 ## Check before a save
@@ -226,9 +228,10 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | **Check All** | Runs the four checks in the background. Reads and changes nothing. |
 | **Meshes** | Objects of the LODGroup without a mesh, or whose mesh is gone. Stops the save. |
 | **Materials** | Empty material slots and materials without a shader. Stops the save. |
-| **Lightmap UVs** | Meshes without a map for baked light (UV1). Does not stop the save. |
+| **Lightmap UVs** | Meshes without a map for baked light. Does not stop the save. |
 | **Mesh faults** | Faces without area, unused vertices, false seams. Does not stop the save. |
 | **Ping** | Points at the object in the **Hierarchy**. |
+| **UV2 Transfer** | Stands under **Lightmap UVs** when a mesh has none. Opens the tab that makes them, with this model. |
 
 Keys in the list **Collision Meshes**: Up and Down choose a mesh, Space shows or hides it, Enter assigns it.
 
