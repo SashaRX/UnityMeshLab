@@ -280,7 +280,9 @@ namespace SashaRX.UnityMeshLab
         internal const string WatchedKey = "MeshLab.Visibility.KeptResult.Watched", ChangeKey = "MeshLab.Visibility.KeptResult.Change";
 
         /// <summary>The tab shows a result and watches the scenes itself (it knows more of what its run read): this watch waits.</summary>
-        internal static bool TabWatches;
+        internal static bool TabWatches { get; private set; }
+
+        internal static void WatchedByTab(bool on) => TabWatches = on;
 
         /// <summary>
         /// The kept result is watched from here on, over a reload of the scripts too. change: what is known to have changed
@@ -301,8 +303,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The scenes changed since: the kept result is out of date, and what says so is remembered with it.</summary>
         internal static void Changed(string what)
         {
-            if (!string.IsNullOrEmpty(what) && SessionState.GetString(WatchedKey, "").Length > 0 && SessionState.GetString(ChangeKey, "").Length == 0)
-                SessionState.SetString(ChangeKey, what);
+            if (string.IsNullOrEmpty(what) || SessionState.GetString(WatchedKey, "").Length == 0) return;
+            string named = SessionState.GetString(ChangeKey, "");
+            if (named.Length == 0 || VisibilitySceneChanges.Outranks(what, named)) SessionState.SetString(ChangeKey, what);
         }
 
         /// <summary>An import or a deletion of assets that may change what a run read, told to the tab in the words after "since the result".</summary>
@@ -343,8 +346,9 @@ namespace SashaRX.UnityMeshLab
         static void OnChanges(ref ObjectChangeEventStream stream)
         {
             // Play Mode gives the scenes back as they were.
-            if (TabWatches || EditorApplication.isPlaying || SessionState.GetString(WatchedKey, "").Length == 0
-                || SessionState.GetString(ChangeKey, "").Length > 0) return;
+            if (TabWatches || EditorApplication.isPlaying || SessionState.GetString(WatchedKey, "").Length == 0) return;
+            string named = SessionState.GetString(ChangeKey, "");
+            if (named.Length > 0 && !VisibilitySceneChanges.IsOfAFile(named)) return;
             string what = VisibilitySceneChanges.First(ref stream, new VisibilitySceneChanges.Read { toggled = VisibilityWalkingCache.OwnToggles });
             if (what != null) Changed(what);
         }

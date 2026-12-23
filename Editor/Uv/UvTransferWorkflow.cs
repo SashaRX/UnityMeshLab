@@ -54,6 +54,9 @@ namespace SashaRX.UnityMeshLab
             return hasRepack || hasTransfer;
         }
 
+        // The runs that made a new UV2 so far: a result carries the number of its run (MeshEntry.uv2Run).
+        int uv2Runs;
+
         /// <summary>
         /// A model the pipeline can run on: a LODGroup, or meshes without one
         /// (<see cref="UvToolContext.StandaloneMesh"/>), which take a new UV2 and transfer nothing.
@@ -192,6 +195,8 @@ namespace SashaRX.UnityMeshLab
         // FireAndForget helper short-circuits if it's already set, so even
         // a stale event reaching the click path can't double-trigger.
         bool _pipelineInFlight;
+        // The run in flight, by the words on its button.
+        string runInFlight;
         readonly List<System.Action> whenIdle = new List<System.Action>();
 
         bool IUvToolBusy.Busy => _pipelineInFlight;
@@ -201,7 +206,11 @@ namespace SashaRX.UnityMeshLab
         /// sweep of the Diagnostics tab runs a pipeline of its own on the same meshes, also behind this tab).
         /// The tab's own run first: it shows its own progress, which would be named as other work.
         /// </summary>
-        string Busy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
+        string Busy => _pipelineInFlight ? WaitForRun(runInFlight, UvProgress.IsActive && UvProgress.Current.cancelable) : UiJob.BusyReason;
+
+        /// <summary>Why a button waits for the tab's own run, by the run's name; Cancel only while the run can be cancelled.</summary>
+        internal static string WaitForRun(string run, bool cancelable) =>
+            "Wait for " + (string.IsNullOrEmpty(run) ? "the run" : "\"" + run + "\"") + " to finish" + (cancelable ? ", or cancel it at the bottom of the window." : ".");
 
         void IUvToolBusy.WhenIdle(System.Action action)
         {
@@ -216,6 +225,7 @@ namespace SashaRX.UnityMeshLab
         void EndPipelineOperation()
         {
             _pipelineInFlight = false;
+            runInFlight = null;
             soloStage = 0;
             EditorApplication.UnlockReloadAssemblies();
             var waiting = whenIdle.ToArray();
@@ -264,6 +274,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            runInFlight = label;
             NoteHeldBeforeRun();
             // The operation awaits native packs on worker threads and holds meshes it has not
             // handed over yet. A script reload in the middle unloads the domain under them: the
@@ -294,6 +305,7 @@ namespace SashaRX.UnityMeshLab
                         if (UvProgress.IsActive) UvProgress.Fail(ex?.Message ?? "error");
                     }
                     else if (t.IsCanceled && runProblem == null) fullPipelineCancelled = true;
+                    if (LeftNoResult(t)) UvProgress.NoteCutShort();
                     // The run may have turned import settings off, or come to nothing after it did.
                     ReadTurnedOff();
                     importChangesRead = false;
@@ -308,9 +320,16 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 RunStopped(ex);
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);
+                UvProgress.NoteCutShort();
                 RequestRepaint?.Invoke();
             }
         }
+
+        // The run that just ended was refused, cancelled or stopped by an error. A run whose stage failed without one has
+        // ended its progress as failed (EndProgress), which counts by itself; a stage marked as failed is no sign here: the
+        // mark may be of a run before (Reverse UV or Transfer to LODs after a Repack that failed).
+        bool LeftNoResult(Task run) => run.IsFaulted || run.IsCanceled || partialRunRefused != null || fullPipelineCancelled;
+
         Vector2 reportScroll;
 
         // ── Sidecar ──
@@ -993,6 +1012,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         async Task<bool> ExecFullPipelineCoreImpl(bool useAsync)
         {
+            uv2Runs++;
             var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex);
             if (pipelineScope != null)
                 copies = copies.Where(kv => InPipelineScope(kv.Key) && InPipelineScope(kv.Value)).ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -1031,6 +1051,7 @@ namespace SashaRX.UnityMeshLab
         {
             TakeModelChanges();
             if (!HasModel) return;
+            uv2Runs++;
             var copies = MeshInstances.Copies(ctx.MeshEntries, ctx.SourceLodIndex)
                 .Where(kv => kv.Key.lodIndex == ctx.SourceLodIndex && kv.Value.lodIndex == ctx.SourceLodIndex)
                 .ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -1069,6 +1090,7 @@ namespace SashaRX.UnityMeshLab
                 ProblemOf(copy, meshProblems.TryGetValue(copied, out string why) ? why : null);
                 var result = copied.repackedMesh ? copied.repackedMesh : copied.transferredMesh;
                 if (!result) continue;
+                copy.uv2Run = copied.uv2Run;
                 if (copy.lodIndex == ctx.SourceLodIndex)
                 {
                     copy.repackedMesh = CopyOf(result);
@@ -1145,7 +1167,7 @@ namespace SashaRX.UnityMeshLab
 
             using var best = new AutoTuneChoice();
 
-            bool aborted = false;
+            bool aborted = false, ranThrough = false;
             UvProgress.Begin("Make Lightmap UVs", cancelable: true);
             try
             {
@@ -1153,12 +1175,13 @@ namespace SashaRX.UnityMeshLab
                 if (best.Meshes.Count > 0 && !aborted)
                     using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneChoice(best);
                 ctx.DiagnosticCapture?.StageSafe(this, "selected-final");
+                ranThrough = true;
             }
             finally
             {
                 // Recorded before Cancel: ending the last open operation clears the request.
                 fullPipelineCancelled = UvProgress.CancelRequested;
-                if (fullPipelineCancelled) UvProgress.Cancel(); else UvProgress.End();
+                EndProgress(ranThrough && !AnyStageFailed);
                 foreach (var m in savedMeshes.Values) UnityEngine.Object.DestroyImmediate(m);
             }
 
@@ -1175,6 +1198,16 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
             return true;
         }
+
+        // The end of a run's operation as what it came to: the strip shows no tick over a run that was cancelled or failed.
+        static void EndProgress(bool made)
+        {
+            if (UvProgress.CancelRequested) UvProgress.Cancel();
+            else if (made) UvProgress.End();
+            else UvProgress.Fail("It left no result.");
+        }
+
+        bool AnyStageFailed => Array.IndexOf(stageOutcome, StageStatus.Failed) >= 0;
 
         async Task RunInitialPipelineStages(bool useAsync)
         {
@@ -1570,14 +1603,19 @@ namespace SashaRX.UnityMeshLab
                 UvProgress.Begin($"{StageTitles[4]} ({entries.Count} mesh{(entries.Count == 1 ? "" : "es")})",
                                  cancelable: true);
             BenchmarkRecorder.Current?.StageBegin("repack");
-            try { await ExecRepackCoreImpl(entries, useAsync); }
+            bool ran = false;
+            try
+            {
+                await ExecRepackCoreImpl(entries, useAsync);
+                ran = true;
+            }
             finally
             {
                 BenchmarkRecorder.Current?.StageEnd("repack");
                 if (ownsSession && BenchmarkRecorder.Current != null)
                     foreach (var e in entries)
                         BenchmarkRecorder.Current.RecordMesh(e);
-                if (ownsProgress) UvProgress.End();
+                if (ownsProgress) EndProgress(ran && entries.All(e => e.repackedMesh != null));
             }
         }
 
@@ -1765,6 +1803,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     }
                     validEntries[i].repackedMesh = meshCopies[i];
+                    validEntries[i].uv2Run = uv2Runs;
                     handedOver = i + 1;
                     uint side = SourceTextureUvMetric.NormalizePackedLightmap(meshCopies[i], results[i].atlasWidth, results[i].atlasHeight);
                     uint atlas = results[i].resolution > 0 ? results[i].resolution : resolvedResolution;
@@ -1785,7 +1824,7 @@ namespace SashaRX.UnityMeshLab
             }
             BenchmarkRecorder.Current?.SetResolvedAtlasResolution((int)packedResolution);
 
-            // HasRepack gates the Apply UV2 UI, so it must mean "a repacked mesh
+            // HasRepack gates the buttons that save and show UV2, so it must mean "a repacked mesh
             // exists right now", not "a repack was attempted". Setting it
             // unconditionally let a failed or cancelled run leave the button
             // enabled, applying the original UV2 to the FBX. Derive it from the
@@ -1830,7 +1869,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Drops an entry's previous repack before a new one: otherwise a failed or cancelled
-        /// re-run leaves a stale repackedMesh that Apply UV2 would write to the FBX (and the
+        /// re-run leaves a stale repackedMesh that Save UV2 would write to the FBX (and the
         /// successful path used to overwrite the reference, leaking the old mesh).
         /// </summary>
         void DropRepackResult(MeshEntry e)
@@ -1963,11 +2002,12 @@ namespace SashaRX.UnityMeshLab
             // validation data from a prior run. RecordMesh on those entries
             // would emit benchmark rows that misrepresent this run. Set the
             // flag only after the loop reaches its natural end.
-            bool completedSuccessfully = false;
+            bool completedSuccessfully = false, noTargets = false;
             try
             {
                 if (!HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex))
                 {
+                    noTargets = true;
                     ctx.HasTransfer = false;
                     UvtLog.Warn("[Transfer] No included target LOD meshes; transfer skipped.");
                     RequestRepaint?.Invoke();
@@ -1989,11 +2029,7 @@ namespace SashaRX.UnityMeshLab
                 capture?.Finish(completedSuccessfully);
                 BenchmarkRecorder.Current?.StageEnd("transfer");
                 if (completedSuccessfully && ownsSession) RecordIncludedTransferMeshes();
-                if (ownsProgress)
-                {
-                    if (UvProgress.CancelRequested) UvProgress.Cancel();
-                    else UvProgress.End();
-                }
+                if (ownsProgress) EndProgress(noTargets || (completedSuccessfully && ctx.HasTransfer));
             }
         }
 
@@ -2453,6 +2489,7 @@ namespace SashaRX.UnityMeshLab
             om.SetUVs(1, new List<Vector2>(tr.uv2));
             DestroyWorkingMesh(ref tgt.transferredMesh);
             tgt.transferredMesh = om;
+            tgt.uv2Run = uv2Runs;
             if (!string.IsNullOrEmpty(tgt.reverseTransferJson)) DestroyWorkingMesh(ref tgt.repackedMesh);
             tgt.reverseTransferJson = null;
             tgt.shellTransferResult = tr;
@@ -3134,8 +3171,8 @@ namespace SashaRX.UnityMeshLab
                 else if (mode == "Status")
                 {
                     UiStatus.Swatch(UvCanvasView.cAccept, "Good", "The island came across from the source LOD with no fault.", small: true);
-                    UiStatus.Swatch(UvCanvasView.cAmbig, "Small faults", "Up to a third of the island's faces have a fault: usable, look at it after the bake.", small: true);
-                    UiStatus.Swatch(UvCanvasView.cMis, "Bad", "More than a third of the island's faces have a fault: its light is likely wrong.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cAmbig, "Small faults", "Up to 30% of the island's faces have a fault: usable, look at it after the bake.", small: true);
+                    UiStatus.Swatch(UvCanvasView.cMis, "Bad", "More than 30% of the island's faces have a fault: its light is likely wrong.", small: true);
                     UiStatus.Swatch(UvCanvasView.cReject, "No place", "The island fitted nowhere on the source LOD: its faces have no lightmap UV.", small: true);
                     if (!AnyStatusShown())
                         StatusNote("Nothing to show yet", "Status shows how each island of another LOD came across from the source LOD. Run Transfer to LODs to see it.");

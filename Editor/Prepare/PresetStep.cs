@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
     internal sealed class PresetStep : IImporterStep
     {
         internal const string StepName = "Preset";
+        /// <summary>What the step says of a recipe without a preset, before a run and after it.</summary>
+        internal const string NoPreset = "no preset chosen in the recipe";
         const string Check = "Importer";
         const string LodScreenPercentages = "m_LODScreenPercentages";
 
@@ -54,7 +56,7 @@ namespace SashaRX.UnityMeshLab
         {
             string model = context.Target.ModelPath;
             if (model == null) return "it is not made from a model: there are no import settings to change";
-            if (preset == null) return "the recipe names no preset (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes)";
+            if (preset == null) return NoPreset + " (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes)";
             if (!(AssetImporter.GetAtPath(model) is ModelImporter importer)) return "the model has no import settings";
             return preset.CanBeAppliedTo(importer) ? null : $"'{preset.name}' is not a model importer preset";
         }
@@ -105,6 +107,10 @@ namespace SashaRX.UnityMeshLab
             }
             return differences;
         }
+
+        /// <summary>What a preset sets and what it leaves out, as one text: the same text sets the same, edited and saved or not.</summary>
+        internal static string Sets(Preset preset) => string.Join("\n", (preset.excludedProperties ?? Array.Empty<string>())
+            .Concat(preset.PropertyModifications.Select(m => $"{m.propertyPath}={m.value} {(m.objectReference != null ? m.objectReference.GetInstanceID() : 0)}")));
 
         static bool Same(SerializedProperty property, PropertyModification modification)
         {

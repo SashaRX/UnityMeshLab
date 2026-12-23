@@ -1,10 +1,13 @@
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -157,6 +160,121 @@ namespace SashaRX.UnityMeshLab.Tests
 
             OutOfDate("'Lamp' moved");
             Assert.AreEqual("'Wall' was turned off", Get<string>("staleWhy"), "Until it is taken as it is, the first change stays named.");
+        }
+
+        // An imported file may be none of the level's, and says so. A wall changed after it is another matter: named in its place,
+        // or the user would take both as harmless.
+        [Test]
+        public void AChangeOfTheSceneIsNamedInPlaceOfAFileThatChangedBefore()
+        {
+            void OutOfDate(string what) => typeof(VisibilityTool).GetMethod("OutOfDate", Private).Invoke(tool, new object[] { what });
+            string file = VisibilitySceneChanges.Imported(new[] { "Assets/Models/Crate.fbx" }, new string[0], path => null);
+            root.name = "Wall";
+            Set("results", new List<VisibilityResult> { result });
+            OutOfDate(file);
+            Assert.AreEqual(file, Get<string>("staleWhy"));
+
+            SceneChanged(collider);
+            StringAssert.Contains("'Wall'", Get<string>("staleWhy"));
+            Assert.IsTrue(Get<bool>("stale"));
+
+            OutOfDate(file);
+            StringAssert.Contains("'Wall'", Get<string>("staleWhy"), "A file after it does not hide it.");
+        }
+
+        void LookAtTheScenes() => typeof(VisibilityTool).GetMethod("MarkOtherScenes", Private).Invoke(tool, null);
+
+        // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again. It is made
+        // as an asset, as the other scene fixtures do: the editor opens no second untitled scene.
+        void BesideAnotherScene(System.Action meanwhile)
+        {
+            Set("results", new List<VisibilityResult> { result });
+            Set("resultLoaded", VisibilityKeptResult.Loaded());
+            string folder = "Assets/__MeshLabVisibility_" + System.Guid.NewGuid().ToString("N"), path = folder + "/Beside.unity";
+            var beside = default(Scene);
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
+                var create = typeof(EditorSceneManager).GetMethod("CreateSceneAsset", BindingFlags.Static | BindingFlags.NonPublic,
+                    null, new[] { typeof(string), typeof(bool) }, null);
+                Assert.IsNotNull(create, "The fixture requires Unity 6000.2.6f2's CreateSceneAsset(string, bool).");
+                Assert.IsTrue((bool)create.Invoke(null, new object[] { path, false }));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                beside = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                LookAtTheScenes();
+                Assert.AreEqual("other scenes are open", Get<string>("staleWhy"));
+                meanwhile();
+                EditorSceneManager.CloseScene(beside, true);
+                LookAtTheScenes();
+            }
+            finally
+            {
+                if (beside.IsValid() && beside.isLoaded) EditorSceneManager.CloseScene(beside, true);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        // What Unity tells of a change of the component, through the tab's own watch.
+        void SceneChanged(Component component)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Unity.Collections.Allocator.Temp);
+            try
+            {
+                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(component.GetInstanceID(), component.gameObject.scene);
+                builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+                var stream = builder.ToStream(Unity.Collections.Allocator.Temp);
+                try { typeof(VisibilityTool).GetMethod("OnSceneChanged", Private).Invoke(tool, new object[] { stream }); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
+        }
+
+        [Test]
+        public void OtherScenesClosedAgainLeaveTheResultAsItWas()
+        {
+            const string scenes = "Assets/__MeshLabNoSuchLevel.unity";
+            var time = new System.DateTime(2026, 12, 8, 10, 0, 0, System.DateTimeKind.Utc).ToLocalTime();
+            Set("resultScenes", scenes);
+            Set("resultTime", time);
+
+            BesideAnotherScene(() =>
+            {
+                Toggle(false);
+                AssertEnabled(true);
+            });
+
+            Assert.IsFalse(Get<bool>("stale"));
+            Assert.IsNull(Get<string>("staleWhy"));
+            Assert.IsNull(VisibilityKeptResult.ChangeSince(new VisibilityKeptResult.Kept { scenes = scenes, when = time.ToUniversalTime().ToString("o") }),
+                "The one kept on disk is known to be current, too.");
+            Toggle(false);
+            AssertEnabled(false);
+        }
+
+        [Test]
+        public void AChangeMadeBesideOtherScenesStaysWhenTheyAreClosed()
+        {
+            root.name = "Wall";
+            BesideAnotherScene(() =>
+            {
+                SceneChanged(collider);
+                StringAssert.Contains("'Wall'", Get<string>("staleWhy"));
+            });
+
+            Assert.IsTrue(Get<bool>("stale"));
+            StringAssert.Contains("'Wall'", Get<string>("staleWhy"));
+        }
+
+        [Test]
+        public void OtherScenesOpenDuringTheRunAreNotSaidToBeOpenOnceTheyAreClosed()
+        {
+            Set("results", new List<VisibilityResult> { result });
+            Set("resultLoaded", VisibilityKeptResult.Loaded());
+            typeof(VisibilityTool).GetMethod("MarkStale", Private).Invoke(tool, new object[] { "other scenes are open" });
+
+            LookAtTheScenes();
+            Assert.IsTrue(Get<bool>("stale"), "What the run read of them is not known.");
+            Assert.AreEqual("other scenes were open for a while", Get<string>("staleWhy"));
         }
 
         [Test]

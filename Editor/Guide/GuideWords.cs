@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab
             ["The page about the tab shown."] = "Страница об открытой вкладке.",
             ["Lesson"] = "Урок",
             ["Lessons"] = "Уроки",
+            ["Start the lesson"] = "Начать урок",
             ["Pages"] = "Страницы",
             ["Take the job step by step: the lesson points at each control in the window."] = "Пройти работу по шагам: урок показывает в окне каждую нужную кнопку.",
             ["{0} min"] = "{0} мин",
@@ -27,6 +28,8 @@ namespace SashaRX.UnityMeshLab
             ["Stop the lesson"] = "Прервать урок",
             ["Back to the lesson"] = "Вернуться к уроку",
             ["Done"] = "Сделано",
+            ["The work was cancelled or stopped by an error, so there is no result yet. Press the button again, or go on without it."] =
+                "Работа отменена или остановлена ошибкой, результата пока нет. Нажмите кнопку ещё раз или идите дальше без него.",
             ["Go to the next step."] = "К следующему шагу.",
             ["Go to the step before."] = "К предыдущему шагу.",
             ["Open the tab"] = "Открыть вкладку",

@@ -5,6 +5,7 @@
 // stays while any tab holds unsaved work on it (IUvToolUnsaved), and a line under the tabs
 // says so, with the two ways on: work on what is selected (the work is dropped), or go
 // back to the model.
+using System;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -96,25 +97,33 @@ namespace SashaRX.UnityMeshLab
         internal static string HeldWords(IReadOnlyList<IUvTool> tools) => HeldWords(tools, null);
 
         // As above, without the work of a tab that goes on where the selection went: a part of the object it works on.
-        static string HeldWords(IReadOnlyList<IUvTool> tools, GameObject selected)
+        static string HeldWords(IReadOnlyList<IUvTool> tools, GameObject selected) => HeldWhere(tools, tool => !WorksOn(tool, selected));
+
+        static string HeldWhere(IReadOnlyList<IUvTool> tools, Predicate<IUvTool> goes)
         {
             string words = null;
             for (int i = 0; i < (tools?.Count ?? 0); i++)
-                if (HeldBy(tools[i]) is string held && !WorksOn(tools[i], selected)) words = Named(words, held, tools[i]);
+                if (HeldBy(tools[i]) is string held && goes(tools[i])) words = Named(words, held, tools[i]);
             return words;
         }
 
         /// <summary>
         /// The work of <see cref="HeldWords(IReadOnlyList{IUvTool})"/> that may go when the shown model is read again: not
-        /// that of a tab that works on another object, nor work that outlives what it was made from.
+        /// that of a tab that works on another object, nor work that outlives what it was made from, nor that of a tab that
+        /// goes on where <paramref name="next"/> takes the model's place.
         /// </summary>
-        internal static string HeldOnModel(IReadOnlyList<IUvTool> tools, GameObject shown)
-        {
-            string words = null;
-            for (int i = 0; i < (tools?.Count ?? 0); i++)
-                if (HeldBy(tools[i]) is string held && !StaysWithoutModel(tools[i], shown)) words = Named(words, held, tools[i]);
-            return words;
-        }
+        internal static string HeldOnModel(IReadOnlyList<IUvTool> tools, GameObject shown, GameObject next = null) =>
+            HeldWhere(tools, tool => GoesWithModel(tool, shown, next));
+
+        /// <summary>
+        /// The work that may go when FBX files of the shown model are imported again: that of <see cref="HeldOnModel"/>, and
+        /// that of a tab whose own object shows a mesh of them (<paramref name="showsThem"/>), another instance of the model.
+        /// </summary>
+        internal static string HeldOnImport(IReadOnlyList<IUvTool> tools, GameObject shown, Predicate<GameObject> showsThem) =>
+            HeldWhere(tools, tool => GoesWithModel(tool, shown, null)
+                || tool is IUvToolWorkRoot { OutlivesRoot: false } worker && worker.WorkRoot != null && showsThem(worker.WorkRoot));
+
+        static bool GoesWithModel(IUvTool tool, GameObject shown, GameObject next) => !StaysWithoutModel(tool, shown) && !WorksOn(tool, next);
 
         static bool StaysWithoutModel(IUvTool tool, GameObject shown)
         {
@@ -148,6 +157,11 @@ namespace SashaRX.UnityMeshLab
                 if (words != null) heldWords = words;
                 else OnSelectionChange();
             }
+        }
+
+        // The line's own words set how tall it stands: measured with the interface's styles, so inside OnGUI only.
+        void MeasureHeldStrip()
+        {
             heldStripHeight = heldWords == null ? 0f : Mathf.Max(UiTheme.ActionHeight, UiStatus.LineHeight(HeldMessage,
                 BodyWidth - HeldButtonWidth - UiTheme.RowWideButtonWidth - UiTheme.SettingsChrome)) + 2f * UiTheme.RowGap;
         }

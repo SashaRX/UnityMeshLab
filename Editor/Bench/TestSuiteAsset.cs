@@ -63,8 +63,7 @@ namespace SashaRX.UnityMeshLab
             [Tooltip("Short human label for this case; appears in CSV/JSON runLabel column.")]
             public string label = "";
 
-            [Tooltip("Source FBX asset. The custom inspector's Open button will look for the " +
-                     "first LODGroup or MeshRenderer under this asset and wire it into the tool.")]
+            [Tooltip("Source FBX asset. Ping FBX in the inspector shows it in the Project window.")]
             public Object fbxAsset;
 
             [Tooltip("Optional hierarchy path inside the FBX prefab (e.g. 'Root/LOD_root') — " +
@@ -89,9 +88,9 @@ namespace SashaRX.UnityMeshLab
         public string description = "";
 
         /// <summary>
-        /// Parameter sweep configuration — drives ExecSweep to run the Full Pipeline across
-        /// the cartesian product of the listed atlas resolutions / paddings. One CSV + JSON
-        /// per cell, each with a runLabel of sweep_res{R}_pad{S}_bdr{B}.
+        /// Parameter sweep configuration: SweepRunner runs the full pipeline across the cartesian
+        /// product of the listed values. One CSV + JSON per cell, its runLabel naming the value of
+        /// every axis.
         /// </summary>
         [System.Serializable]
         public class SweepMatrix
@@ -145,7 +144,7 @@ namespace SashaRX.UnityMeshLab
         [System.Serializable]
         public class BenchTechniques
         {
-            [Tooltip("Legacy xatlas parameter sweep (atlas res × shell pad × border pad × ARAP × stretch × oversample × symSplit). Output: legacy_sweep/* CSVs + winner/summary aggregate.")]
+            [Tooltip("Legacy xatlas parameter sweep (atlas res × shell pad × border pad × ARAP × stretch × oversample × symSplit). Output: legacy/* CSVs + winner/summary aggregate.")]
             public bool legacyXatlasSweep = true;
 
             [Tooltip("Probe v3 — per-face stay/promote classification on every fine-LOD face vs the deepest LOD. Output: hier_probe.csv.")]

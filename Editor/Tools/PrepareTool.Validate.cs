@@ -51,10 +51,16 @@ namespace SashaRX.UnityMeshLab
         // The menu's ask, run by the tab once it is shown.
         void TakeValidation()
         {
+            var paths = TakeAsked();
+            if (paths != null) Later(() => RunOver(Checks(paths), "Validate", false, leftOut, whole: false));
+        }
+
+        // The models the menu asked for a moment ago, once; null for none, or an ask no longer meant.
+        static List<string> TakeAsked()
+        {
             var paths = asked;
             asked = null;
-            if (paths == null || EditorApplication.timeSinceStartup - askedAt > AskStands) return;
-            Later(() => RunOver(Checks(paths), "Validate", false, leftOut, whole: false));
+            return EditorApplication.timeSinceStartup - askedAt > AskStands ? null : paths;
         }
 
         // Each model with a chain of the one step: its recipe's requirements, whether or not the recipe has Validate on.

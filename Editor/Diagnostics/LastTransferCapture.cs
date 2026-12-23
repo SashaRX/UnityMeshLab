@@ -48,14 +48,16 @@ namespace SashaRX.UnityMeshLab
             if (path == manifest && written == file.LastWriteTimeUtc) return;
             path = manifest;
             written = file.LastWriteTimeUtc;
-            Read(changed);
+            _ = Read(changed);
         }
 
-        async void Read(Action changed)
+        // Nobody waits for the task: what went wrong is the summary's error.
+        async Task Read(Action changed)
         {
             reading = true;
             string from = path;
             try { Current = await Task.Run(() => Summarise(from)); }
+            catch (Exception ex) { Current = new Summary { error = DiagnosticResults.FirstLine(ex.Message) }; }
             finally { reading = false; }
             changed?.Invoke();
         }

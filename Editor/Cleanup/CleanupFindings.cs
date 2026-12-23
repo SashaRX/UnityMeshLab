@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What Fix does about it, the words after "Fix" ("deletes it"); null when it has no repair for it.</summary>
         string Repair { get; }
 
-        /// <summary>The user took its tick away: Fix leaves it as it is.</summary>
+        /// <summary>It has no tick: Fix leaves it as it is. The user took it away, or the check set none on what a fix might lose.</summary>
         bool LeftOut { get; set; }
     }
 

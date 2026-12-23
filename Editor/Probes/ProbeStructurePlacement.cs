@@ -1,5 +1,5 @@
 // ProbeStructurePlacement.cs — the open ground's probes read from the structure of its air (Documentation~/
-// Dev/Probes/PLACEMENT_AUDIT.md 4.7): the air in layers with its light (ProbeAirField), each volume of one light outlined in
+// LIGHT_PROBES_PLACEMENT_AUDIT.md 4.7): the air in layers with its light (ProbeAirField), each volume of one light outlined in
 // the low and the high layer (ProbeOutline), the outlines' vertices as sites weighed by their role and by how much the light
 // changes across them, one selection by weight with a sparse fill of the large volumes, and a last pass that keeps each probe
 // inside its own light, off the surfaces, and merges the close ones of one light by weight. Pure data: runs on a worker.

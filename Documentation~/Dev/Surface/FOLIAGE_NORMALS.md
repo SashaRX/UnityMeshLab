@@ -61,7 +61,8 @@ state, it would be saved as the model's UV0.
 - Static `MeshRenderer`s that are enabled and active, with triangles, and no collision names (`MeshNaming`).
 - **Leaves are** says which faces: the whole model, materials or submeshes. **Likely Leaves Only** ticks the guess of
   `FoliageLeafMaterials`: the words of the material's name (leaf, needle, grass against bark, trunk), and where they do
-  not decide, whether the material is a cutout. The only material of a plant is its leaves.
+  not decide, whether the material is a cutout. The only material of a plant is its leaves. A plant captured for the
+  first time starts at its materials with the guess ticked, or at the whole model where nothing tells the leaves apart.
 - **Choose objects** off takes every renderer. On, an empty choice is an error and not everything.
 - The proxy is built from the first LOD of each family (**Shape from LOD0 only**, on by default); every chosen LOD gets
   the normals.
@@ -193,8 +194,9 @@ meshes are compared with a fingerprint of their streams; after an edit in place 
 
 The save edits the source FBX document (`FbxChannelWrite`, intent Normals and Tangents), only at the corners of chosen
 faces. Control points, polygons, UV sets, colours, materials and nodes are not touched. **Overwrite FBX** checks every
-file before it writes the first, then puts the reimported meshes back on the scene and drops the run: its source has
-changed. **Export New FBX** writes `<model>_FoliageNormals.fbx` into a folder under Assets you choose, under a free
+file and keeps a copy of each with its `.meta` before it writes the first. When one cannot be written or imported, every
+file of the save is put back from its copy; one that could not be is named in the message. After a save the reimported
+meshes stand on the scene again and the run is dropped: its source has changed. **Export New FBX** writes `<model>_FoliageNormals.fbx` into a folder under Assets you choose, under a free
 name, and leaves the scene as it is. Both need the Unity FBX Exporter package.
 
 It refuses:

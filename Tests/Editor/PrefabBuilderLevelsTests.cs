@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -61,6 +62,58 @@ namespace SashaRX.UnityMeshLab.Tests
             var shown = instance.GetComponent<LODGroup>();
             Assert.IsTrue(AtPrefab((root, map) => PrefabBuilderTool.AddLevel(map(shown.gameObject).GetComponent<LODGroup>())));
             Assert.AreEqual(3, Saved().GetComponent<LODGroup>().lodCount);
+        }
+
+        static float[] Heights(LODGroup lodGroup) => lodGroup.GetLODs().Select(lod => lod.screenRelativeTransitionHeight).ToArray();
+
+        [Test]
+        public void AnAddedLevelHasRoomBeforeTheModelIsHidden()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            lods[1].screenRelativeTransitionHeight = .01f;
+            lodGroup.SetLODs(lods);
+
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .25f, .01f }).Within(1e-5f),
+                "Put after the last level's 1 %, the new one would show only between 0.5 % and 1 % of the screen.");
+            Assert.IsEmpty(lodGroup.GetLODs()[2].renderers);
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "A group made of one level gives the second its room too.");
+        }
+
+        [Test]
+        public void AnAddedLevelNeverHidesTheModelSooner()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            // Unity's own distances of a new LODGroup: half of the level before the new one is under the 10 % it was hidden at.
+            lodGroup.SetLODs(new[] { new LOD(.6f, lods[0].renderers), new LOD(.3f, lods[1].renderers), new LOD(.1f, new Renderer[0]) });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .6f, .3f, .15f, .075f }).Within(1e-5f));
+
+            lodGroup.SetLODs(new[] { new LOD(.01f, lods[0].renderers) { fadeTransitionWidth = .4f } });
+            Assert.IsTrue(PrefabBuilderTool.AddLevel(lodGroup));
+            Assert.AreEqual(.4f, lodGroup.GetLODs()[0].fadeTransitionWidth, 1e-5f, "The level keeps its cross-fade.");
+        }
+
+        [Test]
+        public void AfterARemovedLevelTheModelIsHiddenWhereItWas()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lods = lodGroup.GetLODs();
+            LOD[] Three() => new[] { new LOD(.5f, lods[0].renderers), new LOD(.25f, lods[1].renderers), new LOD(.01f, new Renderer[0]) };
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 2, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The kept level's 25 % was only its switch to the level removed.");
+
+            lodGroup.SetLODs(Three());
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 3));
+            Assert.That(Heights(lodGroup), Is.EqualTo(new[] { .5f, .01f }).Within(1e-5f), "The other levels keep their distances.");
         }
 
         [Test]
@@ -141,6 +194,120 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "The root itself does not move.");
             root.localScale = Vector3.one * 2f;
             StringAssert.Contains("Sphere Collider", PrefabBuilderTool.NormalizeBlockedBy(root), "It would lose the root's scale.");
+        }
+
+        [Test]
+        public void NormalizeIsRefusedWhereItWouldMoveALight()
+        {
+            var root = instance.transform;
+            var lod1 = root.Find("Crate_LOD1");
+            var lamp = lod1.gameObject.AddComponent<Light>();
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Without a placement nothing moves.");
+            lod1.localPosition = Vector3.up * 2f;
+            string blocked = PrefabBuilderTool.NormalizeBlockedBy(root);
+            StringAssert.Contains("Crate_LOD1", blocked);
+            StringAssert.Contains("Light", blocked);
+
+            Object.DestroyImmediate(lamp);
+            instance.AddComponent<Light>();
+            root.localScale = Vector3.one * 2f;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "The root itself does not move.");
+        }
+
+        static GameObject Cube(string name, Transform parent)
+        {
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            cube.name = name;
+            if (parent != null) cube.transform.SetParent(parent, false);
+            return cube;
+        }
+
+        static void Normalize(LODGroup lodGroup)
+        {
+            var ctx = new UvToolContext();
+            ctx.Refresh(lodGroup);
+            var tool = new PrefabBuilderTool();
+            tool.OnActivate(ctx, null);
+            try
+            {
+                typeof(PrefabBuilderTool).GetMethod("NormalizeHierarchy", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(tool, null);
+            }
+            finally { tool.OnDeactivate(); }
+        }
+
+        [Test]
+        public void NormalizeLeavesAMeshInNoLevelDrawnAtEveryDistance()
+        {
+            var root = new GameObject("Bench");
+            try
+            {
+                var frame0 = Cube("Frame_LOD0", root.transform).GetComponent<Renderer>();
+                var frame1 = Cube("Frame_LOD1", root.transform).GetComponent<Renderer>();
+                var sign = Cube("Sign", root.transform);
+                var lodGroup = root.AddComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { frame0 }), new LOD(.1f, new[] { frame1 }) });
+
+                // The second time the frame's levels stand in a group of their own, and only the sign right under the root.
+                for (int time = 0; time < 2; time++)
+                {
+                    Normalize(lodGroup);
+                    Assert.AreEqual("Sign", sign.name);
+                    var lods = lodGroup.GetLODs();
+                    Assert.AreEqual(2, lods.Length);
+                    CollectionAssert.AreEqual(new[] { frame0 }, lods[0].renderers, "In LOD0 alone the sign would be gone from LOD1 on.");
+                    CollectionAssert.AreEqual(new[] { frame1 }, lods[1].renderers);
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void NormalizeNamesTheLevelsAfterTheRootBesideAMeshInNoLevelFurtherDown()
+        {
+            var root = new GameObject("Crate");
+            try
+            {
+                var high = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                high.name = "High";
+                high.transform.SetParent(root.transform, false);
+                var low = Cube("Low", root.transform);
+                var handles = new GameObject("Handles");
+                handles.transform.SetParent(root.transform, false);
+                Cube("Handle_LOD0", handles.transform);
+                var lodGroup = root.AddComponent<LODGroup>();
+                var levels = new[] { high.GetComponent<Renderer>(), low.GetComponent<Renderer>() };
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { levels[0] }), new LOD(.1f, new[] { levels[1] }) });
+
+                Normalize(lodGroup);
+
+                Assert.AreEqual("Crate_LOD0", high.name);
+                Assert.AreEqual("Crate_LOD1", low.name, "one part of two LODs, not High and Low of one each");
+                var lods = lodGroup.GetLODs();
+                Assert.AreEqual(2, lods.Length);
+                CollectionAssert.AreEqual(new[] { levels[0] }, lods[0].renderers, "in LOD0 alone the handle would be gone at LOD1");
+                CollectionAssert.AreEqual(new[] { levels[1] }, lods[1].renderers);
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void NormalizeMovesTheRootsMeshToAChildInItsLevel()
+        {
+            var root = Cube("Crate", null);
+            try
+            {
+                var body1 = Cube("Body_LOD1", root.transform).GetComponent<Renderer>();
+                var lodGroup = root.AddComponent<LODGroup>();
+                lodGroup.SetLODs(new[] { new LOD(.5f, new[] { root.GetComponent<Renderer>() }), new LOD(.1f, new[] { body1 }) });
+
+                Normalize(lodGroup);
+
+                var lods = lodGroup.GetLODs();
+                Assert.AreEqual(2, lods.Length);
+                CollectionAssert.AreEqual(new[] { root.transform.Find("Crate_LOD0").GetComponent<Renderer>() }, lods[0].renderers);
+                CollectionAssert.AreEqual(new[] { body1 }, lods[1].renderers);
+            }
+            finally { Object.DestroyImmediate(root); }
         }
 
         [Test]

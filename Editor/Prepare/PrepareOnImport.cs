@@ -234,8 +234,8 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
-    /// The main editor's call after each batch of imports, for PrepareOnImport and PreparedModels. An all-assets
-    /// callback only: it adds nothing to any asset's import.
+    /// The main editor's call after each batch of imports, for PrepareOnImport, PreparedModels and the UV2 tried on a
+    /// model. An all-assets callback only: it adds nothing to any asset's import.
     /// </summary>
     internal sealed class PrepareOnImportWatcher : AssetPostprocessor
     {
@@ -245,6 +245,7 @@ namespace SashaRX.UnityMeshLab
             if (importedAssets.Length + deletedAssets.Length + movedAssets.Length == 0) return;
             PrepareOnImport.AfterImports(movedAssets, movedFromAssetPaths);
             PreparedModels.AfterImports(importedAssets, deletedAssets, movedAssets, movedFromAssetPaths);
+            UvTransferTriedImports.AfterImports(importedAssets, deletedAssets);
         }
     }
 }

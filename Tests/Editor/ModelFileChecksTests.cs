@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var report = new PrepareReport(file);
             ModelFileChecks.CheckSmoothing(file, ModelRequirements.Default, report);
             var line = report.Lines.Single();
-            Assert.AreEqual(PrepareLevel.Error, line.level);
+            Assert.AreEqual(PrepareLevel.Warning, line.level, "The default: nothing in Prepare cures it, so it stops no Apply");
             StringAssert.Contains("1 mesh has no smoothing groups in the FBX: 'Base'", line.message);
         }
     }

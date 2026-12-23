@@ -3,6 +3,8 @@
 // into every level it misses. One per-user switch (EditorPrefs), shared by UV2 Transfer's Setup, LOD Gen, LOD Setup and
 // Cleanup; and the Add LODGroup button of the last two, a LODGroup of the meshes their screen has counted.
 
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -46,22 +48,67 @@ namespace SashaRX.UnityMeshLab
                 : "A part with fewer LODs stays out of the LODGroup: always drawn, never switched.");
         }
 
-        internal const string AddTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. A part with fewer LODs than " +
-            "the others follows the switch \"" + Label + "\". Without such names all the meshes are one level, hidden only when the model is lower than 1 % of the screen. " +
-            "Collision meshes and the meshes of a LODGroup further down stay as they are. One Undo step.";
+        // What a new LODGroup takes by the names, on both buttons that make one: they differ in the LODGroups further down.
+        const string ByNameTooltip = "The meshes named _LOD{N} go to LOD N, one of the same name without the ending to LOD0. ";
+        const string LevelsTooltip = "A part with fewer LODs than the others follows the switch \"" + Label + "\". Without such names all the " +
+            "meshes are one level. The model is hidden only when it is lower than 1 % of the screen. Collision meshes stay as they are. ";
+
+        /// <summary>Add LODGroup of LOD Setup and Cleanup (<see cref="AddTo"/>).</summary>
+        internal const string AddTooltip = ByNameTooltip + "Their LODs that are switched off go in too and are switched on. " + LevelsTooltip +
+            "A LODGroup further down stays with its meshes; Create LODGroup in LOD Gen takes them into the new one. One Undo step.";
+
+        /// <summary>Create LODGroup of LOD Gen (<see cref="LodHierarchy.CreateByName(GameObject, bool, out int, out int, out int)"/>).</summary>
+        internal const string CreateTooltip = ByNameTooltip + "Meshes that are switched off go in too and are switched on. " + LevelsTooltip +
+            "A LODGroup further down is replaced by the new one: its meshes are parts with the LODs they have there. Add LODGroup in LOD Setup leaves it as it is. One Undo step.";
+
+        /// <summary>What Create LODGroup does to the LODGroups below the selected object, said over the button: "" for none.</summary>
+        internal static string ReplacedWords(int groupsBelow)
+        {
+            if (groupsBelow == 0) return "";
+            return groupsBelow == 1
+                ? " The LODGroup below it is replaced by the new one, which takes its meshes as parts. Add LODGroup in LOD Setup leaves it as it is."
+                : $" The {groupsBelow:N0} LODGroups below it are replaced by the new one, which takes their meshes as parts. Add LODGroup in LOD Setup leaves them as they are.";
+        }
 
         /// <summary>
         /// Add LODGroup: a LODGroup on <paramref name="model"/> of the meshes a model without one is counted by
-        /// (<see cref="UvToolContext.StandaloneRenderers"/>), each at the level its name says. Null, and nothing changed, when
-        /// it has none; <paramref name="words"/> says what the group holds and leaves out.
+        /// (<see cref="UvToolContext.StandaloneRenderers"/>) and of their LODs that are switched off, each at the level its
+        /// name says. Null, and nothing changed, when it has none; <paramref name="words"/> says what the group holds, leaves
+        /// out and switched on.
         /// </summary>
         internal static LODGroup AddTo(GameObject model, out string words)
         {
-            bool everyLevel = NoLodsInEveryLevel;
-            var lodGroup = LodHierarchy.CreateByName(model, UvToolContext.StandaloneRenderers(model), everyLevel, out int levels,
+            bool inEveryLevel = NoLodsInEveryLevel;
+            var counted = UvToolContext.StandaloneRenderers(model);
+            var switchedOff = SwitchedOffLods(model, counted);
+            var lodGroup = LodHierarchy.CreateByName(model, counted.Concat(switchedOff), inEveryLevel, out int levels,
                 out int withoutLods, out int shortChains, out int chainsLeftOut, out int turnedOff);
-            words = lodGroup == null ? "" : $"{levels} level{(levels == 1 ? "" : "s")}" + Words(withoutLods, shortChains, chainsLeftOut, turnedOff, everyLevel);
+            words = "";
+            if (lodGroup == null) return null;
+            int on = switchedOff.Count(r => r.enabled && r.gameObject.activeInHierarchy);
+            words = $"{levels} level{(levels == 1 ? "" : "s")}" + Words(withoutLods, shortChains, chainsLeftOut, turnedOff, inEveryLevel)
+                + (on == 0 ? "" : $", {on} LOD object{(on == 1 ? "" : "s")} switched on");
             return lodGroup;
+        }
+
+        // The further LODs of the counted meshes that are switched off, as they are kept while no LODGroup hides them.
+        static List<MeshRenderer> SwitchedOffLods(GameObject model, List<MeshRenderer> counted)
+        {
+            if (counted.Count == 0) return new List<MeshRenderer>();
+            var root = model.transform;
+            var drawn = counted.ToLookup(r => LodHierarchy.PartOf(r.transform, root), LodHierarchy.SamePart);
+            return model.GetComponentsInChildren<MeshRenderer>(true).Where(r => MeshNaming.LodIndex(r.name) >= 0
+                && !(r.enabled && r.gameObject.activeInHierarchy) && IsFurtherLod(r.transform, drawn[LodHierarchy.PartOf(r.transform, root)], root)
+                && UvToolContext.IsStandaloneMesh(r, root)).ToList();
+        }
+
+        // A LOD its part is not drawn at: a copy of a drawn one stays off, or both would be drawn. A mesh without a number is
+        // the LOD0 of those beside it alone, as LodHierarchy.CreateByName takes it, or of all when it is the root's own.
+        static bool IsFurtherLod(Transform lod, IEnumerable<MeshRenderer> drawn, Transform root)
+        {
+            var levels = drawn.Where(r => MeshNaming.LodIndex(r.name) >= 0 || r.transform == root || r.transform.parent == lod.parent)
+                .Select(r => Mathf.Max(0, MeshNaming.LodIndex(r.name))).ToList();
+            return levels.Count > 0 && !levels.Contains(MeshNaming.LodIndex(lod.name));
         }
 
         /// <summary>What became of the parts with fewer LODs than a new group, for the log and the tab: "" for none.</summary>

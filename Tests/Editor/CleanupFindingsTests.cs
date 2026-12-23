@@ -172,6 +172,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheFixOfImportSettingsAsksWithTheFilesItChanges()
+        {
+            string question = CleanupTool.ImportQuestion(new[] { "Assets/Props/Crate.fbx", "Assets/Props/Barrel.fbx" });
+            StringAssert.Contains("Crate.fbx\nBarrel.fbx", question);
+            StringAssert.Contains("Undo does not bring the settings back", question);
+            question = CleanupTool.ImportQuestion(Enumerable.Range(0, 12).Select(i => $"Assets/Part{i}.fbx").ToArray());
+            StringAssert.Contains("Part9.fbx\nand 2 more", question);
+            StringAssert.DoesNotContain("Part10.fbx", question);
+        }
+
+        [Test]
         public void UnitysImportDefaultsAreAnErrorOnlyWithLightmapUvsToLose()
         {
             folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "__MeshLabCleanupFindings_" + System.Guid.NewGuid().ToString("N")));

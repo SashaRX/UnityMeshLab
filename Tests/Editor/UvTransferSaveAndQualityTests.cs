@@ -105,6 +105,75 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(unticked.include, "the tick itself stays as the user left it");
         }
 
+        // One of the renderers that show the FBX mesh "Window": Unity imports that mesh once for each of them.
+        MeshEntry Window(bool ticked, string made)
+        {
+            var mesh = NewMesh("Window");
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
+            mesh.triangles = new[] { 0, 2, 1 };
+            return new MeshEntry { fbxMesh = mesh, originalMesh = mesh, include = ticked, repackedMesh = made == null ? null : NewMesh(made) };
+        }
+
+        static List<MeshEntry> Saved(params MeshEntry[] entries) =>
+            FbxExport.GroupByFbx(entries, e => e.repackedMesh ?? e.originalMesh, "Assets/Crate.fbx")["Assets/Crate.fbx"].ConvertAll(p => p.entry);
+
+        [Test]
+        public void AnUntickedCopyGivesWayToTheNewUv2OfATickedOne()
+        {
+            var newer = Window(true, "Made now");
+            var older = Window(false, "Made before");
+            CollectionAssert.AreEqual(new[] { newer }, Saved(newer, older), "the file keeps one mesh for both");
+            CollectionAssert.AreEqual(new[] { newer }, Saved(older, newer), "in either order");
+
+            var tried = Window(false, null);
+            tried.writtenChannels = FbxExportIntent.UV1;
+            CollectionAssert.AreEqual(new[] { newer }, Saved(newer, tried), "a UV2 tried on the model was made before too");
+
+            older.writtenChannels = FbxExportIntent.VertexColors;
+            CollectionAssert.AreEqual(new[] { newer, older }, Saved(newer, older), "an edit of its own is not left out unsaid");
+            older.writtenChannels = FbxExportIntent.None;
+            older.fbxMesh.vertices = new[] { Vector3.zero, 2f * Vector3.right, Vector3.up };
+            CollectionAssert.AreEqual(new[] { newer, older }, Saved(newer, older), "another mesh under the same name is no copy");
+            newer.repackedMesh = null;
+            CollectionAssert.AreEqual(new[] { newer, older }, Saved(newer, older), "nothing newer to give way to");
+        }
+
+        // The ticks may change between a run and the save: which UV2 is newer is the run's to say, not the tick's.
+        [Test]
+        public void TheUv2MadeLastIsSavedWhicheverCopyIsTicked()
+        {
+            var last = Window(true, "Made last");
+            var before = Window(true, "Made before");
+            before.uv2Run = 1;
+            last.uv2Run = 2;
+            var group = FbxExport.GroupByFbx(new[] { last, before }, e => e.repackedMesh ?? e.originalMesh, "Assets/Crate.fbx")["Assets/Crate.fbx"];
+            Assert.AreSame(last.repackedMesh, group.Find(p => p.entry == last).resultMesh);
+            Assert.AreSame(before.fbxMesh, group.Find(p => p.entry == before).resultMesh, "its tick put back, its object is saved and its older UV2 is not");
+            CollectionAssert.AreEquivalent(new[] { before }, MeshInstances.WithoutPlaceInSidecar(new[] { last, before }));
+
+            last.include = false;
+            CollectionAssert.Contains(Saved(last, before), last, "the only copy of the UV2 made last");
+            CollectionAssert.AreEquivalent(new[] { before }, MeshInstances.WithoutPlaceInSidecar(new[] { last, before }));
+            before.include = false;
+            CollectionAssert.AreEqual(new[] { last }, Saved(last, before), "with neither ticked too");
+
+            last.include = before.include = true;
+            before.uv2Run = 2;
+            CollectionAssert.IsEmpty(MeshInstances.WithOlderUv2(new[] { last, before }), "one run made both: a save compares them");
+        }
+
+        [Test]
+        public void ASidecarKeepsTheNewUv2OfAMeshNotTheOneItsCopyHas()
+        {
+            var made = Window(true, "Made now");
+            var ticked = Window(true, null);
+            var other = Window(true, null);
+            other.fbxMesh.name = "Door";
+            CollectionAssert.AreEquivalent(new[] { ticked }, MeshInstances.WithoutPlaceInSidecar(new[] { made, ticked, other }));
+            made.repackedMesh = null;
+            CollectionAssert.IsEmpty(MeshInstances.WithoutPlaceInSidecar(new[] { made, ticked, other }));
+        }
+
         [Test]
         public void ATransferredMeshOrAWrittenChannelIsTakenToo()
         {
@@ -421,6 +490,14 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("this model's", UvTransferWorkflow.SettingsPlaceWords(true, "Crate_uv2data.asset"));
             StringAssert.Contains("at the next save, in Crate_uv2data.asset", UvTransferWorkflow.SettingsPlaceWords(false, "Crate_uv2data.asset"));
             StringAssert.Contains("on this computer", UvTransferWorkflow.SettingsPlaceWords(false, null));
+        }
+
+        [Test]
+        public void AButtonThatWaitsForTheRunNamesItAndSaysWhereToCancelIt()
+        {
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish, or cancel it at the bottom of the window.", UvTransferWorkflow.WaitForRun("Reverse UV", true));
+            Assert.AreEqual("Wait for \"Reverse UV\" to finish.", UvTransferWorkflow.WaitForRun("Reverse UV", false), "No Cancel is promised while there is none");
+            Assert.AreEqual("Wait for the run to finish.", UvTransferWorkflow.WaitForRun(null, false));
         }
     }
 }

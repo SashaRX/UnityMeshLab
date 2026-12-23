@@ -21,8 +21,8 @@ namespace SashaRX.UnityMeshLab
             + "area. It asks nothing by itself. A New room is a covered place no room of the list holds: name its object, Save as Rooms Area, "
             + "or leave it (a stall, a truck's bed) and it stays covered open ground. A room found over several rooms of the list means there "
             + "is no wall between them";
-        const string CalculateFoundHelp = "Calculate only the rooms found here that the list does not have, without the open ground: each room is its box, and the "
-            + "geometry under no room inside a box is the room's. The result replaces the one on screen; take it into the draft as a room's.";
+        const string CalculateFoundHelp = "Calculate only the rooms found here that the list does not have, without the open ground: each room in as many "
+            + "boxes as its shape takes, and the geometry under no room inside a box is the room's. The result replaces the one on screen; take it into the draft as a room's.";
         // Rooms listed under the result; the rest are counted.
         const int FoundRoomsListed = 12;
 
@@ -49,9 +49,9 @@ namespace SashaRX.UnityMeshLab
             + "and split its covered places into rooms at thin walls, doorways and storeys, as Calculate does with Rooms from the geometry on; then each "
             + "room is named by the room of the list it lies in, so the list is checked against the geometry and the rooms it does not have stand out as "
             + "New rooms. The areas, streets and scope do not limit it. Save as Rooms Area keeps the new ones";
-        const string SaveFoundHelp = "Keep the new rooms as one Rooms area, a box per room: the open ground gets no probe in them. Saved again, the "
-            + "area of that name is replaced";
-        const string FoundAreaName = "Found rooms";
+        const string SaveFoundHelp = "Keep the new rooms as one Rooms area, each room in as many boxes as its shape takes: the open ground gets no probe "
+            + "in them. Saved again, the area of that name is replaced; when you changed it by hand, you are asked first";
+        const string FoundAreaName = "Found rooms", EditedAreaName = FoundAreaName + " (edited)";
 
         string FindBlockedBy => Calculating ? "A calculation is running: wait for its end, or cancel it." : JobBlockedBy;
 
@@ -282,8 +282,7 @@ namespace SashaRX.UnityMeshLab
                 if (calculate)
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
-                    // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
-                    var calculated = new Dictionary<string, Bounds>(Zones());
+                    var calculated = calculatedRooms;
                     calculateWaits = true;
                     Later(() => FindRoomsThenCalculate(calculated));
                 }
@@ -291,15 +290,17 @@ namespace SashaRX.UnityMeshLab
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms are looked for in it. No probe was placed.", false);
                     state.step = (int)Step.Areas;
-                    Later(() => FindRooms(spaceRead));
+                    calculateWaits = true;
+                    Later(() => FindRoomsThenCalculate(null));
                 }
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
 
-        // The second part of Calculate, a job in the strip. Another tab may have started its own while the first part ran: the
-        // calculation waits for the end of that one, looking again every editor update, until its Cancel or the window's end.
+        // The second part of Calculate, and of Look for Rooms (calculated null: nothing is calculated after it), a job in the
+        // strip. Another tab may have started its own while the first part ran: this one waits for the end of that one, looking
+        // again every editor update, until its Cancel or the window's end.
         void FindRoomsThenCalculate(Dictionary<string, Bounds> calculated)
         {
             if (!calculateWaits)
@@ -310,10 +311,19 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             calculateWaits = false;
+            RequestRepaint?.Invoke();
+            if (calculated == null)
+            {
+                // An edit of the scene drops the read, another scene has other rooms to match them with.
+                if (spaceRead != null && spaceReadScene == SceneManager.GetActiveScene())
+                    FindRooms(spaceRead);
+                else
+                    SetStatus("The scene changed before the rooms could be looked for: look for them again.", false);
+                return;
+            }
             if (spaceRead == null)
             {
                 SetStatus(ChangedBeforeStart, false);
-                RequestRepaint?.Invoke();
                 return;
             }
             var scene = spaceReadScene;
@@ -330,14 +340,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
-            Later(() =>
-            {
-                // Another scene made active meanwhile is not calculated in its place.
-                if (scene != SceneManager.GetActiveScene())
-                    SetStatus(ChangedBeforeStart, false);
-                else if (MayStartNow())
-                    WithDraft(() => StartCalculationWith(null));
-            });
+            Later(() => WithRoomsRead(scene, () => StartCalculationWith(null)));
         }
 
         // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
@@ -346,8 +349,35 @@ namespace SashaRX.UnityMeshLab
             var rooms = FoundRooms;
             if (rooms == null || rooms.Count == 0)
                 return;
+            if (!AskOfEditedFoundArea())
+                return;
             // The zones and the areas read in steps first: which rooms the zones hold is never asked of a scene read at once.
             RefreshBeforeRun(SaveFoundRoomsAreaNow);
+        }
+
+        static bool IsFoundArea(ProbeArea area) => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName;
+
+        // The save takes the place of the area it made before. One the user has changed since holds their work: asked first, and
+        // kept beside the new one under another name when they say so. False: nothing is to be saved.
+        bool AskOfEditedFoundArea()
+        {
+            var edited = Areas().areas.Where(area => IsFoundArea(area) && !area.IsAsMade).ToList();
+            if (edited.Count == 0)
+                return true;
+            int answer = UiDialogs.Choose("Save as Rooms Area",
+                $"The rooms found now take the place of the area \"{FoundAreaName}\", and that area may hold changes you made by hand. "
+                    + $"Keep Both leaves it in the list as \"{EditedAreaName}\".",
+                "Replace", "Cancel", "Keep Both");
+            const int cancel = 1, keepBoth = 2;
+            if (answer == cancel)
+                return false;
+            if (answer == keepBoth)
+            {
+                foreach (var area in edited)
+                    area.name = EditedAreaName;
+                AreasChanged("Rename the edited found rooms' area");
+            }
+            return true;
         }
 
         void SaveFoundRoomsAreaNow()
@@ -368,7 +398,7 @@ namespace SashaRX.UnityMeshLab
             }
             var set = Areas();
             // The area kept before goes in either case: rooms the zones have taken since must not stay in it.
-            int removed = set.areas.RemoveAll(area => area.kind == ProbeAreaKind.Rooms && area.name == FoundAreaName);
+            int removed = set.areas.RemoveAll(IsFoundArea);
             if (fresh.Count == 0)
             {
                 if (removed > 0)
@@ -380,13 +410,15 @@ namespace SashaRX.UnityMeshLab
                     + (removed > 0 ? $", the area \"{FoundAreaName}\" kept before removed." : "."), false);
                 return;
             }
-            set.areas.Add(new ProbeArea
+            var made = new ProbeArea
             {
                 kind = ProbeAreaKind.Rooms,
                 name = FoundAreaName,
                 // Each room in its shape: an L-shaped room's boxes do not reach over its neighbour.
                 boxes = fresh.Select(piece => new ProbeAreaBox { center = piece.box.center, size = piece.box.size, yaw = piece.box.yaw }).ToList(),
-            });
+            };
+            made.RememberAsMade();
+            set.areas.Add(made);
             ChooseArea(set.areas.Count - 1);
             AreasChanged("Save the found rooms as an area");
             SetStatus(SavedRoomsWords(saved, fresh.Count), false);
@@ -546,8 +578,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var box in room.Boxes)
                 {
                     float y = box.center.y - box.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + lift.y;
-                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y),
-                        new Color(color.r, color.g, color.b, picked ? .3f : .12f * color.a), Color.clear);
+                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y), ProbePalette.FoundRoomFloor(color, picked), Color.clear);
                 }
                 Handles.color = color;
                 for (int p = 0; p + 1 < room.Outline.Length; p += 2)

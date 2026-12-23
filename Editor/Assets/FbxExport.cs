@@ -361,19 +361,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The entries a save takes (<see cref="MeshEntry.TakenBySave"/>), grouped by the FBX they export into: the
+        /// The entries a save takes (<see cref="MeshInstances.SaveTakes"/>), grouped by the FBX they export into: the
         /// entry's own FBX when it has one, else <paramref name="sourceFbxPath"/> (generated
-        /// LODs live in `.asset` files). Entries with neither are left out.
+        /// LODs live in `.asset` files). Entries with neither are left out. A ticked entry with
+        /// an older UV2 than another copy of its mesh is saved as imported (<see cref="MeshInstances.WithOlderUv2"/>).
         /// </summary>
         internal static Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> GroupByFbx(
             IEnumerable<MeshEntry> entries, Func<MeshEntry, Mesh> resultMeshOf, string sourceFbxPath)
         {
             var groups = new Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>>();
             if (entries == null) return groups;
-            foreach (var e in entries)
+            var taken = MeshInstances.SaveTakes(entries);
+            var older = MeshInstances.WithOlderUv2(taken);
+            foreach (var e in taken)
             {
-                if (e == null || !e.TakenBySave) continue;
-                Mesh resultMesh = resultMeshOf(e);
+                Mesh resultMesh = older.Contains(e) ? e.fbxMesh : resultMeshOf(e);
                 if (resultMesh == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string fbxPath = pathMesh != null ? AssetDatabase.GetAssetPath(pathMesh) : null;

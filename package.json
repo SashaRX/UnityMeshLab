@@ -1,6 +1,6 @@
 {
   "name": "com.sasharx.unitymeshlab",
-  "version": "1.2.613",
+  "version": "1.2.615",
   "displayName": "Mesh Lab",
   "description": "One editor window that takes a model from a raw FBX to a game-ready asset: checks and fixes, LOD levels, one lightmap layout for every LOD, colliders, baked shading and textures, prefabs. For whole levels: light probes and what the player never sees. A guide in English and Russian, with a lesson for each tab, opens inside the window (Tools > Mesh Lab > Open Mesh Lab).",
   "unity": "6000.0",

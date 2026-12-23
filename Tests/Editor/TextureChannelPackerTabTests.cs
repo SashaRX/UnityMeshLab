@@ -167,7 +167,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Write(source, before);
             Set(panel, "textureName", "Chair");
             Drop("albedo", "paint.tga");
-            yield return Until(() => ((ICollection)Get(panel, "pendingSources")).Count == 0);
+            yield return Until(() => ((ICollection<string>)Get(panel, "pendingSources")).Count == 0);
 
             Write(source, after);
             // The two writes may fall into one tick of the disk's clock; a painter's never do.
@@ -191,7 +191,7 @@ namespace SashaRX.UnityMeshLab.Tests
             string source = Path.Combine(folder, "gone.tga");
             Write(source, new Color32(1, 2, 3, 4));
             Drop("albedo", "gone.tga");
-            yield return Until(() => ((ICollection)Get(panel, "pendingSources")).Count == 0);
+            yield return Until(() => ((ICollection<string>)Get(panel, "pendingSources")).Count == 0);
             File.Delete(source);
             Assert.IsEmpty((ICollection)Method("ChangedOnDisk").Invoke(null, new[] { Call(panel, "FilesAsRead", true) }));
         }

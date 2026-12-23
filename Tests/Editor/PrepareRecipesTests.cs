@@ -295,6 +295,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARecipeOfTheirOwn_IsForEveryModelSelectedOrIsNotMade()
+        {
+            var general = new PrepareRecipe();
+            (PrepareRecipe, string, IReadOnlyList<PrepareRecipes.Subject>) Model(PrepareRecipe recipe, string folder) =>
+                (recipe, folder, new[] { new PrepareRecipes.Subject("the name", "SM_Door", folder) });
+
+            Assert.AreEqual((general, "Assets/Doors", (string)null), PrepareRecipes.OwnForAll(new[] { Model(general, "Assets/Doors"), Model(general, "Assets/Doors") }));
+            Assert.AreEqual((general, "Assets/Doors", (string)null), PrepareRecipes.OwnForAll(new[] { Model(general, "Assets/Doors/Old"), Model(general, "Assets/Doors") }),
+                "the folder that holds both, whichever model comes first");
+            Assert.AreEqual((general, (string)null, PrepareRecipes.SeveralFolders), PrepareRecipes.OwnForAll(new[] { Model(general, "Assets/Doors"), Model(general, "Assets/Props") }));
+            Assert.AreEqual((general, (string)null, PrepareRecipes.SeveralRecipes),
+                PrepareRecipes.OwnForAll(new[] { Model(new PrepareRecipe { folderPattern = "Assets/Props" }, "Assets/Props"), Model(general, "Assets/Doors") }));
+            Assert.AreEqual(((PrepareRecipe)null, (string)null, (string)null), PrepareRecipes.OwnForAll(new[] { Model(general, "Assets") }), "the whole project is no folder of its own");
+        }
+
+        [Test]
         public void Settings_KeepWhatARecipeWithoutANameTook_AndTheLevelOfAMissingLightmapUv()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();

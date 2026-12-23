@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
-    internal sealed class UvTransferTriedImports : AssetPostprocessor
+    internal static class UvTransferTriedImports
     {
         const string Key = "MeshLab.TriedUv2";
         // The imports of a try itself.
@@ -112,9 +112,12 @@ namespace SashaRX.UnityMeshLab
 
         static void Keep() => EditorUserSettings.SetConfigValue(Key, string.Join("|", Tried));
 
-        static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
+        /// <summary>After each batch of imports (PrepareOnImportWatcher): a file imported or deleted shows what was tried on it no more.</summary>
+        internal static void AfterImports(string[] imported, string[] deleted)
         {
-            if (!trying) Forget(importedAssets);
+            if (trying) return;
+            Forget(imported);
+            Forget(deleted);
         }
     }
 }

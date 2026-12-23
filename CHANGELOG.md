@@ -82,6 +82,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
 
 ### Changed
+- The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
+- Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
+- The question before FBX files are overwritten: with one file there is nothing to tick, only Cancel and Save All.
+- Cancel in the strip at the bottom of the window has a tooltip; on Windows it says that holding Escape does the same when Unity does not answer.
+- Foliage Normals: a new plant starts with its likely leaves ticked, or whole where none stand out; it kept the choice of the last one.
+- Foliage Normals: a save into several FBX files is all of them or none. When one cannot be written, the others are put back.
+- Remesh & Bake: Largest lid is in square metres of the scene, whatever scale the file has; Defaults of the whole tab is Reset All Settings; errors name the setting to change; a project on HDRP is told before the run that the result could not be saved.
+- Light Probes: the draft and the areas keep their Undo steps when another tab is shown, and Refine the Draft from the Bake goes on meanwhile. Saving found rooms over an area changed by hand asks first.
+- Light Probes: Openness off by less is the name of the setting in Calculate's Fine-tuning (Unneeded: off by less stays the one after a bake); Defaults there put back every setting of the box and nothing else.
+- Visibility: a changed file that the level may not use is told apart from a change of the scene, and the list of what was turned off has the keys of the other lists.
+- Prepare: A Recipe of Their Own for This Folder takes the folder that holds all the selected models, and is off, with the reason, where they have none in common.
 - The canvas: every button of its toolbars has a tooltip and a word in place of a letter where it had one, and the status line counts the shown LOD's meshes, vertices and triangles in words. A tab opens its canvas in 3D, but for UV2 Transfer, and keeps the view (UV or 3D) you left it in.
 - The save buttons: the line over them says what a save from this tab writes, and while they are off the line under them says why. **Backup from main** is **Get Version from main**, and is shown only in a git project.
 - A button that is off keeps its explanation: its tooltip gives the reason first, then what it does.
@@ -93,9 +104,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. The model is hidden only below 1 % of the screen, whatever the number of levels; it was gone below half of the screen with one level and below a quarter with two.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
-- 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
+- 3D view: a click on a pivot point or a piece in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
 - UV2 Transfer: Setup shows the model, how fine its lightmap UVs are, whose lightmap the LODs use and one button, Make Lightmap UVs (was Run Full Pipeline); the five stages and their settings stand under Fine-tuning, Reverse UV and the other trials under Experimental.
 - UV2 Transfer: Apply UV2 to FBX, which never wrote the FBX, is now Try UV2 on the Model where no sidecar keeps it: for one import, to bake a test.
@@ -108,12 +119,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: settings in plain words: Lighter per level sets all limits at once, triangle limit is the one word for the ratio, If still too heavy chooses between giving up and keeping seams, rare settings stand in Fine-tuning.
 - LOD Gen: moving a level's slider shows that level in the 3D view, and a stopped preview has a Make Again button.
 - LOD Gen: Create LODGroup is the one name of the button; the switch for parts with fewer LODs is Repeat the last LOD of parts that have fewer (also in UV2 Transfer).
+- LOD Gen, LOD Setup, Cleanup: Create LODGroup and Add LODGroup say what becomes of LODGroups further down: the first replaces them, the second leaves them as they are.
 - LOD Setup: a level's slider is **Switches below (%)**, in percent as Unity's LODGroup shows it; **Remake…** opens its Pixel error setting before anything changes, and **Remove** has its name in place of an X.
 - LOD Setup: Build Pipeline is **Check before Saving**, one Check All over four checks that say what stops a save; what Cleanup repairs has an **Open Cleanup** button.
 - LOD Setup, Check All runs in the background with progress and Cancel; a save no longer reads every mesh for faults first.
 - LOD Setup: Scene Preview is Show on Model, Remake LOD1 is Remake This Level. Cleanup: Normals, Tangents and Bounds are Recalculate Normals, Recalculate Tangents and Recalculate Bounds.
 - Prefab Builder is called **LOD Setup**: it arranges a model's LOD levels and never made a prefab. Its settings and folds are kept.
-- Cleanup: FBX geometry's fix is **Fix in FBX…** and asks which files to write first; the import settings' fix is **Fix and Reimport**.
+- Cleanup: FBX geometry's fix is **Fix in FBX…** and asks which files to write first; the import settings' fix is **Fix and Reimport…** and asks before it turns the settings off, naming the files: there is no Undo.
 - Cleanup: import settings carry their Inspector names and are an error only on a model with lightmap UVs made by Mesh Lab; on a fresh import Unity's defaults are an observation.
 - Cleanup, LOD Setup: a change that would be saved into a prefab says so under the choice of target and in the button's tooltip: every copy changes and there is no Undo.
 - Cleanup: a sound model reads OK. What Split and Merge may take, and Unity's default import settings on a model without lightmap UVs, are no longer counted as observations.
@@ -126,6 +138,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Unity's own move handle stays in the Scene view until a new pivot is being placed.
 - reStruct: messages stand under the box they belong to, and Show Backup stays until the next write.
 - reStruct: Pick is now Place by, New pivot (m) is Move by (m), and the button Centre is Box Centre.
+- reStruct and Baking: a part of a mesh that touches no other is called a piece, as in Collision. Split Elements is Split into Pieces, Take elements out is Take pieces out, Show Elements is Show Pieces, and Element in the palettes and fields of Baking's colours is Piece.
+- reStruct: the tooltip of Merge Meshes says that a node with children cannot go into another, while the one that stays may have them, and the one of Split into Pieces that a mesh of more than 64 pieces is refused.
 - Collision: the tab starts with What Is It?, the kinds of object with Automatic first; the three ways to make collision stand in the fold How to Make It as Per Part, One Surface and Cut into Convex Pieces.
 - Collision: Body is The Object (Stands Still, Moves), Keep Hand-made is Keep Existing, and what is inside a part is called a piece everywhere.
 - Collision: the settings of convex pieces have labels and stand together above Generate, with the chosen preset pressed.
@@ -134,6 +148,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Make Colliders gives every collision mesh of the model in the scene its collider itself, with or without a Prepare recipe; Open Prepare… beside it opens the whole chain and says what its Apply does.
 - Collision: the 3D view keeps the model under its collision after Generate.
 - Collision: the kind of object Surface is called Ground / Shell; saved settings and recipes are read as before.
+- Collision: One Surface and Cut into Convex Pieces say that they stay on for the next model too; the other kinds of object are kept with the model.
+- Collision: the Method list of a piece explains only the methods it offers, and Cuts in a Row says that it stands at its maximum.
 - Collision: what Generate makes is called collision meshes, not colliders, and the One Surface estimate says how far off it is in mm, cm or m.
 - Prepare: a line per step instead of a box with a paragraph; Preview and Apply always stay in view under the column.
 - Prepare: Apply says which files it writes, goes by the preview on screen while it still holds, and asks once before it replaces FBX files.
@@ -188,12 +204,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Menu: Validators ▸ Check Imported MeshLab Artifacts is **Check Meshes Edited Outside Unity**, and answers in a dialog. Assets ▸ Create ▸ Mesh Lab ▸ UV2 Data is gone.
 
 ### Fixed
+- UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.
+- 3D canvas, Holes: the arrow back from All holes led to the last hole but one.
+- Prepare and Collision: an empty Mesh Collider on the model's root (its mesh is gone from the file) counted as the model's collider; it is removed and the new one takes its place.
+- Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
+- Collision: a collider of another object of the same prefab was named as the model's.
+- Visibility: opening another scene beside the level and closing it again left the result out of date for good.
+- Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
+- xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
 - Overwrite FBX: the question says that levels are replaced when the file already has them, not that they are added.
 - Overwrite FBX keeps the importer's remap of a material named Lit or No Name while the model shows its material.
 - A tab that is not shown because another tab has its id is named in the Console.
 - Overwrite FBX writes the lightmap UV that Mesh Lab keeps beside a model into its file also when the model is imported with Read/Write off. It said there was nothing to save, and Remove Saved UV2 then deleted the only copy.
-- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not.
+- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not. Where several objects show one mesh of the FBX, the UV2 made last for it is saved, whichever of them is ticked, and LOD Setup's check before a save looks at the same meshes the save writes.
+- UV2 Transfer: on a model of one mesh a run no longer drops the unsaved new UV2 of a LOD that is not ticked.
 - Try UV2 on the Model and a sidecar save no longer turn Generate Lightmap UVs off with no way back: the setting is remembered and put back with the others.
 - UV2 Transfer: another LODGroup put into the field no longer leaves the old one held on one LOD in the Scene view.
 - UV2 Transfer: resetting a model's UV2, in the tab or in the canvas toolbar, no longer deletes its saved collision, the collision plan and the tool settings.
@@ -208,16 +233,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: the empty state no longer sends the user to UV2 Transfer to select a model.
 - LOD Gen: replacing a level is refused when its object carries a collider, a light, a script or other objects that would be lost with it.
 - LOD Setup: removing a level puts its objects into the level before it (LOD0's into the next). They stayed in no level and were drawn at every distance.
+- LOD Setup: Remove keeps the size below which the model is hidden; removing the last level made the model vanish earlier. + Add LOD Level makes room for the new level, which could show only between two sizes hardly apart, and never hides the model sooner.
+- LOD Gen: with the parent of the LOD objects selected it no longer speaks of objects beside it.
 - LOD Setup: Normalize keeps the LOD distances while the number of levels stays, reads meshes with Read/Write off, changes nothing when a step fails, and is off with the reason when it would move or resize an object.
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
 - LOD Setup, Normalize: mesh colliders move with their meshes, a collider it would move or resize turns the button off with the object named, and one Undo brings back every mesh. Names with a dash or a space before LOD, or a number after it (`Crate_LOD1.001`), are read as LOD names.
+- LOD Setup, Normalize; Cleanup, Fix Scene: a part left out of the LODGroup for its fewer LODs, or a mesh without LODs, stays out and is drawn at every distance. It was put back into its few levels and was gone at the others. A mesh of a LODGroup further down stays in that one alone, and the last LOD a part repeats is kept beside another model's part of the same name.
+- Add LODGroup and Create LODGroup: LODs placed side by side as models of their own (Crate_LOD0.fbx, Crate_LOD1.fbx) are the levels of one part. LOD0 was left out, drawn at every distance.
+- LOD Setup: Normalize is off, with the reason, when it would move a light, a reflection probe, an audio source, a particle system or another component that acts where it stands.
 - LOD Setup, Check before Saving: finds an object of a level with an empty MeshFilter, and empty material slots while a preview is on.
 - Cleanup: Mesh Attributes starts from the channels of the model shown, not of the one before it, and says which channels Apply removes from how many meshes.
 - Cleanup: the import settings found on one model are cleared when another is selected.
 - Cleanup: no longer reports what no fix could keep: Unity's " (1)" after a copy's name, normals on the collision meshes of a model file, a collision mesh the root's collider already uses.
 - Cleanup: Fix Scene keeps the LOD distances when the number of levels stays.
+- Cleanup, Fix Scene: a mesh the LODGroup's own object draws moves to a new child with _LOD0 in its name, and the other children keep their names. They were all renamed to levels by their number of triangles, so that the parts of one level became levels of their own.
+- Cleanup: rows no longer say OK about a character. They say that nothing was read, since only meshes without bones are checked here, and name Validate Models; Cleanup and LOD Setup say so too where they said that a character has no meshes.
 - Cleanup, Fix Scene: LOD0 is no longer emptied when it is the root's own mesh or an object without _LOD0 in its name; what a level shows without a number stays there. A model laid out so is no finding any more.
+- Cleanup, Fix Scene: a new LOD of a part, in no level yet, is put into its level and switched on. Its line said that Fix deletes it, and Fix did so before it filled the levels; deleting it now waits for a tick.
 - Cleanup, Fix Colliders: a collision object is deleted as a copy only when it has the same shape in the same place; before, two objects sharing one mesh at two places, or two hulls of nearly the same size, lost one. Each place gets its own collider, and a `_COL_Hull{N}` a convex one.
 - Cleanup, Material slots: only the ticked pair of slots is joined and never empty ones. On an FBX's mesh the line has no fix, since Overwrite FBX refused the whole file after it.
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
@@ -226,6 +259,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: a change refused because Mesh Lab keeps UV2 or collision beside the FBX says how to end it. It asked for Overwrite FBX and came back after it.
 - reStruct: Rename and Create Empty open the tree and scroll to the row, so the name can be typed also with the box Model closed or the row out of view. Apply Names & Hierarchy takes a name still being typed.
 - reStruct: moving the model's pivot also names the closed scenes that add an object, a collider or a LODGroup to the model inside another prefab, and says when closed scenes are not looked for because the project does not save them as text.
+- reStruct: Undo Edit still takes back the edits of a tree after another model was shown or the scripts were recompiled.
 - reStruct: deleting a new empty node together with nodes of the model says what leaves the FBX and what only went back up.
 - Collision: collision that Mesh Lab saved itself is no longer taken for one made by hand in a project without sidecars, so Auto makes it again.
 - Collision: an older result can no longer be saved after a setting or the model changed; the save buttons say why they are off.
@@ -233,6 +267,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: One Surface and Cut into Convex Pieces no longer leave a second collision mesh beside the one already in the FBX.
 - Collision: how a save ended, and why one was refused, is said in the tab and not only in the Console.
 - Collision: Made From can no longer be changed while UV2 Transfer or a save is running, which could give the LODs different lightmap layouts.
+- Collision: Remove from FBX… also drops collision that is kept only beside the FBX, when the FBX has none. The button was off then, while reStruct sent the user to it.
 - Collision: Remove from FBX no longer reports a failure when the collision was taken out but an import setting could not be set; Prepare's Collision step no longer reports such a file as not written.
 - Collision: a collision mesh made by hand whose parts have the method None is said to leave the FBX with nothing in its place, instead of being replaced.
 - Prepare: Apply no longer rewrites the FBX when Validate has an error that no step can cure; an Apply that stops later says what was changed and what was not.
@@ -280,7 +315,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Visibility: a result goes out of date when a model, prefab or mesh is imported or deleted, when scenes are opened or closed (also during the calculation), when an invisible wall is turned off or changes its layer, when a collider or NavMesh component is removed, and when a rename makes or unmakes a door.
 - Visibility: a script changed during a calculation no longer costs its result; the scripts reload once the result is written.
 - Visibility: the message after a cancelled read of the places names the Read Again button.
-- Diagnostics: a sweep runs every cell with the same settings but for the ones it varies, asks before unsaved lightmap UVs go, and leaves the settings of UV2 Transfer as they were, also when that tab is opened meanwhile. A benchmark puts the models' import settings back, and a run that gave no result is said.
+- Diagnostics: a sweep runs every cell with the same settings but for the ones it varies, asks before unsaved lightmap UVs go, and leaves the settings of UV2 Transfer as they were, also when that tab is opened meanwhile. A benchmark puts the models' import settings back, but for a model shown in the window, which it names, and a run that gave no result is said.
 - Menu: the check of meshes edited outside Unity counted a mesh it could not read as a good one; it says now how many it could not check.
 - Light Probes, rooms: a room is walked where the player gets to. With **Rooms from the geometry** on, Calculate reads the player's space first, and each room's walk now starts in every part of the room the player reaches there and in none he does not: of a row of stalls read as one room the open ones get probes and the locked ones none, and a facade's ledge or a garage behind a shut door, read as a room from the scene's structure alone, is no place of the player's (a room the level names that the read reaches no part of is walked as before). A room of several compartments behind one front has its air in each of them, not in one.
 - Light Probes, rooms: a room that stands on the ground is walked. A tent on the street's asphalt, or a canopy round a pavement, has walls and a roof and no floor of its own, and its air was read as having no floor: the room got no volume and "no place to start from inside its box", so no probes. Where a room's roof stands over ground that is no architecture, and over next to no floor of its own, the air between that ground and the roof is the room's. A building keeps its floor: the ground under its eaves stays outside. A room that is several compartments behind one front (a row of stalls) is walked from the compartment its air is found in; the walk started in the next one, at the same height, and reached nothing.

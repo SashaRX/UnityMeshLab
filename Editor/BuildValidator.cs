@@ -62,12 +62,12 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // What a save takes, each object once: one shown at several levels has an entry in each.
+        // What a save takes, a mesh not ticked with a new UV2 too, each object once: one shown at several levels has an entry in each.
         static List<MeshEntry> Entries(UvToolContext ctx)
         {
             var seen = new HashSet<Renderer>();
             return ctx?.MeshEntries == null ? new List<MeshEntry>()
-                : ctx.MeshEntries.Where(e => e != null && e.include && (e.renderer == null || seen.Add(e.renderer))).ToList();
+                : MeshInstances.SaveTakes(ctx.MeshEntries).Where(e => e.renderer == null || seen.Add(e.renderer)).ToList();
         }
 
         static string Label(MeshEntry e) => e.renderer != null ? e.renderer.name : e.fbxMesh != null ? e.fbxMesh.name : "<unknown>";

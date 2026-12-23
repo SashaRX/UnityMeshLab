@@ -447,7 +447,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (settings.prepareElements && !CollisionElementPreprocessor.ValidSettings(settings))
                 {
-                    result.error = "Invalid element preparation settings: fill 50-100%, fit error 0.01-10%, voxel resolution 16-256, triangle budget 12-4096";
+                    result.error = "Invalid settings for preparing pieces: fill 50-100%, fit error 0.01-10%, voxel resolution 16-256, triangle budget 12-4096";
                     return result;
                 }
                 if (settings.preferSimpleShapes && !CollisionShapeFitter.ValidSettings(settings))

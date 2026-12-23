@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
         CollisionTabPreferences preferences;
         CollisionMeshTool tool;
         UvToolContext ctx;
-        string folder;
+        string folder, assets;
 
         [SetUp]
         public void SetUp()
@@ -54,6 +54,8 @@ namespace SashaRX.UnityMeshLab.Tests
             owned.Clear();
             if (folder != null && Directory.Exists(folder)) Directory.Delete(folder, true);
             folder = null;
+            if (assets != null) AssetDatabase.DeleteAsset(assets);
+            assets = null;
         }
 
         // A LODGroup of that many boxes side by side, one level, and the tab over it with its rows read.
@@ -178,6 +180,8 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
             tool.ApplyKind("Surface");
             StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
+            StringAssert.StartsWith("One Surface", tool.KeptWhere);
+            StringAssert.Contains("every model you pick opens this way", tool.KeptWhere, "and so is the way itself: the next model is not Automatic");
         }
 
         [Test]
@@ -330,6 +334,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, CollisionMeshTool.RemovedWords(new MeshAssetOperations.ToolSaveEnd { cancelled = true }, 1, "10:00").state);
         }
 
+        [Test]
+        public void WhatIsKeptBesideAFileIsSaidOfThatFile()
+        {
+            StringAssert.Contains("though the FBX has none", CollisionMeshTool.KeptBesideWords(2, 0));
+            string other = CollisionMeshTool.KeptBesideWords(1, 3);
+            StringAssert.Contains("The collision of 1 mesh is still kept beside another FBX of this model", other);
+            StringAssert.DoesNotContain("the FBX has none", other, "one of the model's files has a collision mesh");
+        }
+
         // ── Make Colliders ──
 
         GameObject CollisionNode(Transform parent, string name)
@@ -355,8 +368,6 @@ namespace SashaRX.UnityMeshLab.Tests
             var hulls = Child(group, "Block1_COL").transform;
             CollisionNode(hulls, "Block1_COL_Hull0");
             CollisionNode(hulls, "Block1_COL_Hull1");
-            CollectionAssert.AreEqual(new[] { root.gameObject, group.gameObject }, CollisionMeshTool.ColliderRoots(root),
-                "the step looks two levels below the object it is given: the hulls stand deeper");
 
             CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
             Assert.AreEqual(3, root.GetComponentsInChildren<Collider>(true).Length, "one for every mesh, not for the first alone");
@@ -364,6 +375,10 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(true))
                 Assert.IsFalse(MeshNaming.IsCollision(renderer.name), renderer.name + " is still drawn");
             Assert.IsNull(tool.MakeCollidersJob(), "none is left without a collider");
+
+            Undo.PerformUndo();
+            Assert.IsEmpty(root.GetComponentsInChildren<Collider>(true), "one press is one step of Undo, for the deep ones too");
+            Assert.IsNotNull(root.Find("Block0_COL"));
         }
 
         [Test]
@@ -384,9 +399,57 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Model(1);
             Child(ctx.LodGroup.transform, "Block0_COL");
-            Assert.IsEmpty(CollisionMeshTool.ColliderRoots(ctx.LodGroup.transform), "an empty object is no collision mesh");
-            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(tool.MakeCollidersJob(), "an empty object is no collision mesh");
             Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
+        }
+
+        string Words(string field) => (string)typeof(CollisionMeshTool).GetField(field, Private).GetValue(tool);
+
+        [Test]
+        public void AMeshUnderACollisionObjectWithAnotherKindOfName_IsSaid_AndNotOfferedACollider()
+        {
+            Model(1);
+            var rock = Child(ctx.LodGroup.transform, "Rock_COL").transform;
+            CollisionNode(rock, "Cube");
+            CollisionNode(rock, "Cube.001");
+            Assert.IsNull(tool.MakeCollidersJob(), "there is nothing the button could do");
+            StringAssert.StartsWith("2 meshes under Rock_COL are not named as collision", Words("unnamedWords"));
+
+            CollisionNode(ctx.LodGroup.transform, "Stone_COL");
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            StringAssert.StartsWith("The collision mesh has its collider", Words("collidersWords"), "the others were not counted in");
+            Assert.AreEqual(1, ctx.LodGroup.GetComponentsInChildren<Collider>(true).Length);
+
+            Object.DestroyImmediate(rock.GetChild(1).gameObject);
+            Assert.IsNull(tool.MakeCollidersJob());
+            StringAssert.StartsWith("1 mesh under Rock_COL is not named as collision", Words("unnamedWords"));
+            Object.DestroyImmediate(rock.GetChild(0).gameObject);
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(Words("unnamedWords"));
+        }
+
+        [Test]
+        public void AColliderOfAnotherObjectInTheSamePrefab_IsNotTheModels()
+        {
+            assets = "Assets/__MeshLabHouse_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", Path.GetFileName(assets));
+            var house = new GameObject("House");
+            owned.Add(house);
+            Child(house.transform, "Floor").AddComponent<BoxCollider>();
+            Child(house.transform, "Chair").AddComponent<LODGroup>();
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(PrefabUtility.SaveAsPrefabAsset(house, assets + "/House.prefab"));
+            owned.Add(instance);
+            var chair = instance.GetComponentInChildren<LODGroup>();
+            Assert.AreSame(instance, PrepareTarget.InstanceRoot(chair.gameObject));
+            ctx = new UvToolContext { LodGroup = chair };
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(Words("colliderOn"), "the floor's collider");
+            Child(chair.transform, "Seat").AddComponent<BoxCollider>();
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.AreEqual("'Seat'", Words("colliderOn"));
         }
 
         [Test]
@@ -410,10 +473,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Child(ctx.LodGroup.transform, "Block0_COL");
             ReadRowsAgain();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile, "Automatic keeps it");
-            Assert.IsEmpty(tool.LeavingWithTheSave);
+            Assert.IsEmpty(tool.LeavingWithTheSave());
 
             tool.ApplyKind("Static Prop");
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             tool.KeepExisting();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
             Generate();
@@ -432,14 +495,14 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(tool.TakenOutForNothing, "a new one takes its place");
             tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None);
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.TakenOutForNothing);
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             Generate();
             StringAssert.Contains("nothing is made in its place", CollisionReport.Line(tool.HandMadeReport[0]));
 
             // A piece of the mesh with a method of its own: something is made after all.
             tool.EditPlan("a piece", () => CollisionPlan.Edit(tool.plan, CollisionPlan.Element(Block(0), 0)).method = CollisionPlan.Method.Hull);
             Assert.IsEmpty(tool.TakenOutForNothing);
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
 
             tool.KeepExisting();
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
@@ -453,7 +516,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Child(ctx.LodGroup.transform, "Block0_COL");
             ReadRowsAgain();
             tool.ApplyKind("Surface");
-            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave);
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave());
             if (keep) tool.KeepExisting();
             Generate();
             Assert.AreEqual(keep ? CollisionReport.Built.Kept : CollisionReport.Built.Simplified, Report[0].built, Report[0].error);

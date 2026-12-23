@@ -1517,7 +1517,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = level.scene;
             var set = new ProbeAreaSet { scenePath = scene.path };
             set.areas.Add(new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true });
-            Assert.AreEqual("structure", LightProbesTool.AreaHolds(set.areas[0]));
+            Assert.AreEqual("rooms from the hierarchy", LightProbesTool.AreaHolds(set.areas[0]));
 
             var scope = set.Resolve(scene);
 

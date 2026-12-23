@@ -35,6 +35,23 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the page says of a control, by its label's <see cref="UiLandmarks.Key"/>.</summary>
         internal readonly Dictionary<string, string> Controls = new Dictionary<string, string>();
 
+        List<GuideBlock> underLesson;
+
+        /// <summary>
+        /// The page as it stands under the button of its own lesson: without the paragraph before the first heading that
+        /// sends a reader on GitHub to that lesson, which the button does here.
+        /// </summary>
+        internal IReadOnlyList<GuideBlock> UnderItsLesson(string lesson)
+        {
+            if (underLesson != null) return underLesson;
+            int heading = Blocks.FindIndex(block => block.Kind == GuideBlockKind.Heading);
+            int sent = Blocks.FindIndex(block => block.Kind == GuideBlockKind.Paragraph && block.Links != null && block.Links.Count == 1
+                && GuideLibrary.IdOf(block.Links[0].Target) == GuideLibrary.IdOf(lesson));
+            underLesson = new List<GuideBlock>(Blocks);
+            if (sent >= 0 && (heading < 0 || sent < heading)) underLesson.RemoveAt(sent);
+            return underLesson;
+        }
+
         internal static GuidePage Parse(string id, string markdown)
         {
             var page = new GuidePage { Id = id };

@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The name a model is kept under: its FBX's GUID, else that of the prefab or model <paramref name="root"/> is an
-        /// instance of, else the object itself in its scene. Null for an object of a scene not saved yet: what is made of
+        /// instance of, else the object itself in its scene. Null for an object not saved in its scene yet: what is made of
         /// it stays in the window.
         /// </summary>
         internal static string KeyOf(GameObject root, string fbxPath)
@@ -51,7 +51,18 @@ namespace SashaRX.UnityMeshLab
                 if (guid != null) return guid;
             }
             var id = GlobalObjectId.GetGlobalObjectIdSlow(root);
-            return id.identifierType == 0 || id.assetGUID.Empty() ? null : Hash128.Compute(id.ToString()).ToString();
+            return id.identifierType == 0 || id.assetGUID.Empty() || id.targetObjectId == 0 ? null : Hash128.Compute(id.ToString()).ToString();
+        }
+
+        /// <summary>
+        /// The object stands in its scene's file, so its GlobalObjectId lasts: one made since the last save has no id there yet,
+        /// and one of a prefab put into the scene since then names no prefab instance.
+        /// </summary>
+        internal static bool IsSaved(UnityEngine.Object target)
+        {
+            var id = GlobalObjectId.GetGlobalObjectIdSlow(target);
+            return id.identifierType != 0 && !id.assetGUID.Empty() && id.targetObjectId != 0 &&
+                   (id.targetPrefabId != 0 || PrefabUtility.GetCorrespondingObjectFromSource(target) == null);
         }
 
         static string GuidOf(string path)

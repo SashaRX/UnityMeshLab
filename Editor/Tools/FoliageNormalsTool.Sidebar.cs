@@ -14,6 +14,8 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class FoliageNormalsTool
     {
+        const string PlantBox = "Plant";
+
         // Each in the order of its enum.
         static readonly string[] SelectionNames = { "The Whole Model", "These Materials", "These Submeshes" };
         static readonly string[] SourceNames = { "Wrapped Around the Leaves", "Sphere", "Hemisphere" };
@@ -55,7 +57,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawNoPlant()
         {
-            UiSection.Draw("Plant", DrawRoot, foldKey: Fold + "Plant");
+            UiSection.Draw(PlantBox, DrawRoot, foldKey: Fold + PlantBox);
             UiEmptyState.Draw("No plant selected", followSelection
                 ? "Select a tree, a bush or a clump of grass in the Hierarchy: any object with meshes, but no skinned ones."
                 : "Follow selection is off. Turn it on and select a tree, a bush or a clump of grass in the Hierarchy, or put it into the field above.");
@@ -77,20 +79,22 @@ namespace SashaRX.UnityMeshLab
 
         void DrawPlant()
         {
-            UiSection.Draw("Plant", () =>
+            UiSection.Draw(PlantBox, () =>
             {
                 DrawRoot();
                 UiStatus.Note("A simple shape is built around the leaves, and each leaf takes its direction from it. The shape is not saved.");
                 DrawLeaves();
                 DrawShapeChoice();
                 if (saveProblem != null) UiStatus.Message(UiState.Warning, saveProblem + (plantInPrefab ? "" : " Apply to Scene works without it."));
-            }, foldKey: Fold + "Plant");
+            }, foldKey: Fold + PlantBox);
         }
 
         void DrawLeaves()
         {
             int picked = UiFields.Popup(Words.LeavesAre,
-                "Which parts are leaves. They get the new normals and the shape is built around them; the other parts keep their normals.",
+                "Which parts are leaves. They get the new normals and the shape is built around them; the other parts keep their normals. " +
+                "A new plant starts with the materials that look like leaves, by their names and cut-out cards, or whole where none stands out; " +
+                "These Submeshes stays chosen.",
                 (int)settings.selection, SelectionNames);
             if (picked != (int)settings.selection) PickSelection((FoliageFaceSelection)picked);
             if (settings.selection == FoliageFaceSelection.SelectedSubmeshIndices) DrawSubmeshes();
@@ -521,7 +525,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiStageRow.Header(Fold + "Smooth", stage, false)) return;
             settings.smoothingStrength = UiFields.Slider(Words.Strength, $"How much each pass of {Words.Softness} smooths. 0: nothing.", settings.smoothingStrength, 0, 1);
             var defaults = Defaults();
-            if (UiSection.Tuning(Fold + "Taubin", settings.lambda == defaults.lambda && settings.mu == defaults.mu, () =>
+            if (UiSection.Tuning(Fold + "Taubin", Mathf.Approximately(settings.lambda, defaults.lambda) && Mathf.Approximately(settings.mu, defaults.mu), () =>
                 {
                     settings.lambda = defaults.lambda;
                     settings.mu = defaults.mu;

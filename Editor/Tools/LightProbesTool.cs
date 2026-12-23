@@ -136,28 +136,16 @@ namespace SashaRX.UnityMeshLab
             public float probeDistance;
             public bool probesThroughWalls = true, sightByHand;
 
-            public bool IsDefault()
+            // Whether everything the Fine-tuning fold of the Calculate step holds is at its default. The density stands above the
+            // fold and is not asked; the older way's settings are in the fold only while it is chosen, a change by itself.
+            public bool TuningIsDefault()
             {
                 var fresh = new State();
-                return pose == fresh.pose && Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
+                return Mathf.Approximately(cellSize, fresh.cellSize) && Mathf.Approximately(margin, fresh.margin)
                     && Mathf.Approximately(proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(minSpacing, fresh.minSpacing)
-                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(outdoorSpacing, fresh.outdoorSpacing)
-                    && Mathf.Approximately(outdoorTarget, fresh.outdoorTarget) && outdoorBudget == fresh.outdoorBudget
-                    && outdoorRefine == fresh.outdoorRefine && glassIsolates == fresh.glassIsolates
-                    && Mathf.Approximately(fillSpacing, fresh.fillSpacing) && lightSources == fresh.lightSources && roomStructure == fresh.roomStructure
-                    && bakeryLights == fresh.bakeryLights && roomsFromGeometry == fresh.roomsFromGeometry && OutdoorIsDefault();
-            }
-
-            public bool OutdoorIsDefault()
-            {
-                var fresh = new State();
-                return Mathf.Approximately(outdoorSunTolerance, fresh.outdoorSunTolerance) && Mathf.Approximately(outdoorSkyTolerance, fresh.outdoorSkyTolerance)
-                    && Mathf.Approximately(outdoorRoundSpacing, fresh.outdoorRoundSpacing) && outdoorMaxRounds == fresh.outdoorMaxRounds
-                    && outdoorSunGapPasses == fresh.outdoorSunGapPasses && Mathf.Approximately(outdoorSunGapSpacing, fresh.outdoorSunGapSpacing)
-                    && Mathf.Approximately(outdoorShadowEdge, fresh.outdoorShadowEdge) && Mathf.Approximately(outdoorCoverEdge, fresh.outdoorCoverEdge)
-                    && Mathf.Approximately(outdoorRepairFrom, fresh.outdoorRepairFrom) && outdoorStructure == fresh.outdoorStructure
-                    && outdoorPrune == fresh.outdoorPrune
-                    && Mathf.Approximately(outdoorPruneWorsen, fresh.outdoorPruneWorsen) && Mathf.Approximately(outdoorMerge, fresh.outdoorMerge);
+                    && Mathf.Approximately(redundancyError, fresh.redundancyError) && Mathf.Approximately(fillSpacing, fresh.fillSpacing)
+                    && lightSources == fresh.lightSources && bakeryLights == fresh.bakeryLights && roomStructure == fresh.roomStructure
+                    && outdoorStructure == fresh.outdoorStructure;
             }
 
             // The open space's settings the tab sets, over the calculation's own for the rest.
@@ -190,8 +178,13 @@ namespace SashaRX.UnityMeshLab
                 MergeDistance = Mathf.Max(0f, outdoorMerge),
             };
 
-            // The Bakery checkbox belongs to both steps, so only the global reset changes it.
-            public void ResetRoomTuning()
+            public void ResetTuning()
+            {
+                ResetRoomTuning();
+                ResetOutdoorTuning();
+            }
+
+            void ResetRoomTuning()
             {
                 var fresh = new State();
                 cellSize = fresh.cellSize;
@@ -201,58 +194,27 @@ namespace SashaRX.UnityMeshLab
                 redundancyError = fresh.redundancyError;
                 fillSpacing = fresh.fillSpacing;
                 lightSources = fresh.lightSources;
-                roomStructure = fresh.roomStructure;
-            }
-
-            public void ResetOutdoorTuning()
-            {
-                var fresh = new State();
-                outdoorSpacing = fresh.outdoorSpacing;
-                outdoorTarget = fresh.outdoorTarget;
-                outdoorBudget = fresh.outdoorBudget;
-                outdoorRefine = fresh.outdoorRefine;
-                outdoorSunTolerance = fresh.outdoorSunTolerance;
-                outdoorSkyTolerance = fresh.outdoorSkyTolerance;
-                outdoorRoundSpacing = fresh.outdoorRoundSpacing;
-                outdoorMaxRounds = fresh.outdoorMaxRounds;
-                outdoorSunGapPasses = fresh.outdoorSunGapPasses;
-                outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
-                outdoorShadowEdge = fresh.outdoorShadowEdge;
-                outdoorCoverEdge = fresh.outdoorCoverEdge;
-                outdoorRepairFrom = fresh.outdoorRepairFrom;
-                outdoorStructure = fresh.outdoorStructure;
-                outdoorPrune = fresh.outdoorPrune;
-                outdoorPruneWorsen = fresh.outdoorPruneWorsen;
-                outdoorMerge = fresh.outdoorMerge;
-            }
-
-            public void ResetSettings()
-            {
-                var fresh = new State();
-                pose = fresh.pose;
-                radius = fresh.radius;
-                height = fresh.height;
-                cellSize = fresh.cellSize;
-                margin = fresh.margin;
-                proxyMaxSize = fresh.proxyMaxSize;
-                minSpacing = fresh.minSpacing;
-                redundancyError = fresh.redundancyError;
-                glassIsolates = fresh.glassIsolates;
-                fillSpacing = fresh.fillSpacing;
-                lightSources = fresh.lightSources;
-                roomStructure = fresh.roomStructure;
                 bakeryLights = fresh.bakeryLights;
-                roomsFromGeometry = fresh.roomsFromGeometry;
+                roomStructure = fresh.roomStructure;
+            }
+
+            void ResetOutdoorTuning()
+            {
+                var fresh = new State();
+                // The density above the fold stays; numbers of its own, set by hand for the older way, are the fold's.
+                if (ProbeDensity.IndexOf(outdoorTarget, outdoorRoundSpacing, outdoorSunGapSpacing) < 0)
+                {
+                    outdoorTarget = fresh.outdoorTarget;
+                    outdoorRoundSpacing = fresh.outdoorRoundSpacing;
+                    outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
+                }
                 outdoorSpacing = fresh.outdoorSpacing;
-                outdoorTarget = fresh.outdoorTarget;
                 outdoorBudget = fresh.outdoorBudget;
                 outdoorRefine = fresh.outdoorRefine;
                 outdoorSunTolerance = fresh.outdoorSunTolerance;
                 outdoorSkyTolerance = fresh.outdoorSkyTolerance;
-                outdoorRoundSpacing = fresh.outdoorRoundSpacing;
                 outdoorMaxRounds = fresh.outdoorMaxRounds;
                 outdoorSunGapPasses = fresh.outdoorSunGapPasses;
-                outdoorSunGapSpacing = fresh.outdoorSunGapSpacing;
                 outdoorShadowEdge = fresh.outdoorShadowEdge;
                 outdoorCoverEdge = fresh.outdoorCoverEdge;
                 outdoorRepairFrom = fresh.outdoorRepairFrom;
@@ -312,6 +274,8 @@ namespace SashaRX.UnityMeshLab
         int[] classCounts;
         string status = "";
         bool statusIsError;
+        // The status is the calculation's own line about the result shown: only there does "Not kept yet" speak of that result.
+        bool statusIsOfResult;
         int selected = -1;
         double lastRepaint;
         Vector2 scroll;
@@ -337,7 +301,8 @@ namespace SashaRX.UnityMeshLab
 
         // A calculation from the press of its button on, a run and a check of the baked probes go on behind the next tab: the
         // tab's button in the row shows them. What goes is what showing the tab needs: the read for the room list and its watch
-        // over the hierarchy, the draft's editing, the debug view.
+        // over the hierarchy, the draft's editing, the debug view. The draft and the areas' Undo object stay while the window is
+        // open: Unity's Undo steps are of those objects, and Ctrl+Z must bring back a cleared draft or a deleted area here or away.
         protected override void OnDeactivating()
         {
             DropGroupsRead();
@@ -349,7 +314,6 @@ namespace SashaRX.UnityMeshLab
                 WatchRooms(false);
             }
             DeactivateDraft();
-            ReleaseAreasUndo();
             ReleaseDebug();
             // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
             // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
@@ -375,6 +339,7 @@ namespace SashaRX.UnityMeshLab
             }
             Bakes(OnBaked, false);
             StopBakeCheck();
+            ReleaseDraft();
             ReleaseAreasUndo();
             SceneChanges(OnSceneChanged, false);
         }
@@ -382,7 +347,7 @@ namespace SashaRX.UnityMeshLab
         // The window is gone: nothing put off, a calculation's next part among it, starts any more.
         bool closed;
 
-        // A calculation is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
+        // A calculation or a look for rooms is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
         bool Calculating => run != null || calculateWaits;
 
         // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.
@@ -398,6 +363,7 @@ namespace SashaRX.UnityMeshLab
             else if (calculateWaits)
             {
                 calculateWaits = false;
+                OwnWorkCutShort();
                 SetStatus("Cancelled.", false);
                 RequestRepaint?.Invoke();
             }
@@ -714,17 +680,43 @@ namespace SashaRX.UnityMeshLab
         const string ChangedBeforeStart = "The scene changed before the calculation could start: Calculate again.";
 
         // The rooms of the player space read that no name holds, found: the calculation starts with them as rooms.
-        void CalculateWithFoundRooms()
+        void CalculateWithFoundRooms() => WithRoomsRead(spaceReadScene, () =>
+        {
+            // The scene edited meanwhile drops the read, and with it the rooms found in it: it is not calculated with none.
+            if (spaceRead == null)
+                SetStatus(ChangedBeforeStart, false);
+            else
+                StartCalculationWith(UnnamedFoundRooms());
+        });
+
+        // A calculation's last part, in the scene its first one was of. The areas and the rooms read for the first part may be
+        // forgotten or out of date by now (the tab opened again, the hierarchy changed): they are read again in steps then, once
+        // the strip is free, never here in one call. Read once: what changes during that read does not ask for another.
+        void WithRoomsRead(Scene scene, Action start)
         {
             if (!MayStartNow())
                 return;
-            // The rooms were found in the scene read: another scene made active meanwhile is not calculated with none.
-            if (spaceRead == null || spaceReadScene != SceneManager.GetActiveScene())
-            {
+            if (scene != SceneManager.GetActiveScene())
                 SetStatus(ChangedBeforeStart, false);
-                return;
+            else if (RoomsRead)
+                WithDraft(start);
+            else if (JobBlockedBy == null)
+                RefreshBeforeRun(() =>
+                {
+                    if (MayStartNow())
+                        WithDraft(start);
+                });
+            else
+            {
+                calculateWaits = true;
+                Later(() =>
+                {
+                    if (!calculateWaits)
+                        return;
+                    calculateWaits = false;
+                    WithRoomsRead(scene, start);
+                });
             }
-            WithDraft(() => StartCalculationWith(UnnamedFoundRooms()));
         }
 
         // The found rooms' pieces no zone of the scene holds, each box of a room's shape under the room's found name: a box whose
@@ -1032,7 +1024,10 @@ namespace SashaRX.UnityMeshLab
             // either, so a room of its geometry would have no architecture there.
             var rules = ProjectRules.WithoutRooms();
             if (calculateAfterSpace)
+            {
                 rules = rules.WithAreas(ExclusionsAndVolume(AreaScope()));
+                calculatedRooms = new Dictionary<string, Bounds>(Zones());
+            }
             run = ProbeRun.PlayerSpace(spaceRunScene, rules, state.OutdoorSettings());
             runIsSpace = true;
             RunStarted();
@@ -1054,6 +1049,9 @@ namespace SashaRX.UnityMeshLab
         bool runIsSpace;
         // The read in flight is Calculate's first part: the rooms found in it are calculated after it (CalculateWithFoundRooms).
         bool calculateAfterSpace;
+        // The calculation's rooms as they were read for it, the room areas' objects among them: a found room one of them holds is
+        // calculated as it. Kept from the start of that read, since the list may be forgotten by its end (the tab opened again).
+        Dictionary<string, Bounds> calculatedRooms;
         // That read is over and the rooms are looked for in it as soon as the strip is free (FindRoomsThenCalculate).
         bool calculateWaits;
         // How many rooms no name holds the run in flight or the last one calculated (StartCalculationWith).
@@ -1104,6 +1102,10 @@ namespace SashaRX.UnityMeshLab
                     UiJob.LeaveBehind(ToolName, stage, work, cancellation);
             }
             ended.Dispose();
+            bool failed = ended.Error != null || ended.Result == null;
+            // A read of where the player can be that failed as Calculate's first part: the calculation goes on without it.
+            if (runIsSpace) failed = spaceChangedInRead || (failed && !calculateAfterSpace);
+            if (ended.Cancelled || failed) OwnWorkCutShort();
             if (runIsSpace)
             {
                 runIsSpace = false;
@@ -1153,7 +1155,7 @@ namespace SashaRX.UnityMeshLab
             if (error != null)
                 SetStatus("Error: " + (gaveBack ? error.TrimEnd('.', ' ') + ". The result from before stands." : error), true);
             else if (gaveBack)
-                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false);
+                SetStatus(cancelled ? "Cancelled: the result from before stands." : "The run gave no result: the one from before stands.", false, true);
             else if (result == null)
                 SetStatus(cancelled ? "Cancelled." : "The run gave no result.", false);
             else
@@ -1163,7 +1165,7 @@ namespace SashaRX.UnityMeshLab
                 string found = foundNow <= 0 ? ""
                     : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
                     : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
-                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
+                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false, true);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -1175,10 +1177,11 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void SetStatus(string text, bool error)
+        void SetStatus(string text, bool error, bool ofResult = false)
         {
             status = text;
             statusIsError = error;
+            statusIsOfResult = ofResult;
         }
 
         void SetResult(ProbeRunResult value)
@@ -1563,12 +1566,13 @@ namespace SashaRX.UnityMeshLab
         bool draftMessageIsError, editDraft, saveScheduled;
         double overlapAt;
 
-        // The saved path and retry belong to the editor session. Only visible tabs are held by the event handlers.
+        // The saved path and retry belong to the editor session. A tab holds its draft from its first show until its window
+        // closes, also behind another tab: the event handlers find it here.
         static readonly HashSet<LightProbesTool> activeDraftTabs = new HashSet<LightProbesTool>();
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
         static readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
         static double retryAt;
-        // Keep the last path until sceneClosed. Saved, inactive drafts can still be released to disk.
+        // Keep the last path until sceneClosed. The draft of a scene no longer shown can still be released to disk.
         static readonly Dictionary<Scene, string> scenePaths = new Dictionary<Scene, string>();
         // The first write at a new scene path must never replace a draft another writer already owns.
         static readonly HashSet<ProbeDraft> firstWrites = new HashSet<ProbeDraft>();
@@ -1588,11 +1592,21 @@ namespace SashaRX.UnityMeshLab
             ReplaceDraft(SceneManager.GetActiveScene());
         }
 
+        // The tab is left: the draft is written and no longer edited, but held. An Undo step of it made meanwhile is followed
+        // by TakeUndo, which the window asks of every tab.
         void DeactivateDraft()
+        {
+            UndoRedo(OnUndoRedo, false);
+            editDraft = false;
+            saveScheduled = false;
+            SaveDraft(draft);
+        }
+
+        // The window closes, and the draft goes with it: its Undo steps are of this object.
+        void ReleaseDraft()
         {
             activeDraftTabs.Remove(this);
             UndoRedo(OnUndoRedo, false);
-            editDraft = false;
             var held = draft;
             draft = null;
             saveScheduled = false;
@@ -1600,24 +1614,26 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A calculation starts with the draft's probes in mind, those it keeps and those it takes out. Behind another tab the
-        // draft is not held (DeactivateDraft): it is read for the start and let go again.
+        // draft held may be of another scene than the one open now: that scene's is read for the start and let go again.
         void WithDraft(Action start)
         {
-            if (IsActive || draft != null)
+            var scene = SceneManager.GetActiveScene();
+            if (IsActive || draft != null && draftScene == scene)
             {
                 start();
                 return;
             }
-            draft = GetSceneDraft(SceneManager.GetActiveScene());
+            var held = draft;
+            draft = GetSceneDraft(scene);
             try
             {
                 start();
             }
             finally
             {
-                var held = draft;
-                draft = null;
-                SaveAndReleaseIfHidden(held);
+                var read = draft;
+                draft = held;
+                SaveAndReleaseIfHidden(read);
             }
         }
 
@@ -1688,6 +1704,8 @@ namespace SashaRX.UnityMeshLab
                 return;
 
             scenePaths[scene] = path;
+            foreach (var tab in activeDraftTabs)
+                tab.AreasFollowSave(scene);
             untitledDrafts.Remove(scene, out var source);
             var views = Viewing(scene).ToArray();
             if (views.Length > 0)
@@ -1798,9 +1816,14 @@ namespace SashaRX.UnityMeshLab
         public bool TakeUndo()
         {
             UndoAreas();
-            bool took = areasUndone;
+            bool ofAreas = areasUndone;
             areasUndone = false;
-            return (draft != null && draft.TookUndo()) | took;
+            // Asked whatever the areas took: the draft counts the step by it.
+            bool ofDraft = draft != null && draft.TookUndo();
+            // Behind another tab the tab's own OnUndoRedo is not called: the draft is written as the step left it.
+            if (ofDraft && !IsActive)
+                FollowUndo();
+            return ofAreas || ofDraft;
         }
 
         // A step of the scene's probe groups, which the draft holds nothing of: it takes the step's number, for TakeUndo.
@@ -1818,10 +1841,13 @@ namespace SashaRX.UnityMeshLab
             if (draft == null)
                 return;
             OnHierarchyChanged();
+            FollowUndo();
+        }
+
+        void FollowUndo()
+        {
             SetDraftMessage("", false);
             draft.version++;
-            if (!draftMessageIsError)
-                SetDraftMessage("", false);
             FollowDraft();
         }
 
@@ -2174,6 +2200,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 SetDraftMessage(draft.Write(newGroupName, out var written), false);
+                ProbeSceneChanges.Remember(written);
                 DraftChanged();
                 DraftIsWritten();
                 overlapVersion = -1;

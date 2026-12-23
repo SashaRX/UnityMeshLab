@@ -282,7 +282,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var target = PrepareTarget.ForAsset(fbxPath);
             var context = new PrepareContext(target, null, false);
             Assert.IsNull(new PresetStep(preset).SkipReason(context));
-            StringAssert.Contains("names no preset", new PresetStep(null).SkipReason(context));
+            StringAssert.StartsWith(PrepareStepWords.Does(new PresetStep(null), new[] { PrepareTargetKind.ModelAsset }), new PresetStep(null).SkipReason(context), "the step's line and its result say it in the same words");
 
             var other = PrepareRecipes.Chain(target, new[] { new PrepareRecipe { namePattern = "SK_*", importerPreset = preset } });
             Assert.IsNull(other.Recipe, "a model the recipe's name does not match");

@@ -67,7 +67,7 @@ Most tabs of **Model** and **Surface** work on the object you select in the **Hi
 - Most of what a tab makes stands in the open scene first. It is lost when Unity closes, unless you saved it into a file.
 - **Overwrite FBX** changes the model's own file. It asks first and lists the files. The new file is written in full before the old one is replaced, and Undo cannot bring the old one back: keep the project in version control.
 - **Export New FBX** leaves the old file as it is.
-- Some buttons write files at once, and their tooltips say so: those of reStruct, which keeps a copy of every file it changed, **Fix in FBX…** and **Fix and Reimport** in Cleanup, **Apply** in Prepare.
+- Some buttons write files at once, and their tooltips say so: those of reStruct, which keeps a copy of every file it changed, **Fix in FBX…** and **Fix and Reimport…** in Cleanup, **Apply** in Prepare.
 - UV2 Transfer turns off the import settings of the model that would change its mesh. It names them before the run and can put them back.
 - A model is prepared without a press only where a recipe of Prepare has **Run on First Import** on. It is off to begin with.
 - Long work runs in the background with progress and **Cancel**; Unity stays usable meanwhile.

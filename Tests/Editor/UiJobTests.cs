@@ -127,6 +127,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WorkThatEndsWithoutItsResultIsCounted()
+        {
+            int before = UvProgress.CutShort;
+            UvProgress.Begin("Whole");
+            UvProgress.Begin("A part of it");
+            UvProgress.Cancel();
+            UvProgress.End();
+            Assert.AreEqual(before, UvProgress.CutShort, "Only the whole operation counts, and it has its result");
+
+            UvProgress.Begin("Cancelled", cancelable: true);
+            UvProgress.Cancel();
+            Assert.AreEqual(before + 1, UvProgress.CutShort);
+            UvProgress.Begin("Failed");
+            UvProgress.Fail("no faces left");
+            Assert.AreEqual(before + 2, UvProgress.CutShort);
+        }
+
+        [Test]
         public void ASlicedStageGivesTheFrameBack()
         {
             // 20 steps of 5 ms: 100 ms of main-thread work must not run in one frame. Counted in steps, not on a clock: a
