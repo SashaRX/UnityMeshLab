@@ -216,6 +216,44 @@ namespace SashaRX.UnityMeshLab.Tests
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.Result, room.name);
         }
 
+        // The tab opened again between the parts of a calculation forgets what it read of the scene: the next part reads it in
+        // steps, as the first one did, also when another tab's job holds the strip, and never in one call on the main thread.
+        [Test]
+        public void ReturningBetweenTheCalculationsPartsReadsTheRoomsAgainInSteps()
+        {
+            var room = fixture.CreateRoom("Workshop_Return", Vector3.zero);
+            fixture.Seen.Add(room.name);
+            fixture.SetState("roomsFromGeometry", true);
+            ProbeStructureIntegrationFixture.CompleteRead(fixture.StartRead());
+            fixture.Tool.OnDeactivate();
+            fixture.Tool.OnActivate(null, null);
+            fixture.FinishRun(requireResult: false);
+            Assert.IsNotNull(ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "spaceRead"),
+                ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+            Assert.IsNull(fixture.Scope, "The end of the read of where the player can be reads no areas.");
+
+            UiLater.Tick();
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            var blocker = new UiJob("Another tab's work").InSlices("Holding the strip", OneStep);
+            Assert.IsTrue(blocker.Start(pump: false));
+            try
+            {
+                UiLater.Tick();
+                Assert.IsNull(fixture.Running, "The rooms are not read: nothing starts with them yet.");
+                Assert.IsNull(fixture.Scope, "Nor are they read in one call.");
+                Assert.IsTrue(((IUvToolOwnWork)fixture.Tool).OwnWorkInFlight, "It waits for the other job.");
+            }
+            finally
+            {
+                blocker.Cancel();
+                ProbeStructureIntegrationFixture.CompleteRead(blocker);
+            }
+            UiLater.Tick();
+            Assert.IsNull(fixture.Running);
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            ProbeStructureIntegrationFixture.AssertCalculated(fixture.FinishRun(), room.name);
+        }
+
         // Look for Rooms has the same two parts: the read of where the player can be is not thrown away because another tab's job
         // holds the strip at its end.
         [UnityTest]

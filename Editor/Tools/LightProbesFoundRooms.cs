@@ -282,8 +282,7 @@ namespace SashaRX.UnityMeshLab
                 if (calculate)
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
-                    // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
-                    var calculated = new Dictionary<string, Bounds>(Zones());
+                    var calculated = calculatedRooms;
                     calculateWaits = true;
                     Later(() => FindRoomsThenCalculate(calculated));
                 }
@@ -341,14 +340,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
-            Later(() =>
-            {
-                // Another scene made active meanwhile is not calculated in its place.
-                if (scene != SceneManager.GetActiveScene())
-                    SetStatus(ChangedBeforeStart, false);
-                else if (MayStartNow())
-                    WithDraft(() => StartCalculationWith(null));
-            });
+            Later(() => WithRoomsRead(scene, () => StartCalculationWith(null)));
         }
 
         // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
