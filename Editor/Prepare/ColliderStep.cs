@@ -157,8 +157,10 @@ namespace SashaRX.UnityMeshLab
                 var (surface, origin) = SurfaceBinding.Resolve(part, PartMaterials(root, part), context.Target.Name, vocabulary);
                 binding.Bind(context, root.gameObject, surface, origin, Subject(root, root), report, apply);
             }
+            // By the name alone only near the root: deep in a model another part can have the same.
+            var near = MeshHygieneUtility.FindCollisionObjects(root);
             var others = CollisionSources(root.gameObject)
-                .Where(s => !owned.Any(m => m == s.mesh || m.name == s.mesh?.name || m.name == s.node.name)).ToList();
+                .Where(s => !owned.Any(m => m == s.mesh || near.Contains(s.node.gameObject) && (m.name == s.mesh?.name || m.name == s.node.name))).ToList();
             foreach (var source in others) Prepare(context, report, apply, source, false);
         }
 

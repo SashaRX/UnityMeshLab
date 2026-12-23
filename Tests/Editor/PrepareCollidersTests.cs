@@ -177,6 +177,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnyDepth_GivesADeepMeshItsColliderThoughTheRootHasOneOfItsName()
+        {
+            var root = Root("Wall");
+            Node(root, "Block_COL", Box("Block_COL", 2));
+            var deep = Node(Hulls(Hulls(root, "Group"), "Arm"), "Block_COL", Box("Block_COL", 1), Vector3.right);
+            Apply(root, new ColliderStep());
+            Assert.IsNull(deep.GetComponent<Collider>(), "Prepare's own step does not look there");
+
+            var result = Apply(root, new ColliderStep { AnyDepth = true });
+
+            Assert.IsNotNull(deep.GetComponent<MeshCollider>(), result.ToString());
+            Assert.AreEqual(1, root.GetComponents<Collider>().Length);
+        }
+
+        [Test]
         public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
         {
             var root = Root("Wall");
