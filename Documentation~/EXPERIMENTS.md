@@ -741,8 +741,7 @@ the check.
 ## Shared LOD0 lightmap: collapsed shells take the LOD0 surface's UV2 — 2026-10-29
 
 Model K, Full Pipeline 1.2.86 with per-mesh repack, in a Bakery scene whose
-LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup, as in
-`LOD_SHARED_LIGHTMAP.md`). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
+LODs read the LOD0 lightmap (one atlas and scale/offset per LODGroup). Its LOD2 armour keeps 62 of 324 vertices at (0,0)
 in 9 rejected merged shells, and 4 force3D shells accepted as Poor collapse
 to a point (12 faces). The donor-seam trial was not accepted for this mesh,
 and before PR #363 the log did not say why. A kept-face rescue is undone
@@ -1483,7 +1482,7 @@ a `Post-fix` line in both.
 
 ## Auto-tune: stretch and out-of-bounds vertices are defects — 2026-10-21
 
-Item 1 of `TRANSFER_METRICS_AUDIT.md`. `AutoTuneScore` (PR #297) ranks attempts
+Item 1 of `Dev/Transfer/METRICS_AUDIT.md`. `AutoTuneScore` (PR #297) ranks attempts
 by failed targets, incomplete scans, collapsed faces, rejected shells, overlap
 area, force3D detections and coverage, and stops the search at an attempt with
 none of these defects. It had no stretch or bounds term. An attempt whose final
@@ -1523,7 +1522,7 @@ and after. Forward pipeline medians 0.420 → 0.428, 3.424 → 3.437 and
 
 ## Donor-seam trial: zero-area geometry alone does not start it — 2026-10-21
 
-Item 7 of `TRANSFER_METRICS_AUDIT.md`, the zero-area part of F5. After shell
+Item 7 of `Dev/Transfer/METRICS_AUDIT.md`, the zero-area part of F5. After shell
 transfer the workflow starts the donor-seam trial when the target's
 `TransferUvQuality` has worst anisotropy above 4, an overlap pair, or any
 degenerate face. `TransferUvQuality` counts a face as degenerate when its 3D
@@ -1750,7 +1749,7 @@ overlapping pair. Ancestors and their descendants share pixels in the packing
 proxy by design, so most overlapping pairs are within one family, and the
 decision then discarded them: only a cross-family conflict, an incomplete scan
 or an invalid face refuses the trial. On Kamaz this audit took 4.9 s of the
-exclusive Reverse solve (`TRANSFER_PERFORMANCE.md`).
+exclusive Reverse solve (`Dev/Transfer/PERFORMANCE.md`).
 
 `Measure` gained `crossChartOnly`. The envelope's chart of each corner is now
 its face's family (material). A same-family pair is still charged to the
@@ -1775,7 +1774,7 @@ is the "Native envelope audit" sample.
 Reverse with "Prepare with ordinary Transfer" ran the complete Full Pipeline
 again on detached copies of the imported meshes, even right after the user ran
 the same Full Pipeline on the scene entries. On Kamaz this detached preparation
-is 16.2 s of the 37.3 s Reverse workflow (`TRANSFER_PERFORMANCE.md`), and the
+is 16.2 s of the 37.3 s Reverse workflow (`Dev/Transfer/PERFORMANCE.md`), and the
 paired benchmark already asserts that it reproduces the ordinary result byte
 for byte.
 
@@ -2286,7 +2285,7 @@ byte for byte and the input hashes/frames. Kamaz transform/validation median is
 remain 22, whole-atlas audits 13, and 63 duplicate failed family validations are
 removed. Whole Reverse median is 28.275 -> 26.137 s, but workstation CPU/disk load
 causes wide ranges, so the 7.6% difference is preliminary. CementWall shows no
-whole-solve gain (2.131 -> 2.229 s). See `TRANSFER_PERFORMANCE.md` for all ranges.
+whole-solve gain (2.131 -> 2.229 s). See `Dev/Transfer/PERFORMANCE.md` for all ranges.
 
 Do not import PR254 concurrency as a proven accelerator: its older five-pair
 study found no corpus gain and Kamaz exclusive was 6.5% slower. Keep its path out
@@ -2551,7 +2550,7 @@ pass 288/305 with 17 optional skips and zero failures. Six native suites and all
 74 recorded requests also pass on the revised source. Real Burst work remains
 unchanged in both arms. The oneTBB option stays experimental/OFF; publishing an
 ON build is blocked without native runtime integration. See the seventh
-continuation in TRANSFER_PERFORMANCE.md for artifacts, limits and the earlier
+continuation in Dev/Transfer/PERFORMANCE.md for artifacts, limits and the earlier
 unreproduced ordinary Kamaz NullReferenceException.
 
 The baseline runs at 32 tex/m show final packing dominating reverse solve on
@@ -2559,7 +2558,7 @@ Cafe Table, Modern Kitchen and Kamaz. Therefore the first optimization targets
 repeated footprint preparation rather than GPU projection. A faster query
 backend remains a separate experiment after packing costs are reduced.
 Reproduction, timing semantics and verification:
-[TRANSFER_PERFORMANCE.md](TRANSFER_PERFORMANCE.md).
+[PERFORMANCE.md](Dev/Transfer/PERFORMANCE.md).
 Artifacts: `_results~/transfer-performance-20261013/`.
 
 Intel-library continuation, 2026-10-14: optional ISPC integer masks preserve
@@ -2632,7 +2631,7 @@ Paired full-workflow measurements and limits:
   coarse-voxel thickness. Garbage_Chute and Park Solve Off retain their metrics.
 - At 128, Solve Off fails native unwrap; Solve On improves distances but retains
   worst stretch 14.2755. These research rows are not quality acceptance evidence.
-- Protocol and measurements: [surface fitting replay](REMESH_SURFACE_FIT_REPRO.md).
+- Protocol and measurements: [surface fitting replay](Dev/Remesh/SURFACE_FIT.md).
 
 ## Progressive reverse atlas — 2026-10-09
 
@@ -2716,7 +2715,7 @@ stretching, shrinking, or independently moving inherited family members.
 
 Artifacts: `_results~/reverse-cuts-pack-20261011/`. The complete fresh model
 comparison and test counts are recorded in
-[FORWARD_REVERSE_COMPARISON.md](FORWARD_REVERSE_COMPARISON.md).
+[REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md#forward-against-reverse-on-three-models).
 
 ### Authored-chart seed preparation by default — 2026-10-11
 
@@ -2745,7 +2744,7 @@ The final graphics-enabled run passes 331 tests, skips 34 optional cases and
 has no failures; both FBX reference compilation variants pass. Some donor and
 seed junction trials still refuse and retain an audited uncut layout. Packing
 is not uniformly better than the Unity seed. See the authored-chart section
-of [FORWARD_REVERSE_COMPARISON.md](FORWARD_REVERSE_COMPARISON.md) for measurements.
+of [REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md#forward-against-reverse-on-three-models) for measurements.
 
 ### Actual UV components before shared-family packing — 2026-10-11
 
@@ -2767,7 +2766,7 @@ check every donor/descendant and underlay/detail relation against a common
 quarter-turn, scale and translation, separately from the full pipeline runs.
 Source geometry and UV0 are unchanged. Artifacts: `_results~/finalpack-20261011/`.
 The completed model and regression results are recorded in
-[FORWARD_REVERSE_COMPARISON.md](FORWARD_REVERSE_COMPARISON.md).
+[REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md#forward-against-reverse-on-three-models).
 
 ### Current-LOD underlays and triangulation-independent strips — 2026-10-11
 
@@ -2799,7 +2798,7 @@ actual exported coordinates; placements unable to improve extent skip expensive
 geometry validation.
 
 Research, invariants and executable control details:
-[REVERSE_UV_UNDERLAYS.md](REVERSE_UV_UNDERLAYS.md). The 45-case control run passes,
+[REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md#underlays-seams-and-family-packing). The 45-case control run passes,
 including compactness and source-area tests, sparse T triangulation, three scales,
 reflection, stacked underlays, renderer order and actual post-packing UV equality.
 The first long corpus attempt was cancelled after exposing repeated validation
@@ -2865,7 +2864,7 @@ affected run had 632 passes, 4 skips and one pair-count failure. Subdivision
 changed that count while preserving the same overlap area. The frozen Forward
 gate now compares overlap area, with a subdivision-invariance control. A focused
 repeat passed 206 tests with 8 optional skips and no failures. Both FBX compile
-variants passed. See [FORWARD_REVERSE_COMPARISON.md](FORWARD_REVERSE_COMPARISON.md)
+variants passed. See [REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md#forward-against-reverse-on-three-models)
 for actual UV images, metrics, overlap-coordinate witnesses and limitations.
 Main `cd8d848d` / package 1.1.42 is integrated after these captures. The shared
 FBX export policy coexists with Binary polygon-split scratch documents and
@@ -2934,7 +2933,7 @@ Latest main (`f9aad54c`, package 1.1.41) is merged. Its Foliage component lookup
 uses the common topology disjoint set, and its preview follows this branch's
 manual camera lifecycle. FBX helper refactoring retains PR225's corner-count and
 polygon seam-split protection. Measurements and validation for this continuation
-are recorded in [KAMAZ_TRANSFER_BENCHMARK.md](KAMAZ_TRANSFER_BENCHMARK.md).
+are recorded in [COMPARISON.md](Dev/Transfer/COMPARISON.md#kamaz-typhoon-benchmark).
 
 ### Texel-sized correspondence tolerance — 2026-10-11
 
@@ -3469,7 +3468,7 @@ comparison and Reverse audits cover exclusive and projected-overlap policies.
 
 Continuation of PR225 at user request, baseline `67ff4b1`. Isolated new mode;
 `GroupedShellTransfer`, `XatlasRepack` and `SymmetrySplitShells` solvers are unchanged.
-See [REVERSE_UV_TRANSFER.md](REVERSE_UV_TRANSFER.md).
+See [REVERSE_UV.md](Dev/Transfer/REVERSE_UV.md).
 
 - Coarsest geometric seed, projection onto the preceding LOD, frozen pixel
   placements, append-only new regions and common final normalization.
@@ -3763,7 +3762,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 - Final prepared corpus **174 rows, 2 repeats**, complete, errors=0, deterministic, inputs unchanged. Geometry, indices, normals, tangents и UV0 не изменены. **32 rows изменены**, остальные 142 byte-identical. Frame target weld off pairs **111→0**, worst stretch **4156.58→8.85**; weld on degenerates **3→1**, pairs **12→0**, worst **3790326.83→54.04**. Shelf/Tire/Park/Bench результаты сохранены.
 - Это **не regression-free end-to-end transfer**: строгая проверка семи source/target quality metrics отмечает **26 rows** с хотя бы одним ухудшением. В Kitchen есть float line→sliver / sliver→line tradeoffs, а Train LOD2 weld off degenerates **179→188**, хотя pairs **5321→435**. Train reverse weld on LOD1→0: pairs **3851→140**, degenerates **175→171**, но mean stretch **16.54→31.59**. Native pack исправлен; target projection/legacy candidate selection ещё требуют отдельного исправления.
 - Отклонён дополнительный trial выбора transform по локальной quality: 174 rows, 44 strict metric regressions; Train weld off LOD2 pairs **435→438** относительно native-only и ряд Tire numeric metrics хуже. Локальное улучшение chart не сертифицирует cross-chart footprints. `GroupedShellTransfer` оставлен без изменений; этот trial не входит в production.
-- Подробный отчёт и точные labels/stage metrics: [SOURCE_UV_PACKING_REPRO.md](SOURCE_UV_PACKING_REPRO.md). Native-only binaries опубликованы штатным CI; остаточные ARAP folds, thin/degenerate authored geometry и недостатки обратного трансфера не считаются исправленными.
+- Подробный отчёт и точные labels/stage metrics: [SOURCE_UV_PACKING.md](Dev/Transfer/SOURCE_UV_PACKING.md). Native-only binaries опубликованы штатным CI; остаточные ARAP folds, thin/degenerate authored geometry и недостатки обратного трансфера не считаются исправленными.
 
 ## Projection candidate quality and source-atlas gate — 2026-10-09
 
@@ -3804,8 +3803,8 @@ closure regressions. Reference compilation passes both FBX define variants.
   Packed Tire LOD2: **0/14→0/7**. Shelf reverse square worst **14.19→7.36**,
   1:2 **9.11→4.22**, both still 0/0. Bench LOD1 remains 1/8, and target
   distortion is not fully repaired. DressingTable Handle clamp remains.
-- [Подробные измерения](MODERN_TRANSFER_REPRO.md#projection-candidate-quality-and-source-atlas-gate).
-  [Присланный joint-layout алгоритм](LOD_UV_ALGORITHM_REVIEW.md) рассмотрен
+- [Подробные измерения](Dev/Transfer/MODERN_REPRO.md#projection-candidate-quality-and-source-atlas-gate).
+  [Присланный joint-layout алгоритм](Dev/Transfer/LOD_UV_REVIEW.md) рассмотрен
   отдельно: uniform packing сохраняет aspect distortion, greedy assignment
   проигрывает альтернативе на воспроизводимом fixture, UV0 overlap не доказывает
   cross-LOD correspondence. В production совместная перестройка атласа не перенесена.
@@ -3847,7 +3846,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   LOD2 19/4955 → 19/4953. Shelf reverse cases становятся 0/0; Countertop
   degenerates уменьшаются 14→3 без weld и 15→4 с weld. POST-DEDUP warnings
   сохранены; ни Bench, ни Train ещё не имеют полностью чистого target atlas.
-  [Измерения и local evidence](MODERN_TRANSFER_REPRO.md#bench_metal_a-shared-boundaries-and-cross-lod-hints).
+  [Измерения и local evidence](Dev/Transfer/MODERN_REPRO.md#bench_metal_a-shared-boundaries-and-cross-lod-hints).
 - Final frozen corpus: 74 captured pairs + 7 analytic controls × 6 methods =
   **486 rows**, two repeats, row errors=0, deterministic, inputs unchanged.
   Пять Train nearest overlap scans остаются lower bounds; Bench scans полные.
@@ -3885,7 +3884,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 - Четыре analytic retessellation fixtures (subdivision source/target, 8/40
   segments) сначала выбрали remote wall вместо правильного chart. Итоговый
   subset: **129/129 EditMode tests**, без skips. Обе reference C# сборки,
-  identifier/dependency checks проходят. [Корпус и результаты](MODERN_TRANSFER_REPRO.md#tire_c-tessellation-dependent-normal-override).
+  identifier/dependency checks проходят. [Корпус и результаты](Dev/Transfer/MODERN_REPRO.md#tire_c-tessellation-dependent-normal-override).
 - Final frozen corpus: 60 captured pairs + 7 analytic controls × 6 methods =
   **402 rows**, два повторения, deterministic, inputs unchanged, row errors=0.
   Пять Train nearest scans неполные (lower bounds). Все Park/Modern/Shelf outputs
@@ -3936,7 +3935,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 - Старые CollapseDiag строки `uv2 aspect vs 3D bbox` не доказывают sliver:
   bbox-проверка уже заменена triangle anisotropy в текущей ветке. Реальные
   overlaps/degenerates подтверждены полным независимым scan. [Данные и
-  ограничения](MODERN_TRANSFER_REPRO.md#park_bench_a-internal-mesh-lods-and-packed-quality-limits).
+  ограничения](Dev/Transfer/MODERN_REPRO.md#park_bench_a-internal-mesh-lods-and-packed-quality-limits).
 - Итоговый frozen regression corpus: Park 4, Modern 16, Shelf 12, Train 8
   пар × 6 методов = **240 rows**, по два повторения. Все outputs deterministic,
   inputs unchanged; 40 grouped references совпадают. Park hashes/mappings
@@ -3978,7 +3977,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 - Frozen Capture: 8 пар корпуса/сидений × 6 методов = **48 rows**, по 2
   повторения; deterministic, inputs unchanged, grouped reference matches.
   Ни один метод не даёт чистый корпус. У 5 nearest-method rows overlap scan
-  неполный, их counts — lower bounds. [Корпус и данные](MODERN_TRANSFER_REPRO.md#traincarriage-pack-budget-and-instance-source-selection).
+  неполный, их counts — lower bounds. [Корпус и данные](Dev/Transfer/MODERN_REPRO.md#traincarriage-pack-budget-and-instance-source-selection).
 
 ## Shelf_C: shared-source overlap и collapse diagnostics — 2026-10-09
 
@@ -4007,7 +4006,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 - **101/101** связанных EditMode tests; обе reference C# сборки и identifier
   check проходят. Два async Full Pipeline с Checker завершились без missing
   render meshes и TBN warnings. Материалы исходной сцены не скопированы;
-  реальные failing settings требуют Capture. [Данные и ограничения](MODERN_TRANSFER_REPRO.md#shelf_c-shared-source-and-rotation-invariant-diagnostics).
+  реальные failing settings требуют Capture. [Данные и ограничения](Dev/Transfer/MODERN_REPRO.md#shelf_c-shared-source-and-rotation-invariant-diagnostics).
 
 ## Modern furniture: weld и владение мешами — 2026-10-09
 
@@ -4046,7 +4045,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   граней Countertop, но увеличил overlap area до ≈0.001. Geometry fallback не
   решил конфликт. Эксперимент отвергнут, в production его нет; качество не
   объявляется исправленным заменой одного дефекта другим.
-- [Корпус, команды, метрики и ограничения](MODERN_TRANSFER_REPRO.md).
+- [Корпус, команды, метрики и ограничения](Dev/Transfer/MODERN_REPRO.md).
   Локальные logs/XML находятся в `_results~/modern-transfer-20261009/`, полные
   frozen reports — в `BenchmarkReports/` изолированного consuming project.
 
@@ -4131,7 +4130,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   working copy и native repack/transfer; replay payloads суммарно >64 MiB не растят
   общий summary report.
   Реальная модель пользователя пока не захвачена новым кодом, её overlap/symmetry
-  проблема не объявляется исправленной. [Использование и ограничения](TRANSFER_CAPTURE.md).
+  проблема не объявляется исправленной. [Использование и ограничения](Dev/Transfer/CAPTURE.md).
 
 ### Качество прямого и обратного переноса — 2026-10-08/09
 
@@ -4263,7 +4262,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 
 ### Автономное сравнение transfer — 2026-10-08
 
-- Добавлен [бенч зафиксированных входов](TRANSFER_COMPARISON.md): шесть методов,
+- Добавлен [бенч зафиксированных входов](Dev/Transfer/COMPARISON.md): шесть методов,
   семь аналитических случаев, native source preparation на копиях импортированных
   FBX с aspect ON/OFF и symmetry off/legacy/adaptive. Production transfer и выбор
   auto-tune не менялись. Подготовленные входы сохраняются как переносимый capture.
@@ -4310,7 +4309,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Текущий один бюст отклонён до output creation. LearnedSeamBenchmark:
   29 passed / 1 Windows symlink fixture skipped; SeamPlacementBenchmark: 18 passed.
   Это проверка trainer, не обученное художественное UV-решение. Пользовательский
-  набор и RTX 3070 Ti ещё не участвовали в quality run. [Проверка](LearnedSeamResearch/TRAINER_VALIDATION.json),
+  набор и RTX 3070 Ti ещё не участвовали в quality run. [Проверка](Dev/Uv/LearnedSeamResearch/TRAINER_VALIDATION.json),
   [запуск на ноутбуке](../Tools~/LearnedSeamBenchmark/README.md#first-local-training-cycle).
 
 - **Геометрическая фаза завершена 2026-10-04 (продолжение Exp #1):**
@@ -4320,7 +4319,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   SeamPlacementBenchmark: 18 passed; LearnedSeamBenchmark до trainer:
   21 passed / 1 Windows symlink fixture skipped. Чужие solvers и Unity tests
   заново не запускались. Следующий этап — обучаемые швы с независимыми families;
-  два текущих UV-варианта бюста остаются одним asset. [Итог и рендеры](UV_GEOMETRY_EXPERIMENT_FINAL.md).
+  два текущих UV-варианта бюста остаются одним asset. [Итог](Dev/Uv/SEAM_RESEARCH.md).
 
 - **Протокол набора 2026-10-04 (продолжение Exp #1):** основа — существующие
   high-poly → построенные с нуля авторские low-poly, история ручных исправлений
@@ -4334,7 +4333,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   принимает manifold open meshes и сам не распознаёт случайные дырки.
   Текущий LearnedSeamBenchmark: 21 passed / 1 symlink fixture skipped;
   реальная Windows junction-проверка прошла, пользовательские модели не копировались.
-  [Полный протокол и ограничения](UV_LEARNED_SEAMS.md).
+  [Полный протокол и ограничения](Dev/Uv/SEAM_RESEARCH.md#learned-seams).
 
 - **Обучаемые швы 2026-10-04 (продолжение Exp #1):** новый AutoUV baseline
   при cone 35/50/65 сохраняет геометрию, но даёт 51/59/42 intra-chart overlap
@@ -4347,7 +4346,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   FP32 forward/backward на GTX 980 Ti, peak PyTorch allocated 53.7 MiB;
   обучение/качество модели не проверены, набор пользователю ещё нужно собрать.
   18 seam/control + 10 prepare/graph checks passed, все UV renders сохранены.
-  [Методы, доступность релизов, фактические замеры и ограничения](UV_LEARNED_SEAMS.md).
+  [Методы, доступность релизов, фактические замеры и ограничения](Dev/Uv/SEAM_RESEARCH.md#learned-seams).
 
 - **Лог из E project 2026-10-04 (продолжение Exp #1):** native source fitting
   и area cleanup воспроизводят одиночное отверстие на том же участке бюста;
@@ -4359,7 +4358,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   off/on трижды: 84 → 32 charts, zero overlaps, неизменные triangle corners.
   Новый closed 1598-face replay проходит четыре Unwrap после исправления
   budget-aware progressive repair precision; 241 Unity tests passed/skipped0.
-  [Причины, ограничения, реальные рендеры и replay](REMESH_LOG_20261004.md).
+  [Ступени точности repair pack](Dev/Remesh/SURFACE_REFINE.md#проверка-unwrap); replay — `Tools~/VoxelBoundaryReplay.cs`.
 
 - **Voxel stair triangles 2026-10-04 (продолжение Exp #1):** source-guided
   fitting, tangent redistribution и локальные edge flips подключены к Simplify
@@ -4369,7 +4368,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Четыре конечных Unwrap имеют zero overlaps и сохранённые source corners;
   маленькие charts при repair могут повторно паковаться с большей точностью,
   без ослабления stretch gate. Native source/binaries unchanged.
-  [Методика, ограничения, реальные сетки и UV](VOXEL_SURFACE_REFINE.md).
+  [Методика и ограничения](Dev/Remesh/SURFACE_REFINE.md).
 
 - **Крупный piecewise OptCuts shell (продолжение Exp #1):** semantic hierarchy
   делится по surface-area cap и пересекается с mandatory planar regions. При
@@ -4378,7 +4377,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   zero overlaps. Сетка/грани не изменены; 37 intrinsically elongated faces
   остаются. Более строгий Ed 4.05 при тех же partitions даёт 2 UV-induced faces,
   но ухудшает mean stretch до 1.158 и fill до 49.05% (Ed 4.15: 51.13%).
-  Сохранены рендеры cap 15/20/30%, Ed 4.05 и сравнение с первым piecewise;
+  Числа cap 15/20/30%, Ed 4.05 и первого piecewise — [в таблице](Dev/Uv/SEAM_RESEARCH.md#where-the-seams-fall-partuv-optcuts-and-geometric-methods);
   seam parity всё ещё неполная, в Unity defaults метод не включён.
 
 - **Расположение швов 2026-10-04 (продолжение Exp #1):** сравнение по длине
@@ -4389,7 +4388,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Для каждого полного unwrap сохранён PNG и positive-area overlap scan;
   11 новых Python checks проходят, standalone xatlas probe собран. Новые Unity
   defaults не приняты: лучшие по числу charts варианты не восстанавливают
-  пользовательские границы. [Методика, рендеры и числа](UV_SEAM_PLACEMENT.md).
+  пользовательские границы. [Методика и числа](Dev/Uv/SEAM_RESEARCH.md#where-the-seams-fall-partuv-optcuts-and-geometric-methods).
 
 - **Свежий 5125-face input 2026-10-04 (продолжение Exp #1):** точный capture
   воспроизводит 147 baseline charts → 44 full merge → packing rejection → 96
@@ -4402,7 +4401,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   input: ~13.8 s вместо ~5.9 s; дорогое brute-force / >512 px packing сохраняет
   прежний halving / first-success путь. Relax during growth, compactness, rotations и
   explicit-density packing проверены отдельно; не приняты как defaults.
-  [Причина, сравнение layouts, отвергнутые варианты и replay](UV_MERGE_SEARCH.md).
+  [Причина, отвергнутые варианты и replay](Dev/Uv/CHART_MERGE.md#the-search-for-the-merge-budget).
 
 - **Входная topology 2026-10-04 (продолжение Exp #1):** на бюсте source/raw
   voxel замкнуты; Trim удалял 4 faces и создавал 12 открытых edges, Simplify
@@ -4412,7 +4411,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   characteristics с retry/fallback. Результат None: 1886 faces, boundary /
   non-manifold / duplicates / degenerate = 0; 9 repeat runs в трёх режимах
   бит-идентичны. 192 Unity tests passed, skipped 0; native ABI/binaries unchanged.
-  [Причина, результаты и воспроизведение](SIMPLIFY_TOPOLOGY.md).
+  [Причина, результаты и воспроизведение](Dev/Remesh/SIMPLIFY_TOPOLOGY.md).
 
 - **Source signals 2026-10-04 (продолжение Exp #1):** curvature/cavity на high-poly
   и geometric AO перенесены через production fitted cage на оба ручных эталона
@@ -4423,7 +4422,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   V1 0.530→0.505, V2 0.703→0.690. Blind source-driven default weights
   не вводились; нужны отдельно confidence и chart topology/cut planning.
   Метод, AO/curvature radii, контроль leakage и sampling limits:
-  [отчёт](UV_SOURCE_SIGNALS.md), переносимый harness в `Tools~/SourceSignalsBenchmark/`.
+  [отчёт](Dev/Uv/SEAM_RESEARCH.md#curvature-cavity-and-ao-of-the-source), переносимый harness в `Tools~/SourceSignalsBenchmark/`.
 
 - **Сравнение с двумя ручными эталонами 2026-10-04 (продолжение Exp #1):**
   `uvbest.fbx` содержит исправленную сетку: 1856 triangles, без duplicate faces и
@@ -4438,7 +4437,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   zero overlaps. На старом 1997-face входе потеря fill 64.6% → 58.6% отвергается.
   Отмена на любом этапе сохраняет исходный объект. Во втором ручном эталоне
   обнаружено 16 positive-area intra-chart overlaps в двух charts; первый чистый.
-  Числа, layouts, smoothing groups и ограничения: [отчёт](UVBEST_REFERENCE_ANALYSIS.md).
+  Числа, smoothing groups и ограничения: [отчёт](Dev/Uv/CHART_MERGE.md#against-two-hand-made-layouts).
 
 - **Packing gate 2026-10-04 после плохих пользовательских скриншотов (продолжение Exp #1):**
   zero overlap / низкий conformal stretch не гарантируют плотный атлас или равную
@@ -4451,7 +4450,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   на 1997 faces: 47.2% → 64.6%, 56 charts. Это не точный 1883-face snapshot скриншота:
   UV-only captures не содержат исходной геометрии. Теперь Info/RemeshDiag сохраняет
   полный input + настройки в `unwrap_*.bin`, последние пять файлов.
-  Пределы, сравнение baseline, ограничения и реальные layouts: [отчёт](UV_PACKING_QUALITY.md).
+  Пределы, сравнение baseline и ограничения: [отчёт](Dev/Uv/CHART_MERGE.md#packing-quality-gates).
 
 - **Distortion relax 2026-10-04 (продолжение Exp #1):** после успешного merge
   все итоговые charts проходят guarded conformal relax перед repack.
@@ -4472,7 +4471,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   диагностический лог `[UV] merge-relax` отделяет этот этап от финального pack gate.
   165/165 связанных Unity EditMode tests проходят (DirectX, без skips);
   compile-check проходит в обеих FBX define-конфигурациях.
-  Метод, alternatives, corpus CSV и UV heatmap: [отчёт](UV_MERGE_RELAX_BENCHMARK.md).
+  Метод и alternatives: [отчёт](Dev/Uv/CHART_MERGE.md#relax-after-the-merge).
 - **Подбор xatlas defaults 2026-10-04 (продолжение Exp #1):** на фиксированном
   bust (1997 faces) и четырёх геометрических fixtures сравнены chart weights,
   iterations и packing: 810 phase/case/profile измерений, 1568 вызовов.
@@ -4488,7 +4487,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   и остаётся opt-in. Сохранённые настройки не мигрируют автоматически;
   кнопка **Recommended xatlas settings** применяет только chart/packing preset.
   154/154 связанных Unity-теста проходят. Полный корпус, ограничения,
-  sample counts и воспроизводимый harness: [отчёт](XATLAS_DEFAULTS_BENCHMARK.md).
+  sample counts и воспроизводимый harness: [отчёт](Dev/Uv/XATLAS_DEFAULTS.md).
 - **Изменение алгоритма 2026-10-04 после реальных логов:** baseline пользователя
   уже содержал 26 внутри-chart overlap-пар на 1883 faces / 80 charts; rollback
   возвращал их без изменений. Кандидат 54 charts содержал 33 пары и 6 charts
@@ -5636,7 +5635,7 @@ regression exit gate to `Tools~/FurnitureCorpus/report.py`. It rejects incomplet
 captures/scans and mismatched inputs, inventories, resolution or schema, reports
 every changed model/LOD/variant, and keeps tradeoffs visible. Twelve portable
 report tests cover this behavior, including CLI exit codes and saved evidence.
-See `FURNITURE_TRANSFER_RESEARCH.md` for measurements and remaining limitations.
+See `Dev/Transfer/FURNITURE_RESEARCH.md` for measurements and remaining limitations.
 
 ### Target boundary continuation: immutable anchors and actual donor coverage
 
@@ -5665,7 +5664,7 @@ extends about 0.7 actual texel beyond the source, so the production check correc
 refuses it. Its collapsed face and the shelving target's four collapsed faces
 remain. Portable controls cover actual atlas size, overlapping donor coverage,
 unchanged anchors, unrelated/new contacts, ambiguous ownership, cancellation and
-incomplete audits. See `FURNITURE_TRANSFER_RESEARCH.md` for the measured scope.
+incomplete audits. See `Dev/Transfer/FURNITURE_RESEARCH.md` for the measured scope.
 
 Local verification: 601 Unity regression tests pass with 45 optional fixture
 skips, followed by 18 focused checks (14 target-recovery controls plus shelving
