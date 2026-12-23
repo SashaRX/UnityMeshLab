@@ -42,8 +42,9 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="write"/> fills the temporary file it is given, which then takes the place of
         /// <paramref name="path"/>; the folder is made when missing. With <paramref name="overwrite"/> off a file
         /// already there is kept and the answer is false. Throws what the write or the swap throws, the target untouched.
+        /// Once <paramref name="giveUp"/> answers true, a swap that another process holds up is not tried again: its failure is thrown.
         /// </summary>
-        internal static bool Write(string path, Action<string> write, bool overwrite = true)
+        internal static bool Write(string path, Action<string> write, bool overwrite = true, Func<bool> giveUp = null)
         {
             string target = Path.GetFullPath(path);
             Directory.CreateDirectory(Path.GetDirectoryName(target));
@@ -68,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                         return true;
                     }
                     // Each try looks again whether the target is there: a failed replace can leave it renamed away.
-                    catch (IOException) when (attempt < SwapRetries && File.Exists(temporary))
+                    catch (IOException) when (attempt < SwapRetries && File.Exists(temporary) && !(giveUp?.Invoke() ?? false))
                     {
                         System.Threading.Thread.Sleep(SwapDelayMs << attempt);
                         attempt++;
