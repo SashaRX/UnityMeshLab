@@ -61,6 +61,12 @@ namespace SashaRX.UnityMeshLab
 
         internal Transform PreviewRoot => LodGroup ? LodGroup.transform : StandaloneRoot ? StandaloneRoot.transform : null;
 
+        /// <summary>
+        /// Turns the window's canvas to the 3D view, for a tab whose next click is on the model while the UV layout shows.
+        /// Set by the window; null where a context has none (batch, tests).
+        /// </summary>
+        internal Action ShowModelIn3D;
+
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
         public UvTransferPipeline.PipelineSettings PipeSettings;
         public int AtlasResolution;

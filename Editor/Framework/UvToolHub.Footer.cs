@@ -1,7 +1,8 @@
 // UvToolHub.Footer.cs — the foot of the sidebar: the two buttons that write the model's FBX.
 //
 // They are the same on every tab, and what they save is not: the line over them says it
-// (IUvToolSave, or the hub's own words), and a button that is off says why.
+// (IUvToolSave, or the hub's own words), and a button that is off says why. A tab whose save
+// is another one draws it beside its result, and has no foot (IUvToolOwnSave).
 using System;
 using System.IO;
 using UnityEditor;
@@ -19,6 +20,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawSidebarFooter()
         {
+            if (ActiveTool is IUvToolOwnSave) return;
             var exporter = ActiveTool as IUvToolFbxExport;
             bool hasMeshEntries = ctx != null && ctx.MeshEntries != null && ctx.MeshEntries.Count > 0;
             bool hasFbx = ctx != null && !string.IsNullOrEmpty(ctx.SourceFbxPath);

@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     [MeshLabTool("remesh_bake", MeshLabLibraries.Remesh, MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class RemeshBakeTool : MeshLabTab, IUvToolRightSidebar, IUvTool3D, IUvTool3DInput, IUvToolUvContent, IUvToolWindowPreferences,
-        IUvToolFbxExport, IUvToolSave, IUvToolUnsaved
+        IUvToolFbxExport, IUvToolOwnSave, IUvToolUnsaved
     {
         public override string ToolName => "Remesh & Bake";
         public override string ToolId => "remesh_bake";
@@ -503,8 +503,8 @@ namespace SashaRX.UnityMeshLab
 
         public override void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) => CanvasShows(uv: true);
 
-        // Which of its two views the canvas draws, told by which one asked the tab for an overlay: the hub's switch is
-        // its own. The right column says it, since a stage picked there is only seen in 3D.
+        // Which of its two views the canvas draws, told by which one asked the tab for an overlay. The right
+        // column says it, since a stage picked there is only seen in 3D.
         bool canvasShowsUv;
 
         void CanvasShows(bool uv)
@@ -598,6 +598,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current == null) ReadStale();
             SyncParts();
             previewData.canvasShowsUv = rightShowsUvHint;
+            previewData.showIn3D = Context.ShowModelIn3D;
             previewData.meshes[(int)RemeshPreview.Stage.Source] = pipeline.SourceMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Remesh] = pipeline.VoxelMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Simplified] = pipeline.SimplifiedMesh;

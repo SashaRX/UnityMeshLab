@@ -44,6 +44,8 @@ namespace SashaRX.UnityMeshLab
             public readonly List<(Mesh mesh, Matrix4x4 place)> otherParts = new List<(Mesh, Matrix4x4)>();
             /// <summary>The canvas is switched to UV: the stage's surface is not what it shows.</summary>
             public bool canvasShowsUv;
+            // Turns the canvas to the 3D view; null where no window shows it.
+            public Action showIn3D;
             public RemeshNative.Geometry geometry;
             public RemeshBaker.Maps maps;
             public Texture2D baseColor;
@@ -198,8 +200,11 @@ namespace SashaRX.UnityMeshLab
         {
             DrawStageButtons(data);
             if (data.canvasShowsUv)
-                UiStatus.Line(UiState.NotRun, "The canvas shows the UVs. Press 3D at its corner to see the model of the stage.",
-                    "The switch UV | 3D stands over the canvas; Tab over the canvas turns it too.");
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    UiStatus.Line(UiState.NotRun, "The canvas shows the UVs, not the model of the stage.", "The switch UV | 3D stands over the canvas; Tab over the canvas turns it too.");
+                    if (UiActions.Row("Show 3D", "Turns the canvas to the 3D view, as its switch UV | 3D does.", UiTheme.RowButtonWidth)) data.showIn3D?.Invoke();
+                }
             if (stage != Stage.Source && stage != Stage.Closure) DrawPart(data);
             bool result = stage == Stage.Result;
             if (result && data.baseColor)

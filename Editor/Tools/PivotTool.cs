@@ -834,7 +834,7 @@ namespace SashaRX.UnityMeshLab
                 : OtherLevels(target.nodes, edited);
             if (also != null) UiStatus.Note((edited == 0 ? "The meshes stay where they are. " : "") + also);
             if (canvasInUv)
-                UiStatus.Line(UiState.Warning, "The view shows the UV layout: press 3D under it to see the points and click them.");
+                DrawShow3D("The view shows the UV layout: the points to click are on the model.");
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label("Pick", "How the new pivot is picked in the 3D view and the Scene view.");
@@ -1089,6 +1089,16 @@ namespace SashaRX.UnityMeshLab
 
         // The UV layout is drawn: nothing the tab draws in 3D is to be seen, which its boxes say.
         public override void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) => CanvasShows(true);
+
+        // The tab's next click is on the model, and the canvas shows the UV layout: the line turns it.
+        void DrawShow3D(string words)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.Warning, words);
+                if (UiActions.Row("Show 3D", "Turns the canvas to the 3D view, as its switch UV | 3D does.", UiTheme.RowButtonWidth)) Context.ShowModelIn3D?.Invoke();
+            }
+        }
 
         void CanvasShows(bool uv)
         {

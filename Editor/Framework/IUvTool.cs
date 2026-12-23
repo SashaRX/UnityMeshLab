@@ -67,11 +67,6 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
-    /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
-    /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
-    /// work is stopped for it.
-    /// </summary>
-    /// <summary>
     /// A tab's own run that is no <see cref="UiJob"/> (it is advanced by the tab and runs beside other tabs' jobs),
     /// as the hub's progress strip shows it: in the same place as a job, with the same Cancel. A tab never draws
     /// a progress bar or a Cancel of its own.
@@ -94,6 +89,11 @@ namespace SashaRX.UnityMeshLab
         void StopOwnWork();
     }
 
+    /// <summary>
+    /// A tool whose work goes on while another tab is shown: leaving the tab never stops it. The hub
+    /// draws its progress on the tool's tab and tells it when the window closes, the one moment the
+    /// work is stopped for it.
+    /// </summary>
     internal interface IUvToolBackground
     {
         /// <summary>Work is in flight, on this tab or behind another.</summary>
@@ -230,6 +230,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>What the user has to do before there is something to save; null for the hub's own words.</summary>
         string SaveBlockedBy { get; }
     }
+
+    /// <summary>
+    /// The tab draws the save of its result itself, beside the result, under names of its own (Remesh &amp; Bake saves a
+    /// new model, or replaces the whole file): the two buttons at the foot of the sidebar, which mean something else
+    /// there, are not drawn a second time.
+    /// </summary>
+    internal interface IUvToolOwnSave { }
 
     /// <summary>
     /// The tab holds work on the shown model that is only in memory. While any tab does, the window keeps the model when

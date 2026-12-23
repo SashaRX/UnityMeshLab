@@ -172,6 +172,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void UnityAsksBeforeItClosesAWindowWithUnsavedWork()
+        {
+            Call("TellUnityWhatIsNotSaved");
+            Assert.IsFalse(hub.hasUnsavedChanges);
+            holder.Unsaved = "a bake";
+            Call("TellUnityWhatIsNotSaved");
+            Assert.IsTrue(hub.hasUnsavedChanges);
+            StringAssert.Contains("a bake (Holder)", hub.saveChangesMessage);
+            holder.Unsaved = null;
+            Call("TellUnityWhatIsNotSaved");
+            Assert.IsFalse(hub.hasUnsavedChanges, "Saved or dropped, there is nothing to ask about");
+        }
+
+        [Test]
         public void EveryTabsWorkIsNamed()
         {
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));

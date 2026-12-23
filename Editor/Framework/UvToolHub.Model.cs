@@ -117,6 +117,7 @@ namespace SashaRX.UnityMeshLab
         // object that waits is gone, and the window follows the selection again.
         void FollowHeldModel()
         {
+            TellUnityWhatIsNotSaved();
             if (heldWords != null && !ToolBusy())
             {
                 string words = heldBack == null || heldBack != Selection.activeGameObject ? null : HeldWords(tools, heldBack);
@@ -125,6 +126,44 @@ namespace SashaRX.UnityMeshLab
             }
             heldStripHeight = heldWords == null ? 0f : Mathf.Max(UiTheme.ActionHeight, UiStatus.LineHeight(HeldMessage,
                 BodyWidth - HeldButtonWidth - UiTheme.RowWideButtonWidth - UiTheme.SettingsChrome)) + 2f * UiTheme.RowGap;
+        }
+
+        // ── Closing the window ──
+
+        // Unity asks before it closes a window with unsaved changes, and marks its tab with a star. The words are the
+        // tabs' own, read on the layout pass.
+        void TellUnityWhatIsNotSaved()
+        {
+            string words = HeldWords(tools);
+            if (words != null) saveChangesMessage = UnsavedMessage(words, ShownModelName);
+            if (hasUnsavedChanges != (words != null)) hasUnsavedChanges = words != null;
+        }
+
+        internal static string UnsavedMessage(string words, string model) =>
+            $"Mesh Lab holds work on '{model}' that is in no file yet: {words}.\n\n" +
+            "Save keeps the window open and shows the tab with that work: save it there.\nDiscard closes the window, and the work is lost.";
+
+        /// <summary>
+        /// Save in Unity's question. A save asks which file, and runs as a job after this call: the window stays (the
+        /// flag stands, which is how Unity is told to keep it) and turns to the first tab with work to save.
+        /// </summary>
+        public override void SaveChanges()
+        {
+            var holder = tools?.Find(tool => !string.IsNullOrEmpty((tool as IUvToolUnsaved)?.Unsaved));
+            if (holder == null) { base.SaveChanges(); return; }
+            SelectToolById(holder.ToolId);
+            ShowNotification(new GUIContent("Not saved yet: " + ((IUvToolUnsaved)holder).Unsaved));
+            Focus();
+        }
+
+        // An Undo or Redo reads the model again, and what a tab had made of it and not saved goes: said, never in silence.
+        // before: HeldWords before the model was read again.
+        void SayUndoDropped(string before)
+        {
+            if (before == null || HeldWords(tools) == before) return;
+            string words = "Undo read the model again: work that was not saved is gone: " + before + ".";
+            UvtLog.Warn(words);
+            ShowNotification(new GUIContent(words));
         }
 
         // The line's words wrap in a narrow window: the strip is as tall as they need, read once for a layout and its event.

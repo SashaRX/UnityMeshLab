@@ -202,10 +202,17 @@ tab adds its id there; a test fails until it does.
   same words are its tooltip and its card on the Start tab. A new tab is added there.
 - The save buttons under the sidebar are the same on every tab and what they save is not:
   a tab with a result of its own says what a save writes and what has to be done before
-  there is something to save (`IUvToolSave`).
+  there is something to save (`IUvToolSave`). A tab whose save is another one (Remesh & Bake
+  saves a new model, or replaces the whole file) draws it beside its result under its own
+  names, and the window's two buttons are not shown there (`IUvToolOwnSave`).
 - Work that is only in memory is never dropped by a click on another object: a tab that
   holds such work names it (`IUvToolUnsaved`: "the new lightmap UVs"), and the window keeps
-  the model until it is saved or the user lets it go (`UvToolHub.Model.cs`).
+  the model until it is saved or the user lets it go (`UvToolHub.Model.cs`). Work on an
+  object of the tab's own choice names that object too (`IUvToolWorkRoot`). Closing the
+  window with such work asks first, and an Undo that drops it says so.
+- A tab whose next click is on the model while the canvas shows the UV layout says so and
+  offers the turn (`UvToolContext.ShowModelIn3D`), instead of words that send the user to
+  the switch.
 - Each tab has a page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in
   both), shown beside it: what it is for, the whole job in steps, a table of its controls
   whose first column is the label in bold. A lesson (`lessons/`) walks through the job and

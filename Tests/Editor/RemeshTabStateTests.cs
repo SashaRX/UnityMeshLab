@@ -33,14 +33,13 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             var house = GameObject.CreatePrimitive(PrimitiveType.Cube); house.name = "House";
             var tree = GameObject.CreatePrimitive(PrimitiveType.Cube); tree.name = "Tree";
             var previous = Selection.objects;
-            var tool = new RemeshBakeTool(); IUvToolUnsaved unsaved = tool; IUvToolSave save = tool;
+            var tool = new RemeshBakeTool(); IUvToolUnsaved unsaved = tool;
             var pipeline = Field<RemeshPipeline>(tool, "pipeline"); var settings = Field<RemeshSettings>(tool, "settings");
             string saved = JsonUtility.ToJson(settings);
             try
             {
                 Quick(settings);
                 Assert.IsNull(unsaved.Unsaved);
-                StringAssert.Contains("Run All Stages", save.SaveBlockedBy);
                 Selection.activeGameObject = house; tool.FollowSelection(); Assert.AreSame(house, tool.Source);
                 var run = pipeline.Run(house, settings, RemeshPipeline.Stage.Prepare, RemeshPipeline.Stage.Bake);
                 while (!run.IsCompleted) yield return null;

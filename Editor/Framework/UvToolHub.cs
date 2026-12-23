@@ -132,6 +132,7 @@ namespace SashaRX.UnityMeshLab
             ctx.BeforeRefresh += PrepareModelSelection;
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
             ctx.OnEditTargetCounted += Repaint;
+            ctx.ShowModelIn3D = () => SetCanvas3D(true);
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -426,6 +427,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (ctx == null) return;
             ctx.Assets?.StopSave();
+            string held = HeldWords(tools);
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,
@@ -449,6 +451,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+            SayUndoDropped(held);
             Repaint();
         }
 
@@ -1976,12 +1979,8 @@ namespace SashaRX.UnityMeshLab
 
             canvas.CurrentPreviewMode = newMode;
 
-            // Ensure fill is visible in preview modes
-            if (newMode != UvCanvasView.PreviewMode.Off)
-            {
-                canvas.FillHidden = false;
-                if (canvas.FillAlpha < 0.3f) canvas.FillAlpha = 0.45f;
-            }
+            // The canvas shows by its fill what the preview shows on the model; its strength stays the user's.
+            if (newMode != UvCanvasView.PreviewMode.Off) canvas.FillHidden = false;
 
             switch (newMode)
             {
@@ -2178,7 +2177,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The selection's UV2 sidecar is looked for a few ms an editor tick; Reset UV2 shows once it is found.
+        // The selection's UV2 sidecar is looked for a few ms an editor tick; Remove Saved UV2 shows once it is found.
         IEnumerator<bool> sidecarRead;
 
         void UpdateSelectedSidecar()
@@ -2240,17 +2239,17 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!UiDialogs.Ask("Reset UV2",
-                $"Delete the lightmap UVs Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
-                "The colliders and the tab settings kept in the same file go too. Undo does not bring it back.",
-                "Delete", "Cancel"))
+            if (!UiDialogs.Ask("Remove Saved UV2",
+                $"Remove the lightmap UVs that Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
+                "Saved collision and the tab settings of the model stay. Undo does not bring the UVs back.",
+                "Remove", "Cancel"))
                 return;
 
             // The sidecar deleted and the FBX reimported without it as a job (ModelReimport): the editor draws around
             // the import. DeleteAsset needs no project-wide Refresh.
             var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
             string fbxPath = selectedFbxPath, label = selectedResetLabel;
-            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, BeforeAssetWrite,
+            bool started = ModelReimport.Start("Remove Saved UV2", new[] { fbxPath }, BeforeAssetWrite,
                 outcome =>
                 {
                     try

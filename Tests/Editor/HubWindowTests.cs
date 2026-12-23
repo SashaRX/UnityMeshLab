@@ -38,6 +38,23 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("in flight", UvToolHub.SaveBlockedBy(new SavingTool { CanExportFbx = true }, true));
         }
 
+        [Test]
+        public void ClosingWithUnsavedWorkSaysWhatWouldBeLostAndWhereToSaveIt()
+        {
+            string message = UvToolHub.UnsavedMessage("the baked occlusion (Baking)", "Barrel");
+            StringAssert.Contains("'Barrel'", message);
+            StringAssert.Contains("the baked occlusion (Baking)", message);
+            StringAssert.Contains("Save keeps the window open", message, "Unity's Save cannot write the file: it says what it does");
+        }
+
+        [Test]
+        public void TheLightmapsChannelIsNamedAsOne()
+        {
+            Assert.AreEqual("UV0", UvToolHub.UvChannelLabel(0));
+            Assert.AreEqual("UV1 (lightmap)", UvToolHub.UvChannelLabel(1));
+            Assert.AreEqual("UV2", UvToolHub.UvChannelLabel(2));
+        }
+
         sealed class TheirTool3D : PlainTool, IUvTool3D
         {
             public bool Get3DContent(System.Collections.Generic.List<MeshViewport3D.Item> items) => false;

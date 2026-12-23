@@ -95,7 +95,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(ReplaceBlock() ?? "Replaces the whole file: its LODs, collision and other objects are removed. It asks first.");
             DrawSaved();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (UiActions.Button("FBX Export Settings…", "Opens Project Settings > Mesh Lab: whether FBX files are written as binary or as text.")) SettingsService.OpenProjectSettings("Project/Mesh Lab");
+            if (UiActions.Button("FBX Export Settings…", "Opens Project Settings > Mesh Lab: whether FBX files are written as binary or as text.")) MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.Saving);
 #endif
         }
 
@@ -179,9 +179,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── The save ──
-
-        string IUvToolSave.SaveNote => "Export New FBX saves the result as a new model beside the original. Overwrite FBX replaces the original's whole file with it: LODs and collision are removed.";
-        string IUvToolSave.SaveBlockedBy => pipeline.IsRunning ? RunningBlock : "Press Run All Stages first: there is no result to save.";
 
         public bool CanExportFbx => !pipeline.IsRunning && !Busy && !UvProgress.IsActive && UiJob.BusyReason == null && pipeline.Has(RemeshPipeline.Stage.Bake);
 

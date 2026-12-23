@@ -130,11 +130,15 @@ namespace SashaRX.UnityMeshLab
                 if (!canvas.HasPreviewChannel(ctx, channel)) continue;
                 bool active = ctx.PreviewUvChannel == channel;
                 using (Chosen(active))
-                    if (UiToolbar.Button("UV" + channel, UvChannelTooltip(channel), 34f) && !active)
+                    if (UiToolbar.Button(UvChannelLabel(channel), UvChannelTooltip(channel), channel == 1 ? LightmapChannelWidth : 34f) && !active)
                         OnPreviewChannelChanged(channel);
             }
             GUILayout.Space(6);
         }
+
+        // The tabs call the lightmap's channel UV2, as scripts do: its button says which one that is.
+        internal static string UvChannelLabel(int channel) => channel == 1 ? "UV1 (lightmap)" : "UV" + channel;
+        const float LightmapChannelWidth = 92f;
 
         /// <summary>
         /// What a UV channel holds, in the numbers of Unity's shaders and of its scripts, one apart: "UV2" of the
@@ -174,12 +178,12 @@ namespace SashaRX.UnityMeshLab
             // ── Right side ──
             GUILayout.FlexibleSpace();
 
-            // ── Reset UV2 for selected model ──
+            // ── The saved UV2 of the selected model ──
             if (selectedSidecarPath != null)
             {
                 using (new UiActions.TintScope(UiRole.Danger))
-                    if (UiToolbar.Button("Reset UV2: " + selectedResetLabel,
-                            "Delete the file beside this FBX in which Mesh Lab keeps its lightmap UVs, and import the FBX again without it. The colliders and the tab settings kept in the same file go too. Asks first."))
+                    if (UiToolbar.Button("Remove Saved UV2: " + selectedResetLabel,
+                            "Remove the lightmap UVs that Mesh Lab keeps for this model beside its FBX, and import the FBX again without them. Asks first."))
                         ResetSelectedUv2();
                 GUILayout.Space(6);
             }
