@@ -1383,6 +1383,30 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Market/Area_0_0", candidates[0].reason);
         }
 
+        // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the
+        // water, still under the place; a later round leaves the places inside alone and puts no probe where one stands.
+        [Test]
+        public void TheRefereesLowProbeStandsOverTheWaterNotUnderIt()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            scene.Quad(new Vector3(-4f, .7f, -4f), new Vector3(-4f, .7f, 44f), new Vector3(44f, .7f, 44f), new Vector3(44f, .7f, -4f), ground);
+            var geometry = scene.Build();
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(20f, 1f, 20f), zone = ProbeRun.OutdoorZone }, false, 0f, -1));
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(30f, 1f, 20f), zone = ProbeRun.OutdoorZone }, true, .9f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.Referee(quality, air, geometry, settings, null, candidates, ProbeRun.OutdoorZone, default, true);
+
+            Assert.AreEqual(2, added, "low and high for the place outside; the leaking one is not this round's");
+            Assert.That(candidates.Min(probe => probe.position.y), Is.InRange(.74f, 1f), "over the water, under the place");
+            Assert.Greater(candidates.Max(probe => probe.position.y), 1f);
+            Assert.AreEqual(0, ProbeStructurePlacement.Referee(quality, air, geometry, settings, null, candidates, ProbeRun.OutdoorZone, default, true),
+                "the same places again: their probes stand there");
+        }
+
         // The referee's probes measured with the set: one that a place beside it, not its own, now takes light from behind a
         // wall from is taken back; the probe put for the place itself and one far from it stay (Area_4_5 on Level_Plan, 2026-12-22).
         [Test]

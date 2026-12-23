@@ -1338,14 +1338,18 @@ namespace SashaRX.UnityMeshLab
         // the rooms were placed before the open ground stood beside them, so a heavy leak there now is mostly the open ground's
         // probe seen through the room's wall (Market on Level_Plan, 2026-12-22: 37 places by the rooms' probes, 253 with the
         // street's). It gets a probe at the place too (never in an Exclude area), after the open ground's own; a room's place outside the probes stays the
-        // room's. The probes added.
+        // room's. outsideOnly: a round over the measure with the probes of the one before (`candidates` holds them), for the
+        // places a probe within the spacing did not bring inside: it closes in its own place, not the shore round the next
+        // bend. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default)
+            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default, bool outsideOnly = false)
         {
             if (quality == null)
                 return 0;
             structure = structure ?? new ProbeStructurePlacementSettings();
             var heavy = Heavy(quality, settings, zone);
+            if (outsideOnly)
+                heavy.RemoveAll(problem => problem.inside);
             var put = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
             int before = candidates.Count;
             float spacing = structure.RefereeSpacing;
@@ -1396,7 +1400,9 @@ namespace SashaRX.UnityMeshLab
         {
             var place = problem.receiver.position;
             var position = new Vector3(place.x, at.y, place.z);
-            if ((room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position)) || (geometry != null && !geometry.IsFree(position, settings.MinClearance)))
+            if (!FreeTowards(geometry, settings, ref position, place.y)
+                || (room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position))
+                || candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - position).sqrMagnitude < RefereeSame * RefereeSame))
                 return false;
             candidates.Add(new ProbeCandidate
             {
@@ -1405,6 +1411,28 @@ namespace SashaRX.UnityMeshLab
                 check = problem.inside ? $"Light from behind a wall: {problem.leak:0.##} of the place's light" : "The place stood outside the probes",
             });
             return true;
+        }
+
+        // Two referee's probes closer than this are one: a later round finds the place its probe could not help.
+        private const float RefereeSame = .1f;
+
+        // The first free height from the spot's own towards the place's: a low probe under the water of a shore, whose surface
+        // faces up, stands over it, still under the player's middle (refused, the place kept its high probe alone and stayed
+        // outside: 13 places of one shore on a real level, 2026-12-23).
+        internal static bool FreeTowards(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ref Vector3 position, float height)
+        {
+            if (geometry == null)
+                return true;
+            const float step = .05f;
+            int steps = Mathf.CeilToInt(Mathf.Abs(height - position.y) / step - 1e-3f);
+            float from = position.y;
+            for (int i = 0; i <= steps; i++)
+            {
+                position.y = Mathf.MoveTowards(from, height, i * step);
+                if (geometry.IsFree(position, settings.MinClearance))
+                    return true;
+            }
+            return false;
         }
 
         private static string RefereeReason(string zone, bool inside, bool room)
