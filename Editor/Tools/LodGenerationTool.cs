@@ -311,7 +311,7 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Primary($"Generate {LevelRange(baselineStartLod, generateLodCount)}",
                     "Put the levels into the LODGroup, in the open scene: the previewed ones, else made now in the background (Cancel at the " +
                     "bottom of the window). Levels made here before are replaced, except those before Start at. An object whose name has no LOD in it gets the suffix _LOD0. " +
-                    "Undo takes the run back.", blocked))
+                    "Undo takes the run back.", blocked, landmark: "Generate"))
                 Later(StartGenerate);
             UiStatus.Message(lastGenerationState, lastGenerationError);
             if (holdsGenerated)

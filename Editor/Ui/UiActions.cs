@@ -38,17 +38,19 @@ namespace SashaRX.UnityMeshLab
         /// The tab's main action. <paramref name="blockedBy"/> is what the user has to do
         /// first ("Select a LODGroup"): the button is off and the text stands under it.
         /// <paramref name="role"/>: <see cref="UiRole.Overwrite"/> for a main action that replaces the user's files.
+        /// <paramref name="landmark"/>: the name the guide knows the button by where the words on it change with the
+        /// settings ("Generate" of "Generate LOD1–LOD3"); the words themselves when it is not given.
         /// </summary>
-        internal static bool Primary(string label, string tooltip, string blockedBy = null, UiRole role = UiRole.Primary)
+        internal static bool Primary(string label, string tooltip, string blockedBy = null, UiRole role = UiRole.Primary, string landmark = null)
         {
             bool blocked = !string.IsNullOrEmpty(blockedBy);
             bool pressed;
             using (new EditorGUI.DisabledScope(blocked))
             using (new TintScope(role))
                 pressed = GUILayout.Button(Content(label, tooltip, blockedBy), PrimaryStyle);
-            UiLandmarks.MarkLast(label, tooltip);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip);
             if (blocked) GUILayout.Label(blockedBy, EditorStyles.wordWrappedMiniLabel);
-            return Pressed(pressed && !blocked, label);
+            return Pressed(pressed && !blocked, label, landmark);
         }
 
         /// <summary>A section's action.</summary>
@@ -70,11 +72,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A press told to the hold meter (a hold that follows is named after the button) and to the guide.
-        static bool Pressed(bool pressed, string label)
+        static bool Pressed(bool pressed, string label, string landmark = null)
         {
             if (!pressed) return false;
             UiHoldMeter.Pressed(label);
-            UiLandmarks.Pressed(label);
+            UiLandmarks.Pressed(landmark ?? label);
             return true;
         }
 
