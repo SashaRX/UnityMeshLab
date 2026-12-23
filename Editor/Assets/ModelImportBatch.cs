@@ -228,11 +228,15 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Whether a kept file and its .meta are on disk as they were kept: a write that stopped before its end changed nothing.</summary>
+        /// <summary>
+        /// Whether a kept file and its .meta are on disk as they were kept: a write that stopped before its end changed
+        /// nothing. A file that cannot be read is taken as changed: <see cref="PutBack"/> tries it and says why it could not.
+        /// </summary>
         internal static bool Untouched(Kept kept)
         {
             string full = Path.GetFullPath(kept.path);
-            return Same(kept.file, full) && Same(kept.meta, full + MetaSuffix);
+            try { return Same(kept.file, full) && Same(kept.meta, full + MetaSuffix); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
         }
 
         // A copy that is null was of no file.
