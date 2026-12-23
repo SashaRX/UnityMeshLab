@@ -724,11 +724,15 @@ namespace SashaRX.UnityMeshLab
             // An open space alone: the interiors' settings do not apply, the report names the open space's own.
             runSettings = names.Count > 0 ? state.RunSettings() : null;
             runRoomBoxes = names.Count > 0 ? roomBoxes : null;
+            // With the player space just read for this calculation, a room is walked only where the player gets to; one the
+            // structure alone reads, entered nowhere, is not walked at all.
+            var entered = found != null && spaceRead != null && spaceReadScene == scene ? ProbeEnteredFloors.Of(spaceRead.Outdoor?.Surface, spaceRead.Outdoor?.Settings) : null;
+            if (entered != null)
+                entered.Guessed.UnionWith(StructureRooms().Select(room => room.key));
             run = ProbeRun.Calculation(scene, Rules, state.RunSettings(), names, openSpaceRules, state.OutdoorSettings(), within, Lightmapping.Tetrahedralize,
                 kept.Select(probe => probe.position), kept.Where(probe => ProbeRun.OpeningPurpose(probe.purpose)).Select(probe => probe.position),
                 boxRooms: boxRooms, refused: refused, keptIfFailed: replaced, neighbours: neighbours, undecided: runUndecided,
-                // With the player space just read for this calculation, a room is walked only where the player gets to.
-                entered: found != null && spaceRead != null && spaceReadScene == scene ? ProbeEnteredFloors.Of(spaceRead.Outdoor?.Surface, spaceRead.Outdoor?.Settings) : null);
+                entered: entered);
             Updates(Tick, true);
         }
 

@@ -62,6 +62,11 @@ namespace SashaRX.UnityMeshLab
         // The pose the read walked with. A room analysed with a lower or a thinner pose (prone, under a pipe the read's pose
         // does not pass) holds places that read never reached: its walk then starts as without the read (Tells).
         public float PoseHeight, PoseRadius;
+        // The rooms nobody named: read from the scene's structure alone (ProbeAreaScope.StructureRooms). One of them the
+        // player gets nowhere in is not walked (a facade's ledge, a shut garage). A room the level names is a room by that
+        // word: where the read reaches no part of it (a basement behind a door the read does not open), its walk starts as
+        // without the read.
+        public HashSet<string> Guessed = new HashSet<string>();
 
         // Whether the read says where a pose of this size gets to: it walked with one no taller and no wider.
         public bool Tells(ProbeSpaceSettings settings) => PoseHeight <= settings.PoseHeight + .001f && PoseRadius <= settings.PoseRadius + .001f;
@@ -968,9 +973,12 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!Zones[zone].selected)
                     continue;
-                // Where the scene's player space was read, the walk starts in every part of the room the player gets to, and
-                // in none he does not: a row of stalls is walked in the open ones, a facade's ledge and a shut garage in none.
+                // Where the scene's player space was read, the walk starts in every part of the room the player gets to: a row
+                // of stalls is walked in the open ones. A room read from the structure alone that he gets nowhere in has no
+                // start (a facade's ledge, a shut garage); a room the level names keeps the start it has without the read.
                 var seeds = _entered != null && _entered.Tells(settings) ? EnteredSeeds(zone, step) : null;
+                if (seeds != null && seeds.Count == 0 && !_entered.Guessed.Contains(Zones[zone].name))
+                    seeds = null;
                 if (seeds == null)
                 {
                     seeds = new List<int>();

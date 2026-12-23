@@ -324,12 +324,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(State(analysis, scene, new Vector3(6f, .3f, 1.5f), ProbeCellStates.Reachable), "One reached place is no way in: " + seen);
             Assert.IsFalse(State(analysis, scene, new Vector3(10f, .3f, 1.5f), ProbeCellStates.Reachable), "The locked stall is not walked: " + seen);
 
-            // The player gets nowhere in the room: no walk starts, and the room is taken by its enclosed air as a closed one.
+            // The player gets nowhere in a room read from the structure alone: no walk starts, and the room is taken by its
+            // enclosed air as a closed one.
+            var none = new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f };
+            none.Guessed.Add("Area_Stalls");
             var nowhere = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
-                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f });
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: none);
             var shut = nowhere.Zones.First(room => room.name == "Area_Stalls");
             Assert.IsFalse(shut.hasReachSeed, "Nobody gets in: no start");
             Assert.IsTrue(shut.closedToPlayer, "A closed room");
+
+            // The same room named by the level (a basement behind a door the read does not open): it is walked as without the read.
+            var named = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_Stalls" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None, entered: new ProbeEnteredFloors { Floors = new Vector3[0], Spacing = .5f });
+            var basement = named.Zones.First(room => room.name == "Area_Stalls");
+            Assert.IsTrue(basement.hasReachSeed, "A named room keeps its start");
+            Assert.IsFalse(basement.closedToPlayer, "And is walked");
         }
 
         // Level_Plan's FairStall and the garage's Area_Service: closed rooms with nothing for the player to stand on inside. Their
