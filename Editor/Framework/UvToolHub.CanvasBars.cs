@@ -259,7 +259,7 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Space(2);
             using (Chosen(_checkerColorMode))
-                if (UiToolbar.Button(_checkerColorMode ? "Color" : "Grid", "The checker as a grid, or the UV position itself as a colour: U in red, V in green.", 38f))
+                if (UiToolbar.Button(_checkerColorMode ? "Color" : "Squares", "The checker as squares, or the UV position itself as a colour: U in red, V in green.", 54f))
                 {
                     _checkerColorMode = !_checkerColorMode;
                     ShowCheckerAgain();
