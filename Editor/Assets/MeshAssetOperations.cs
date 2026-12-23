@@ -1285,7 +1285,7 @@ namespace SashaRX.UnityMeshLab
                         var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, outputFbxPathOverride, null, plan);
                         exported = outcome == FbxWriteOutcome.Written;
                         collisionWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
-                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
+                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged;
                     }
                     catch (Exception ex) when (!(ex is FbxExport.PostCommitException))
                     {
@@ -1299,11 +1299,9 @@ namespace SashaRX.UnityMeshLab
                     var outcome = FbxExport.WriteChannelsOutcome(
                         sourceFbxPath, list, intent, outputFbxPathOverride,
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
-                    // A variant file that already holds what this export would write (nothing changed since its last
-                    // save) is the variant asked for: its prefab is made over it as over a file just written.
-                    exported = outcome == FbxWriteOutcome.Written || (isVariantExport && outcome == FbxWriteOutcome.Unchanged);
+                    exported = outcome == FbxWriteOutcome.Written;
                     channelsWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
-                    channelsAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
+                    channelsAlreadyThere = outcome == FbxWriteOutcome.Unchanged;
                 }
             }
             catch (FbxExport.PostCommitException ex)

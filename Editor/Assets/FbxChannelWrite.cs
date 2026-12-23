@@ -305,7 +305,7 @@ namespace SashaRX.UnityMeshLab
                     while (read.MoveNext()) if (sliced) yield return 0.01f;
                 savedContent = content;
             }
-            if (savedContent.HasValue && SavedAsIs(sourceFbxPath, targetFbxPath, savedContent.Value))
+            if (savedContent.HasValue && SavedAsIs(targetFbxPath, savedContent.Value))
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(targetFbxPath)}': nothing changed since its last save; file left as is.");
                 run.outcome = FbxWriteOutcome.Unchanged;
@@ -548,8 +548,7 @@ namespace SashaRX.UnityMeshLab
                 throw new InvalidOperationException($"None of the meshes is a mesh of '{Path.GetFileName(sourceFbxPath)}'; the variant was not written.");
             if (isVariant && donorsMissing > 0)
                 throw new InvalidOperationException($"{donorsMissing} of the meshes are not meshes of '{Path.GetFileName(sourceFbxPath)}'; the variant was not written.");
-            // A variant written to another file is written whatever matches its source: the target may hold another
-            // variant, and only a target this session saved as is (SavedAsIs, above) is left untouched.
+            // A variant written to another file is written whatever matches its source: the target may hold another variant.
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
@@ -742,7 +741,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 foreach (string warning in warnings) UvtLog.Warn($"[FBX Rename] '{targetFbxPath}': {warning}");
             }
-            if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(sourceFbxPath, targetFbxPath, savedContent.Value);
+            if (configured && !hasStructure && shadingSelection == null && savedContent.HasValue) RememberSaved(targetFbxPath, savedContent.Value);
             // The source's meshes now hold what its file holds: what was written into them in memory is in the file.
             if (configured && !isVariant)
                 foreach (var entry in entryList)
@@ -1234,26 +1233,15 @@ namespace SashaRX.UnityMeshLab
             if (mesh.HasVertexAttribute(VertexAttribute.Tangent)) hash.Append(mesh.tangents);
         }
 
-        /// <summary>Whether <paramref name="targetFbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
-        internal static bool SavedAsIs(string sourceFbxPath, string targetFbxPath, Hash128 content)
+        /// <summary>Whether <paramref name="fbxPath"/> was written by this session from <paramref name="content"/> and is as it was left.</summary>
+        static bool SavedAsIs(string fbxPath, Hash128 content)
         {
-            if (!lastSaved.TryGetValue(targetFbxPath, out var saved) || saved.content != content) return false;
-            string stamp = SavedStamp(sourceFbxPath, targetFbxPath);
+            if (!lastSaved.TryGetValue(fbxPath, out var saved) || saved.content != content) return false;
+            string stamp = FileStamp(fbxPath);
             return stamp != null && saved.stamp == stamp;
         }
 
-        static void RememberSaved(string sourceFbxPath, string targetFbxPath, Hash128 content)
-            => lastSaved[targetFbxPath] = (content, SavedStamp(sourceFbxPath, targetFbxPath));
-
-        // A variant written from another file is as it was left only while that source, read for everything the
-        // working meshes leave alone, and its import settings are as they were too.
-        static string SavedStamp(string sourceFbxPath, string targetFbxPath)
-        {
-            string target = FileStamp(targetFbxPath);
-            if (target == null || string.Equals(sourceFbxPath, targetFbxPath, StringComparison.OrdinalIgnoreCase)) return target;
-            string source = FileStamp(sourceFbxPath);
-            return source == null ? null : target + "|" + source;
-        }
+        static void RememberSaved(string fbxPath, Hash128 content) => lastSaved[fbxPath] = (content, FileStamp(fbxPath));
 
         /// <summary>
         /// Whether a save of <paramref name="entries"/> into <paramref name="sourceFbxPath"/> would write a channel for
@@ -1278,7 +1266,7 @@ namespace SashaRX.UnityMeshLab
             var content = new Hash128();
             using (var read = SavedContentSteps(sourceFbxPath, entries, intent, h => content = h))
                 while (read.MoveNext()) yield return 0.5f * read.Current;
-            if (SavedAsIs(sourceFbxPath, sourceFbxPath, content)) { answer(false); yield break; }
+            if (SavedAsIs(sourceFbxPath, content)) { answer(false); yield break; }
             yield return 0.5f;
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             bool fileNormals = importer != null && importer.importNormals == ModelImporterNormals.Import;
