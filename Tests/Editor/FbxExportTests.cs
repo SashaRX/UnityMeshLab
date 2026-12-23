@@ -549,6 +549,56 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReplaceAtomicallyWritesBesideAReadOnlyMetaAgainAndAgainAndLeavesNoCopyOfIt()
+        {
+            // The .meta is as it was after the write, so it is not written again: a read-only one is no failure, and
+            // its copy in the temporary folder never blocks the next save.
+            string name = "meshlab-readonly-" + System.Guid.NewGuid().ToString("N"), dir = Path.Combine(Path.GetTempPath(), name);
+            const string fbx = "; FBX 7.4.0 project file\n", guid = "guid: 1";
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, name + ".fbx"), meta = target + ".meta";
+            try
+            {
+                File.WriteAllText(target, fbx);
+                File.WriteAllText(meta, guid);
+                File.SetAttributes(meta, FileAttributes.ReadOnly);
+                foreach (string content in new[] { "first", "second" })
+                {
+                    FbxExport.ReplaceAtomically(target, tmp => File.WriteAllText(tmp, fbx + content));
+                    Assert.AreEqual(fbx + content, File.ReadAllText(target));
+                }
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, tmp => File.WriteAllText(tmp, "no FBX")));
+                Assert.AreEqual(guid, File.ReadAllText(meta));
+                Assert.IsTrue((File.GetAttributes(meta) & FileAttributes.ReadOnly) != 0);
+                Assert.IsEmpty(Directory.GetFiles(Path.GetTempPath(), name + "*"), "no copy of the .meta stays behind, of a write that failed either");
+            }
+            finally
+            {
+                if (File.Exists(meta)) File.SetAttributes(meta, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void ReplaceAtomicallyPutsBackAMetaTheWriteChanged()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "meshlab-meta-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string target = Path.Combine(dir, "model.fbx"), meta = target + ".meta";
+                File.WriteAllText(target, "; FBX 7.4.0 project file\noriginal");
+                File.WriteAllText(meta, "guid: 1");
+                foreach (System.Action touch in new System.Action[] { () => File.WriteAllText(meta, "guid: 2"), () => File.Delete(meta) })
+                {
+                    FbxExport.ReplaceAtomically(target, tmp => { File.WriteAllText(tmp, "; FBX 7.4.0 project file\nreplaced"); touch(); });
+                    Assert.AreEqual("guid: 1", File.ReadAllText(meta));
+                }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        [Test]
         public void RelinkLeavesAMissingRendererAloneRatherThanGuessingBySubstring()
         {
             // A renderer whose mesh went Missing takes the file's mesh of its own name, never a

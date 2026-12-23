@@ -873,20 +873,23 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerator<float> ReplaceAtomicallySteps(string targetFbxPath, Func<string, IEnumerator<float>> write, Action committed = null)
         {
             string fullPath = Path.GetFullPath(targetFbxPath);
-            // Hash the full path so two FBX files with the same filename get distinct
-            // backup names. unchecked cast rather than Math.Abs — Math.Abs(int.MinValue) throws.
-            string pathHash = unchecked((uint)fullPath.GetHashCode()).ToString("X8");
-            string metaBak = Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + pathHash + ".meta.bak");
-            bool metaBackedUp = File.Exists(fullPath + MetaExtension);
-            if (metaBackedUp) File.Copy(fullPath + MetaExtension, metaBak, true);
-
+            string metaPath = fullPath + MetaExtension;
             string tmpRelPath = targetFbxPath + ".tmp";
             string tmpAbsPath = Path.GetFullPath(tmpRelPath);
-            string fbxBak = null;
             if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); // leftover from a crashed run
+            // A copy of its own for every write, so one left behind never stands in the way of the next save.
+            string metaBak = File.Exists(metaPath)
+                ? Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".meta.bak") : null;
+            string fbxBak = null;
             bool installed = false;
             try
             {
+                if (metaBak != null)
+                {
+                    File.Copy(metaPath, metaBak);
+                    // The copy of a read-only .meta is read-only too, and could not be deleted.
+                    File.SetAttributes(metaBak, FileAttributes.Normal);
+                }
                 using (var steps = write(tmpRelPath))
                     while (steps.MoveNext()) yield return steps.Current;
                 RequireFbxFile(tmpRelPath);
@@ -907,12 +910,11 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                // A write that failed or was stopped: best-effort, drop a leftover .tmp so a retry is not blocked.
-                // The original error matters, so this never throws.
+                // A write that failed or was stopped: a leftover .tmp would block a retry.
                 if (!installed)
                 {
-                    try { if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); }
-                    catch { /* the leftover .tmp is cosmetic; the exception is the real error */ }
+                    DropLeftover(tmpAbsPath);
+                    DropLeftover(metaBak);
                 }
             }
             // The target holds the new file from here on: nothing below can un-write it, so every
@@ -940,12 +942,13 @@ namespace SashaRX.UnityMeshLab
                 housekeepingDone = false;
                 Failed($"delete the leftover '{tmpAbsPath + MetaExtension}' by hand: {ex.Message}", ex);
             }
-            if (metaBackedUp && File.Exists(metaBak))
+            if (metaBak != null && File.Exists(metaBak))
             {
                 bool metaRestored = false;
                 try
                 {
-                    File.Copy(metaBak, fullPath + MetaExtension, true);
+                    // Written only when the write changed it: one that is read-only, or held by another program, is as it was.
+                    if (!ModelImportBatch.Same(metaBak, metaPath)) File.Copy(metaBak, metaPath, true);
                     metaRestored = true;
                 }
                 catch (Exception ex)
@@ -976,6 +979,13 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (cause != null) throw new PostCommitException($"'{targetFbxPath}' was written, but {string.Join("; ", failures)}.", cause);
+        }
+
+        // Best effort, for a write that failed or was stopped: its own error is what the caller must hear.
+        static void DropLeftover(string path)
+        {
+            try { if (path != null && File.Exists(path)) File.Delete(path); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { UvtLog.Verbose($"[FBX Export] '{path}' is left behind: {ex.Message}"); }
         }
 
         // ─────────────────────────────────────────────────────────────────

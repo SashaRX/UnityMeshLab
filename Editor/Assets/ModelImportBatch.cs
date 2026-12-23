@@ -239,8 +239,8 @@ namespace SashaRX.UnityMeshLab
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
         }
 
-        // A copy that is null was of no file.
-        static bool Same(string copy, string file)
+        /// <summary>Whether <paramref name="file"/> is as <paramref name="copy"/> holds it: a null copy is of a file that was not there.</summary>
+        internal static bool Same(string copy, string file)
             => copy == null || !File.Exists(file) ? copy == null && !File.Exists(file) : SameBytes(File.ReadAllBytes(copy), File.ReadAllBytes(file));
 
         static bool SameBytes(byte[] a, byte[] b)

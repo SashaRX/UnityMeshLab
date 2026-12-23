@@ -1484,7 +1484,8 @@ namespace SashaRX.UnityMeshLab
                 backup.Add(plan.physicalPath);
                 backup.Add(SidecarStore.PathFor(plan.modelPath));
                 try { document.SaveAtomic(plan.physicalPath); }
-                catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+                catch (Exception ex) when (!(ex is FbxExport.PostCommitException)
+                    && (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException))
                 {
                     outcome.refusal = ex.Message;
                     // Nothing was written: no backup to keep.

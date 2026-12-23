@@ -949,16 +949,19 @@ namespace SashaRX.UnityMeshLab.Tests
             File.Copy(source, output);
             string meta = output + ".meta", originalMeta = "fileFormatVersion: 2\nguid: 991c2ef843634137bdfc6f0e7949f4de\n";
             File.WriteAllText(meta, originalMeta);
+            // The .meta the exporter may leave for the temporary file, held by another program: a step after the replacement that fails.
+            string leftover = output + ".tmp.meta";
+            File.WriteAllText(leftover, originalMeta);
             using (var document = FbxSourceDocument.Load(source))
-            using (var locked = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Assert.Throws<FbxExport.PostCommitException>(() => document.SaveAtomic(output), "metadata restoration fails after the FBX rename committed");
+            using (var locked = new FileStream(leftover, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.Throws<FbxExport.PostCommitException>(() => document.SaveAtomic(output), "the housekeeping fails after the FBX rename committed");
             Assert.AreEqual(originalMeta, File.ReadAllText(meta));
             string media = Path.Combine(folder, "committed.fbm");
             Assert.IsTrue(Directory.Exists(media));
             Assert.IsNotEmpty(Directory.GetFiles(media, "*", SearchOption.AllDirectories), "installed FBX still owns the new external maps");
             using (var document = FbxSourceDocument.Load(output))
             {
-                Assert.IsFalse(document.EmbedsMedia, "replacement really committed before the injected metadata failure");
+                Assert.IsFalse(document.EmbedsMedia, "replacement really committed before the injected failure");
                 string inspection = Path.Combine(folder, "committed-inspection.fbx");
                 document.ExportScene(document.Scene, inspection, new FbxWriteSettings(false, false).WriterFormat(document.Manager), document.Manager.GetIOSettings());
                 var names = Regex.Matches(File.ReadAllText(inspection), "(?m)^\\s*(?:FileName|Filename):\\s*\"([^\"]+)\"")
@@ -966,12 +969,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(names);
                 foreach (string name in names) Assert.IsTrue(File.Exists(name), name);
             }
-            string pathHash = unchecked((uint)Path.GetFullPath(output).GetHashCode()).ToString("X8");
             var backups = Directory.GetFiles(folder, Path.GetFileName(output) + ".*.bak");
             Assert.AreEqual(1, backups.Length, "retain the old FBX on its volume until metadata restoration and cleanup succeed");
             CollectionAssert.AreEqual(File.ReadAllBytes(source), File.ReadAllBytes(backups[0]));
             File.Delete(backups[0]);
-            File.Delete(Path.Combine(Path.GetTempPath(), Path.GetFileName(output) + "." + pathHash + ".meta.bak"));
         }
 
         [Test]

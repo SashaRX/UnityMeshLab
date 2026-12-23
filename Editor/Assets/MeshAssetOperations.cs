@@ -2730,7 +2730,12 @@ namespace SashaRX.UnityMeshLab
                     System.IO.Directory.CreateDirectory(backupDirectory);
                     System.IO.File.Copy(fullSourcePath, System.IO.Path.Combine(backupDirectory, backupName + ".bak"), true);
                     if (System.IO.File.Exists(fullMeta))
-                        System.IO.File.Copy(fullMeta, System.IO.Path.Combine(backupDirectory, backupName + ".meta.bak"), true);
+                    {
+                        string metaBackup = System.IO.Path.Combine(backupDirectory, backupName + ".meta.bak");
+                        System.IO.File.Copy(fullMeta, metaBackup, true);
+                        // The copy of a read-only .meta is read-only too: it could not be deleted, nor replaced by the next save.
+                        System.IO.File.SetAttributes(metaBackup, System.IO.FileAttributes.Normal);
+                    }
                 }
                 catch (Exception ex) { UvtLog.Error("[FBX Export] Backup failed: " + ex.Message); return false; }
             }
