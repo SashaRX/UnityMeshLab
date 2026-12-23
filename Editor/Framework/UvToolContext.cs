@@ -648,9 +648,16 @@ namespace SashaRX.UnityMeshLab
 
         // A renderer a model without a LODGroup takes; root bounds the collision nodes looked for above it.
         internal static bool TakesNewUv2(MeshRenderer r, Transform root)
+            => r && r.enabled && r.gameObject.activeInHierarchy && IsStandaloneMesh(r, root);
+
+        /// <summary>
+        /// Whether a renderer, switched on or not, has a mesh and is neither a collision object nor inside a LODGroup;
+        /// <paramref name="root"/> bounds the collision nodes looked for above it.
+        /// </summary>
+        internal static bool IsStandaloneMesh(MeshRenderer r, Transform root)
         {
-            if (!r || !r.enabled || !r.gameObject.activeInHierarchy || UnderCollisionNode(r.transform, root)) return false;
-            if (r.GetComponentInParent<LODGroup>() != null) return false;
+            if (UnderCollisionNode(r.transform, root)) return false;
+            if (r.GetComponentsInParent<LODGroup>(true).Length > 0) return false;
             var mf = r.GetComponent<MeshFilter>();
             return mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0;
         }

@@ -278,6 +278,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AddLodGroupTakesTheLodsOfTheMeshesThatAreSwitchedOff()
+        {
+            var root = Node("Crate", null);
+            var crate0 = Node("Crate_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var crate1 = Node("Crate_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            crate1.enabled = false;
+            var crate2Node = Node("Crate_LOD2", root.transform, Tris(1));
+            crate2Node.SetActive(false);
+            var old = Node("Old_LOD1", root.transform, Tris(1));
+            old.SetActive(false);
+
+            var lg = AddLodGroupOptions.AddTo(root, out string words);
+
+            Assert.AreEqual(3, lg.lodCount, "left out, Cleanup would offer to delete them");
+            CollectionAssert.AreEqual(new[] { crate0 }, lg.GetLODs()[0].renderers);
+            CollectionAssert.AreEqual(new[] { crate1 }, lg.GetLODs()[1].renderers);
+            CollectionAssert.AreEqual(new[] { crate2Node.GetComponent<Renderer>() }, lg.GetLODs()[2].renderers);
+            Assert.IsTrue(crate1.enabled && crate2Node.activeSelf);
+            Assert.IsFalse(old.activeSelf, "a part nothing is shown of stays as it is");
+            StringAssert.Contains("2 LOD objects switched on", words);
+        }
+
+        [Test]
         public void CreateByNameOfTheMeshesCountedLeavesEverythingElse()
         {
             var root = Node("Cabinet", null);

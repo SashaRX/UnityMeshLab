@@ -52,7 +52,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (UiEmptyState.Draw($"'{selected.name}' has no LODGroup",
                     "This tab arranges the levels of a LODGroup. Add one: " +
-                    (meshes == 1 ? "its mesh becomes LOD0. " : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N; without such names all go to LOD0. ") +
+                    (meshes == 1 ? "its mesh becomes LOD0, and LODs of it that are switched off go to their levels. "
+                        : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N, their switched-off LODs with them; without such names all go to LOD0. ") +
                     "Then add levels here, or make lighter meshes for them in LOD Gen.",
                     $"Add LODGroup to '{selected.name}'", AddLodGroupOptions.AddTooltip, ctx.ModelKeptBy))
                 AfterThisEvent(() => AddLodGroup(selected));
