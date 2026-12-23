@@ -133,6 +133,27 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The box of a row of a list, which has no words of its own: <paramref name="name"/> is what the guide calls it.
+        /// <paramref name="mixed"/>: some of what it stands for is in and some is not; a click then takes all of it in.
+        /// True only when it was clicked: a box showing a mixed value reads as off when it is merely drawn.
+        /// </summary>
+        internal static bool RowTick(ref bool on, string name, string tooltip, bool mixed = false)
+        {
+            EditorGUI.BeginChangeCheck();
+            EditorGUI.showMixedValue = mixed;
+            bool now = Box(on && !mixed);
+            EditorGUI.showMixedValue = false;
+            bool clicked = EditorGUI.EndChangeCheck();
+            // A box without words shows no tooltip of its own: an empty label over it does.
+            GUI.Label(GUILayoutUtility.GetLastRect(), UiContent.Temp("", tooltip));
+            UiLandmarks.MarkLast(name, tooltip);
+            if (!clicked) return false;
+            on = mixed || now;
+            UiLandmarks.Pressed(name);
+            return true;
+        }
+
+        /// <summary>
         /// The width of a check box's label of words this wide in a settings column this wide (0: no column): the label
         /// column, more for longer words, and never so much that the box after it leaves the column (the words then wrap).
         /// </summary>

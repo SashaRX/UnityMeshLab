@@ -803,7 +803,8 @@ namespace SashaRX.UnityMeshLab
         void StartGenerate()
         {
             var job = GenerateJob();
-            if (job != null) Run(job);
+            // Nothing to make collision from: a lesson that waits for the meshes does not go on without them.
+            if (job == null || !Run(job)) OwnWorkCutShort();
         }
 
         /// <summary>

@@ -605,7 +605,9 @@ namespace SashaRX.UnityMeshLab
             var runRoot = root;
             cancelling = false;
             outcome = null;
-            if (await pipeline.Run(runRoot, settings, to) && runRoot == root)
+            bool made = await pipeline.Run(runRoot, settings, to);
+            if (!made) OwnWorkCutShort();
+            if (made && runRoot == root)
             {
                 switch (to)
                 {

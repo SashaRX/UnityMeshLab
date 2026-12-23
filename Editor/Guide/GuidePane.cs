@@ -271,6 +271,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button(GuideWords.Of("Open the tab"), null)) openTab(step.Tab);
             }
             if (Run.StepDone) UiStatus.Line(UiState.Ok, GuideWords.Of("Done"));
+            else if (Run.WorkCutShort) UiStatus.Line(UiState.Warning, GuideWords.Of("The work was cancelled or stopped by an error, so there is no result yet. Press the button again, or go on without it."));
             UiSection.Gap();
             StepButtons();
             EndScroll();

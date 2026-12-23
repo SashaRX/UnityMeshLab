@@ -179,7 +179,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.BeginVertical();
             QualityBar("Packing", report.packingScore, $"{report.fill:P0} of the rectangle around the islands is used, its largest empty part is {report.largestEmptyRectangle:P0}");
             QualityBar("Stretch", report.stretchScore, $"95% of the surface is stretched {report.stretchP95:F2}× at most, the worst triangle {report.worstStretch:G4}×; {report.severeArea:P1} of the surface more than 4×");
-            QualityBar("Density", report.densityScore, $"texels per metre vary by {report.densityCv:P1} over the surface");
+            QualityBar("Density", report.densityScore, $"texels per meter vary by {report.densityCv:P1} over the surface");
             QualityBar("Defects", report.defectScore, $"triangles without valid UVs {report.invalidFaces}, without area in the UVs {report.collapsedFaces}, without area in 3D {report.zeroGeometryFaces}; "
                 + $"overlapping pairs {report.unexpectedOverlapPairs}" + (report.allowedOverlapPairs > 0 ? $", on purpose {report.allowedOverlapPairs}" : ""));
             QualityBar("LOD0 match", report.lodScore, report.lodScore < 0 ? "not measured: LOD0 itself is shown, or it has no mesh to compare with"

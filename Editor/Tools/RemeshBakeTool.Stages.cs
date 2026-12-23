@@ -667,12 +667,16 @@ namespace SashaRX.UnityMeshLab
         {
             bool ok;
             try { ok = await run; }
-            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); Repaint(); return; }
+            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); OwnWorkCutShort(); Repaint(); return; }
             if (ok)
                 previews.Show(target == RemeshPipeline.Stage.Prepare ? RemeshPreview.Stage.Closure : target == RemeshPipeline.Stage.Remesh ? RemeshPreview.Stage.Remesh :
                     target == RemeshPipeline.Stage.Simplify ? RemeshPreview.Stage.Simplified : RemeshPreview.Stage.Result);
-            else if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
-                previews.Show(RemeshPreview.Stage.Closure);
+            else
+            {
+                OwnWorkCutShort();
+                if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
+                    previews.Show(RemeshPreview.Stage.Closure);
+            }
             Repaint();
         }
     }

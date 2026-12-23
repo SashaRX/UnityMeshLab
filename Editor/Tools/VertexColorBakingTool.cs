@@ -285,6 +285,7 @@ namespace SashaRX.UnityMeshLab
             if (GpuBakeInFlight)
             {
                 CancelGpuJob();
+                OwnWorkCutShort();
                 UvtLog.Info("[Vertex AO] GPU bake cancelled.");
                 bakeOutcome = (UiState.Skipped, CancelledText);
                 if (shown) ActivatePreview();
@@ -1505,6 +1506,7 @@ namespace SashaRX.UnityMeshLab
         void NotBaked(string why, UiState state = UiState.Warning)
         {
             bakeOutcome = Refused(why, state);
+            OwnWorkCutShort();
             if (shown) ActivatePreview();
             Repaint();
         }
@@ -2381,6 +2383,7 @@ namespace SashaRX.UnityMeshLab
                 DisposeBatchTemporaryMeshes(batch);
             pendingAoOrigin = null;
             bakeOutcome = Refused(UiJob.BusyReason ?? "The bake could not start.");
+            OwnWorkCutShort();
         }
 
         /// <summary>The baked answers moved into the seed maps, a batch a step.</summary>
