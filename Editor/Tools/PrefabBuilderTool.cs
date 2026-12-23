@@ -147,7 +147,7 @@ namespace SashaRX.UnityMeshLab
         void DrawPreviewModeToolbar()
         {
             int current = System.Array.FindIndex(PreviewModes, m => m.mode == previewMode);
-            int chosen = UiFields.Popup("Scene Preview", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back.",
+            int chosen = UiFields.Popup("Show on Model", "What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back.",
                 Mathf.Max(0, current), PreviewLabels);
             if (chosen != current && chosen >= 0) SetPreview(PreviewModes[chosen].mode);
         }
@@ -262,10 +262,11 @@ namespace SashaRX.UnityMeshLab
 
             UiSection.Gap();
             var target = UiEditTarget.Operation(ctx.EditTarget, StructureOperation);
+            string kept = ctx.ModelKeptBy;
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (UiActions.Button($"Apply Names ({pendingShown})", "Rename the objects whose names were typed above. " + UiEditTarget.UndoWords(target),
-                        UiRole.Apply, pendingShown > 0 ? null : "Type a name above first."))
+                        UiRole.Apply, pendingShown > 0 ? kept : "Type a name above first."))
                     ApplyPendingNames(root);
                 if (UiActions.Button("Discard Names", "Put the names the objects have now back into the fields above. No object changes.", UiRole.Neutral,
                         pendingShown > 0 ? null : "No name was typed above."))
@@ -278,7 +279,7 @@ namespace SashaRX.UnityMeshLab
             // Apart from the names: it changes meshes and levels, and only on the object in the scene.
             UiSection.Gap();
             UiEditTarget.Operation(ctx.EditTarget, NormalizeOperation);
-            if (UiActions.Button("Normalize", NormalizeTooltip, UiRole.Apply, NormalizeBlockedBy(root)))
+            if (UiActions.Button("Normalize", NormalizeTooltip, UiRole.Apply, NormalizeBlockedBy(root) ?? kept))
                 NormalizeHierarchy();
 
             // Warnings
@@ -309,6 +310,10 @@ namespace SashaRX.UnityMeshLab
             return (level >= 0 ? $"LOD{level}, " : "") + $"{MeshHygieneUtility.GetTriangleCount(mesh):N0} tris";
         }
 
+        // The name fields have no words of their own on screen: the guide knows them by these.
+        const string NameLabel = "Name";
+        const string NameTip = "The name of this object. Type a new one: Apply Names below renames the object. The ending _LOD and a number says which level a mesh is, _COL that it is for collision.";
+
         void DrawEditableName(GameObject go, string suffix, int indent)
         {
             if (go == null) return;
@@ -327,6 +332,7 @@ namespace SashaRX.UnityMeshLab
 
                 // Editable name field
                 string newName = EditorGUILayout.TextField(editName, GUILayout.MinWidth(UiTheme.FieldMinWidth));
+                UiLandmarks.MarkLast(NameLabel, NameTip);
                 if (newName != editName)
                 {
                     if (newName != go.name)
@@ -336,7 +342,7 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 // What the node is: LOD level and size, COL, Group.
-                EditorGUILayout.LabelField(suffix, EditorStyles.miniLabel, GUILayout.Width(UiTheme.LabelWidth));
+                EditorGUILayout.LabelField(UiContent.Temp(suffix, NameTip), EditorStyles.miniLabel, GUILayout.Width(UiTheme.LabelWidth));
 
                 // A name edited and not applied yet.
                 if (pendingNames.ContainsKey(id))
@@ -925,7 +931,7 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
             if (UiActions.Button("+ Add LOD Level", "Add an empty level after the last one; move objects into it with the arrows. " +
                         "New lighter meshes are made in LOD Gen. " + UiEditTarget.UndoWords(target), UiRole.Neutral,
-                    lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : null))
+                    lods.Length >= MeshHygieneUtility.MaxLodLevels ? $"A LODGroup holds {MeshHygieneUtility.MaxLodLevels} levels at most." : ctx.ModelKeptBy))
                 AddLodLevel();
         }
 
@@ -955,7 +961,7 @@ namespace SashaRX.UnityMeshLab
                         UiTheme.RowWideButtonWidth))
                     remakeLevel = remakeLevel == li ? -1 : li;
 
-                if (lods.Length > 1 && UiActions.Row("Remove", RemoveTooltip(li, target), UiTheme.RowWideButtonWidth, UiRole.Danger))
+                if (lods.Length > 1 && UiActions.Row("Remove", RemoveTooltip(li, target), UiTheme.RowWideButtonWidth, UiRole.Danger, ctx.ModelKeptBy))
                 {
                     RemoveLodLevel(li);
                     return true;
@@ -997,8 +1003,8 @@ namespace SashaRX.UnityMeshLab
                     "at the height the level starts to show. Larger: lighter meshes, more visible change.", buildPixelError, .25f, 8);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (UiActions.Button($"Remake LOD{li}", "Works in the background, then changes the object in the scene. One Undo step. " +
-                                "Overwrite FBX writes the new meshes into the file.", UiRole.Apply, UiJob.BusyReason))
+                    if (UiActions.Button("Remake This Level", $"Makes the meshes of LOD{li} again. Works in the background, then changes the object in the scene. " +
+                                "One Undo step. Overwrite FBX writes the new meshes into the file.", UiRole.Apply, UiJob.BusyReason ?? ctx.ModelKeptBy))
                     {
                         remakeLevel = -1;
                         // After this GUI event: the job changes the meshes the rows show.
@@ -1015,6 +1021,7 @@ namespace SashaRX.UnityMeshLab
         // The objects of a level, each with the arrows that move it. True when one was moved.
         bool DrawLevelRenderers(LOD[] lods, int li, EditTargetLink target)
         {
+            string kept = ctx.ModelKeptBy;
             foreach (var renderer in lods[li].renderers ?? System.Array.Empty<Renderer>())
             {
                 if (renderer == null) continue;
@@ -1024,10 +1031,10 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.Space(UiTheme.SmallLabelWidth + UiTheme.RowGap);
                     EditorGUILayout.LabelField(renderer.name, EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
                     if (UiActions.Row("\u25B2", $"Move this object to LOD{li - 1}. " + UiEditTarget.UndoWords(target), UiTheme.RowIconButtonWidth, UiRole.Neutral,
-                            li > 0 ? null : "LOD0 is the first level."))
+                            li > 0 ? kept : "LOD0 is the first level."))
                         to = li - 1;
                     if (UiActions.Row("\u25BC", $"Move this object to LOD{li + 1}. " + UiEditTarget.UndoWords(target), UiTheme.RowIconButtonWidth, UiRole.Neutral,
-                            li < lods.Length - 1 ? null : "This is the last level. Add one below first."))
+                            li < lods.Length - 1 ? kept : "This is the last level. Add one below first."))
                         to = li + 1;
                 }
                 if (to < 0) continue;
@@ -1059,7 +1066,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Note("To change the prefab with Undo, open it.");
                 if (UiActions.Row("Open Prefab", $"Open {System.IO.Path.GetFileName(path)} in Prefab Mode with this tab on it: every change there has Undo.",
-                        UiTheme.RowLabelWidth))
+                        UiTheme.RowLabelWidth, UiRole.Neutral, ctx.ModelKeptBy))
                     AfterThisEvent(() => OpenPrefab(path));
             }
         }
