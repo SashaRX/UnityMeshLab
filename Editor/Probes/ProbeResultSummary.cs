@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
 
     internal static class ProbeResultSummary
     {
-        public const string NoZone = "no zone";
+        public const string NoZone = "no room";
         // A room with fewer probes has no tetrahedron of its own.
         public const int FewProbes = 4;
 

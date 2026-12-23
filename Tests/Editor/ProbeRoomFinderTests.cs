@@ -513,8 +513,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var rooms = Enumerable.Repeat((true, false), 76).Concat(new[] { (true, true) }).Concat(Enumerable.Repeat((false, true), 6))
                 .Concat(Enumerable.Repeat((false, false), 3)).ToList();
             string text = LightProbesTool.SavedRoomsWords(rooms, 12);
-            StringAssert.StartsWith("7 rooms kept as the area \"Found rooms\" in 12 boxes, 1 of them the part of a zone's room outside its zone", text);
-            StringAssert.Contains("left out: 76 in your zones, 3 new rooms in the box of a group", text);
+            StringAssert.StartsWith("7 rooms kept as the area \"Found rooms\" in 12 boxes, 1 of them the part of a room outside its named room", text);
+            StringAssert.Contains("left out: 76 already in the list, 3 new rooms in the box of a group", text);
         }
 
         [Test]

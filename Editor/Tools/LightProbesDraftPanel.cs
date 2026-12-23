@@ -342,8 +342,8 @@ namespace SashaRX.UnityMeshLab
             string whole = QualityHasRun ? " The draft as a whole can be measured below, against the places and the objects of the last Calculate." : "";
             if (!ChecksHaveRun)
                 UiStatus.Note(result != null && result.Rooms != null && runScene == draftScene
-                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the zones calculated together." + whole
-                    : "Only duplicates are looked for now. After Calculate for these zones the draft is also checked for probes inside a model, too close to a "
+                    ? "The rooms were calculated one at a time: only duplicates are looked for in the draft. The other checks need the rooms calculated together." + whole
+                    : "Only duplicates are looked for now. After Calculate for these rooms the draft is also checked for probes inside a model, too close to a "
                       + "surface and where the player cannot be, and its coverage can be measured.");
             if (draftIssues.Count == 0)
                 UiStatus.Line(UiState.Ok, "The draft's probes: no problems found.");
@@ -364,7 +364,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiActions.Button("Measure the Draft's Coverage", "As in the calculation: is every place the player can be at inside the probes, and is "
                         + "light from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed. After a "
-                        + "Calculate with the open space, the draft is also measured as a whole by the common measure: the same places of the player, "
+                        + "Calculate with the open ground, the draft is also measured as a whole by the common measure: the same places of the player, "
                         + "objects and walls as the calculation's own set, so the two compare.",
                         UiRole.Check, null, GUILayout.ExpandWidth(false)))
                     Later(MeasureDraft);
@@ -407,7 +407,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             UiStatus.Line(ProbeResultSummary.QualityClean(draftQuality) ? UiState.Ok : UiState.Warning,
                 ProbeResultSummary.Quality(draftQuality, ProbeResultSummary.DraftSet),
-                "Measured against the places of the player, the objects and the walls of the last Calculate, with the probes tetrahedralized as Unity will.");
+                "Measured against the places of the player, the objects and the walls of the last Calculate, with the probes joined as Unity will.");
             if (result != null && result.Quality != null)
                 UiStatus.Note(ProbeResultSummary.Quality(result.Quality, ProbeResultSummary.CalculatedSet));
         }

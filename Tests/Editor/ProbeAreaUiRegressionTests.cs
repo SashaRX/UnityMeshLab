@@ -59,6 +59,28 @@ namespace SashaRX.UnityMeshLab.Tests
             if (sceneFolder != null) AssetDatabase.DeleteAsset(sceneFolder);
         }
 
+        // The Calculate step's one switch for the rooms the hierarchy shows: off before the first calculation, that one does not
+        // put them in; an area that takes something else as well keeps it.
+        [Test]
+        public void TheHierarchysRoomsAreSwitchedInOnePlace()
+        {
+            var set = tool.Areas();
+            Assert.IsTrue(set.StructureByDefaultPending);
+            tool.TakeRoomsFromHierarchy(false);
+            Assert.IsFalse(set.StructureByDefaultPending);
+            Assert.IsFalse(LightProbesTool.StructureRoomsTaken(set));
+            Assert.IsFalse(set.TakeStructureByDefault(), "decided by the user");
+
+            tool.TakeRoomsFromHierarchy(true);
+            Assert.IsTrue(LightProbesTool.StructureRoomsTaken(set));
+            Assert.AreEqual(1, set.areas.Count, "the same area again, not a second one");
+
+            set.areas[0].namePrefix = "Flat_";
+            tool.TakeRoomsFromHierarchy(false);
+            Assert.IsFalse(LightProbesTool.StructureRoomsTaken(set));
+            Assert.IsTrue(set.areas[0].enabled, "its rule still names rooms");
+        }
+
         void NewScene()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);

@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
 
         enum Pose { Prone, Crouch, Stand, Custom }
 
-        static readonly string[] PoseNames = { "Prone (r 0.2, h 0.5)", "Crouch (r 0.45, h 1.36)", "Stand (r 0.45, h 1.7)", "Custom" };
+        static readonly string[] PoseNames = { "Lying (0.5 m high)", "Crouching (1.36 m)", "Standing (1.7 m)", "Custom" };
 
         // A probe's class as the tab names it, in the order of ProbeClass: the full name is a tooltip and the Scene view's
         // label, the short one stands by the colour in the key.
@@ -1135,8 +1135,8 @@ namespace SashaRX.UnityMeshLab
                 string cut = result.Interrupted ? (cancelled ? " Cancelled part-way." : " Stopped part-way.") : "";
                 // A run cut short may not have reached them: said as taken in, not as calculated.
                 string found = foundNow <= 0 ? ""
-                    : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds taken into the calculation as rooms."
-                    : $" {MeshValidation.Plural(foundNow, "room", "rooms")} no name holds calculated as rooms.";
+                    : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
+                    : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
                 SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {seconds:0.0} s.{found}{cut}", false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.

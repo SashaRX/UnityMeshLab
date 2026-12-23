@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed partial class LightProbesTool
     {
         const string ShowInSceneHelp = "Draw the result or the draft in the Scene view. Click a probe there to see why it is where it is.";
-        const string SceneRulesHelp = "How this project's scenes are laid out: zone prefix, containers, glass, hand-placed probes, player layer.";
+        const string SceneRulesHelp = "Optional, in Project Settings: how this project names its rooms and containers, what is glass, the player's layer.";
 
         // What the header shows, read once a frame on Layout: a run ends between two events of a frame, and what is drawn
         // must not change between them.
@@ -51,7 +51,7 @@ namespace SashaRX.UnityMeshLab
                 headerState = UiState.Running;
                 return;
             }
-            headerLine = string.IsNullOrEmpty(status) ? null : StatusText;
+            headerLine = string.IsNullOrEmpty(status) ? null : OnScreen(StatusText);
             headerState = StatusState;
         }
 
@@ -60,8 +60,10 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp))
                 SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
-                MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
+                OpenSceneRules();
         }
+
+        static void OpenSceneRules() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
 
         // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
         string RunLine()
@@ -83,7 +85,7 @@ namespace SashaRX.UnityMeshLab
         string RunStage()
         {
             string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
-            string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : run.Stage;
+            string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : OnScreen(run.Stage);
             return $"{room}{stage}. The editor is not blocked; Cancel stops it.";
         }
 

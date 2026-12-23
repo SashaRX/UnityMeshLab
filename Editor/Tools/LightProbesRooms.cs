@@ -136,9 +136,7 @@ namespace SashaRX.UnityMeshLab
                     UiStatus.Note("Reading the scene's areas and rooms.");
                     return;
                 }
-                if (UiEmptyState.Draw("No rooms in the open scene", $"The open scene has no object named {rules.zonePrefix}* with renderers. The zone prefix "
-                        + "and the rest of the scene layout are set in Scene Rules.", "Scene Rules", "Project Settings: how this project's scenes are laid out"))
-                    MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
+                DrawNoNamedRooms(rules);
                 return;
             }
             float width = UiColumns.ResultWidth;
@@ -158,6 +156,27 @@ namespace SashaRX.UnityMeshLab
             zoneRowsFocused = EditorWindow.focusedWindow is UvToolHub;
             UiList.Rows(ref zoneScroll, ref zoneViewHeight, rows, row => DrawZoneRow(row.node, row.depth, filtered));
             RoomKeys(rows, filtered);
+        }
+
+        // No room is named: nothing to set up while Calculate finds the rooms from the geometry or is still to read them from the
+        // hierarchy; without either only the open ground is calculated, which is said as the thing to change.
+        void DrawNoNamedRooms(ProbeSceneRules rules)
+        {
+            string prefix = string.IsNullOrEmpty(rules.zonePrefix) ? null : rules.zonePrefix;
+            if (state.roomsFromGeometry || HierarchyRoomsPending)
+            {
+                string from = !state.roomsFromGeometry ? "the hierarchy" : HierarchyRoomsPending ? "the hierarchy and the geometry" : "the geometry";
+                if (UiEmptyState.Draw("No named rooms, and none are needed", $"Calculate finds the rooms from {from}. To list and choose rooms here, "
+                        + (prefix != null ? $"name their objects with the prefix {prefix} or change the prefix in Scene Rules." : "set a Room Name Prefix in Scene Rules."),
+                        "Scene Rules", SceneRulesHelp))
+                    OpenSceneRules();
+                return;
+            }
+            UiStatus.Message(UiState.Warning, (prefix != null ? $"The open scene has no object named {prefix}* with renderers" : "Scene Rules name no rooms")
+                + ", and Rooms from the geometry is off: Calculate places probes on the open ground only.");
+            if (UiEmptyState.Draw("No named rooms", "Turn on Rooms from the geometry to have the rooms calculated without naming them.",
+                    "Turn On Rooms from the Geometry", RoomsFromGeometryHelp))
+                state.roomsFromGeometry = true;
         }
 
         const string RoomKeysName = "LightProbes.Rooms";
@@ -211,7 +230,8 @@ namespace SashaRX.UnityMeshLab
         void DrawRoomTicks(Dictionary<string, Bounds> all, ProbeSceneRules rules)
         {
             GUILayout.Label(new GUIContent($"Rooms: {state.zones.Count(all.ContainsKey)} of {all.Count} ticked",
-                $"The rooms are the objects named {rules.zonePrefix}* (Scene Rules). The ticked ones are calculated."), EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                $"The objects named {rules.zonePrefix}* (Scene Rules), the rooms of your areas and the rooms read from the hierarchy. The ticked ones are calculated."),
+                EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
             if (UiActions.Row("All shown", "Tick every room in the list below", TickShownWidth))
                 foreach (string zone in Shown(all).ToList())
                     SetTick(zone, true);

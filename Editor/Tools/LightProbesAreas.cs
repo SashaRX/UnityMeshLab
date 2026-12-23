@@ -23,11 +23,11 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
         {
-            "Open ground: Calculate takes its colliders for the open space, and a zone under it is no room",
-            "Rooms: an object holding zones names them as one group; an object holding none is a room itself",
-            "Left out: its objects are not read, and the open space puts no probe in its boxes",
+            "Open ground: Calculate takes its colliders for the open ground, and a named room under it is no room",
+            "Rooms: an object that holds named rooms is their group; an object that holds none is a room itself",
+            "Left out: its objects are not read, and the open ground gets no probe in its boxes",
             "The calculation's volume: its boxes and the boxes round its objects. With one on, nothing outside is calculated: a room "
-                + "whose middle is outside is not listed, and the open space ends at the volume's sides",
+                + "whose middle is outside is not listed, and the open ground ends at the volume's sides",
         };
         // The objects missing from the scene that the warning names before "and N more".
         const int MissingShown = 6;
@@ -408,7 +408,8 @@ namespace SashaRX.UnityMeshLab
             + "open ground. Add a Street for open ground that lies inside a room's objects, or several streets to calculate one at a time; Exclude "
             + "leaves a part out, a Volume limits the calculation to a box.";
 
-        // The settings column: what an area is, a new one from the selection, the scene's areas to pick one from.
+        // The settings column: what an area is, a new one from the selection, the scene's areas, then what the readings of the
+        // rooms find.
         void DrawAreasSettings()
         {
             var set = Areas();
@@ -417,11 +418,27 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note("Saved on this computer only (Library folder): teammates do not get them, and deleting Library deletes them.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
-            UiSection.Draw("Scene structure", DrawStructure, "The scene's hierarchy read for rooms, by names, nesting and contents, and what is wrong with it");
-            UiSection.Draw("Find rooms automatically", DrawAutomaticAreas, "Rooms read from the geometry alone, with no zone prefix and no areas");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
-            if (set.areas.Count == 0)
-                return;
+            if (set.areas.Count > 0)
+                DrawAreasOf(set);
+            UiSection.Gap();
+            DrawRoomLooks();
+        }
+
+        // The two readings that find rooms, looked at before a calculation: an addition, closed until asked for, under the areas.
+        // Calculate makes both by itself (its Rooms box, step 2), which is said over them.
+        void DrawRoomLooks()
+        {
+            UiStatus.Note("Optional: see which rooms Calculate would find. It finds them by itself (step 2, Rooms).");
+            UiSection.FoldBox(HierarchyRoomsFold, "Rooms from the hierarchy", () => StructureReport != null ? RoomCount(StructureReport.Rooms.Count) : "not looked at",
+                DrawStructure, openByDefault: false);
+            UiSection.FoldBox(GeometryRoomsFold, "Rooms from the geometry", () => FoundInSpace && FoundRooms != null ? RoomCount(FoundRooms.Count) : "not looked at",
+                DrawAutomaticAreas, openByDefault: false);
+        }
+
+        // The scene's areas to pick one from, and what is wrong with them.
+        void DrawAreasOf(ProbeAreaSet set)
+        {
             UiSection.Draw($"Areas: {set.areas.Count}", () => DrawAreaList(set), "A click on a name shows the area's objects, rule and boxes beside the list");
             // Read when the tab is laid out: a frame is drawn against one list of the missing.
             if (Event.current.type == EventType.Layout || missingObjects == null)
@@ -501,7 +518,7 @@ namespace SashaRX.UnityMeshLab
             if (area.HasRule)
                 parts.Add("rule");
             if (area.structure && area.kind == ProbeAreaKind.Rooms)
-                parts.Add("structure");
+                parts.Add("rooms from the hierarchy");
             if (area.boxes.Count > 0)
                 parts.Add(MeshValidation.Plural(area.boxes.Count, "box", "boxes"));
             return parts.Count > 0 ? string.Join(", ", parts) : "empty";
@@ -565,13 +582,14 @@ namespace SashaRX.UnityMeshLab
                 AreasChanged("Edit an area");
         }
 
-        // Open Space of a street, Select, Delete. True when the area is gone.
+        // The street's own calculation, Select, Delete. True when the area is gone.
         bool DrawAreaActions(ProbeAreaSet set, int index, bool running)
         {
             var area = set.areas[index];
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate Open Space", "Calculate the open space of this street alone", UiRole.Neutral,
+                if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate This Street", "Calculate the open ground of this street alone: no rooms, no other street",
+                        UiRole.Neutral,
                         running ? RunningReason : area.enabled ? null : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
                     Later(() => StartOutdoorRun(index));
                 if (UiActions.Button("Select", "Select the area's objects in the Hierarchy and frame them with its boxes", UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
@@ -629,7 +647,7 @@ namespace SashaRX.UnityMeshLab
             if (rules.Areas != null && rules.Areas.IsExcluded(picked))
             {
                 row.state = UiState.Error;
-                row.remark = "An Exclude area also takes this object (or what holds it), and Exclude wins: Open Space reads none of its colliders. "
+                row.remark = "An Exclude area also takes this object (or what holds it), and Exclude wins: the open ground takes none of its colliders. "
                     + "Take it out of the Exclude area.";
                 return row;
             }
@@ -640,7 +658,7 @@ namespace SashaRX.UnityMeshLab
             {
                 row.state = UiState.Warning;
                 row.remark = $"It lies in the room {room.name}: a street is the ground outside (roads, yards, terrain, roofs one walks on). "
-                    + "Its room's box still keeps the open space's probes out.";
+                    + "Its room's box still keeps the open ground's probes out.";
             }
             return row;
         }
@@ -697,7 +715,7 @@ namespace SashaRX.UnityMeshLab
                 () => area.tag = UiFields.OptionalTag("Tag", "Ticked: objects with this tag", area.tag),
                 () => area.layer = UiFields.OptionalLayer("Layer", "Ticked: objects on this layer", area.layer));
             if (area.kind == ProbeAreaKind.Rooms)
-                area.structure = UiFields.Check("By structure", StructureRuleHelp, area.structure);
+                area.structure = UiFields.Check("Rooms from the hierarchy", StructureRuleHelp, area.structure);
             return EditorGUI.EndChangeCheck();
         }
 

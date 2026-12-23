@@ -290,9 +290,9 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AnAreaThatReadsTheStructureSaysSoAndIsReadBack()
         {
             var area = new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true };
-            Assert.AreEqual("structure", LightProbesTool.AreaHolds(area));
+            Assert.AreEqual("rooms from the hierarchy", LightProbesTool.AreaHolds(area));
             area.boxes.Add(new ProbeAreaBox());
-            Assert.AreEqual("structure, 1 box", LightProbesTool.AreaHolds(area));
+            Assert.AreEqual("rooms from the hierarchy, 1 box", LightProbesTool.AreaHolds(area));
             Assert.AreEqual("empty", LightProbesTool.AreaHolds(new ProbeArea { kind = ProbeAreaKind.Street, structure = true }), "A Rooms area's flag only");
 
             var set = new ProbeAreaSet { scenePath = "Assets/Scenes/Level.unity" };
