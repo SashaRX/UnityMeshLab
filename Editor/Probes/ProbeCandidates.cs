@@ -1217,28 +1217,15 @@ namespace SashaRX.UnityMeshLab
             List<ProbeCandidate> candidates, ProbeSpaceLeak leak)
         {
             bool oneLine = leak.width <= settings.PortalOneLine;
-            var heights = leak.top - leak.bottom - 2f * settings.Offset < settings.OpeningOneHeight
-                ? new[] { (ProbeCandidatePurpose.WindowLow, (leak.bottom + leak.top) * .5f, "middle") }
-                : new[]
-                {
-                    (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset, leak.window ? "sill" : "bottom"),
-                    (ProbeCandidatePurpose.WindowHigh, leak.top - settings.Offset, "lintel"),
-                };
-            string kind = leak.glazed ? $"Glazed {(leak.window ? "window" : "door")}"
-                : $"{(leak.window ? "Window" : "Opening")} to the outside or into a part of the scene that is switched off";
-            string what = $"{kind} ({space.Zones[leak.roomZone].name}), {leak.width:0.00}×{leak.top - leak.bottom:0.00} m: {(oneLine ? "middle" : "jamb")}, ";
+            string what = $"{OpeningKind(leak)} ({space.Zones[leak.roomZone].name}), {leak.width:0.00}×{leak.top - leak.bottom:0.00} m: {(oneLine ? "middle" : "jamb")}, ";
             foreach (float jamb in oneLine ? new[] { 0f } : new[] { -leak.width * .5f, leak.width * .5f })
-                foreach (var (purpose, height, level) in heights)
+                foreach (var (purpose, height, level) in OpeningHeights(leak, settings))
                 {
                     var (room, outside) = OpeningPair(space, geometry, sources, settings, leak, jamb, height, purpose);
                     // A bar or a mullion stands in the middle of a window of two sashes and hides the outer face from the
                     // line there: the line of one sash then, the first with its outer face in sight.
-                    for (int side = -1; oneLine && outside == null && side <= 1; side += 2)
-                    {
-                        var (beside, face) = OpeningPair(space, geometry, sources, settings, leak, side * leak.width * .25f, height, purpose);
-                        if (face != null || room.status == ProbeCandidateStatus.Rejected)
-                            (room, outside) = (beside, face);
-                    }
+                    if (oneLine && outside == null)
+                        (room, outside) = SashPair(space, geometry, sources, settings, leak, height, purpose, room);
                     room.reason = what + level;
                     candidates.Add(room);
                     if (outside == null)
@@ -1250,6 +1237,40 @@ namespace SashaRX.UnityMeshLab
                     room.pair = candidates.Count;
                     candidates.Add(outside);
                 }
+        }
+
+        private static string OpeningKind(ProbeSpaceLeak leak)
+        {
+            if (leak.glazed)
+                return leak.window ? "Glazed window" : "Glazed door";
+            return (leak.window ? "Window" : "Opening") + " to the outside or into a part of the scene that is switched off";
+        }
+
+        private static (ProbeCandidatePurpose purpose, float height, string level)[] OpeningHeights(ProbeSpaceLeak leak, ProbeCandidateSettings settings)
+        {
+            if (leak.top - leak.bottom - 2f * settings.Offset < settings.OpeningOneHeight)
+                return new[] { (ProbeCandidatePurpose.WindowLow, (leak.bottom + leak.top) * .5f, "middle") };
+            return new[]
+            {
+                (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset, leak.window ? "sill" : "bottom"),
+                (ProbeCandidatePurpose.WindowHigh, leak.top - settings.Offset, "lintel"),
+            };
+        }
+
+        // The line of one sash, for an opening whose middle line has no outer face: the first of the two with one, else the
+        // middle's own room side, or a sash's where the middle was refused.
+        private static (ProbeCandidate room, ProbeCandidate outside) SashPair(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry,
+            IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings, ProbeSpaceLeak leak, float height, ProbeCandidatePurpose purpose, ProbeCandidate room)
+        {
+            foreach (float side in new[] { -.25f, .25f })
+            {
+                var (beside, face) = OpeningPair(space, geometry, sources, settings, leak, side * leak.width, height, purpose);
+                if (face != null)
+                    return (beside, face);
+                if (room.status == ProbeCandidateStatus.Rejected)
+                    room = beside;
+            }
+            return (room, null);
         }
 
         // The probe on the room's side of an opening at a line across it, and the one on its outer face (null: none, the place

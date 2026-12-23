@@ -1415,7 +1415,6 @@ namespace SashaRX.UnityMeshLab
                         var late = more.GetRange(extra.Count, more.Count - extra.Count);
                         extra.AddRange(late);
                         candidates.AddRange(late);
-                        added = extra.Count;
                         foreach (string step in optimizer.Clear(candidates))
                             yield return step;
                         foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => after = quality))

@@ -52,9 +52,7 @@ namespace SashaRX.UnityMeshLab
                 if ((i & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 var probe = order[i];
-                if (!Across(probe, geometry, barrier, out var spot, out float wall))
-                    continue;
-                if (excluded != null && excluded(spot))
+                if (!Across(probe, geometry, barrier, out var spot, out float wall) || excluded?.Invoke(spot) == true)
                     continue;
                 if (stand.Near(spot, PairNear).Any(other => Open(spot, all[other], geometry, barrier)))
                     continue;
