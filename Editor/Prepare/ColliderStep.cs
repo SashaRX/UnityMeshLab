@@ -137,7 +137,7 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var collider in root.GetComponents<MeshCollider>().Where(c => c.sharedMesh == null).ToList())
             {
-                report.Add(PrepareLevel.Changed, Subject(root, root), Check, "a MeshCollider without a mesh removed: its mesh is gone from the model, so it collided with nothing");
+                report.Add(PrepareLevel.Changed, Subject(root, root), Check, "a MeshCollider without a mesh removed: it collided with nothing (its mesh is gone from the model, or it never had one)");
                 if (apply) context.Destroy(collider);
             }
         }
