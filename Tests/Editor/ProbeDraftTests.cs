@@ -786,11 +786,34 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsFalse(draft.EndSave(write), "The save answered for it");
                 Assert.AreEqual(draft.probes.Count, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count, "The older write does not come last");
             }
+        }
 
-            var turn = new ProbeDraftWrite.Turn();
-            int older = turn.Ask(), later = turn.Ask();
-            Assert.IsTrue(turn.Write(later, () => true));
-            Assert.IsFalse(turn.Write(older, () => throw new AssertionException("A write overtaken before it began is not made")));
+        // Nothing edited since the worker's write began: that write is the one asked for, and its end is the save's.
+        [Test]
+        public void ASaveTakesTheEndOfAWriteThatHoldsTheDraftAsItIs()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Joined.unity"));
+            draft.Add(Vector3.one, "Room");
+            string path = ProbeDraft.PathFor(_folder, draft.scenePath);
+            var write = draft.BeginSave(_folder);
+            draft.Save(_folder);
+            Assert.IsTrue(write.Ended);
+            Assert.IsFalse(draft.BeingWritten);
+            Assert.AreEqual(1, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count);
+            File.WriteAllText(path, "marker");
+            draft.Save(_folder);
+            Assert.AreEqual("marker", File.ReadAllText(path), "The file holds the draft: it is not written again");
+
+            // One the file refuses is thrown to who saves, and the draft is still to be saved.
+            File.Delete(path);
+            Directory.CreateDirectory(path);
+            draft.Add(Vector3.up, "Room");
+            Assert.IsNotNull(draft.BeginSave(_folder));
+            Assert.Catch<IOException>(() => draft.Save(_folder));
+            Assert.IsFalse(draft.BeingWritten);
+            Directory.Delete(path);
+            draft.Save(_folder);
+            Assert.AreEqual(2, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count);
         }
 
         [Test]

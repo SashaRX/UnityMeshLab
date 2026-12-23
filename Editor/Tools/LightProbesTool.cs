@@ -1772,6 +1772,15 @@ namespace SashaRX.UnityMeshLab
 
         static void OnSceneSaved(Scene scene)
         {
+            FollowScenePath(scene);
+            // A group made since the last save of the scene has its ID now: the draft's file names it by that.
+            var held = Viewing(scene).FirstOrDefault()?.draft;
+            if (held != null && held.NamesTargetAnew)
+                SaveInBackground(held);
+        }
+
+        static void FollowScenePath(Scene scene)
+        {
             string path = scene.path;
             if (string.IsNullOrEmpty(path) || !scenePaths.TryGetValue(scene, out var previous) || path == previous)
                 return;
@@ -1860,7 +1869,7 @@ namespace SashaRX.UnityMeshLab
             // The rooms read for another scene go with the read.
             if (spaceRead != null && spaceReadScene != scene)
                 ForgetSpaceRead();
-            OnSceneSaved(scene); // A draw can also observe a changed path before the save callback.
+            FollowScenePath(scene); // A draw can also observe a changed path before the save callback.
             if (draft != null && draftScene == scene && draft.scenePath == scene.path)
                 return draft;
             // What the checks of the baked probes found is of the scene that was open. The same scene again, as on a return
