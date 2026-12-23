@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>
     /// Where a batch's targets reach for occluders: each target its own bounds and radius (its bounds radius times
-    /// the Occluder Radius, never past the rays' Max Radius, which nothing farther can be hit within).
+    /// Nearby Within, never past Radius, the length of the rays: nothing farther can be hit).
     /// </summary>
     internal sealed class VertexAOOccluderReach
     {
@@ -69,8 +69,8 @@ namespace SashaRX.UnityMeshLab
     internal static class VertexAOOccluders
     {
         /// <summary>
-        /// How far a target with these bounds reaches for occluders: its bounds radius times the Occluder Radius (any
-        /// distance in Self Only, where only the other baked meshes occlude), and never past Max Radius, the rays' length.
+        /// How far a target with these bounds reaches for occluders: its bounds radius times Nearby Within (any
+        /// distance in Self Only, where only the other baked meshes occlude), and never past Radius, the rays' length.
         /// </summary>
         internal static float ReachOf(Bounds targetBounds, VertexAOSettings settings)
         {
