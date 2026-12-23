@@ -234,6 +234,47 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARecipeOfTheirOwn_IsACopyBeforeTheGeneralOne_ForThatFolderAlone()
+        {
+            var walls = new PrepareRecipe { name = "Walls", namePattern = "SM_Wall*" };
+            var general = new PrepareRecipe { lods = true, lodCount = 2 };
+            general.requirements.maxLodRatio = .5f;
+            var recipes = new List<PrepareRecipe> { walls, general };
+
+            var own = PrepareRecipes.AddOwn(recipes, "Assets/Props/Doors", general);
+
+            CollectionAssert.AreEqual(new[] { walls, own, general }, recipes);
+            Assert.AreEqual("Doors", own.name);
+            Assert.AreEqual("SM_*", own.namePattern);
+            Assert.AreEqual("Assets/Props/Doors", own.folderPattern);
+            Assert.IsTrue(own.lods && own.prefabStatic);
+            Assert.AreEqual(2, own.lodCount);
+            Assert.AreEqual(.5f, own.requirements.maxLodRatio, 1e-6f);
+            own.requirements.maxLodRatio = .9f;
+            own.prefabStatic = false;
+            Assert.AreEqual(.5f, general.requirements.maxLodRatio, 1e-6f, "the general recipe keeps its own requirements");
+            Assert.IsTrue(general.prefabStatic);
+
+            Assert.AreSame(own, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Door", "Assets/Props/Doors") }, recipes).recipe);
+            Assert.AreSame(general, PrepareRecipes.Match(new[] { new PrepareRecipes.Subject("the name", "SM_Bench", "Assets/Props") }, recipes).recipe);
+        }
+
+        [Test]
+        public void AFoldersOwnRecipe_IsOfferedOnlyWhereItWouldTakeTheModel()
+        {
+            var general = new PrepareRecipe();
+            PrepareRecipes.Subject Named(string name, string folder) => new PrepareRecipes.Subject("the name", name, folder);
+
+            Assert.AreEqual("Assets/Doors", PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }));
+            Assert.IsNull(PrepareRecipes.OwnFolder(null, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "no recipe takes it");
+            Assert.IsNull(PrepareRecipes.OwnFolder(new PrepareRecipe { folderPattern = "Assets/Doors" }, "Assets/Doors", new[] { Named("SM_Door", "Assets/Doors") }), "it has one");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets", new[] { Named("SM_Door", "Assets") }), "that is the whole project");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "", new[] { Named("SM_Door", "") }), "a scene object made from no model");
+            Assert.IsNull(PrepareRecipes.OwnFolder(general, "Assets/Doors", new[] { Named("SM_Door", "Assets/Scenes"), Named("Door", "Assets/Doors") }),
+                "the recipe takes the object by its own name, and the model in the folder has another");
+        }
+
+        [Test]
         public void Settings_KeepWhatARecipeWithoutANameTook_AndTheLevelOfAMissingLightmapUv()
         {
             var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();

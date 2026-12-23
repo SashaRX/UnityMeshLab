@@ -189,11 +189,22 @@ namespace SashaRX.UnityMeshLab
         {
             var recipe = new PrepareRecipe
             {
-                name = System.IO.Path.GetFileName((folder ?? "").TrimEnd('/')),
+                name = PrepareRecipes.FolderName(folder),
                 namePattern = "",
                 folderPattern = folder ?? "",
             };
             (Instance.recipes ??= new List<PrepareRecipe>()).Add(recipe);
+            SaveAndTell();
+            return recipe;
+        }
+
+        /// <summary>
+        /// A recipe for the models of <paramref name="folder"/> and under it that <paramref name="general"/> takes now: a copy
+        /// of it, before it in the list and saved. The models are the new one's from then on; the general one is unchanged.
+        /// </summary>
+        internal static PrepareRecipe AddRecipeFor(string folder, PrepareRecipe general)
+        {
+            var recipe = PrepareRecipes.AddOwn(Instance.recipes ??= new List<PrepareRecipe>(), folder, general);
             SaveAndTell();
             return recipe;
         }
