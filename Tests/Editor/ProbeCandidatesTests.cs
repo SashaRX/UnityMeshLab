@@ -618,11 +618,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, depth: 1f) }).Count, "A window in another wall");
         }
 
-        // A light with no glass beside a glazed one lets the light through: the window is not glazed as a whole.
+        // A light with no glass beside a glazed one stays an opening of its own: its outer probe is not looked for through
+        // the other's pane.
         [Test]
-        public void AWindowIsGlazedOnlyWhenEveryLightIs()
+        public void AnOpenLightIsNotJoinedToAGlazedOne()
         {
-            Assert.IsFalse(ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f) })[0].glazed);
-            Assert.IsTrue(ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f, glazed: true) })[0].glazed);
-        }    }
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f) }).Count);
+            var glazed = ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f, glazed: true) });
+            Assert.AreEqual(1, glazed.Count);
+            Assert.IsTrue(glazed[0].glazed);
+        }
+
+        // Each light's frame is read from its own cells and can be turned a little from its neighbour's.
+        [Test]
+        public void TwoLightsAreOneWindowInEitherOrder()
+        {
+            var straight = Light(0f, 1f, 1f, 1.2f);
+            var turned = Light(1.1f, 1f, 1f, 1.2f);
+            turned.inward = new Vector3(.28f, 0f, .96f);
+            turned.along = new Vector3(.96f, 0f, -.28f);
+            Assert.AreEqual(ProbeCandidateGenerator.OneWindow(straight, turned), ProbeCandidateGenerator.OneWindow(turned, straight));
+        }
+    }
 }

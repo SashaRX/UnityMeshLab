@@ -1249,7 +1249,7 @@ namespace SashaRX.UnityMeshLab
         // them, the frame read once more as a whole) are one opening over them all, with one set of jamb probes, not a set per
         // light (a real level's two-sash window with a transom light held 16 probes in a box 0.7 × 1.3 × 1.4 m). Lights are of
         // one window when they are in one room's wall, in one plane, and no further apart in it than a bar, along and up.
-        // The joined opening is glazed only when every light is, a window only when every light is.
+        // and both with glass or both without. The joined opening is a window only when every light is.
         internal static List<ProbeSpaceLeak> WholeOpenings(IReadOnlyList<ProbeSpaceLeak> openings)
         {
             var sets = new DisjointSet(openings.Count);
@@ -1288,7 +1288,7 @@ namespace SashaRX.UnityMeshLab
                 whole.Add(new ProbeSpaceLeak
                 {
                     bounds = bounds, cells = parts.Sum(part => part.cells), zone = main.zone, opening = main.opening,
-                    window = parts.All(part => part.window), glazed = parts.All(part => part.glazed),
+                    window = parts.All(part => part.window), glazed = main.glazed,
                     inward = main.inward, roomZone = main.roomZone, floor = main.floor, center = center, along = main.along,
                     width = to - from, bottom = bottom, top = top,
                 });
@@ -1296,10 +1296,18 @@ namespace SashaRX.UnityMeshLab
             return whole;
         }
 
-        private static bool OneWindow(ProbeSpaceLeak a, ProbeSpaceLeak b)
+        // The same for both orders of the two: each is measured in the other's frame as well as its own.
+        internal static bool OneWindow(ProbeSpaceLeak a, ProbeSpaceLeak b)
         {
-            if (a.roomZone != b.roomZone || Vector3.Dot(a.inward, b.inward) < .95f)
+            // A light with glass and one without are not joined: the light passes them differently, and the outer face's probe
+            // of the open one must not be looked for through the other's pane.
+            if (a.roomZone != b.roomZone || a.glazed != b.glazed || Vector3.Dot(a.inward, b.inward) < .95f)
                 return false;
+            return Beside(a, b) && Beside(b, a);
+        }
+
+        private static bool Beside(ProbeSpaceLeak a, ProbeSpaceLeak b)
+        {
             var between = b.center - a.center;
             if (Mathf.Abs(Vector3.Dot(between, a.inward)) > WindowBar)
                 return false;
