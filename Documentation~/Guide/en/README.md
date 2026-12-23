@@ -8,3 +8,4 @@ How to use Mesh Lab, written for the person who works with it. The same pages op
 
 - [First steps in Mesh Lab](lessons/first-steps.md): a five-minute lesson. Inside Unity it points at each control and waits for you.
 - [The window](window.md): the tabs, the view, saving, work in flight.
+- [Words](words.md): what the terms on the tabs mean.
