@@ -148,7 +148,7 @@ namespace SashaRX.UnityMeshLab
             var report = current ? uvQualityReport : null;
             string label = report != null ? $"UV quality {report.score}/100" : "UV quality …";
             var color = GUI.backgroundColor;
-            if (report != null) GUI.backgroundColor = QualityColor(report.score);
+            if (report != null) GUI.backgroundColor = UiTheme.StateColor(QualityState(report.score));
             const string tooltip = "A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Press it for its parts: packing, stretch, density, defects, match with LOD0.";
             uvQualityExpanded = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label, tooltip), EditorStyles.toolbarButton, GUILayout.Width(125));
             UiLandmarks.MarkLast("UV quality", tooltip);
@@ -160,45 +160,49 @@ namespace SashaRX.UnityMeshLab
             if (!uvQualityExpanded) return;
             var report = uvQualityHasKey && uvQualityKey == UvQualityKey() ? uvQualityReport : null;
             if (report == null) {
-                EditorGUILayout.HelpBox(uvQualityError == null ? "Measuring displayed UVs…" : "UV quality unavailable: " + uvQualityError, MessageType.Info);
+                if (uvQualityError == null) UiStatus.Line(UiState.Running, "Measuring the UVs shown…");
+                else UiStatus.Line(UiState.Error, "The UVs could not be measured: " + uvQualityError);
                 return;
             }
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.BeginHorizontal();
-            EditorGUILayout.LabelField($"UV{ctx.PreviewUvChannel} · LOD{ctx.PreviewLod} · {report.score}/100 · approximate", EditorStyles.boldLabel);
-            if (GUILayout.Button("Recheck", EditorStyles.miniButton, GUILayout.Width(60))) uvQualityHasKey = false;
+            EditorGUILayout.LabelField($"UV{ctx.PreviewUvChannel} of LOD{ctx.PreviewLod} as a lightmap layout: about {report.score} of 100", EditorStyles.boldLabel);
+            if (UiActions.Row("Recheck", "Measure again. It is measured by itself after a change; press it after another program changed the mesh in place.",
+                    UiTheme.RowWideButtonWidth)) uvQualityHasKey = false;
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.BeginHorizontal();
             if (uvQualityMap) {
                 var rect = GUILayoutUtility.GetRect(95, 100, GUILayout.Width(95), GUILayout.Height(100));
                 GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, 76), uvQualityMap, ScaleMode.StretchToFill);
-                GUI.Label(new Rect(rect.x, rect.y + 78, rect.width, 20), "UV bbox · 512²", EditorStyles.miniLabel);
+                GUI.Label(new Rect(rect.x, rect.y + 78, rect.width, 20), new GUIContent("Used space", "The rectangle around all the islands: what they fill of it is coloured."), EditorStyles.miniLabel);
             }
             EditorGUILayout.BeginVertical();
-            QualityBar("Packing", report.packingScore, $"fill {report.fill:P0} · largest void {report.largestEmptyRectangle:P0}");
-            QualityBar("Stretch", report.stretchScore, $"P95 {report.stretchP95:F2}× · max {report.worstStretch:G4}× · area >4× {report.severeArea:P1}");
-            QualityBar("Density", report.densityScore, $"variation {report.densityCv:P1}");
-            QualityBar("Defects", report.defectScore, $"invalid {report.invalidFaces} · collapsed {report.collapsedFaces} · zero 3D {report.zeroGeometryFaces} · overlap {report.unexpectedOverlapPairs} / allowed {report.allowedOverlapPairs}");
-            QualityBar("LOD0 match", report.lodScore, report.lodScore < 0 ? "not measured"
-                : $"coverage {report.lodCoverage:P0} · aligned {report.lodAlignedArea:P0} · mean / max UV error {report.lodMeanError:P1} / {report.lodWorstError:P1}");
+            QualityBar("Packing", report.packingScore, $"{report.fill:P0} of the rectangle around the islands is used, its largest empty part is {report.largestEmptyRectangle:P0}");
+            QualityBar("Stretch", report.stretchScore, $"95% of the surface is stretched {report.stretchP95:F2}× at most, the worst triangle {report.worstStretch:G4}×; {report.severeArea:P1} of the surface more than 4×");
+            QualityBar("Density", report.densityScore, $"texels per metre vary by {report.densityCv:P1} over the surface");
+            QualityBar("Defects", report.defectScore, $"triangles without valid UVs {report.invalidFaces}, without area in the UVs {report.collapsedFaces}, without area in 3D {report.zeroGeometryFaces}; "
+                + $"overlapping pairs {report.unexpectedOverlapPairs}" + (report.allowedOverlapPairs > 0 ? $", on purpose {report.allowedOverlapPairs}" : ""));
+            QualityBar("LOD0 match", report.lodScore, report.lodScore < 0 ? "not measured: LOD0 itself is shown, or it has no mesh to compare with"
+                : $"{report.lodCoverage:P0} of the surface was found on LOD0, {report.lodAlignedArea:P0} has its UVs at the same place; off by {report.lodMeanError:P1} on average, {report.lodWorstError:P1} at most");
             EditorGUILayout.EndVertical();
             EditorGUILayout.EndHorizontal();
-            EditorGUILayout.LabelField($"BBox {report.bboxMax.x - report.bboxMin.x:G4} × {report.bboxMax.y - report.bboxMin.y:G4}. Padding / baked atlas resolution: not assessed.", EditorStyles.miniLabel);
-            if (!report.complete) EditorGUILayout.HelpBox(report.limitation, MessageType.Warning);
+            UiStatus.Note($"The islands take {report.bboxMax.x - report.bboxMin.x:G4} × {report.bboxMax.y - report.bboxMin.y:G4} of the UV square. The gaps between them are not measured: whether they are enough depends on the lightmap's resolution.");
+            if (!report.complete) UiStatus.Message(UiState.Warning, report.limitation);
             EditorGUILayout.EndVertical();
         }
 
         static void QualityBar(string name, int score, string detail)
         {
             var rect = GUILayoutUtility.GetRect(100, 19, GUILayout.ExpandWidth(true));
-            var color = GUI.color; GUI.color = score < 0 ? Color.gray : QualityColor(score);
-            EditorGUI.ProgressBar(rect, Math.Max(0, score) / 100f, score < 0 ? name + " · n/a" : $"{name} {score}/100");
+            var color = GUI.color; GUI.color = UiTheme.StateColor(QualityState(score));
+            EditorGUI.ProgressBar(rect, Math.Max(0, score) / 100f, score < 0 ? name + ": none" : $"{name} {score}/100");
             GUI.color = color;
             GUI.Label(rect, new GUIContent(string.Empty, detail));
-            EditorGUILayout.LabelField(detail, EditorStyles.miniLabel);
+            UiStatus.Note(detail);
         }
-        static Color QualityColor(int score) => score >= 80 ? new Color(.35f, .8f, .45f)
-            : score >= 60 ? new Color(1, .75f, .25f) : new Color(1, .35f, .3f);
+
+        // Below nought: a part that was not measured.
+        static UiState QualityState(int score) => score < 0 ? UiState.Skipped : score >= 80 ? UiState.Ok : score >= 60 ? UiState.Warning : UiState.Error;
 
         void CreateUvQualityMap(LightmapUvQuality.Report report)
         {
