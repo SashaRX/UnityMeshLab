@@ -224,8 +224,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, CurrentScope().Rooms);
         }
 
-        // An enabled Volume with no bounds: no calculation starts, the header names the area over what it said before; a box given
-        // to it, or a collider put on its object, brings the line before back, and the start is no longer refused.
+        // An enabled Volume with no bounds: no calculation starts, the header names the area; a box given to it, or a collider put on
+        // its object, brings back the line of the result still on screen.
         [TestCase(true)]
         [TestCase(false)]
         public void AVolumeWithoutBoundsStartsNoCalculationUntilItHasSome(bool byBox)
@@ -233,7 +233,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var marker = new GameObject("MLP Group 0");
             var area = new ProbeArea { name = marker.name, kind = ProbeAreaKind.Volume, objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(marker.transform) } };
             tool.Areas().areas.Add(area);
-            tool.SetStatus("1,234 probes in 12.3 s.", false);
+            var shown = new ProbeRunResult();
+            shown.Candidates.Add(new ProbeCandidate { status = ProbeCandidateStatus.Accepted });
+            tool.SetRunOutcome(SceneManager.GetActiveScene(), shown, 1, false, null);
+            string line = tool.StatusText;
+            Assert.IsNotEmpty(line);
+            // Said after the result: nothing of it is true once the start is refused.
+            tool.SetStatus("Now the rooms the list does not have are looked for.", false);
 
             for (int press = 0; press < 2; press++)
             {
@@ -255,7 +261,7 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.ReadVolumeProblem();
             Assert.IsNull(VolumeProblem());
             Assert.AreNotEqual(UiState.Error, tool.StatusState);
-            Assert.AreEqual("1,234 probes in 12.3 s.", tool.StatusText);
+            Assert.AreEqual(line, tool.StatusText);
         }
 
         // The refusal in the header follows the areas: of two Volumes without bounds, the one switched off is no longer named, and
@@ -275,6 +281,11 @@ namespace SashaRX.UnityMeshLab.Tests
             CurrentScope(force: true);
             tool.ReadVolumeProblem();
             Assert.AreEqual(UiState.Error, tool.StatusState);
+            Assert.That(tool.StatusText, Does.Contain("The Volume \"Second\" has no bounds"));
+            // The rooms found by their geometry too: refused by name, before anything is said of the list's rooms.
+            tool.SetStatus("", false);
+            tool.StartBoxRoomsRun(() => new List<(string room, ProbeTurnedBox box)>(), null, "Every room found is already in the list");
+            Pump();
             Assert.That(tool.StatusText, Does.Contain("The Volume \"Second\" has no bounds"));
 
             tool.SetStatus("Something else", false);

@@ -542,8 +542,10 @@ namespace SashaRX.UnityMeshLab.Tests
             int steps = 0;
             using (var reading = ProbeSceneCapture.ZoneBoxesSteps(room.scene, rules, boxes => read = boxes))
                 while (reading.MoveNext())
-                    steps++;
-            Assert.Greater(steps, count / 256, "One step for all of them held the editor");
+                    // The first half is the walk over the scene for its rooms.
+                    if (reading.Current > .5f)
+                        steps++;
+            Assert.GreaterOrEqual(steps, count / 256, "One step for all of them held the editor");
             var box = read.Single(entry => entry.zone == room.transform).bounds;
             AreClose(new Vector3(6699.5f, -.5f, 6699.5f), box.min);
             AreClose(new Vector3(6760.4f, .5f, 6700.5f), box.max);

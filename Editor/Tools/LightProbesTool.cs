@@ -683,10 +683,8 @@ namespace SashaRX.UnityMeshLab
         string volumeProblem;
         // The read of the areas the words are of: put together once a read, not once a frame.
         ProbeAreaScope volumeProblemOf;
-        // The words a start was refused with, and what the header said before them (the line of a result still on screen): it says
-        // that again once the Volume is right.
-        string volumeRefusal, refusedOver;
-        bool refusedOverError;
+        // The words a start was refused with: once the Volume is right, the header says the line of the result on screen again.
+        string volumeRefusal;
 
         internal void ReadVolumeProblem()
         {
@@ -709,7 +707,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 volumeRefusal = null;
-                SetStatus(refusedOver, refusedOverError);
+                SetStatus(result != null && ReferenceEquals(result, resultLineOf) ? resultLine : "", false);
             }
         }
 
@@ -720,8 +718,6 @@ namespace SashaRX.UnityMeshLab
             string problem = scope.VolumeProblem;
             if (problem == null)
                 return false;
-            if (volumeRefusal == null || status != volumeRefusal)
-                (refusedOver, refusedOverError) = (status, statusIsError);
             volumeProblem = volumeRefusal = problem;
             SetStatus(problem, true);
             RequestRepaint?.Invoke();
@@ -935,12 +931,15 @@ namespace SashaRX.UnityMeshLab
         // Rooms given by their boxes, not by the scene's objects (the rooms found in the geometry), all of them; a room of any
         // shape by several boxes of its name.
         // `boxes` is asked once the areas and the zones are read (RefreshBeforeRun); none: `none` is said and nothing starts.
-        void StartBoxRoomsRun(Func<List<(string room, ProbeTurnedBox box)>> boxes, ProbeSceneRules rules, string none)
+        internal void StartBoxRoomsRun(Func<List<(string room, ProbeTurnedBox box)>> boxes, ProbeSceneRules rules, string none)
         {
             if (!MayStartNow())
                 return;
             RefreshBeforeRun(() =>
             {
+                // Asked before the boxes: in a Volume without bounds the list holds no room, and `none` would speak of its rooms.
+                if (!MayStartNow() || RefusesVolume(AreaScope()))
+                    return;
                 var now = boxes();
                 if (now.Count > 0)
                     WithDraft(() => StartBoxRoomsRunNow(now, rules));
@@ -1223,7 +1222,8 @@ namespace SashaRX.UnityMeshLab
                 string found = foundNow <= 0 ? ""
                     : result.Interrupted ? $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry taken into the calculation."
                     : $" {MeshValidation.Plural(foundNow, "room", "rooms")} found from the geometry calculated too.";
-                SetStatus($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {UiNumber.Of(seconds, "0.0")} s.{found}{cut}", false);
+                (resultLine, resultLineOf) = ($"{MeshValidation.Plural(classCounts.Sum(), Probe, Probes)} in {UiNumber.Of(seconds, "0.0")} s.{found}{cut}", result);
+                SetStatus(resultLine, false);
                 // The result is read where it is drawn: a draft left on screen from before would hide it, and the rooms it lacks
                 // would look ignored by the calculation.
                 state.step = (int)Step.Calculate;
@@ -1234,6 +1234,10 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
+
+        // The header's line of a result (SetRunOutcome), and the result it is of.
+        string resultLine;
+        ProbeRunResult resultLineOf;
 
         internal void SetStatus(string text, bool error)
         {

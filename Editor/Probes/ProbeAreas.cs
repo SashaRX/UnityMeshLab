@@ -654,7 +654,7 @@ namespace SashaRX.UnityMeshLab
                 string names = VolumeNames.Count > 0 ? " " + string.Join(", ", VolumeNames.Select(name => $"\"{name}\"")) : "";
                 string which = VolumeNames.Count > 1 ? $"The Volumes{names} have" : $"The Volume{names} has";
                 return which + " no bounds, so the whole scene is outside: "
-                    + (Volumes.Count > 0 ? "the objects picked hold no mesh or collider with a size on every side. " : "no box and no object of the scene. ")
+                    + (Volumes.Count > 0 ? "no box can be taken from the objects picked (no mesh and no box collider, or a flat one). " : "no box and no object of the scene. ")
                     + "In step 1 press Add Box, or untick the area to calculate everything.";
             }
         }
