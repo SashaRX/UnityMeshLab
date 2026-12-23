@@ -6,7 +6,7 @@
 // A plan is never shown as done: a step that would change something has the sign of what has not run and says "would
 // change", also in an Apply that was stopped. A step that ran and found nothing has the green tick; the skip sign is
 // only for one that did not run. Under a warning or an error stands why it matters and how it is fixed (PrepareHelp),
-// and, for an error of Validate, the way to the recipe's requirement that made it one.
+// and, for an error of Validate, the way to the recipe's requirement that made it one; once for the lines of one check.
 
 using System;
 using System.Collections.Generic;
@@ -250,12 +250,15 @@ namespace SashaRX.UnityMeshLab
                     if (GUILayout.Button(new GUIContent(result.Target.Name, result.Target.Display), EditorStyles.boldLabel)) Ping(result.Target);
                     GUILayout.FlexibleSpace();
                 }
+                // The steps' rows below have the names of the ticks in the column: the guide tells them apart by this title.
+                int block = UiLandmarks.MarkLast("What was found", "What the run found on this model, a row for each step.");
                 // A line of its own: why an Apply stopped is a sentence.
                 UiStatus.Note(char.ToUpperInvariant(result.State()[0]) + result.State().Substring(1) + ".");
                 if (result.Target.Kind == PrepareTargetKind.SceneObject && result.Steps.Any(s => s.Step is IImporterStep && s.Changes && s.Made))
                     UiStatus.Line(UiState.Warning, "Undo takes back the object, not its FBX: the model's file or its import settings were changed too.");
                 if (result.Recipe != null) UiStatus.Note(result.Recipe);
                 for (int s = 0; s < result.Steps.Count; s++) DrawStepRow($"{index}/{s}", s, result.Steps[s], result);
+                UiLandmarks.Ends(block);
             });
         }
 
@@ -275,45 +278,41 @@ namespace SashaRX.UnityMeshLab
             }
             openRows[key] = open;
             if (!hasLines || !open) return;
-            foreach (var line in step.Report.Lines.OrderByDescending(l => l.level)) DrawLine(line, step, result);
+            foreach (var (line, last) in PrepareHelp.ByCheck(step.Report.Lines)) DrawLine(line, last, step, result);
         }
 
-        void DrawLine(PrepareLine line, PrepareStepResult step, PrepareResult result)
+        // `last` of the lines of its check: what they share, why it matters and the recipe's rule, stands once, under it.
+        void DrawLine(PrepareLine line, bool last, PrepareStepResult step, PrepareResult result)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Space(LineIndent);
                 UiStatus.Text(CellState(PrepareSummary.Of(line.level, step.Made)), PrepareReport.Word(line.level, step.Made), LevelWidth);
-                UiStatus.Note($"{line.subject} — {line.check}: {line.message}");
+                // What is of the line stands close under its words, the gap past it: it reads as this line's, not the next one's.
+                using (new EditorGUILayout.VerticalScope())
+                {
+                    UiStatus.Note($"{line.subject} — {line.check}: {line.message}");
+                    foreach (string detail in line.details) UiStatus.Note(detail);
+                    DrawHint(line, last, result.Target);
+                    if (last && line.level == PrepareLevel.Error && step.Step is ValidateStep checks) DrawRule(line, checks.Requirements);
+                }
             }
-            foreach (string detail in line.details) DrawUnderLine(() => UiStatus.Note(detail));
-            DrawHint(line, result.Target);
-            if (line.level == PrepareLevel.Error && step.Step is ValidateStep checks) DrawRule(line, checks.Requirements);
-        }
-
-        // Under a line's words, past its level.
-        static void DrawUnderLine(Action body)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                GUILayout.Space(LineIndent + LevelWidth + UiTheme.RowGap * 2f);
-                body();
-            }
+            if (last && (line.level >= PrepareLevel.Warning || line.details.Count > 0)) GUILayout.Space(UiTheme.SectionGap);
         }
 
         // A warning or an error says, under its message, why it matters and how it is fixed
         // (PrepareHelp); a mesh finding has a button that draws its faces, edges or vertices on
         // the model in the Scene view and frames them (FindingGeometry).
-        void DrawHint(PrepareLine line, PrepareTarget target)
+        void DrawHint(PrepareLine line, bool last, PrepareTarget target)
         {
             if (line.level < PrepareLevel.Warning) return;
-            bool hasHint = PrepareHelp.TryGet(line.check, out var hint);
+            string why = last && PrepareHelp.TryGet(line.check, out var hint) ? hint.Why : null;
             bool draws = FindingGeometry.Draws(line.check);
-            if (!hasHint && !draws) return;
-            DrawUnderLine(() =>
+            if (why == null && !draws) return;
+            using (new EditorGUILayout.HorizontalScope())
             {
-                UiStatus.Note(hasHint ? hint.Why : "");
-                if (line.check == ModelRequirements.LightmapUvCheck && UiActions.Row("Move UVs In",
+                UiStatus.Note(why);
+                if (last && line.check == ModelRequirements.LightmapUvCheck && UiActions.Row("Move UVs In",
                         "Moves the lightmap UVs that lie outside [0,1] onto its edge, in the model's FBX, and previews again. It asks before the file is replaced; there is no Undo.\n\n"
                         + "For UVs a little outside. Far outside, their faces are squashed onto the edge: make a new layout in UV2 Transfer instead.",
                         UiTheme.RowLabelWidth, UiRole.Overwrite, JobBlockedBy))
@@ -327,7 +326,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 if (drawn) Later(HideFinding);
                 else Later(() => ShowFinding(key, target, line));
-            });
+            }
         }
 
         // An error is one by the recipe's requirement of that name: a project that does not hold to it says so there.
@@ -337,12 +336,12 @@ namespace SashaRX.UnityMeshLab
             var recipe = MeshLabProjectSettings.Instance.recipes?.Find(r => r != null && r.requirements == requirements);
             string rule = ModelRequirements.RowOf(line.check)?.Check;
             if (rule == null || recipe == null) return;
-            DrawUnderLine(() =>
+            using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Note($"Not a rule of your project? Set '{rule}' to Warning in the recipe.");
                 if (UiActions.Row("Open Recipe", $"Opens the recipe's requirements in Project Settings, where '{rule}' is Off, Warning or Error.", UiTheme.RowLabelWidth))
                     Later(() => MeshLabProjectSettingsPage.OpenRequirements(recipe));
-            });
+            }
         }
 
         // The Fix step's move for this one model, asked for by hand: whatever the recipe's limit and whether or not the

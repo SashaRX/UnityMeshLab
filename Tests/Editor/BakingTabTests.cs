@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -45,6 +46,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(.2f, VertexColorBakingTool.RadiusFor(new Vector3(3f, .2f, 5f), true), 1e-4f, "Thickness: the shortest side");
             Assert.Greater(VertexColorBakingTool.RadiusFor(new Vector3(3f, 0f, 5f), true), .5f, "A flat model has no thickness to follow");
             Assert.AreEqual(VertexColorBakingTool.MinRadius, VertexColorBakingTool.RadiusFor(Vector3.zero, false), 1e-6f);
+        }
+
+        [Test]
+        public void ALengthIsWrittenAsInTheFieldBesideIt()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                Assert.AreEqual("0.31", VertexColorBakingTool.Metres(.31f), "The field of the radius writes a point on every computer");
+                Assert.AreEqual("1.6", VertexColorBakingTool.Metres(1.57f));
+                Assert.AreEqual("12", VertexColorBakingTool.Metres(12.3f));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

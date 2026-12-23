@@ -52,6 +52,45 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The changed object by its ID is a probe group or carries one; a group the tab wrote is known also when it is gone.
+        static bool IsGroup(int id)
+        {
+            var changed = EditorUtility.InstanceIDToObject(id);
+            if (changed == null)
+                return WasWrittenGroup(id);
+            return changed is LightProbeGroup || (changed is GameObject holder && holder.TryGetComponent<LightProbeGroup>(out _));
+        }
+
+        // Whether the batch tells of a probe group of this scene that was made, written or deleted. A write that marks its
+        // group with EditorUtility.SetDirty marks the group's whole scene as changed too, and the editor tells of that mark
+        // (ChangeScene) beside the group's own change, with no word of what changed: it is the group's then, not a wall's.
+        public static bool TellsOfAGroup(ref ObjectChangeEventStream stream, Scene scene)
+        {
+            for (int i = 0; i < stream.length; i++)
+            {
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
+                        if (properties.scene == scene && IsGroup(properties.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.ChangeGameObjectStructure:
+                        stream.GetChangeGameObjectStructureEvent(i, out var structure);
+                        if (structure.scene == scene && IsGroup(structure.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                        stream.GetCreateGameObjectHierarchyEvent(i, out var created);
+                        if (created.scene == scene && IsGroup(created.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                        stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
+                        if (destroyed.scene == scene && IsGroup(destroyed.instanceId)) return true;
+                        break;
+                }
+            }
+            return false;
+        }
+
         // One batch of changes, as ObjectChangeEvents.changesPublished gives it. Changes to assets are not looked at.
         public static bool Affects(ref ObjectChangeEventStream stream, Scene scene)
         {
@@ -61,7 +100,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     case ObjectChangeKind.ChangeScene:
                         stream.GetChangeSceneEvent(i, out var whole);
-                        if (whole.scene == scene) return true;
+                        if (whole.scene == scene && !TellsOfAGroup(ref stream, scene)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);

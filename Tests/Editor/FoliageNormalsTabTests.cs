@@ -3,6 +3,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -194,10 +195,12 @@ namespace SashaRX.UnityMeshLab.Tests
             yield return FoliageNormalsToolTests.Await(task);
             Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
             Assert.AreEqual("1 mesh", tool.StageRow(Stage.Capture, null).Summary);
-            Assert.AreEqual($"{tool.pipeline.Envelope.TriangleCount:N0} triangles", tool.StageRow(Stage.Envelope, null).Summary);
+            Assert.AreEqual($"{UiNumber.Count(tool.pipeline.Envelope.TriangleCount)} triangles", tool.StageRow(Stage.Envelope, null).Summary);
             var normals = tool.StageRow(Stage.Transfer, null);
-            Assert.AreEqual($"{tool.pipeline.TransferDiagnostics.transferred:N0} vertices", normals.Summary);
+            Assert.AreEqual($"{UiNumber.Count(tool.pipeline.TransferDiagnostics.transferred)} vertices", normals.Summary);
             Assert.AreEqual(UiState.Ok, normals.State);
+            // The bar under the canvas is short: its name and the time, the counts are in the rows.
+            Assert.That(tool.StatusBarText(), Does.Match(@"^Foliage Normals · \d+\.\d s$"));
             tool.pipeline.TransferDiagnostics.misses = 3;
             normals = tool.StageRow(Stage.Transfer, null);
             Assert.That(normals.Summary, Does.EndWith(", 3 too far"));
@@ -319,6 +322,9 @@ namespace SashaRX.UnityMeshLab.Tests
             using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
             var tool = fixture.tool;
             Assert.AreEqual("Select a plant first.", tool.SaveBlockedBy);
+            // The line stands over both buttons, and only one of them writes the file the scenes use.
+            StringAssert.StartsWith("Overwrite FBX writes", tool.SaveNote);
+            StringAssert.Contains("Export New FBX writes a new file", tool.SaveNote);
             tool.SetRoot(leaf.root);
             // The fixture's mesh is in no file: with the exporter there that is known at once.
             string before = FoliageFbxExport.Available ? "is a copy in this scene" : "No result yet: press Make Leaf Normals.";
@@ -425,6 +431,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(FoliageNormalsWords.Failure(null));
             Assert.AreEqual("3 LODs", FoliageNormalsWords.Levels(3, 6));
             Assert.AreEqual("1 mesh", FoliageNormalsWords.Levels(0, 1));
+        }
+
+        [Test]
+        public void ANumberIsWrittenAsInTheFieldsWhateverTheSystemsLanguage()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+                Assert.AreEqual("1,500 meshes", FoliageNormalsWords.Levels(0, 1500));
+                var error = Assert.Throws<ArgumentException>(() => new FoliageNormalsSettings { sampleRadiusVariation = 2 }.Validate());
+                Assert.AreEqual("Size variation must be between 0 and 0.95.", FoliageNormalsWords.Failure(error.Message));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

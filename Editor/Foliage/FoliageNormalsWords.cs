@@ -3,7 +3,6 @@
 // The labels such a sentence sends the user to stand here too, so that both change together.
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -152,8 +151,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>"3 LODs", or "1 mesh" for a plant without levels.</summary>
         internal static string Levels(int levels, int meshes)
         {
-            if (levels > 1) return levels.ToString("N0", CultureInfo.CurrentCulture) + " LODs";
-            return meshes == 1 ? "1 mesh" : meshes.ToString("N0", CultureInfo.CurrentCulture) + " meshes";
+            if (levels > 1) return UiNumber.Count(levels) + " LODs";
+            return meshes == 1 ? "1 mesh" : UiNumber.Count(meshes) + " meshes";
         }
     }
 }

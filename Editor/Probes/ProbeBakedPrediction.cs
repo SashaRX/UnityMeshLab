@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
             public BakedProbeCheck.Room room = BakedProbeCheck.Room.Outside;
 
             public string Source => sun ? "sun's shadow" : shadowmask ? "Shadowmask" : "light";
-            public string AdditionReason => $"Added at a gap after a bake: {Source} smeared over {length:0.0} m";
+            public string AdditionReason => $"Added at a gap after a bake: {Source} smeared over {UiNumber.Of(length, "0.0")} m";
         }
 
         internal sealed class Measurement

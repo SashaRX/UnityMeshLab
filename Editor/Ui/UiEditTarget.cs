@@ -52,7 +52,9 @@ namespace SashaRX.UnityMeshLab
                 + (SavesPrefab(target) ? "\nThe prefab is saved: Undo does not take it back." : "");
             if (choices.Count == 1)
             {
-                UiStatus.Line(UiState.Ok, $"{operation.Name} → {Describe(target)}", tooltip);
+                // Where a button writes, not what it did: a tick here would read as done before the press.
+                UiStatus.Note($"{operation.Name} → {Describe(target)}", tooltip);
+                UiLandmarks.MarkLast(operation.Name, tooltip);
                 WarnSaved(target);
                 return target;
             }

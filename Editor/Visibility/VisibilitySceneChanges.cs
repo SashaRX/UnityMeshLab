@@ -108,7 +108,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 case ObjectChangeKind.ChangeScene:
                     stream.GetChangeSceneEvent(i, out var whole);
-                    return "scene '" + whole.scene.name + "' changed as a whole";
+                    // A probe group written marks its scene so too: a run reads no probes.
+                    return ProbeSceneChanges.TellsOfAGroup(ref stream, whole.scene) ? null : "scene '" + whole.scene.name + "' changed as a whole";
                 case ObjectChangeKind.ChangeAssetObjectProperties:
                     stream.GetChangeAssetObjectPropertiesEvent(i, out var asset);
                     return AssetChanged(EditorUtility.InstanceIDToObject(asset.instanceId), read);

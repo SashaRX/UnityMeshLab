@@ -6,7 +6,8 @@ answers what the control under the pointer does and a lesson points at a control
 words on it. A label renamed in code would leave both pointing at nothing, silently.
 
   - the pages and the lessons are the same files in both languages, with the same marks
-    (tab, order, a step's target) and the same controls in their tables;
+    (tab, order, a step's target, whether a done step stays) and the same controls in
+    their tables;
   - a page is of a tab there is, has a title and a first paragraph (its card);
   - a control named in bold in a table, and every part of a lesson's target, stands in
     Editor code as a string;
@@ -28,6 +29,8 @@ VALUE = re.compile(r'([a-z-]+)=(?:"([^"]*)"|(\S+))')
 BOLD = re.compile(r'\*\*(.+?)\*\*')
 LINK = re.compile(r'(?<!!)\[[^\]]+\]\(([^)\s]+)\)')
 DONE = {'next', 'model', 'tab', 'press', 'finish', 'visible'}
+# What a step's mark may say (Editor/Guide/GuideLesson.cs).
+STEP = {'tab', 'target', 'done', 'stay'}
 # A comment, or a string: verbatim, plain. An interpolated one is a string whose holes are read as a number.
 TOKENS = re.compile(r'/\*[\s\S]*?\*/|//[^\r\n]*|(\$@|@\$)"((?:""|[^"])*)"|@"((?:""|[^"])*)"|(\$?)"((?:\\.|[^"\\\n])*)"|\'(?:\\.|[^\'\\])+\'')
 TAB_ID = re.compile(r'new HubTabInfo\(\s*(?:"([^"]+)"|StartId)')
@@ -203,6 +206,13 @@ def check(root):
                 done = step['mark'].get('done', 'next')
                 if done not in DONE:
                     say(page, step['line'], f'done={done} is none of {", ".join(sorted(DONE))}')
+                for name in sorted(set(step['mark']) - STEP):
+                    say(page, step['line'], f'a step has no "{name}": it takes {", ".join(sorted(STEP))}')
+                stay = step['mark'].get('stay')
+                if stay not in (None, 'yes'):
+                    say(page, step['line'], f'stay={stay}: a step stays with stay=yes, or has no stay')
+                elif stay and done == 'next':
+                    say(page, step['line'], 'stay=yes on a step that waits for Next anyway: say what makes it done (done=press, ...)')
                 if done in ('press', 'finish', 'visible') and not step['mark'].get('target'):
                     say(page, step['line'], f'done={done} waits for a control and names none (target)')
                 for part in step['mark'].get('target', '').split('>'):
@@ -251,6 +261,11 @@ def self_test():
             write(base + 'cleanup.md', page)
             write(base + 'lessons/first.md', lesson)
         assert check(root) == [], check(root)
+        for language in LANGUAGES:
+            write(f'Documentation~/Guide/{language}/lessons/first.md', lesson.replace('done=press', 'done=press stay=yes'))
+        assert check(root) == [], check(root)
+        for language in LANGUAGES:
+            write(f'Documentation~/Guide/{language}/lessons/first.md', lesson)
 
         for path, text, words in [
                 ('ru/cleanup.md', page.replace('Check All', 'Check Everything'), 'no string of Editor code'),
@@ -258,6 +273,10 @@ def self_test():
                 ('ru/cleanup.md', page + '\n[gone](gone.md)\n', 'leads to no file'),
                 ('ru/lessons/first.md', lesson.replace('Mesh Data > ', ''), 'its steps'),
                 ('ru/lessons/first.md', lesson.replace('done=press', 'done=pres'), 'is none of'),
+                ('ru/lessons/first.md', lesson.replace('done=press', 'done=press stay=yes'), 'its steps'),
+                ('ru/lessons/first.md', lesson.replace('done=press', 'done=press stay=no'), 'stays with stay=yes'),
+                ('ru/lessons/first.md', lesson.replace('done=press', 'stay=yes'), 'waits for Next anyway'),
+                ('ru/lessons/first.md', lesson.replace('done=press', 'done=press stays=yes'), 'a step has no "stays"'),
                 ('ru/README.md', '# Guide\n\n- [Cleanup](cleanup.md)\n', 'does not list it')]:
             before = (root / 'Documentation~/Guide' / path).read_text(encoding='utf-8')
             write('Documentation~/Guide/' + path, text)

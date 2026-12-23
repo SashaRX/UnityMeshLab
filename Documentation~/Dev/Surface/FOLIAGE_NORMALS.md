@@ -34,7 +34,7 @@ thread, and script reload is locked while a run is in flight. A run that fails o
 not finish. A run goes on when another tab is shown. While one is in flight or a result is not saved, selecting another
 object changes nothing in the tab: the window offers the choice (`IUvToolUnsaved`, `IUvToolWorkRoot`).
 
-With **Crown shape** Sphere or Hemisphere instead of Wrapped Around the Leaves the proxy is built directly: Scatter,
+With **Crown shape** Sphere or Hemisphere instead of Around the Leaves the proxy is built directly: Scatter,
 Smooth and Remesh do nothing, the tab hides them, and no native code is needed.
 
 ## Spaces

@@ -290,12 +290,14 @@ namespace SashaRX.UnityMeshLab
                 ReportKept(report, subject, same.enabled, $"BoxCollider {what}");
                 return;
             }
-            report.Add(PrepareLevel.Changed, subject, Check, $"BoxCollider {shape.size.x:0.###} × {shape.size.y:0.###} × {shape.size.z:0.###} {what}");
+            report.Add(PrepareLevel.Changed, subject, Check, $"BoxCollider {Meters(shape.size.x)} × {Meters(shape.size.y)} × {Meters(shape.size.z)} {what}");
             if (!apply) return;
             var box = context.AddComponent<BoxCollider>(host.gameObject);
             box.center = shape.center;
             box.size = shape.size;
         }
+
+        static string Meters(float length) => UiNumber.Of(length, "0.###");
 
         static bool SameBox(BoxCollider box, Shape shape)
         {
@@ -313,7 +315,7 @@ namespace SashaRX.UnityMeshLab
                 ReportKept(report, subject, same.enabled, $"SphereCollider {what}");
                 return;
             }
-            report.Add(PrepareLevel.Changed, subject, Check, $"SphereCollider of radius {shape.radius:0.###} {what}");
+            report.Add(PrepareLevel.Changed, subject, Check, $"SphereCollider of radius {Meters(shape.radius)} {what}");
             if (!apply) return;
             var sphere = context.AddComponent<SphereCollider>(host.gameObject);
             sphere.center = shape.center;
@@ -332,7 +334,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             report.Add(PrepareLevel.Changed, subject, Check,
-                $"CapsuleCollider of radius {shape.radius:0.###} and height {shape.height:0.###} along {"XYZ"[shape.direction]} {what}");
+                $"CapsuleCollider of radius {Meters(shape.radius)} and height {Meters(shape.height)} along {"XYZ"[shape.direction]} {what}");
             if (!apply) return;
             var capsule = context.AddComponent<CapsuleCollider>(host.gameObject);
             capsule.center = shape.center;

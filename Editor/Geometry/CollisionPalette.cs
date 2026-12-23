@@ -43,6 +43,16 @@ namespace SashaRX.UnityMeshLab
             return colour;
         }
 
+        /// <summary>
+        /// An edge's colour where the model stands in front of it: a collider's edges lie mostly just under the surface, so
+        /// they are drawn through it as well, faintly, and a shape is seen whole and not as scraps.
+        /// </summary>
+        internal static Color Behind(Color colour)
+        {
+            colour.a *= .4f;
+            return colour;
+        }
+
         /// <summary>What a collider in the method's colour is, for the key.</summary>
         internal static string Says(CollisionPlan.Method method)
         {

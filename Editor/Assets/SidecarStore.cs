@@ -73,7 +73,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (kept == null) return null;
             var names = kept.Where(name => meshes == null || meshes.Contains(name)).Distinct(StringComparer.Ordinal).ToList();
-            return names.Count == 0 ? null : names.Count == 1 && !string.IsNullOrEmpty(names[0]) ? $"'{names[0]}'" : $"{names.Count} mesh(es)";
+            return names.Count == 0 ? null : names.Count == 1 && !string.IsNullOrEmpty(names[0]) ? $"'{names[0]}'" : MeshValidation.Plural(names.Count, "mesh", "meshes");
         }
 
         /// <summary>Marks the sidecar dirty and writes every pending asset change.</summary>

@@ -104,6 +104,36 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse((bool)Get(panel, "followFbx"));
         }
 
+        // The whole path is cut in the field before the folder itself, the one name the user looks for.
+        [Test]
+        public void AFolderOfTheProjectIsWrittenFromTheProjectOnAndAnyOtherAsItIs()
+        {
+            string project = Path.GetFullPath(folder), props = Path.Combine(project, "Assets", "Props");
+            Assert.AreEqual("Assets/Props", TextureChannelPackerPanel.FolderWords(props, project));
+            Assert.AreEqual("Assets", TextureChannelPackerPanel.FolderWords(project + "/Assets", project));
+            Assert.AreEqual(project, TextureChannelPackerPanel.FolderWords(project, project), "the project's own folder has no shorter name");
+            Assert.AreEqual(project + "Old", TextureChannelPackerPanel.FolderWords(project + "Old", project), "a neighbour whose name only starts the same");
+            Assert.AreEqual(props, TextureChannelPackerPanel.FullFolder("Assets/Props", project), "typed as it is shown");
+            Assert.AreEqual(props, TextureChannelPackerPanel.FullFolder(props, project));
+
+            Call(panel, "ChooseFolder", "Assets");
+            Assert.AreEqual(Path.GetFullPath(Application.dataPath), Get(panel, "outputFolder"), "the save writes to the whole path");
+        }
+
+        // The picture stands under the button, most often past the pane's edge: it is scrolled in once, as it is made.
+        [UnityTest]
+        public IEnumerator APreviewJustMadeIsTheOneToScrollTo()
+        {
+            Write(Path.Combine(folder, "a.tga"), new Color32(1, 2, 3, 4));
+            Drop("mrca", "a.tga");
+            yield return Until(() => !panel.Working);
+            Assert.IsNull(Get(panel, "previewMade"));
+            Call(panel, "BuildPreview", Get(panel, "mrca"));
+            Assert.AreSame(Get(panel, "mrca"), Get(panel, "previewMade"));
+            Call(panel, "ClearPreviews");
+            Assert.IsNull(Get(panel, "previewMade"), "a picture that is gone has no place");
+        }
+
         [Test]
         public void TakingTheLastImageOutTakesTheTextureOutOfTheSave()
         {

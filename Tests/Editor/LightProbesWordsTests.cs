@@ -52,6 +52,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunSaysItsStageAsASentence()
+        {
+            const string rest = ". The editor is not blocked; Cancel stops it.";
+            Assert.AreEqual("Reading the triangles" + rest, LightProbesTool.StageWords(null, ProbeRun.TrianglesStage));
+            Assert.AreEqual("Preparing" + rest, LightProbesTool.StageWords("", null));
+            Assert.AreEqual("Room 3 of 12 (hall_01): placing probes" + rest, LightProbesTool.StageWords("room 3 of 12 (hall_01)", "placing probes"),
+                "the room's own name stays as it is");
+        }
+
+        [Test]
+        public void ADraftsFaultIsCountedInWords()
+        {
+            Assert.AreEqual("1 duplicate", LightProbesTool.IssueWords(ProbeDraftIssueKind.Duplicate, 1));
+            Assert.AreEqual("3 duplicates", LightProbesTool.IssueWords(ProbeDraftIssueKind.Duplicate, 3));
+            Assert.AreEqual("1 where the player cannot be", LightProbesTool.IssueWords(ProbeDraftIssueKind.Unreachable, 1));
+        }
+
+        [Test]
         public void CalculateNamesTheRoomsItFindsByItself()
         {
             Assert.AreEqual("Calculate 3 Rooms + Open Ground", LightProbesTool.CalculateLabel(3, true));

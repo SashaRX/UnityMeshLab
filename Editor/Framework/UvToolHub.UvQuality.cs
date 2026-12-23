@@ -28,7 +28,7 @@ namespace SashaRX.UnityMeshLab
             if (!uvQualityHasKey || uvQualityKey != key) {
                 CancelUvQuality(); uvQualityKey = key; uvQualityHasKey = true;
                 uvQualityReport = null; uvQualityError = null;
-                if (viewportItems.Count > 0) StartQualityCapture(key);
+                if (QualityBlockedBy() == null) StartQualityCapture(key);
             }
             if (uvQualityTask != null && uvQualityTask.IsCompleted) {
                 if (uvQualityTask.IsFaulted) uvQualityError = uvQualityTask.Exception.GetBaseException().Message;
@@ -78,13 +78,14 @@ namespace SashaRX.UnityMeshLab
             uvQualityReads.Clear(); uvQualityShown.Clear(); uvQualityReference.Clear();
             for (int i = 0; i < viewportItems.Count; ++i) {
                 var item = viewportItems[i];
-                if (item.mesh) uvQualityReads.Add((item.mesh, viewportEntries[i], item.matrix, false));
+                // A mesh without the channel has no layout to rate: rated, all its triangles would count as defects.
+                if (UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel)) uvQualityReads.Add((item.mesh, viewportEntries[i], item.matrix, false));
             }
             uvQualityHasReference = ctx.PreviewLod != 0 && !toolOwnsUvContent;
             if (uvQualityHasReference)
                 foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
                     var mesh = ctx.DMesh(entry);
-                    if (mesh) uvQualityReads.Add((mesh, entry, ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null), true));
+                    if (UvTopology.HasUv(mesh, ctx.PreviewUvChannel)) uvQualityReads.Add((mesh, entry, ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null), true));
                 }
             uvQualityRead = 0; uvQualityReadKey = key; uvQualityReadChannel = ctx.PreviewUvChannel;
             uvQualityReadWork ??= new UiPreviewScheduler.Work(ReadQualityStep);
@@ -142,22 +143,54 @@ namespace SashaRX.UnityMeshLab
                 key = entry?.meshGroupKey ?? mesh.name, sourceKey = entry?.fbxMesh ? entry.fbxMesh.name : mesh.name, provenance = provenance };
         }
 
+        internal const string QualityNoModel = "No model is shown.";
+        internal const string QualityNoUv = "What is shown has no UVs to rate.";
+
+        // Read on the layout pass, so that the event after it draws the same controls.
+        string qualityBlockedBy;
+
+        string QualityBlockedBy() => QualityBlockedBy(viewportItems, ctx.PreviewUvChannel);
+
+        /// <summary>
+        /// Why there is no UV layout to rate, null while there is one: nothing is shown, or nothing of it has the channel
+        /// (the collision meshes a tab shows alone).
+        /// </summary>
+        internal static string QualityBlockedBy(IReadOnlyList<MeshViewport3D.Item> shown, int channel)
+        {
+            bool any = false;
+            foreach (var item in shown) {
+                if (!item.mesh) continue;
+                if (UvTopology.HasUv(item.mesh, channel)) return null;
+                any = true;
+            }
+            return any ? QualityNoUv : QualityNoModel;
+        }
+
+        /// <summary>The words on the button: the mark once there is one, dots only while one is on its way.</summary>
+        internal static string QualityLabel(string blockedBy, int? score, bool failed) =>
+            blockedBy != null || failed ? "UV quality" : score.HasValue ? $"UV quality {score.Value}/100" : "UV quality …";
+
         void DrawUvQualityButton()
         {
+            if (Event.current.type == EventType.Layout) qualityBlockedBy = QualityBlockedBy();
             bool current = uvQualityHasKey && uvQualityKey == UvQualityKey();
-            var report = current ? uvQualityReport : null;
-            string label = report != null ? $"UV quality {report.score}/100" : "UV quality …";
-            var color = GUI.backgroundColor;
-            if (report != null) GUI.backgroundColor = UiTheme.StateColor(QualityState(report.score));
+            var report = current && qualityBlockedBy == null ? uvQualityReport : null;
+            string label = QualityLabel(qualityBlockedBy, report?.score, current && uvQualityError != null);
             const string tooltip = "A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Press it for its parts: packing, stretch, density, defects, match with LOD0.";
-            uvQualityExpanded = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label, tooltip), EditorStyles.toolbarButton, GUILayout.Width(125));
-            UiLandmarks.MarkLast("UV quality", tooltip);
+            var color = GUI.backgroundColor;
+            using (new EditorGUI.DisabledScope(qualityBlockedBy != null)) {
+                if (report != null) GUI.backgroundColor = UiTheme.StateColor(QualityState(report.score));
+                bool open = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label, UiActions.Tooltip(tooltip, qualityBlockedBy)), EditorStyles.toolbarButton, GUILayout.Width(125));
+                UiLandmarks.MarkLast("UV quality", tooltip);
+                if (open != uvQualityExpanded) UiLandmarks.Pressed("UV quality");
+                uvQualityExpanded = open;
+            }
             GUI.backgroundColor = color;
         }
 
         void DrawUvQualityPanel()
         {
-            if (!uvQualityExpanded) return;
+            if (!uvQualityExpanded || qualityBlockedBy != null) return;
             var report = uvQualityHasKey && uvQualityKey == UvQualityKey() ? uvQualityReport : null;
             if (report == null) {
                 if (uvQualityError == null) UiStatus.Line(UiState.Running, "Measuring the UVs shown…");
@@ -177,16 +210,17 @@ namespace SashaRX.UnityMeshLab
                 GUI.Label(new Rect(rect.x, rect.y + 78, rect.width, 20), new GUIContent("Used space", "The rectangle around all the islands: what they fill of it is coloured."), EditorStyles.miniLabel);
             }
             EditorGUILayout.BeginVertical();
-            QualityBar("Packing", report.packingScore, $"{report.fill:P0} of the rectangle around the islands is used, its largest empty part is {report.largestEmptyRectangle:P0}");
-            QualityBar("Stretch", report.stretchScore, $"95% of the surface is stretched {report.stretchP95:F2}× at most, the worst triangle {report.worstStretch:G4}×; {report.severeArea:P1} of the surface more than 4×");
-            QualityBar("Density", report.densityScore, $"texels per meter vary by {report.densityCv:P1} over the surface");
+            QualityBar("Packing", report.packingScore, $"{Percent(report.fill)} of the rectangle around the islands is used, its largest empty part is {Percent(report.largestEmptyRectangle)}");
+            QualityBar("Stretch", report.stretchScore, $"95% of the surface is stretched {UiNumber.Of(report.stretchP95, "F2")}× at most, the worst triangle {UiNumber.Of(report.worstStretch, "G4")}×; {Percent(report.severeArea, "0.0")} of the surface more than 4×");
+            QualityBar("Density", report.densityScore, $"texels per meter vary by {Percent(report.densityCv, "0.0")} over the surface");
             QualityBar("Defects", report.defectScore, $"triangles without valid UVs {report.invalidFaces}, without area in the UVs {report.collapsedFaces}, without area in 3D {report.zeroGeometryFaces}; "
                 + $"overlapping pairs {report.unexpectedOverlapPairs}" + (report.allowedOverlapPairs > 0 ? $", on purpose {report.allowedOverlapPairs}" : ""));
             QualityBar("LOD0 match", report.lodScore, report.lodScore < 0 ? "not measured: LOD0 itself is shown, or it has no mesh to compare with"
-                : $"{report.lodCoverage:P0} of the surface was found on LOD0, {report.lodAlignedArea:P0} has its UVs at the same place; off by {report.lodMeanError:P1} on average, {report.lodWorstError:P1} at most");
+                : $"{Percent(report.lodCoverage)} of the surface was found on LOD0, {Percent(report.lodAlignedArea)} has its UVs at the same place; "
+                    + $"off by {Percent(report.lodMeanError, "0.0")} on average, {Percent(report.lodWorstError, "0.0")} at most");
             EditorGUILayout.EndVertical();
             EditorGUILayout.EndHorizontal();
-            UiStatus.Note($"The islands take {report.bboxMax.x - report.bboxMin.x:G4} × {report.bboxMax.y - report.bboxMin.y:G4} of the UV square. The gaps between them are not measured: whether they are enough depends on the lightmap's resolution.");
+            UiStatus.Note($"The islands take {UiNumber.Of(report.bboxMax.x - report.bboxMin.x, "G4")} × {UiNumber.Of(report.bboxMax.y - report.bboxMin.y, "G4")} of the UV square. The gaps between them are not measured: whether they are enough depends on the lightmap's resolution.");
             if (!report.complete) UiStatus.Message(UiState.Warning, report.limitation);
             EditorGUILayout.EndVertical();
         }

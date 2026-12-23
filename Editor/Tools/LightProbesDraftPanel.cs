@@ -42,7 +42,7 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Primary(target != null ? $"Write to {target.name}" : "Create a Light Probe Group and Write",
                     "The draft's probes replace the group's (one Undo step); they are read back and compared. Save the scene after it (Ctrl+S), then bake: "
                     + "the probes hold no light until a bake.",
-                    running ? RunningReason : TargetError(target)))
+                    running ? RunningReason : TargetError(target), landmark: "Create a Light Probe Group and Write"))
                 Later(WriteDraft);
         }
 
@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         string DefaultGroupName()
         {
             if (state.zones.Count != 1)
-                return "LightProbes_Interior";
+                return "LightProbes";
             Zones();
             return "LightProbes_" + (AreaScopeReady ? roomKeys?.NameOf(state.zones[0]) ?? "Interior" : "Interior");
         }
@@ -329,11 +329,16 @@ namespace SashaRX.UnityMeshLab
                     kind = kind.Key,
                     indices = indices,
                     places = indices.Select(index => draft.probes[index].position).ToList(),
-                    text = $"{indices.Count} {ProbeDraftChecks.KindNames[(int)kind.Key]} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
+                    text = $"{IssueWords(kind.Key, indices.Count)} (a red ring in the Scene view). {ProbeDraftChecks.KindAdvice[(int)kind.Key]}",
                 });
             }
             return issueGroups;
         }
+
+        // How many probes have the fault: "1 duplicate", "3 duplicates", "2 inside a model".
+        internal static string IssueWords(ProbeDraftIssueKind kind, int count) => kind == ProbeDraftIssueKind.Duplicate
+            ? MeshValidation.Plural(count, "duplicate", "duplicates")
+            : $"{count} {ProbeDraftChecks.KindNames[(int)kind]}";
 
         void DrawDraftIssues()
         {
@@ -389,14 +394,14 @@ namespace SashaRX.UnityMeshLab
                     $"outside the probes {draftReport.Outside}, light from behind a wall {draftReport.Leaking}, of {draftReport.Points.Count} places"))
                 return;
             UiStatus.Line(UiState.Warning, $"Outside the probes {draftReport.Outside}, light from behind a wall {draftReport.Leaking}, of {draftReport.Points.Count} places.",
-                "Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in.");
+                ProblemPointsKey);
             foreach (var room in draftProblems)
             {
                 var parts = new List<string>();
                 if (room.Outside > 0)
                     parts.Add($"outside the probes {room.Outside}");
                 if (room.Leaking > 0)
-                    parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
+                    parts.Add($"light from behind a wall {room.Leaking} (up to {UiNumber.Of(room.MaxLeak, "0.00")})");
                 StepRow("draft/problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places, _ => state.showDraft = true);
             }
         }

@@ -55,7 +55,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Spot** | Lights the UV island under the pointer. A click picks it: it stays lit when you turn between UV and 3D. In UV2 Transfer the Scene view shows the place too. |
 | **Lock** | Keeps the picked island while the pointer moves on. |
 | **Clear** | Lets go of what is picked. |
-| **Zoom** | Zoom of the UV layout. The mouse wheel does the same. |
+| **Zoom** | Zoom of the UV layout. Drag the bar. The mouse wheel does the same. |
 | **Fit** | Brings the whole UV layout into view. |
 | **Lit** | Lights the model, or shows its colours flat. |
 | **Floor**, **Grid** | Shows or hides the reference grid. |
@@ -64,7 +64,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Flat view** | In UV: the UV layout, or the model seen straight from the front, the top or the side. |
 | **Shading** | What the surface shows: the model shaded, or its vertex colours, normals, tangents or UVs as colours. Only what the meshes have is listed. |
 | **Inspect** | Lists what a mesh holds: its size, channels, submeshes and bounds. |
-| **UV quality** | A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Green starts at 80, yellow at 60. Press it for the parts of the mark: packing, stretch, density, defects, match with LOD0. |
+| **UV quality** | A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Green starts at 80, yellow at 60. Press it for the parts of the mark: packing, stretch, density, defects, match with LOD0. Off while no model is shown, or what is shown has no such UVs. |
 | **Recheck** | In the parts of the mark: measures again. Needed only after another program changed the mesh; any other change is measured by itself. |
 | **Pick** | Choose polygons, edges or vertices: the one under the pointer is lit and its numbers are told. |
 | **Holes** | Outlines the open borders of the surface and lists them. |
@@ -85,7 +85,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Fill strength** | How strongly the colour covers what is under it. Drag the bar. |
 | **Wire** | Draws the edges of the triangles. |
 | **Borders** | Outlines the UV islands and marks the seams. |
-| **Scene preview** | What the model wears in the Scene view: its own materials, a checker that shows the stretch of the UVs, a colour per UV island, or its baked lightmap. It is only a preview: nothing is saved. |
+| **Scene preview** | Shows the UVs on the model in the Scene view: a checker for their stretch, a colour per UV island, or its baked lightmap. With No UV preview the model stays as it is. It is only a preview: nothing is saved. |
 | **Exposure** | With the preview Lightmap: how bright the lightmap is shown. Drag the bar. |
 | **Squares**, **Color** | With the preview Checker: squares, or the place in the UV square as a colour. |
 | **R**, **G** | With **Color**: shows U (across) in red and V (up) in green, or only one of them. |

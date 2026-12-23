@@ -42,7 +42,9 @@ From **Hard edges may go** (LOD1) on, a level that hard edges alone hold above i
 without locked corners. It is taken when it is lighter and within its allowance (twice its error by default).
 
 **Naming what holds.** A level above its ceiling is asked by trying: one run at its error with each kind let go, then each
-pair, then all, until one is lighter. One kind alone often frees nothing: meshoptimizer locks a protected vertex
+pair, then all, until one is lighter by enough: the level reaches its ceiling, or loses at least a tenth of its triangles
+(`LodChain.Holds`). When every release brings only a little, the report names the surface, where a larger pixel error helps.
+One kind alone often frees nothing: meshoptimizer locks a protected vertex
 where more than two seams meet, such as the corner of a texture island on the border of a lightmap chart. The report then names
 the kinds that hold the level together, and the count without them.
 

@@ -79,9 +79,9 @@ namespace SashaRX.UnityMeshLab
         /// A few words of small text that say what a pane or a group is for, or what a choice
         /// comes to: no state, nothing to act on.
         /// </summary>
-        internal static void Note(string text)
+        internal static void Note(string text, string tooltip = null)
         {
-            if (!string.IsNullOrEmpty(text)) GUILayout.Label(text, LineStyle);
+            if (!string.IsNullOrEmpty(text)) GUILayout.Label(UiContent.Temp(text, tooltip), LineStyle);
         }
 
         /// <summary>

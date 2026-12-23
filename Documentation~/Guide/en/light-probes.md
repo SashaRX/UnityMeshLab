@@ -46,10 +46,10 @@ You need no names for rooms and no areas. The tab finds the rooms by itself.
 
 ## The short way
 
-1. Press **Level**, then **Light Probes**. The step **2 Calculate** is open. Leave step 1 alone.
+1. Press **Level**, then **Light Probes**. If **2 Calculate** is not open, click it. Leave **1 Areas** alone.
 2. In **Lowest player pose** choose the lowest pose your game has. Take Standing if the player never crouches or crawls.
 3. Press the large button **Calculate Rooms Found + Open Ground**. A level takes minutes. You can go on using Unity or open another tab, but do not edit the scene, press Play or close the window. **Cancel** in the strip at the bottom stops it.
-4. Coloured dots stand in the Scene view: the probes. Press **Take Result** on the line "Next:" at the top of the tab.
+4. Small coloured balls stand in the Scene view: the probes. Press **Take Result** on the line "Next:" at the top of the tab.
 5. The step **3 Draft** opens. Press **Create a Light Probe Group and Write**. Now the scene has an object with the probes.
 6. Save the scene (Ctrl+S).
 7. Open **Window > Rendering > Lighting** and press Generate Lighting. The probes hold no light until this bake.
@@ -67,12 +67,12 @@ The probes go through three places. Most lost work is lost between them.
 
 ## Look at the result
 
-The Scene view shows the probes in the colours of what they are for: corners, props, fill, light. Click one to read why it stands there. The panel in the corner of the Scene view has the key.
+The Scene view shows the probes in the colours of what they are for: corners, props, fill, light. Click one, and beside it you read why it stands there. The panel in the corner of the Scene view has the key.
 
-Under **Result** stands a long line about the whole set. It counts the places where the player can be and the objects lit by probes. The numbers after "outside the probes" and "with light from behind a wall" should be small, best zero.
+Under **Result** stands a line about the whole set of probes. It names only what is not right: places of the player and objects "outside the probes" or "with light from behind a wall", probes inside a collider, probes too close to each other. A few of them are fine. "Nothing to mend" is best.
 
 1. Find **Places to look at** under the result. Each line is a room. If "No problems: …" stands there instead, there is nothing to check.
-2. Press **Show ›**: the Scene view goes to the first place, then to the next. Orange dots are outside the probes: Unity can only guess the light there. Red dots take light from behind a wall.
+2. Press **Show ›**: the Scene view goes to the first place, then to the next. Small orange squares are outside the probes: Unity can only guess the light there. Red squares take light from behind a wall. (An orange ball is a corner probe, nothing is wrong with it.)
 3. Decide if the player will ever stand there. A place behind a fence does no harm.
 4. For a place that matters, take the result and add a probe by hand, see below. If there are many, choose a denser setting and calculate again.
 
@@ -305,7 +305,7 @@ The tick switches a group on or off. A click on a column title, Group, Probes or
 
 ### The panel in the Scene view
 
-It stands at the lower left while **Show in Scene** and **Scene Panel** are on and nothing is being calculated. Links and Problems switch the yellow lines and the orange and red dots.
+It stands at the lower left while **Show in Scene** and **Scene Panel** are on and nothing is being calculated. Links and Problems switch the yellow lines and the small orange and red squares.
 
 | Control | What it does |
 |---|---|

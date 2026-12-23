@@ -199,6 +199,93 @@ That is all.
         }
 
         [Test]
+        public void AStepWithMoreToReadStaysWithItsTick()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText.Replace("done=finish", "done=finish stay=yes")));
+            Assert.IsFalse(run.Lesson.Steps[0].Stay);
+            Assert.IsTrue(run.Lesson.Steps[1].Stay);
+            run.Go(1);
+            run.Look(new GuideSight { Time = 0 });
+            run.Pressed(UiLandmarks.Key("Check All"), 1);
+            Assert.IsTrue(run.Working);
+            Assert.IsFalse(run.Look(new GuideSight { Time = 3 }));
+            Assert.IsTrue(run.StepDone, "Done, and it says so");
+            Assert.IsFalse(run.Working);
+            Assert.IsFalse(run.Look(new GuideSight { Time = 60 }), "What it came to is read first: Next leads on");
+
+            Assert.IsFalse(run.Look(new GuideSight { Busy = true, Time = 61 }));
+            Assert.IsTrue(run.StepDone, "Other work started meanwhile takes nothing back");
+            run.Look(new GuideSight { CutShort = 1, Time = 62 });
+            Assert.IsTrue(run.StepDone);
+            Assert.IsFalse(run.WorkCutShort);
+        }
+
+        [Test]
+        public void AControlThatIsNotThereIsSaidAfterAMoment()
+        {
+            var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
+            run.Go(1);
+            run.Look(new GuideSight { Missing = true, Time = 0 });
+            Assert.IsFalse(run.Missing, "A tab just opened draws its controls a moment later");
+            run.Look(new GuideSight { Missing = true, Time = GuideLessonRun.MissingAfter + .1 });
+            Assert.IsTrue(run.Missing);
+            run.Look(new GuideSight { Missing = true, Busy = true, Time = 2 });
+            Assert.IsFalse(run.Missing, "While work runs a tab may show less");
+            run.Look(new GuideSight { Missing = true, Time = 3 });
+            Assert.IsFalse(run.Missing, "The moment is counted anew");
+
+            run.Go(0);
+            run.Look(new GuideSight { Missing = true, Time = 10 });
+            run.Look(new GuideSight { Missing = true, Time = 20 });
+            Assert.IsFalse(run.Missing, "A step that waits for a model says itself how to show one");
+        }
+
+        [Test]
+        public void NextIsQuietWhileSomethingElseIsToBePressed()
+        {
+            GuideStep Step(GuideStepDone done) => new GuideStep { Done = done };
+            Assert.AreEqual(UiRole.Primary, GuidePane.NextRole(Step(GuideStepDone.Next), false));
+            foreach (var done in new[] { GuideStepDone.Press, GuideStepDone.Finish, GuideStepDone.Model, GuideStepDone.Tab, GuideStepDone.Visible })
+            {
+                Assert.AreEqual(UiRole.Neutral, GuidePane.NextRole(Step(done), false), done.ToString());
+                Assert.AreEqual(UiRole.Apply, GuidePane.NextRole(Step(done), true), done.ToString());
+            }
+        }
+
+        [Test]
+        public void ThePointerSaysWhatTheUserCanDoWithTheControl()
+        {
+            var press = new GuideStep { Done = GuideStepDone.Press };
+            var read = new GuideStep();
+            var button = Mark("Check All", 0);
+            var off = new UiLandmark("Check All", null, new Rect(0, 0, 100, 20), enabled: false);
+            Assert.AreEqual("Press this", UvToolHub.PointerWords(press, button, true, false, false));
+            Assert.AreEqual("Look here", UvToolHub.PointerWords(read, button, true, false, false));
+            Assert.AreEqual("It is off now: point at it to read why", UvToolHub.PointerWords(press, off, true, false, false));
+            Assert.AreEqual("Wait: the work is running", UvToolHub.PointerWords(press, off, true, false, true), "It is off because it works");
+            Assert.AreEqual("Open this first", UvToolHub.PointerWords(press, button, true, true, false), "The button of the step's tab");
+
+            var closed = Mark("Mesh Data", 0).Ending(1, true);
+            Assert.AreEqual("Open this first", UvToolHub.PointerWords(press, closed, false, false, false));
+            Assert.AreEqual("Press this", UvToolHub.PointerWords(press, closed, true, false, false), "The title itself is what the step asks to press");
+            Assert.AreEqual("Open this first", UvToolHub.PointerWords(read, closed, true, false, false), "What the step tells about is inside");
+            Assert.AreEqual("Look here", UvToolHub.PointerWords(press, Mark("Mesh Data", 0).Ending(3), false, false, false), "It is open: the control is not there");
+        }
+
+        [Test]
+        public void WhatThePointerAndThePaneSayIsInRussianToo()
+        {
+            var language = GuideLibrary.Language;
+            try
+            {
+                GuideLibrary.Language = GuideLanguage.Russian;
+                foreach (string words in new[] { "Press this", "Look here", "Open this first", "Wait: the work is running", "It is off now: point at it to read why", GuidePane.MissingWords })
+                    Assert.AreNotEqual(words, GuideWords.Of(words));
+            }
+            finally { GuideLibrary.Language = language; }
+        }
+
+        [Test]
         public void ALessonStaysInItsSteps()
         {
             var run = new GuideLessonRun(GuidePage.Parse("first-steps", LessonText));
@@ -262,6 +349,32 @@ That is all.
             Assert.IsTrue(reached);
 
             Assert.IsFalse(UiLandmarks.Find(open, new[] { "Materials", "Check All" }, out _, out _), "A part that is not drawn is not one of its buttons");
+        }
+
+        [Test]
+        public void ATitleWithNothingUnderItIsClosed()
+        {
+            UiLandmark Defaults(float y) => new UiLandmark("Defaults", null, new Rect(200, y + 1, 60, 18));
+            Assert.IsTrue(UiLandmarks.NothingUnder(new[] { Mark("Bake", 0), Mark("Fine-tuning", 20) }, 1));
+            Assert.IsTrue(UiLandmarks.NothingUnder(new[] { Mark("Fine-tuning", 20), Defaults(20) }, 0), "Defaults stands on the title's own row");
+            Assert.IsFalse(UiLandmarks.NothingUnder(new[] { Mark("Fine-tuning", 20), Defaults(20), Mark("Radius", 40) }, 0));
+        }
+
+        [Test]
+        public void AControlUnderTheColumnsFootIsNotOnTheScreen()
+        {
+            var column = new Rect(0, 40, 300, 700);
+            Rect scrolled = UiColumns.OverFoot(column, 100);
+            Assert.AreEqual(640f, scrolled.yMax);
+            Assert.AreEqual(column, UiColumns.OverFoot(column, 0));
+            var button = new Rect(10, 700, 200, 24);
+            UiLandmarks.InColumn(button, column, out bool onScreen);
+            Assert.IsTrue(onScreen, "It is inside the column");
+            UiLandmarks.InColumn(button, scrolled, out onScreen);
+            Assert.IsFalse(onScreen, "and behind its foot: it is scrolled in");
+            Rect inside = UiLandmarks.InColumn(new Rect(10, 630, 200, 24), scrolled, out onScreen);
+            Assert.IsFalse(onScreen, "Less than half of it is in view");
+            Assert.AreEqual(10f, inside.height);
         }
 
         [Test]
@@ -341,6 +454,85 @@ That is all.
             }
         }
 
+        static readonly Vector2 Words = new Vector2(230, 41);
+
+        // A sidebar with a foot beside a canvas between its bars, as a tab of one model stands in a window with the guide open.
+        static readonly Rect Window = new Rect(0, 0, 1014, 830), Body = new Rect(0, 40, 1014, 790), Canvas = new Rect(336, 100, 678, 710);
+        static readonly Rect Sidebar = new Rect(0, 40, 330, 720), Bars = new Rect(336, 40, 678, 790), Rows = new Rect(0, 0, 1360, 40);
+
+        static UiLandmark At(string label, Rect rect, Rect column) => new UiLandmark(label, null, rect, column: column);
+
+        static Rect WordsBeside(UiLandmark[] marks, int self, Rect canvas) =>
+            GuidePointer.Beside(marks[self].Rect, Words, Window, UvToolHub.RoomsFor(marks[self].Rect, marks[self].Column, Body, canvas), marks, self);
+
+        static void CoversNothing(Rect box, UiLandmark[] marks)
+        {
+            foreach (var mark in marks) Assert.IsFalse(box.Overlaps(mark.Rect), $"{box} over {mark.Label}");
+            Assert.IsTrue(box.xMin >= Window.xMin && box.yMin >= Window.yMin && box.xMax <= Window.xMax && box.yMax <= Window.yMax, $"{box} leaves the window");
+        }
+
+        [Test]
+        public void TheWordsKeepOffTheOtherControls()
+        {
+            var foot = new Rect(0, 760, 330, 70);
+            var marks = new[]
+            {
+                At("Vertices", new Rect(5, 95, 50, 18), Sidebar), At("Textures", new Rect(55, 95, 50, 18), Sidebar),
+                At("AO", new Rect(5, 115, 22, 18), Sidebar), At("Colours", new Rect(27, 115, 50, 18), Sidebar),
+                At("Overwrite FBX", new Rect(3, 800, 155, 24), foot), At("Export New FBX", new Rect(160, 800, 155, 24), foot),
+                At("LOD0", new Rect(340, 42, 40, 18), Bars), At("Frame", new Rect(960, 42, 40, 18), Bars), At("Pick", new Rect(340, 80, 100, 18), Bars),
+                At("UV", new Rect(500, 780, 90, 22), Bars), At("3D", new Rect(590, 780, 90, 22), Bars), At("Wire", new Rect(340, 812, 36, 18), Bars),
+                At("Model", new Rect(80, 0, 80, 20), Rows), At("Surface", new Rect(160, 0, 80, 20), Rows), At("Level", new Rect(240, 0, 80, 20), Rows),
+                At("Cleanup", new Rect(0, 20, 80, 20), Rows), At("reStruct", new Rect(80, 20, 80, 20), Rows),
+                At("Guide", new Rect(1300, 20, 60, 20), Rows),
+            };
+            for (int i = 0; i < marks.Length; i++) CoversNothing(WordsBeside(marks, i, Canvas), marks);
+            Assert.AreEqual(Canvas.xMin, WordsBeside(marks, 2, Canvas).xMin, 10f, "Of a control of the sidebar: over the canvas, at its edge");
+        }
+
+        [Test]
+        public void TheWordsStandUnderTheRowsOfTabsInAFullWindowTab()
+        {
+            var whole = new[] { At("Model", new Rect(80, 0, 80, 20), Rows), At("Surface", new Rect(160, 0, 80, 20), Rows), At("Start", new Rect(0, 20, 80, 20), Rows) };
+            Rect box = WordsBeside(whole, 0, default);
+            CoversNothing(box, whole);
+            Assert.AreEqual(80f, box.xMin);
+            Assert.Greater(box.yMin, Body.yMin, "Under both rows, not only its own");
+        }
+
+        [Test]
+        public void TheWordsOfASettingStandPastItsColumnInAFullWindowTab()
+        {
+            var column = new Rect(0, 46, 370, 780);
+            var pane = new Rect(376, 46, 638, 780);
+            var marks = new[] { At("Width", new Rect(5, 290, 330, 20), column), At("Square", new Rect(5, 312, 330, 20), column), At("Save Included", new Rect(5, 340, 360, 30), column),
+                At("Suffix", new Rect(385, 290, 500, 20), pane) };
+            Assert.GreaterOrEqual(WordsBeside(marks, 0, default).xMin, column.xMax, "One control across the window is covered before a neighbour is");
+            Assert.IsEmpty(UvToolHub.RoomsFor(marks[3].Rect, pane, Body, default), "A control of the result pane has the sides of its own");
+        }
+
+        [Test]
+        public void WhereEveryPlaceCoversSomethingTheFewestAreCovered()
+        {
+            var bounds = new Rect(0, 0, 300, 200);
+            var marks = new List<UiLandmark> { new UiLandmark("Bake", null, new Rect(10, 90, 280, 20)) };
+            for (int i = 0; i < 3; i++) marks.Add(new UiLandmark("Under " + i, null, new Rect(10, 112 + 20 * i, 280, 18)));
+            marks.Add(new UiLandmark("Over", null, new Rect(10, 50, 280, 18)));
+            Rect box = GuidePointer.Beside(marks[0].Rect, Words, bounds, null, marks, 0);
+            Assert.Less(box.yMax, marks[0].Rect.yMin);
+        }
+
+        [Test]
+        public void TheShadeFallsOnWholeRowsAndLeavesTheGuide()
+        {
+            var parts = UvToolHub.ShadedParts(new Vector2(1360, 850), 1014, 40, 828);
+            var label = new Rect(990, 5, 180, 20);
+            Assert.IsTrue(parts.Any(part => part.Contains(label.min) && part.Contains(label.max)), "The version, across the pane's edge, is in one part");
+            Assert.IsFalse(parts.Any(part => part.Overlaps(new Rect(1020, 45, 340, 780))), "The guide itself is read");
+            for (int i = 0; i < parts.Length; i++)
+                for (int j = i + 1; j < parts.Length; j++) Assert.IsFalse(parts[i].Overlaps(parts[j]), "Shaded twice");
+        }
+
         [Test]
         public void TheShadeLeavesTheControlOpen()
         {
@@ -395,6 +587,7 @@ That is all.
                     CollectionAssert.AreEqual(lesson.Steps[i].Target, other.Steps[i].Target, $"{lesson.Id}, step {i + 1}");
                     Assert.AreEqual(lesson.Steps[i].Done, other.Steps[i].Done, $"{lesson.Id}, step {i + 1}");
                     Assert.AreEqual(lesson.Steps[i].Tab, other.Steps[i].Tab, $"{lesson.Id}, step {i + 1}");
+                    Assert.AreEqual(lesson.Steps[i].Stay, other.Steps[i].Stay, $"{lesson.Id}, step {i + 1}");
                 }
             }
         }

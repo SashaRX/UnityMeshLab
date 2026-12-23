@@ -28,9 +28,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void TheStagesOfOneCalculationGoUpInTheOrderTheyRun()
         {
-            string[] rooms = { "reading the scene's geometry", "triangles", "space: Grid done", "candidates: corners, openings, furniture", "Use points",
+            string[] rooms = { "reading the scene's geometry", ProbeRun.TrianglesStage, "space: Grid done", "candidates: corners, openings, furniture", "Use points",
                 "Coverage and isolation, pass 1: problem points 30", "Coverage and isolation, pass 3: problem points 4", "Optimisation", "Final check" };
-            string[] open = { "reading the open space", "a NavMesh for the player from the colliders", "triangles", "the ground the player can stand on",
+            string[] open = { "reading the open space", "a NavMesh for the player from the colliders", ProbeRun.TrianglesStage, "the ground the player can stand on",
                 "what is overhead", "the sun's shadow", "the kinds of places", "probes where the light changes", "measuring the light at the player's places", "laying the shell over the level", "checking where the player stands", "adding probes where the error is worst, round 1", "taking out the probes no place needs, round 1", "links between the probes" };
             AssertRising(rooms, false);
             AssertRising(open, true);

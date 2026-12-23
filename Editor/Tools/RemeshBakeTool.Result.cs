@@ -88,7 +88,7 @@ namespace SashaRX.UnityMeshLab
             long vertices = 0, triangles = 0;
             foreach (var node in pipeline.Nodes) { vertices += node.mesh.vertexCount; triangles += node.mesh.GetIndexCount(0) / 3; }
             UiStatus.Line(UiState.Ok, (pipeline.IsHierarchy ? RemeshPipeline.Count(pipeline.Nodes.Count, "part") + ", " : "") +
-                $"{triangles:N0} triangles, {vertices:N0} vertices, {pipeline.Maps.size} px textures.");
+                $"{UiNumber.Count(triangles)} triangles, {UiNumber.Count(vertices)} vertices, {pipeline.Maps.size} px textures.");
             if (AnotherModel) UiStatus.Line(UiState.Warning, $"Source root is now {source.name}: a run starts over with it.");
             else if (OutOfDate(RemeshPipeline.Stage.Bake)) UiStatus.Line(UiState.Stale, "Made with other settings than shown, or before the model changed. Run again, or save it as it is.");
             DrawMissed();

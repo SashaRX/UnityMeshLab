@@ -268,6 +268,16 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
+    /// The tab works on a model of its own choice, which the window may not show (Remesh &amp; Bake's Source root, several
+    /// meshes without a LODGroup): whether it has one is the tab's to say. A lesson's step that waits for a model asks it.
+    /// </summary>
+    internal interface IUvToolOwnModel
+    {
+        /// <summary>The object the tab works on; null while none is chosen. A look at a field.</summary>
+        UnityEngine.GameObject Model { get; }
+    }
+
+    /// <summary>
     /// The tab's own settings go back with Unity's Undo (the Collision tab's plan). The window asks it after each Undo or
     /// Redo, on this tab or behind another: a step that was only the tab's leaves the model, and the work of the other
     /// tabs on it, as they are.

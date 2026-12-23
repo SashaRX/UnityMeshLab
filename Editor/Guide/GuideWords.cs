@@ -37,6 +37,10 @@ namespace SashaRX.UnityMeshLab
             ["Open this first"] = "Сначала откройте это",
             ["Press this"] = "Нажмите это",
             ["Look here"] = "Смотрите сюда",
+            ["Wait: the work is running"] = "Подождите: идёт работа",
+            ["It is off now: point at it to read why"] = "Сейчас выключено: наведите курсор, подсказка скажет почему",
+            ["What this step is about is not in the window now. No model is shown, a step before was left out, or your model does not need this step."] =
+                "Того, о чём этот шаг, сейчас нет в окне. Модель не показана, один из прошлых шагов пропущен или вашей модели этот шаг не нужен.",
             ["Under the pointer"] = "Под курсором",
             ["Point at a control in the window to read what it does."] = "Наведите курсор на элемент окна, чтобы прочитать, что он делает.",
             ["Nothing is written about it yet."] = "Описания пока нет.",

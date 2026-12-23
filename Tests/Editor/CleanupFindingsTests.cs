@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -241,6 +242,26 @@ namespace SashaRX.UnityMeshLab.Tests
             (state, words) = CleanupTool.Verdict(0, 0, false, 1);
             Assert.AreEqual(UiState.Warning, state);
             StringAssert.Contains("1 mesh could not be read", words);
+        }
+
+        // The canvas and the settings write 1,200 whatever the system's language: the tab beside them does too.
+        [Test]
+        public void NumbersAreWrittenAlikeOnEveryComputer()
+        {
+            var culture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+                StringAssert.Contains("1,200 meshes could not be read", CleanupTool.Verdict(0, 0, false, 1200).words);
+                StringAssert.Contains("and 1,190 more", CleanupTool.ImportQuestion(Enumerable.Range(0, 1200).Select(i => $"Assets/Part{i}.fbx").ToArray()));
+            }
+            finally { CultureInfo.CurrentCulture = culture; }
+        }
+
+        [Test]
+        public void TheSaveNoteSaysThatOnlyTheFbxKeepsAFixedMesh()
+        {
+            StringAssert.StartsWith("Saves what is on this model's meshes into its FBX. Only this keeps a mesh fixed here", ((IUvToolSave)new CleanupTool()).SaveNote);
         }
 
         CleanupTool OnTriangle(out UvToolContext context)

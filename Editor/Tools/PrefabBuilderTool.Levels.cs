@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
             }
             var newLods = LodGroupUtility.WithAddedLevel(lods);
             LodGroupUtility.ApplyLods(lodGroup, newLods);
-            UvtLog.Info($"Added LOD{lods.Length}, hidden below {newLods[lods.Length].screenRelativeTransitionHeight:P1} of the screen.");
+            UvtLog.Info($"Added LOD{lods.Length}, hidden below {UiNumber.Of(newLods[lods.Length].screenRelativeTransitionHeight * 100, "0.#")} % of the screen.");
             return true;
         }
 

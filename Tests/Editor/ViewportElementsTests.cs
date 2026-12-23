@@ -95,6 +95,75 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
         }
 
+        [Test]
+        public void APackedSourceNumbersTheIslandsOfEveryLod()
+        {
+            // The pack orders the triangles anew: its first island is the second of the mesh it was made of.
+            int[] packedOrder = { 3, 4, 5, 0, 1, 2 };
+            var original = new Mesh { name = "Part_LOD0", vertices = Positions, uv = Uv, triangles = Triangles };
+            var packed = new Mesh { name = "Part_LOD0_repack", vertices = Positions, uv = Uv, uv2 = Uv, triangles = packedOrder };
+            var lower = new Mesh { name = "Part_LOD1", vertices = Positions, uv = Uv, uv2 = Uv, triangles = Triangles };
+            var ctx = new UvToolContext { PreviewUvChannel = 1 };
+            var first = new MeshEntry { originalMesh = original, repackedMesh = packed, lodIndex = 0, meshGroupKey = "Part" };
+            // The transfer writes the source's numbers as it reads them, off the packed mesh.
+            var second = new MeshEntry { originalMesh = lower, lodIndex = 1, meshGroupKey = "Part",
+                shellTransferResult = new GroupedShellTransfer.TransferResult { vertexToSourceShell = new[] { 1, 1, 1, 0, 0, 0 } } };
+            ctx.MeshEntries.Add(first); ctx.MeshEntries.Add(second);
+            using var colors = new ShellPreviewColors();
+            try {
+                Assert.AreEqual((1, 0), Keys(packed, packedOrder, first), "the packed LOD0 itself");
+                Assert.AreEqual((1, 0), Keys(lower, Triangles, second), "a LOD by what the transfer handed over");
+                second.shellTransferResult = null;
+                Assert.AreEqual((1, 0), Keys(lower, Triangles, second), "a LOD by its place on the surface");
+                ctx.PreviewUvChannel = 0;
+                Assert.AreEqual((1, 0), Keys(original, Triangles, first), "LOD0's UV0 from before the pack");
+            }
+            finally { Object.DestroyImmediate(original); Object.DestroyImmediate(packed); Object.DestroyImmediate(lower); }
+
+            // The colour keys of the island at the origin and of the one ten metres off.
+            (int, int) Keys(Mesh mesh, int[] triangles, MeshEntry entry)
+            {
+                var data = UvTopology.BuildShellData(Uv, triangles);
+                var keys = colors.Get(ctx, mesh, data, entry, out bool ready, true);
+                Assert.IsTrue(ready);
+                // None: the mesh's own numbers are the colours.
+                int Key(int vertex)
+                {
+                    int id = data.shells.Find(shell => shell.vertexIndices.Contains(vertex)).shellId;
+                    return keys == null ? id : keys[id];
+                }
+                return (Key(0), Key(3));
+            }
+        }
+
+        [Test]
+        public void TheCanvasTakesOnlyAPreviewsCopyFromTheModel()
+        {
+            var own = new Mesh { name = "Part", vertices = Positions, triangles = Triangles };
+            var copy = Object.Instantiate(own); copy.hideFlags = HideFlags.HideAndDontSave;
+            var owner = new GameObject("Previewed");
+            var filter = owner.AddComponent<MeshFilter>(); filter.sharedMesh = copy;
+            var entry = new MeshEntry { originalMesh = own, meshFilter = filter };
+            var preview = new object();
+            try {
+                Assert.IsNull(PreviewMeshSwaps.Worn(entry, own), "no preview says that it stands there");
+                PreviewMeshSwaps.Register(preview, showAgain => { });
+                Assert.AreSame(copy, PreviewMeshSwaps.Worn(entry, own));
+                entry.repackedMesh = copy;
+                Assert.IsNull(PreviewMeshSwaps.Worn(entry, own), "a tool's working mesh is the entry's own");
+                entry.repackedMesh = null;
+                copy.subMeshCount = 2;
+                Assert.IsNull(PreviewMeshSwaps.Worn(entry, own), "the preview's materials would fall on other submeshes");
+                copy.subMeshCount = 1;
+                filter.sharedMesh = own;
+                Assert.IsNull(PreviewMeshSwaps.Worn(entry, own), "the model's own mesh is back");
+            }
+            finally {
+                PreviewMeshSwaps.Unregister(preview);
+                Object.DestroyImmediate(owner); Object.DestroyImmediate(own); Object.DestroyImmediate(copy);
+            }
+        }
+
         [UnityTest]
         public IEnumerator CanvasKeepsCorrespondenceAcrossLodFrameClearsAndDropsStaleUvTopology()
         {

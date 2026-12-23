@@ -111,10 +111,10 @@ namespace SashaRX.UnityMeshLab
             {
                 case RemeshPipeline.Stage.Remesh:
                     return s.sourceShape == RemeshShape.BoundingBox ? "a box per part" :
-                        (s.sourceShape == RemeshShape.Hull ? $"a rough hull, {s.hullTriangles:N0} triangles" : $"{s.voxelResolution:N0} voxels") +
-                        (ClosesHoles(s) ? ", holes closed" : "");
+                        (s.sourceShape == RemeshShape.Hull ? $"a rough hull, {UiNumber.Count(s.hullTriangles)} triangles" : $"{UiNumber.Count(s.voxelResolution)} voxels") +
+                        (ClosesHoles(s) ? ", closes holes" : "");
                 case RemeshPipeline.Stage.Simplify:
-                    return !s.simplify ? "off" : s.targetTriangles > 0 ? $"stops at {s.targetTriangles:N0} triangles" : "as few triangles as the shape needs";
+                    return !s.simplify ? "off" : s.targetTriangles > 0 ? $"stops at {UiNumber.Count(s.targetTriangles)} triangles" : "as few triangles as the shape needs";
                 case RemeshPipeline.Stage.Unwrap:
                     return $"{s.textureResolution} px, {s.padding} px between islands";
                 default:
@@ -170,6 +170,7 @@ namespace SashaRX.UnityMeshLab
         {
             ReadStale();
             staleIsRead = true;
+            settingsAreDefault = settings.IsDefault;
             SyncPreviewData();
             FindSaveFolder();
         }
@@ -183,12 +184,15 @@ namespace SashaRX.UnityMeshLab
                 SetSource(UiFields.Object("Source root",
                     "The original: the object the new mesh is made from, with everything under it. It follows the selection in the Hierarchy, except while a result is not saved. A model with LODs gives its LOD0.", source));
                 if (source && previewSourceRoot == source && sourceEntries.Count > 0)
-                    UiStatus.Note(RemeshPipeline.Count(sourceEntries.Count, "mesh", "meshes") + $", {previewData.sourceTriangles:N0} triangles, " + Length(sourceDiagonal) + " across.");
+                    UiStatus.Note(RemeshPipeline.Count(sourceEntries.Count, "mesh", "meshes") + $", {UiNumber.Count(previewData.sourceTriangles)} triangles, " + Length(sourceDiagonal) + " across.");
                 UiStatus.Note("Builds one light mesh with one material that looks like the original. The original is not changed.");
             }, "The model the new mesh is made from, and its size. Check here that the whole model is taken, not one part of it.");
         }
 
         const string ResetAll = "Reset All Settings";
+        // No setting is changed, in the four stages either, as this column laid itself out. The settings are kept from one
+        // model to the next, and a user who opens the tab anew sees by it that they are not the defaults.
+        bool settingsAreDefault = true;
 
         void DrawMainSettings()
         {
@@ -225,9 +229,10 @@ namespace SashaRX.UnityMeshLab
                 "Shine is taken from where the Scene view's camera stands.", (int)settings.bakeMode, BakeModeNames);
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiStatus.Note("The same settings serve every model.");
+                UiStatus.Note(settingsAreDefault ? "The same settings serve every model." : "Changed from the defaults. The same settings serve every model.");
                 // Not "Defaults", as the button of each Fine-tuning is called: that one puts back its own fold, and asks nothing.
-                if (UiActions.Row(ResetAll, "Puts every setting of this tab back to its default, those of the four stages too. It asks first.", 2f * UiTheme.RowWideButtonWidth)
+                if (UiActions.Row(ResetAll, "Puts every setting of this tab back to its default, those of the four stages too. It asks first.", 2f * UiTheme.RowWideButtonWidth,
+                        blockedBy: settingsAreDefault ? "Every setting is at its default." : null)
                     && UiDialogs.Ask(ResetAll, "Every setting of Remesh & Bake goes back to its default, in the four stages too.", "Reset All", "Cancel")) ResetSettings();
             }
         }
@@ -281,7 +286,7 @@ namespace SashaRX.UnityMeshLab
         void SizeNote(float part, float whole, string of)
         {
             if (part <= 0) return;
-            if (whole > 0) UiStatus.Note($"{part:0.####} = {Length(part * whole)} on this model.");
+            if (whole > 0) UiStatus.Note($"{UiNumber.Of(part, "0.####")} = {Length(part * whole)} on this model.");
             else if (settings.keepHierarchy) UiStatus.Note("A part of each mesh's own " + of + ": Keep hierarchy is on.");
         }
 
@@ -434,7 +439,7 @@ namespace SashaRX.UnityMeshLab
             settings.maximumError = UiFields.Slider("Maximum error",
                 "How far the simpler surface may stand from the remesh. Higher gives fewer triangles and a coarser shape. Flat places lose their triangles first.", settings.maximumError, 0, 0.2f);
             SizeNote(settings.maximumError, LongestSide, "longest side");
-            if (settings.targetTriangles > 0) UiStatus.Note($"It also stops at {settings.targetTriangles:N0} triangles ('Stop at triangles' above).");
+            if (settings.targetTriangles > 0) UiStatus.Note($"It also stops at {UiNumber.Count(settings.targetTriangles)} triangles ('Stop at triangles' above).");
             if (UiSection.Tuning(Fold + "Simplify.Tuning", SimplifyTuningIsDefault(settings), ResetSimplifyTuning))
             {
                 settings.regularize = (RemeshRegularize)UiFields.Popup("Even triangles",
@@ -446,7 +451,7 @@ namespace SashaRX.UnityMeshLab
                     "Drops loose pieces that become smaller than the allowed error. Use it when crumbs float around the result.", settings.pruneSmallParts);
             }
             if (pipeline.Has(RemeshPipeline.Stage.Simplify) && pipeline.SimplifyError > 0)
-                UiStatus.Note($"The surface moved by {pipeline.SimplifyError:0.####} at most" + (LongestSide > 0 && !AnotherModel ? $" ({Length(pipeline.SimplifyError * LongestSide)})." : "."));
+                UiStatus.Note($"The surface moved by {UiNumber.Of(pipeline.SimplifyError, "0.####")} at most" + (LongestSide > 0 && !AnotherModel ? $" ({Length(pipeline.SimplifyError * LongestSide)})." : "."));
             if (UiStageRow.Action("Simplify", "Reduces the triangles, after bringing Remesh up to date.", stage, StageBlockedBy(RemeshPipeline.Stage.Simplify)))
                 Start(RemeshPipeline.Stage.Simplify, false);
             DrawFailure(RemeshPipeline.Stage.Simplify);

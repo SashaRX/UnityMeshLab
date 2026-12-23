@@ -262,7 +262,8 @@ namespace SashaRX.UnityMeshLab
             if (scene == null)
             {
                 SetStatus(outcome == UiJobOutcome.Failed ? error.Message : reading.Error, true);
-                needsRules = reading.NoWalking;
+                // The rules are no help while the module that reads the walking is off: the message says what to turn on.
+                needsRules = reading.NoWalking && ProbeNavMeshCapture.Available;
                 OwnWorkCutShort();
                 return;
             }
@@ -280,7 +281,7 @@ namespace SashaRX.UnityMeshLab
             if (settings.render) render = RenderOnMainThread;
             task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token, render), token);
             Updates(Poll, true);
-            SetStatus($"Judging {scene.targets.Count:N0} objects from {scene.ground.Length:N0} places.", false);
+            SetStatus($"Judging {UiNumber.Count(scene.targets.Count)} objects from {UiNumber.Count(scene.ground.Length)} places.", false);
         }
 
         // On the worker: hands the eyes to Poll and waits for the views, or for the run to be cancelled.
@@ -479,11 +480,11 @@ namespace SashaRX.UnityMeshLab
             if (runStaleWhy != null) MarkStale(runStaleWhy);
             MarkOtherScenes();
             int verified = byRender - trustedHidden;
-            string rendered = (verified > 0 ? $", {verified:N0} shown in no rendered view, verified from all eyes in reach" : "")
-                + (trustedHidden > 0 ? $", {trustedHidden:N0} shown in no rendered view, taken as hidden from their nearest eyes" : "");
-            runDetails = $"{results.Count:N0} objects judged from {scene.ground.Length:N0} places in {clock.Elapsed.TotalSeconds:0.0} s.";
+            string rendered = (verified > 0 ? $", {UiNumber.Count(verified)} shown in no rendered view, verified from all eyes in reach" : "")
+                + (trustedHidden > 0 ? $", {UiNumber.Count(trustedHidden)} shown in no rendered view, taken as hidden from their nearest eyes" : "");
+            runDetails = $"{UiNumber.Count(results.Count)} objects judged from {UiNumber.Count(scene.ground.Length)} places in {UiNumber.Of(clock.Elapsed.TotalSeconds, "0.0")} s.";
             string message = ResultWords();
-            UvtLog.Info($"[Visibility] {message} {runDetails} {rays:N0} rays{rendered}. {timing}");
+            UvtLog.Info($"[Visibility] {message} {runDetails} {UiNumber.Count(rays)} rays{rendered}. {timing}");
             SetStatus(message, false);
             // Kept for the scenes open now, which are to be the ones it is of: their own kept result stands.
             if (VisibilityKeptResult.Loaded() == resultLoaded) Keep(resultTime);
@@ -517,16 +518,16 @@ namespace SashaRX.UnityMeshLab
         // What the run found, for the line under Calculate: the user waited for this.
         string ResultWords()
         {
-            string words = $"{hiddenCount:N0} never seen";
-            if (underCount > 0) words += $" ({underCount:N0} of them under the ground)";
-            words += $", {mostlyCount:N0} mostly hidden, {visibleCount:N0} visible";
-            return words + (tooFarCount > 0 ? $", {tooFarCount:N0} too far to tell." : ".");
+            string words = $"{UiNumber.Count(hiddenCount)} never seen";
+            if (underCount > 0) words += $" ({UiNumber.Count(underCount)} of them under the ground)";
+            words += $", {UiNumber.Count(mostlyCount)} mostly hidden, {UiNumber.Count(visibleCount)} visible";
+            return words + (tooFarCount > 0 ? $", {UiNumber.Count(tooFarCount)} too far to tell." : ".");
         }
 
         // Where a run's time went, for the log: rendering, rays, the rays that proved objects hidden, the recent blockers' share.
         static string Timing(VisibilityProgress p) =>
-            $"Rendering {p.renderSeconds:0.0} s, rays {p.castSeconds:0.0} s {RaysRanIn(p)}; {Percent(p.hiddenRays, p.rays):0}% of the rays " +
-            $"proved objects never seen, {Percent(p.blockerHits, p.rays):0}% were answered by a recent blocker.";
+            $"Rendering {UiNumber.Of(p.renderSeconds, "0.0")} s, rays {UiNumber.Of(p.castSeconds, "0.0")} s {RaysRanIn(p)}; {UiNumber.Of(Percent(p.hiddenRays, p.rays), "0")}% of the rays " +
+            $"proved objects never seen, {UiNumber.Of(Percent(p.blockerHits, p.rays), "0")}% were answered by a recent blocker.";
 
         static string RaysRanIn(VisibilityProgress p)
         {
@@ -662,11 +663,11 @@ namespace SashaRX.UnityMeshLab
                 (int)moves, labels);
             if (chosen != (int)moves) s.Move((VisibilitySettings.Movement)chosen);
             UiFields.NumberRow("Eye height, m", "Stand: how high the camera is over the floor. Crouch: the camera while crouching, 0 when the player cannot. " +
-                "Jump: how far a jump lifts the camera, 0 when the player cannot. Take the numbers from the game's player.", () =>
+                "+ Jump: how much a jump adds to it, 0 when the player cannot. Take the numbers from the game's player.", () =>
             {
                 s.eyeHeight = Mathf.Max(.05f, UiFields.Number("Stand", s.eyeHeight));
                 s.crouchEyeHeight = Mathf.Max(0f, UiFields.Number("Crouch", s.crouchEyeHeight));
-                s.jumpHeight = Mathf.Max(0f, UiFields.Number("Jump", s.jumpHeight));
+                s.jumpHeight = Mathf.Max(0f, UiFields.Number("+ Jump", s.jumpHeight));
             });
             s.parkour = UiFields.Check("Parkour",
                 "The player also climbs, jumps and drops onto what no walk reaches: a box, a ledge, a roof, the next roof over a gap. " +
@@ -735,7 +736,7 @@ namespace SashaRX.UnityMeshLab
                     Updates(PreviewStep, true);
                 }
             }
-            if (preview.Failed && preview.Error != null) DrawSceneRules();
+            if (preview.Failed && preview.Error != null && ProbeNavMeshCapture.Available) DrawSceneRules();
         }
 
         string PlaceCount(VisibilitySettings s)
@@ -744,7 +745,7 @@ namespace SashaRX.UnityMeshLab
             var layout = preview.Layout;
             if (layout == null) return "Reading where the player walks…";
             bool current = preview.Shows(s) && !preview.Busy;
-            string text = $"{(current ? "" : "≈ ")}{layout.places.Length:N0} places, {VisibilityScene.PlaceSpacing(layout)}";
+            string text = $"{(current ? "" : "≈ ")}{UiNumber.Count(layout.places.Length)} places, {VisibilityScene.PlaceSpacing(layout)}";
             return layout.widened ? text + "; further apart than set, to fit the Place limit" : text;
         }
 
@@ -775,30 +776,30 @@ namespace SashaRX.UnityMeshLab
         // The folds' headers while closed: what is set inside, so a fold can stay shut.
         static string PlayerSummary(VisibilitySettings s)
         {
-            string eyes = $"eye {s.eyeHeight:0.##} m";
-            if (s.crouchEyeHeight > 0f) eyes += $", crouch {s.crouchEyeHeight:0.##}";
-            if (s.jumpHeight > 0f) eyes += $", jump {s.jumpHeight:0.##}";
-            if (s.parkour) eyes += $"; parkour {s.climbHeight:0.##}/{s.jumpGap:0.##}/{s.dropHeight:0.##} m";
-            return $"{eyes}; view {(s.maxDistance > 0f ? s.maxDistance.ToString("0.##") + " m" : "unlimited")}";
+            string eyes = $"eye {UiNumber.Of(s.eyeHeight, "0.##")} m";
+            if (s.crouchEyeHeight > 0f) eyes += $", crouch {UiNumber.Of(s.crouchEyeHeight, "0.##")}";
+            if (s.jumpHeight > 0f) eyes += $", jump +{UiNumber.Of(s.jumpHeight, "0.##")}";
+            if (s.parkour) eyes += $"; parkour {UiNumber.Of(s.climbHeight, "0.##")}/{UiNumber.Of(s.jumpGap, "0.##")}/{UiNumber.Of(s.dropHeight, "0.##")} m";
+            return $"{eyes}; view {(s.maxDistance > 0f ? UiNumber.Of(s.maxDistance, "0.##") + " m" : "unlimited")}";
         }
 
         string PlacesSummary(VisibilitySettings s)
         {
             var on = new List<string>
             {
-                s.denserAtEdges ? $"{s.edgeSpacing:0.##}–{s.viewpointSpacing:0.##} m" : $"grid {s.viewpointSpacing:0.##} m"
+                s.denserAtEdges ? $"{UiNumber.Of(s.edgeSpacing, "0.##")}–{UiNumber.Of(s.viewpointSpacing, "0.##")} m" : $"grid {UiNumber.Of(s.viewpointSpacing, "0.##")} m"
             };
             if (s.walkIntoRooms) on.Add("rooms");
             var layout = preview.Layout;
             if (state.showEyes && layout != null && preview.Error == null)
-                on.Add($"{(preview.Shows(s) && !preview.Busy ? "" : "≈ ")}{layout.places.Length:N0} places");
+                on.Add($"{(preview.Shows(s) && !preview.Busy ? "" : "≈ ")}{UiNumber.Count(layout.places.Length)} places");
             else if (state.showEyes && preview.Busy) on.Add("reading…");
             return string.Join(", ", on);
         }
 
         static string ObjectsSummary(VisibilitySettings s)
         {
-            string text = $"{LayerNames(s.layers)}; mostly hidden under {s.mostlyHiddenShare * 100f:0.#}%";
+            string text = $"{LayerNames(s.layers)}; mostly hidden under {UiNumber.Of(s.mostlyHiddenShare * 100f, "0.#")}%";
             if (s.staticOnly) text += "; static only";
             return s.lodParts ? text : text + "; LOD Groups whole";
         }
@@ -914,7 +915,7 @@ namespace SashaRX.UnityMeshLab
 
         // The run's bar: the read's phase from the job's progress, then the calculation's own counts.
         string RunWords => task != null
-            ? $"{progress.stage}  {progress.done:N0}/{progress.total:N0}"
+            ? $"{progress.stage}  {UiNumber.Count(progress.done)}/{UiNumber.Count(progress.total)}"
             : UvProgress.Current.phase;
 
         // Top to bottom: whether the result still holds, which states and names are listed, the filter, what the Scene view
@@ -1027,11 +1028,11 @@ namespace SashaRX.UnityMeshLab
         string FilterSummary()
         {
             var parts = new List<string>();
-            if (state.minSeen > 0f || state.maxSeen < 100f) parts.Add($"seen {state.minSeen:0}–{state.maxSeen:0}%");
-            if (state.minTriangles > 0) parts.Add($"from {state.minTriangles:N0} triangles");
-            if (state.maxSize > 0f) parts.Add($"size {state.minSize:0.##}–{state.maxSize:0.##} m");
-            else if (state.minSize > 0f) parts.Add($"size from {state.minSize:0.##} m");
-            if (state.maxNearest > 0f) parts.Add($"seen from within {state.maxNearest:0.##} m");
+            if (state.minSeen > 0f || state.maxSeen < 100f) parts.Add($"seen {UiNumber.Of(state.minSeen, "0")}–{UiNumber.Of(state.maxSeen, "0")}%");
+            if (state.minTriangles > 0) parts.Add($"from {UiNumber.Count(state.minTriangles)} triangles");
+            if (state.maxSize > 0f) parts.Add($"size {UiNumber.Of(state.minSize, "0.##")}–{UiNumber.Of(state.maxSize, "0.##")} m");
+            else if (state.minSize > 0f) parts.Add($"size from {UiNumber.Of(state.minSize, "0.##")} m");
+            if (state.maxNearest > 0f) parts.Add($"seen from within {UiNumber.Of(state.maxNearest, "0.##")} m");
             if (state.underGroundOnly) parts.Add("under the ground only");
             return parts.Count == 0 ? null : string.Join(", ", parts);
         }
@@ -1199,7 +1200,7 @@ namespace SashaRX.UnityMeshLab
                     EditorGUIUtility.PingObject(go);
                 }
                 GUILayout.Label(SeenWords(r), GUILayout.Width(ShareColumn));
-                GUILayout.Label(r.target.triangleCount.ToString("N0"), GUILayout.Width(CountColumn));
+                GUILayout.Label(UiNumber.Count(r.target.triangleCount), GUILayout.Width(CountColumn));
                 string gone = go == null ? "The object was deleted." : null;
                 if (UiActions.Row("Frame", "Selects the object and frames it in the Scene view.", UiTheme.RowButtonWidth, UiRole.Neutral, gone))
                 {
@@ -1222,7 +1223,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (r.state == VisibilityState.Hidden) return r.tooFar ? "?" : "0%";
             float percent = r.Share * 100f;
-            return percent < 1f ? "<1%" : $"{percent:0}%";
+            return percent < 1f ? "<1%" : $"{UiNumber.Of(percent, "0")}%";
         }
 
         internal static string StateWords(VisibilityResult r)
@@ -1372,7 +1373,9 @@ namespace SashaRX.UnityMeshLab
             if (r == null) return;
             string text;
             if (r.state == VisibilityState.Hidden)
-                text = r.tooFar ? $"{r.target.name}: further than {resultSettings?.maxDistance:0.##} m from every place, so nobody looked." : $"{r.target.name}: the player saw no part of it.";
+                text = r.tooFar && resultSettings != null
+                    ? $"{r.target.name}: further than {UiNumber.Of(resultSettings.maxDistance, "0.##")} m from every place, so nobody looked."
+                    : $"{r.target.name}: the player saw no part of it.";
             else if (r.seenFrom.Length == 0)
                 text = resultKept ? $"{r.target.name}: seen. The places that saw it are not kept with an earlier result: press Calculate to mark them."
                     : $"{r.target.name}: seen, but no place that saw it was noted.";

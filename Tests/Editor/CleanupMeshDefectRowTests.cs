@@ -116,11 +116,27 @@ namespace SashaRX.UnityMeshLab.Tests
             OpenDefectMesh();
             Call("ScanMesh");
             StringAssert.Contains("UV3", Status("NonFinite"));
-            StringAssert.Contains("5 open", Status("Edges"));
-            StringAssert.StartsWith("1 faces", Status("Winding"));
+            Assert.AreEqual("5 open", Status("Edges"));
+            Assert.AreEqual("1 face", Status("Winding"));
             StringAssert.Contains("UV0", Status("UvArea"));
             Assert.AreEqual("1 object", Status("Placement"));
             Assert.IsFalse(HasIssues("BoneWeights"), "the fixture is not skinned");
+        }
+
+        // Beside Show and the button "712 open in 3 meshes" was cut to "712 open in 3 r".
+        [Test]
+        public void ARowSaysTheNumberAndItsTooltipInHowManyMeshes()
+        {
+            OpenDefectMesh();
+            Call("ScanMesh");
+            foreach (var check in new[] { CleanupTool.MeshCheck.Edges, CleanupTool.MeshCheck.Winding, CleanupTool.MeshCheck.Normals })
+            {
+                var row = tool.MeshRow(check);
+                StringAssert.DoesNotContain(" in 1 mesh", row.Status);
+                StringAssert.Contains(row.Status + " in 1 mesh. ", row.StatusTooltip);
+            }
+            var placement = tool.MeshRow(CleanupTool.MeshCheck.Placement);
+            StringAssert.Contains("1 object. ", placement.StatusTooltip, "no Show, so the row says all of it");
         }
 
         [Test]
@@ -213,7 +229,7 @@ namespace SashaRX.UnityMeshLab.Tests
             mesh.SetUVs(1, new List<Vector2> { Vector2.zero, Vector2.right, Vector2.right * 2f, Vector2.one, Vector2.up });
             Run("UvArea", false);
             Assert.AreEqual(UiState.Error, Level("UvArea"), Status("UvArea"));
-            StringAssert.StartsWith("1 faces in the lightmap UV", Status("UvArea"));
+            StringAssert.StartsWith("1 face in the lightmap UV", Status("UvArea"));
         }
 
         [TestCase(0, 0, "OK")]

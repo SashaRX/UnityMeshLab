@@ -62,7 +62,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Message(UiState.Skipped, "The levels of this model have only skinned meshes, which move with bones. The checks of the hierarchy work on it. " +
                     "The checks of the materials, the mesh data and the import settings take meshes without bones and read nothing here. " + ValidateWords);
             else
-                UiStatus.Line(UiState.Skipped, skinned == 1 ? "1 skinned mesh is not read" : $"{skinned:N0} skinned meshes are not read",
+                UiStatus.Line(UiState.Skipped, skinned == 1 ? "1 skinned mesh is not read" : $"{UiNumber.Count(skinned)} skinned meshes are not read",
                     "They move with bones. The checks of the materials, the mesh data and the import settings take meshes without bones. " + ValidateWords);
         }
     }

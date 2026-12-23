@@ -158,14 +158,18 @@ namespace SashaRX.UnityMeshLab
             RoomKeys(rows, filtered);
         }
 
-        // No room is named: nothing to set up while Calculate finds the rooms from the geometry or is still to read them from the
-        // hierarchy; without either only the open ground is calculated, which is said as the thing to change.
+        // No room is in the list, and Calculate finds the rooms by itself: there is nothing to tick and nothing to set up.
+        bool NoRoomNeeded => Zones().Count == 0 && AreaScopeReady && (state.roomsFromGeometry || RoomsFromHierarchy);
+
+        // No room is named: nothing to set up while Calculate finds the rooms from the hierarchy or the geometry, the two
+        // switches of its step; without either only the open ground is calculated, which is said as the thing to change.
         void DrawNoNamedRooms(ProbeSceneRules rules)
         {
             string prefix = string.IsNullOrEmpty(rules.zonePrefix) ? null : rules.zonePrefix;
-            if (state.roomsFromGeometry || HierarchyRoomsPending)
+            bool hierarchy = RoomsFromHierarchy;
+            if (state.roomsFromGeometry || hierarchy)
             {
-                string from = !state.roomsFromGeometry ? "the hierarchy" : HierarchyRoomsPending ? "the hierarchy and the geometry" : "the geometry";
+                string from = !state.roomsFromGeometry ? "the hierarchy" : hierarchy ? "the hierarchy and the geometry" : "the geometry";
                 if (UiEmptyState.Draw("No named rooms, and none are needed", $"Calculate finds the rooms from {from}. To list and choose rooms here, "
                         + (prefix != null ? $"name their objects with the prefix {prefix} or change the prefix in Scene Rules." : "set a Room Name Prefix in Scene Rules."),
                         "Scene Rules", SceneRulesHelp))

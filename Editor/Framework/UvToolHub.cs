@@ -75,9 +75,12 @@ namespace SashaRX.UnityMeshLab
         float sideW = UiTheme.SidebarWidth;
         bool sideDragging;
         Vector2 sideScroll;
+        float sideFootHeight;   // the save buttons under what the sidebar scrolls, from the last repaint
         // Right sidebar — only rendered when ActiveTool implements
         // IUvToolRightSidebar. Reapportioned by the right-edge resize handle.
         float rightSideW = 360f;
+        // What the canvas keeps beside the right column: its rest width, or less once a divider was dragged so.
+        float canvasLeast = UiTheme.CanvasMinWidth;
         bool rightSideDragging;
         float resizeStartX, resizeStartWidth;
         Vector2 rightSideScroll;
@@ -504,7 +507,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             var rightSidebar = ActiveTool as IUvToolRightSidebar;
-            var widths = ResolveColumnWidths(BodyWidth, sideW, rightSideW, rightSidebar != null);
+            var widths = ResolveColumnWidths(BodyWidth, sideW, rightSideW, rightSidebar != null, canvasLeast);
             float handleW = SplitterWidth(BodyWidth, rightSidebar != null);
             float toolbarHeight = HubToolbarHeight;
             // Areas isolate content's minimum widths (toolbars, long labels and
@@ -519,7 +522,8 @@ namespace SashaRX.UnityMeshLab
             UiKeys.ViewUnderPointer(canvasRect.Contains(Event.current.mousePosition));
 
             // ── Left sidebar ���─
-            UiLandmarks.Column(leftRect);
+            // What is scrolled behind the foot is not on the screen for the guide, though it lies inside the sidebar.
+            UiLandmarks.Column(UiColumns.OverFoot(leftRect, sideFootHeight));
             GUILayout.BeginArea(leftRect);
             sideScroll = EditorGUILayout.BeginScrollView(sideScroll);
             // The sidebar is a settings column as wide as the user dragged it: its fields fit it (UiFields).
@@ -535,6 +539,8 @@ namespace SashaRX.UnityMeshLab
             finally { UiFields.EndColumn(outerColumn); }
             UiLandmarks.DrawnByWindow(true);
             EditorGUILayout.EndScrollView();
+            if (Event.current.type == EventType.Repaint) sideFootHeight = Mathf.Max(0f, leftRect.height - GUILayoutUtility.GetLastRect().yMax);
+            UiLandmarks.Column(leftRect);
             DrawSidebarFooter();
             GUILayout.EndArea();
 
@@ -553,7 +559,7 @@ namespace SashaRX.UnityMeshLab
                 canvasEntriesCollected = true;
             }
             using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar(canvasRect.width);
-            using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar();
+            using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar(canvasRect.width);
             canvas.InspectionShading = viewport.Mode;
 
             // The meshes' list stands at the right of the canvas, behind a divider the user drags: the tool's own
@@ -574,9 +580,9 @@ namespace SashaRX.UnityMeshLab
             float groupPanelW = showGroupPanel ? MeshGroupPanelWidth(canvasColumn, MeshGroupPanelWanted) : 0f;
             float canvasW = showGroupPanel ? MeshGroupCanvasWidth(canvasColumn, groupPanelW) : canvasColumn;
 
-            // The canvas and the list each stand in an area of their own, at the widths worked out above: a
-            // GUILayout group grows to its widest row (the status bar's fixed buttons), which pushed the list
-            // past the window's edge and cut it off. The slots are taken in the layout, their places read on
+            // The canvas, the bar under it and the list each stand in an area of their own, at the widths worked out
+            // above: a GUILayout group grows to its widest row (the bar's fixed buttons), which pushed the list past the
+            // window's edge and laid the canvas out past its column. The slots are taken in the layout, their places read on
             // Repaint and used by the events after it, so both passes draw the same.
             EditorGUILayout.BeginHorizontal(GUILayout.Width(canvasColumn), GUILayout.ExpandHeight(true));
             Rect canvasSlot = GUILayoutUtility.GetRect(canvasW, canvasW, 0f, float.MaxValue,
@@ -593,7 +599,8 @@ namespace SashaRX.UnityMeshLab
             }
             float slotTop = columnTop, slotHeight = Mathf.Max(0f, columnHeight);
 
-            GUILayout.BeginArea(new Rect(0f, slotTop, canvasW, slotHeight));
+            float barHeight = Mathf.Min(slotHeight, Mathf.Max(EditorStyles.toolbar.fixedHeight, EditorGUIUtility.singleLineHeight));
+            GUILayout.BeginArea(new Rect(0f, slotTop, canvasW, slotHeight - barHeight));
             EditorGUILayout.BeginVertical(GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
             if (canvas3D || UseGeometry2D)
             {
@@ -615,8 +622,10 @@ namespace SashaRX.UnityMeshLab
                 if (Event.current.type == EventType.Repaint) canvasArea = GUILayoutUtility.GetLastRect();
                 DrawCanvasModeSwitch(canvasArea);
             }
-            using (UiHoldMeter.Part("status bar")) DrawStatusBar();
             EditorGUILayout.EndVertical();
+            GUILayout.EndArea();
+            GUILayout.BeginArea(new Rect(0f, slotTop + slotHeight - barHeight, canvasW, barHeight));
+            using (UiHoldMeter.Part("status bar")) DrawStatusBar();
             GUILayout.EndArea();
 
             if (showGroupPanel && groupPanelW > 0f)
@@ -676,7 +685,14 @@ namespace SashaRX.UnityMeshLab
         internal static float SplitterWidth(float width, bool right)
             => Mathf.Min(6f, Mathf.Max(0, width) / (right ? 2 : 1));
 
-        internal static Vector3 ResolveColumnWidths(float width, float left, float right, bool hasRight)
+        // The least the canvas is left with by any divider.
+        const float DraggedCanvasLeast = 120f;
+
+        /// <summary>
+        /// The widths of the sidebar, the canvas and the right column (0 without one) in a window this wide. The right column
+        /// gives way first: the canvas keeps <paramref name="canvasLeast"/> while that column has more than its own least.
+        /// </summary>
+        internal static Vector3 ResolveColumnWidths(float width, float left, float right, bool hasRight, float canvasLeast = UiTheme.CanvasMinWidth)
         {
             float available = Mathf.Max(0, width - SplitterWidth(width, hasRight) * (hasRight ? 2 : 1));
             float minimum = hasRight ? 560f : 340f;
@@ -684,8 +700,8 @@ namespace SashaRX.UnityMeshLab
                 float scale = available / minimum;
                 return new Vector3(220 * scale, 120 * scale, hasRight ? 220 * scale : 0);
             }
-            left = Mathf.Clamp(left, 220, Mathf.Min(900, available - 120 - (hasRight ? 220 : 0)));
-            right = hasRight ? Mathf.Clamp(right, 220, Mathf.Min(700, available - left - 120)) : 0;
+            left = Mathf.Clamp(left, 220, Mathf.Min(900, available - DraggedCanvasLeast - (hasRight ? 220 : 0)));
+            right = hasRight ? Mathf.Clamp(right, 220, Mathf.Max(220, Mathf.Min(700, available - left - canvasLeast))) : 0;
             return new Vector3(left, available - left - right, right);
         }
 
@@ -694,8 +710,8 @@ namespace SashaRX.UnityMeshLab
             float available = width - SplitterWidth(width, hasRight) * (hasRight ? 2 : 1);
             // Growing the right panel must also be able to shrink an overwide
             // left panel, rather than leaving the right splitter stuck at its minimum.
-            float left = right ? Mathf.Min(columns.x, available - 120 - Mathf.Clamp(requested, 220, 700)) : requested;
-            return ResolveColumnWidths(width, left, right ? requested : columns.z, hasRight);
+            float left = right ? Mathf.Min(columns.x, available - DraggedCanvasLeast - Mathf.Clamp(requested, 220, 700)) : requested;
+            return ResolveColumnWidths(width, left, right ? requested : columns.z, hasRight, DraggedCanvasLeast);
         }
 
         void DrawResizeHandle(Rect r, bool right, Vector3 widths, bool hasRight)
@@ -714,7 +730,13 @@ namespace SashaRX.UnityMeshLab
             if (e.type == EventType.MouseDrag) {
                 float requested = resizeStartWidth + (right ? -1 : 1) * (e.mousePosition.x - resizeStartX);
                 var resolved = ResizeColumns(BodyWidth, widths, requested, right, hasRight);
-                sideW = resolved.x; if (hasRight) rightSideW = resolved.z;
+                sideW = resolved.x;
+                if (hasRight)
+                {
+                    rightSideW = resolved.z;
+                    // Left narrower by the user's own hand, the canvas stays so.
+                    canvasLeast = Mathf.Clamp(resolved.y, DraggedCanvasLeast, UiTheme.CanvasMinWidth);
+                }
                 e.Use(); Repaint();
             }
             if (e.rawType == EventType.MouseUp) {
@@ -843,7 +865,7 @@ namespace SashaRX.UnityMeshLab
                 };
                 var idleTextRect = new Rect(rect.x + 26f, rect.y,
                                             rect.width - 32f, rect.height);
-                string idleText = $"{last.title}  ·  {last.duration:0.0}s";
+                string idleText = last.title + "  ·  " + UiNumber.Of(last.duration, "0.0") + "s";
                 GUI.Label(idleTextRect, idleText, idleStyle);
                 return;
             }
@@ -860,7 +882,7 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(detail) && !string.IsNullOrEmpty(snap.phase)
                 && detail.StartsWith(snap.phase, System.StringComparison.Ordinal))
                 detail = null;
-            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested,
+            DrawWorkRow(rect, primary, detail, snap.fraction, UiNumber.Of(snap.Elapsed, "0.0") + "s", snap.cancelable, snap.cancelRequested,
                 CancelTooltip(UiEscapeStop.Works), UvProgress.RequestCancel);
             // An unknown fraction is a band that moves: keep it moving.
             if (snap.fraction < 0f) Repaint();
@@ -977,10 +999,16 @@ namespace SashaRX.UnityMeshLab
         string VersionText()
         {
             string text = WindowTitle + " v" + Uv2DataAsset.ToolVersionStr;
-            if (!string.IsNullOrEmpty(windowDebugTag))
+            if (!string.IsNullOrEmpty(windowDebugTag) && !IsVersion(windowDebugTag, Uv2DataAsset.ToolVersionStr))
                 text += " [" + windowDebugTag + "]";
             return text;
         }
+
+        /// <summary>
+        /// The tag of the package's folder is the version itself, whole or cut short, and no commit: written after it, the
+        /// version would stand there twice.
+        /// </summary>
+        internal static bool IsVersion(string tag, string version) => version.StartsWith(tag, StringComparison.Ordinal);
 
         static string BuildWindowDebugTag()
         {
@@ -1088,7 +1116,7 @@ namespace SashaRX.UnityMeshLab
                 UiLandmarks.Mark(CanvasModeLabels[i], CanvasModeTooltips[i], half);
             }
             if (Event.current.type == EventType.Repaint)
-                GUI.Label(new Rect(rect.xMax + 6, rect.y + 4, 60, 16), "Tab", new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
+                GUI.Label(new Rect(rect.xMax + 6, rect.y + 4, 60, 16), "Tab key", new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
         }
 
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
@@ -1098,9 +1126,11 @@ namespace SashaRX.UnityMeshLab
 
         static readonly string[] PlanarViews = { "UV layout", "XY", "XZ", "YZ" };
 
-        void DrawInspectionToolbar()
+        readonly UiToolbarRows inspectionRows = new UiToolbarRows();
+
+        void DrawInspectionToolbar(float width)
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            inspectionRows.Begin(width);
             // Offer only the shading modes the shown meshes actually have data for; the
             // active mode stays listed (and visibly unsupported) instead of vanishing.
             var modes = new List<MeshViewport3D.Shading>();
@@ -1134,18 +1164,20 @@ namespace SashaRX.UnityMeshLab
                 Repaint();
             }
             inspectMesh = UiToolbar.Toggle(inspectMesh, "Inspect", "List what a mesh holds: its size, channels, submeshes and bounds. Ctrl+click a surface to choose the mesh.", 55f);
+            inspectionRows.Next();
             DrawUvQualityButton();
+            inspectionRows.Next();
             if (!canvas3D) planarProjection = UiToolbar.Popup(planarProjection, PlanarViews, "Flat view",
                 "The UV layout, or the model seen straight from the front, the top or the side.", 85f);
+            inspectionRows.Next();
             if (UseGeometry2D && !canvas3D && planarProjection == 0)
                 GUILayout.Label("UV layout unavailable · XY geometry", EditorStyles.miniLabel);
             else if (!canvas3D && planarProjection == 0) {
                 int mapped = presentOf[(int)MeshViewport3D.Shading.UV0 + Mathf.Clamp(ctx.PreviewUvChannel, 0, 7)];
                 if (mapped < viewportItems.Count) GUILayout.Label($"UV{ctx.PreviewUvChannel}: {mapped}/{viewportItems.Count} meshes", EditorStyles.miniLabel);
             }
-            GUILayout.FlexibleSpace();
-            EditorGUILayout.EndHorizontal();
-            if (canvas3D || UseGeometry2D) topologyPreview.Toolbar(viewportItems, viewport);
+            if (inspectionRows.End()) Repaint();
+            if (canvas3D || UseGeometry2D) topologyPreview.Toolbar(viewportItems, viewport, width);
             DrawUvQualityPanel();
             if (!inspectMesh || viewportItems.Count == 0) return;
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
@@ -1253,7 +1285,9 @@ namespace SashaRX.UnityMeshLab
                 Material[] materials = null;
                 if (e.renderer != null) materials = MeshViewport3D.IsMaterialMode(viewport.Mode)
                     ? OriginalPreviewMaterials(e.renderer) : e.renderer.sharedMaterials;
-                viewportItems.Add(new MeshViewport3D.Item(mesh, matrix, materials));
+                // A tab's preview on the model (Baking's result) is seen here as in the Scene view, whose materials the item
+                // wears already: without its colours they paint the model white.
+                viewportItems.Add(new MeshViewport3D.Item(mesh, matrix, materials) { Worn = PreviewMeshSwaps.Worn(e, mesh) });
 
                 viewportEntries.Add(e);
             }
@@ -1527,7 +1561,7 @@ namespace SashaRX.UnityMeshLab
             if (items.Count == 0)
             {
                 EditorGUI.DrawRect(rect, viewport.Background);
-                GUI.Label(rect, "No meshes for this LOD.", new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter });
+                GUI.Label(rect, UvCanvasView.EmptyWords(ctx), new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true });
             }
             else
             {
