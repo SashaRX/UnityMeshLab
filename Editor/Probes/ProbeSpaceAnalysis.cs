@@ -550,8 +550,16 @@ namespace SashaRX.UnityMeshLab
                 return;
             var center = mean + along * ((aMin + aMax) * .5f) + axis * ((tMin + tMax) * .5f);
             center.y = (yMin + yMax) * .5f;
+            // The room's side: where a zone's enclosed air stands within reach of the plane. With such air on both sides (the
+            // wall's far side is over the same zone's floor) the side that holds more of it, so that the lights of one window
+            // look into the same room whichever way their cells turned the plane's axis.
+            float side = 0f;
+            int cellAt = -1, most = 0;
+            var pointAt = center;
             foreach (float sign in new[] { 1f, -1f })
             {
+                int first = -1, count = 0;
+                var at = center;
                 for (int k = 2; k <= 12; k++)
                 {
                     var point = center + axis * (sign * k * grid.CellSize);
@@ -559,26 +567,38 @@ namespace SashaRX.UnityMeshLab
                         break;
                     if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
                         continue;
-                    // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
-                    if (!grid.TryCell(point + axis * (sign * .5f), out int inside))
-                        break;
-                    // Glass between two rooms is a partition, glass without the wall at its ends is furniture (a cabinet door).
-                    if (glazed && (RoomAlong(center, -axis * sign) || !Framed(center, along, width)))
-                        return;
-                    leak.opening = true;
-                    leak.glazed = glazed;
-                    leak.inward = axis * sign;
-                    leak.roomZone = ZoneBelow[cell];
-                    leak.floor = FloorBelow(inside);
-                    leak.center = center;
-                    leak.along = along;
-                    leak.width = width;
-                    leak.bottom = yMin - grid.CellSize * .5f;
-                    leak.top = yMax + grid.CellSize * .5f;
-                    leak.window = leak.bottom - leak.floor > WindowSill;
-                    return;
+                    if (first < 0)
+                    {
+                        first = cell;
+                        at = point;
+                    }
+                    count++;
                 }
+                // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
+                if (first < 0 || !grid.TryCell(at + axis * (sign * .5f), out _) || count <= most)
+                    continue;
+                side = sign;
+                cellAt = first;
+                pointAt = at;
+                most = count;
             }
+            if (cellAt < 0)
+                return;
+            grid.TryCell(pointAt + axis * (side * .5f), out int inside);
+            // Glass between two rooms is a partition, glass without the wall at its ends is furniture (a cabinet door).
+            if (glazed && (RoomAlong(center, -axis * side) || !Framed(center, along, width)))
+                return;
+            leak.opening = true;
+            leak.glazed = glazed;
+            leak.inward = axis * side;
+            leak.roomZone = ZoneBelow[cellAt];
+            leak.floor = FloorBelow(inside);
+            leak.center = center;
+            leak.along = along;
+            leak.width = width;
+            leak.bottom = yMin - grid.CellSize * .5f;
+            leak.top = yMax + grid.CellSize * .5f;
+            leak.window = leak.bottom - leak.floor > WindowSill;
         }
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
