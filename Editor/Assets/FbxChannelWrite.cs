@@ -1734,6 +1734,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // The bytes copied, the settings written beside them: one import (FbxTempImport).
                 File.Copy(Path.GetFullPath(sourceFbxPath), Path.GetFullPath(tempPath));
+                // A read-only source's copy would stay in the project: Windows does not delete it.
+                File.SetAttributes(Path.GetFullPath(tempPath), FileAttributes.Normal);
                 FbxExport.ReimportWithoutSidecars(tempPath, () => FbxTempImport.Import(tempPath, sourceFbxPath, default));
 
                 var baselines = new Dictionary<string, Uv1Baseline>(StringComparer.Ordinal);

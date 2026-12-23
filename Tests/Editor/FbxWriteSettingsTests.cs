@@ -535,6 +535,23 @@ namespace SashaRX.UnityMeshLab.Tests
             using (var saved = FbxSourceDocument.Load(probe)) Assert.IsTrue(saved.EmbedsMedia);
         }
 
+        // Windows does not delete a read-only file: the document's own copy must not be one.
+        [Test]
+        public void AReadOnlyFileIsReadAndItsScratchFolderGoesWithTheDocument()
+        {
+            string source = Source(true, embedded: true);
+            string[] Scratch() => Directory.GetDirectories(Path.GetTempPath(), "meshlab-fbx-*");
+            var before = Scratch();
+            File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+            try
+            {
+                FbxSourceDocument.Load(source).Dispose();
+                CollectionAssert.IsEmpty(Scratch().Except(before));
+                Assert.AreNotEqual(0, (int)(File.GetAttributes(source) & FileAttributes.ReadOnly), "the file itself stays read-only");
+            }
+            finally { File.SetAttributes(source, FileAttributes.Normal); }
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void ExternalSourceVariantKeepsOriginalMediaAfterScratchDisposal(bool binary)

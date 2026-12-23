@@ -53,6 +53,8 @@ namespace SashaRX.UnityMeshLab
             {
                 string input = Path.Combine(scratch, "input.fbx");
                 File.Copy(path, input);
+                // The copy of a read-only file is read-only too, and Windows would not delete it with the folder.
+                File.SetAttributes(input, FileAttributes.Normal);
                 Binary = IsBinary(input);
 
                 Manager = FbxManager.Create();
@@ -627,7 +629,11 @@ namespace SashaRX.UnityMeshLab
         void DeleteScratch()
         {
             try { if (Directory.Exists(scratch)) Directory.Delete(scratch, true); }
-            catch (IOException) { /* a leftover temp folder is harmless */ }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                // A leftover temp folder is harmless, and what the document was read for is done.
+                UvtLog.Verbose($"[FBX Export] The scratch folder '{scratch}' is left behind: {error.Message}");
+            }
         }
     }
 
