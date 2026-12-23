@@ -107,6 +107,21 @@ namespace SashaRX.UnityMeshLab
             return paths;
         }
 
+        /// <summary>The `.fbx` asset paths under the meshes of <paramref name="root"/>'s MeshFilters.</summary>
+        internal static List<string> FbxPaths(GameObject root)
+        {
+            var paths = new List<string>();
+            if (root == null) return paths;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+            {
+                if (mf.sharedMesh == null) continue;
+                string p = AssetDatabase.GetAssetPath(mf.sharedMesh);
+                if (IsFbxPath(p) && seen.Add(p)) paths.Add(p);
+            }
+            return paths;
+        }
+
         /// <summary>True for a non-empty path ending in `.fbx` (any case).</summary>
         internal static bool IsFbxPath(string path)
             => !string.IsNullOrEmpty(path) && path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase);
