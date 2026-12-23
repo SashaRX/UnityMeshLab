@@ -115,7 +115,7 @@ namespace SashaRX.UnityMeshLab
             : result.Layout.Points.Count == 0 ? "Open space: not checked, there was no place to measure (nothing seen in the region but colliders, or no ground)."
             : $"Open space: checked only at {UiNumber.Of(result.Outdoor.Settings.MeasureHeight, "0.#")} m over the ground every "
               + $"{UiNumber.Of(result.Outdoor.Settings.MeasureStep, "0.#")} m, with the rooms' "
-              + "probes (those calculated with it, else the draft's); probes of other groups in the scene are not taken in, and how bright the light is is not compared.";
+              + "probes (those calculated with it, else the draft's); probes of other groups in the scene are not taken in, and the brightness of the light is not compared.";
 
         public static bool IsProblem(ProbeUsePoint point, float leakThreshold) => !point.inside || point.leak > leakThreshold;
 
@@ -207,22 +207,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Rooms with a remark and maybe no problem point: an opening into floor filed under no room; of a room-by-room run,
-        // not calculated or nearly empty.
-        public static List<(string room, string note)> RoomNotes(ProbeRunResult result)
+        // not calculated or nearly empty. `at`: the place the remark is about, null where the run keeps none.
+        public static List<(string room, string note, Vector3? at)> RoomNotes(ProbeRunResult result)
         {
-            var notes = new List<(string room, string note)>();
+            var notes = new List<(string room, string note, Vector3? at)>();
             var space = result.Analysis;
             if (space != null && result.Rooms == null)
             {
                 foreach (var exit in space.Exits)
                     notes.Add((space.Zones[exit.zoneA].name, $"an opening at {exit.bounds.center.ToString("F1", CultureInfo.InvariantCulture)} into floor filed under no room: probes on this side only; "
-                        + "take the part behind it as a room (its name in Scene Rules, or a Rooms area) to calculate it"));
+                        + "take the part behind it as a room (its name in Scene Rules, or a Rooms area) to calculate it", exit.bounds.center));
                 foreach (var zone in space.Zones.Where(zone => zone.selected))
                 {
-                    if (result.Accepted.Count(candidate => candidate.zone == zone.name) >= FewProbes)
+                    int own = result.Accepted.Count(candidate => candidate.zone == zone.name);
+                    if (own >= FewProbes)
                         continue;
-                    string start = zone.hasFreeSeed && zone.hasReachSeed ? "" : " (no place to start from inside its box: no floor with room over it)";
-                    notes.Add((zone.name, "fewer than four probes: the room cannot be entered or its probes fall outside its box" + start));
+                    notes.Add((zone.name, zone.hasFreeSeed && zone.hasReachSeed
+                        ? "fewer than four probes: the room cannot be entered or its probes fall outside its box"
+                        : (own == 0 ? "no probes" : own == 1 ? "1 probe" : own + " probes") + ": no place for the player to stand was found in it. Fine for a closed-off "
+                          + "space; if the player gets in there, its floor needs a collider.", zone.bounds.center));
                 }
             }
             if (result.Rooms == null)
@@ -230,9 +233,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var room in result.Rooms)
             {
                 if (room.Error != null)
-                    notes.Add((room.Zone, "not calculated: " + room.Error));
+                    notes.Add((room.Zone, "not calculated: " + room.Error, null));
                 else if (result.Accepted.Count(candidate => candidate.zone == room.Zone) < FewProbes)
-                    notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off"));
+                    notes.Add((room.Zone, "fewer than four probes: the room cannot be entered or is switched off", null));
             }
             return notes;
         }

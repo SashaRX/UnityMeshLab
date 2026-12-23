@@ -231,7 +231,31 @@ namespace SashaRX.UnityMeshLab
             // Measured at the end of the open space on the probes of both halves.
             joined.Quality = openSpace.Quality;
             joined.QualityCheck = openSpace.QualityCheck;
+            if (openSpace.Quality != null)
+            {
+                joined.Layout.Points = InWholeSet(Layout.Points, openSpace.Quality).Concat(openSpace.Layout.Points).ToList();
+                joined.Layout.CountPoints(new ProbeLayoutSettings().LeakThreshold);
+            }
             return joined;
+        }
+
+        // The rooms' places as the whole set's measure found them. They were measured with the rooms' probes alone, before the open
+        // space's stood beside them: a place at a doorway outside those is inside by now, and is nothing to look at. The measure
+        // takes in every place of the player in the rooms, so one it names no fault at stands inside with no leak; an object's point
+        // is measured otherwise there and stays. Copies: the rooms' own half keeps its points as they came out.
+        private static IEnumerable<ProbeUsePoint> InWholeSet(IEnumerable<ProbeUsePoint> places, ProbeQualityReport quality)
+        {
+            var faults = new Dictionary<Vector3, (string zone, bool inside, float leak)>(ExactVector3Comparer.Instance);
+            foreach (var problem in quality.Problems)
+                if (!problem.receiver.IsObject)
+                    faults[problem.receiver.position] = (problem.receiver.zone, problem.inside, problem.leak);
+            return places.Select(place =>
+            {
+                if (place.name != null)
+                    return place;
+                bool fault = faults.TryGetValue(place.position, out var found) && found.zone == place.zone;
+                return new ProbeUsePoint { position = place.position, zone = place.zone, inside = !fault || found.inside, leak = fault ? found.leak : 0f };
+            });
         }
     }
 
@@ -1292,10 +1316,7 @@ namespace SashaRX.UnityMeshLab
                 var fault = faults.TryGetValue(place.position, out var found) ? found : (inside: true, leak: 0f);
                 return new ProbeUsePoint { position = place.position, zone = OutdoorZone, inside = fault.inside, leak = fault.leak };
             }).ToList();
-            report.Outside = report.Points.Count(point => !point.inside);
-            report.Leaking = report.Points.Count(point => point.inside && point.leak > 0f);
-            report.MaxLeak = report.Points.Count > 0 ? report.Points.Max(point => point.leak) : 0f;
-            report.MeanLeak = report.Points.Count > 0 ? report.Points.Average(point => point.leak) : 0f;
+            report.CountPoints(0f);
         }
 
         // The check of the open space: its places against the open space's probes and the rooms' around them, tetrahedralized
