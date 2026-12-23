@@ -172,6 +172,16 @@ namespace SashaRX.UnityMeshLab.Tests
             var prefab = new PrefabStep(true);
             StringAssert.Contains("makes no prefab", PrepareStepWords.Does(prefab, new[] { PrepareTargetKind.SceneObject }));
             StringAssert.Contains("beside the FBX", PrepareStepWords.Does(prefab, new[] { PrepareTargetKind.ModelAsset }));
+            // Static is said where the recipe sets it, and only there.
+            foreach (var kinds in new[]
+                     {
+                         new PrepareTargetKind[0], new[] { PrepareTargetKind.ModelAsset }, new[] { PrepareTargetKind.PrefabAsset }, new[] { PrepareTargetKind.SceneObject },
+                         new[] { PrepareTargetKind.ModelAsset, PrepareTargetKind.PrefabAsset },
+                     })
+            {
+                StringAssert.Contains("Static", PrepareStepWords.Does(prefab, kinds));
+                StringAssert.DoesNotContain("Static", PrepareStepWords.Does(new PrefabStep(), kinds));
+            }
             StringAssert.Contains("no preset", PrepareStepWords.Does(new PresetStep(null), new PrepareTargetKind[0]));
             foreach (var step in new PrepareRecipe { colliderSurfaces = false }.Steps())
                 Assert.IsNotEmpty(PrepareStepWords.Does(step, new PrepareTargetKind[0]), step.Name);

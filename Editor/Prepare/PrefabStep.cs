@@ -42,6 +42,9 @@ namespace SashaRX.UnityMeshLab
             this.lodComponents = (lodComponents ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n.Trim()).Distinct().ToList();
         }
 
+        /// <summary>Whether the hierarchy is marked Static: what must move is not to be.</summary>
+        internal bool MakesStatic => makeStatic;
+
         public string Name => StepName;
 
         public string Purpose => "Makes a prefab next to the FBX: it holds the colliders and what is set on the model's objects. "
