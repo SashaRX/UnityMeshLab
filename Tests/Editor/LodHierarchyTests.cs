@@ -190,6 +190,94 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APartLeftOutForItsFewerLodsStaysOutOfARebuild()
+        {
+            var (root, frame, slat0, _) = Bench();
+            var lg = LodHierarchy.CreateByName(root, false, out _, out _, out _);
+
+            foreach (bool recursive in new[] { false, true })
+            {
+                Assert.AreEqual(3, LodHierarchy.RebuildFromNames(lg, recursive, keepDistances: true));
+                var lods = lg.GetLODs();
+                for (int i = 0; i < 3; i++)
+                    CollectionAssert.AreEqual(new[] { frame[i] }, lods[i].renderers, "in LOD0 alone the slats would be gone from LOD1 on");
+                Assert.IsTrue(slat0[0].enabled && slat0[1].enabled);
+            }
+        }
+
+        [Test]
+        public void ANewPartWithALodForEveryLevelGoesInSwitchedOn()
+        {
+            var root = Node("Crate", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var lid0 = Node("Lid_LOD0", root.transform, Tris(2)).GetComponent<Renderer>();
+            var lid1Node = Node("Lid_LOD1", root.transform, Tris(1));
+            var lid1 = lid1Node.GetComponent<Renderer>();
+            lid1.enabled = false;
+            lid1Node.SetActive(false);
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(2, LodHierarchy.RebuildFromNames(lg, false, keepDistances: true));
+            CollectionAssert.AreEquivalent(new[] { body0, lid0 }, lg.GetLODs()[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { body1, lid1 }, lg.GetLODs()[1].renderers);
+            Assert.IsTrue(lid1.enabled && lid1Node.activeSelf, "switched off it would leave the lid out of LOD1");
+        }
+
+        [Test]
+        public void ARebuildLeavesTheMeshesOfALodGroupFurtherDownToIt()
+        {
+            var root = Node("Cabinet", null);
+            var body0 = Node("Body_LOD0", root.transform, Tris(4)).GetComponent<Renderer>();
+            var body1 = Node("Body_LOD1", root.transform, Tris(2)).GetComponent<Renderer>();
+            var door = Node("Door", root.transform);
+            var door0 = Node("Door_LOD0", door.transform, Tris(4)).GetComponent<Renderer>();
+            var door1 = Node("Door_LOD1", door.transform, Tris(2)).GetComponent<Renderer>();
+            door.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { door0 }), new LOD(.2f, new[] { door1 }) });
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { body0 }), new LOD(.1f, new[] { body1 }) });
+
+            Assert.AreEqual(2, LodHierarchy.RebuildFromNames(lg, recursive: true));
+            CollectionAssert.AreEqual(new[] { body0 }, lg.GetLODs()[0].renderers, "the door switches by its own LODGroup alone");
+            CollectionAssert.AreEqual(new[] { body1 }, lg.GetLODs()[1].renderers);
+        }
+
+        [Test]
+        public void ARebuildKeepsTheCarriedLodOfAPartBesideAnotherOfItsName()
+        {
+            string folder = AssetDatabase.GUIDToAssetPath(
+                AssetDatabase.CreateFolder("Assets", "__MeshLabLodHierarchyTests_" + System.Guid.NewGuid().ToString("N")));
+            try
+            {
+                var root = Node("Set", null);
+                var bodies = new List<Renderer[]>();
+                foreach (int lods in new[] { 2, 3 })
+                {
+                    var part = Node("Part" + lods, null);
+                    for (int i = 0; i < lods; i++) Node("Body_LOD" + i, part.transform, Tris(4 - i));
+                    var prefab = PrefabUtility.SaveAsPrefabAsset(part, $"{folder}/{part.name}.prefab");
+                    var placed = (GameObject)PrefabUtility.InstantiatePrefab(prefab, root.transform);
+                    scratch.Add(placed);
+                    bodies.Add(placed.GetComponentsInChildren<Renderer>());
+                }
+                var lg = LodHierarchy.CreateByName(root, true, out int levels, out _, out _);
+                Assert.AreEqual(3, levels);
+                var last = new[] { bodies[0][1], bodies[1][2] };
+                CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers);
+
+                LodHierarchy.RebuildFromNames(lg, recursive: true, keepDistances: true);
+                CollectionAssert.AreEquivalent(last, lg.GetLODs()[2].renderers, "the other part's Body_LOD2 is none of this one's");
+            }
+            finally
+            {
+                foreach (var o in scratch) if (o is GameObject go && go != null) Object.DestroyImmediate(go);
+                scratch.RemoveAll(o => o is GameObject);
+                AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
+        [Test]
         public void CreateByNameOfTheMeshesCountedLeavesEverythingElse()
         {
             var root = Node("Cabinet", null);
@@ -651,6 +739,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Chair_01_LOD1", root.transform.GetChild(1).name);
             Assert.AreEqual("Chair_01_LOD2", root.transform.GetChild(0).name);
             Assert.IsNotNull(root.transform.Find("Chair_COL"), "collision children keep their name");
+        }
+
+        [Test]
+        public void ARootMeshMovedToAChildIsInTheGroupThatShowsOnlyMeshesFurtherDown()
+        {
+            var root = Node("Chair", null, Tris(5));
+            var seat = Node("Seat", root.transform);
+            var seat0 = Node("Seat_LOD0", seat.transform, Tris(2)).GetComponent<Renderer>();
+            var seat1 = Node("Seat_LOD1", seat.transform, Tris(1)).GetComponent<Renderer>();
+            var lg = root.AddComponent<LODGroup>();
+            lg.SetLODs(new[] { new LOD(.5f, new[] { seat0 }), new LOD(.1f, new[] { seat1 }) });
+
+            LodHierarchy.MoveRootMeshToChild(root);
+            LodHierarchy.RebuildFromNames(lg, recursive: false, keepDistances: true);
+
+            var moved = root.transform.Find("Chair_LOD0").GetComponent<Renderer>();
+            CollectionAssert.AreEquivalent(new[] { seat0, moved }, lg.GetLODs()[0].renderers);
+            CollectionAssert.AreEqual(new[] { seat1 }, lg.GetLODs()[1].renderers);
         }
 
         [Test]
