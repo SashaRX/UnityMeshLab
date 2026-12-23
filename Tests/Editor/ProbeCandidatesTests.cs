@@ -584,5 +584,45 @@ namespace SashaRX.UnityMeshLab.Tests
 
         private static ProbeSpaceAnalysis Space(ProbeTestGeometry scene, bool closedDoor) =>
             ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
-    }
+
+        private static ProbeSpaceLeak Light(float along, float bottom, float width, float height, int room = 0, float depth = 0f, bool glazed = false) => new ProbeSpaceLeak
+        {
+            opening = true, window = bottom > .3f, glazed = glazed, roomZone = room, inward = Vector3.forward, along = Vector3.right,
+            center = new Vector3(along, bottom + height * .5f, depth), width = width, bottom = bottom, top = bottom + height,
+            bounds = new Bounds(new Vector3(along, bottom + height * .5f, depth), new Vector3(width, height, .1f)), cells = 1,
+        };
+
+        // A window of two sashes beside a mullion with a transom light over them is one opening for the light, with one set of
+        // jamb probes: read as three, a real level's window held 16 probes.
+        [Test]
+        public void TheLightsOfOneWindowAreOneOpening()
+        {
+            var whole = ProbeCandidateGenerator.WholeOpenings(new[]
+            {
+                Light(-.4f, 1f, .64f, 1.12f), Light(.36f, 1f, .56f, 1.12f), Light(-.04f, 2.28f, 1.36f, .48f),
+            });
+            Assert.AreEqual(1, whole.Count, "Two sashes and the transom light over them are one window");
+            Assert.AreEqual(1.36f, whole[0].width, 1e-4f);
+            Assert.AreEqual(1f, whole[0].bottom, 1e-4f);
+            Assert.AreEqual(2.76f, whole[0].top, 1e-4f);
+            Assert.AreEqual(-.04f, whole[0].center.x, 1e-4f);
+            Assert.IsTrue(whole[0].window);
+        }
+
+        [Test]
+        public void WindowsApartStayApart()
+        {
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(1.2f, 1f, .6f, 1.2f) }).Count, "A pier between two windows");
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(0f, 3.6f, .6f, 1.2f) }).Count, "The window of the storey above");
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, room: 1) }).Count, "Another room's window");
+            Assert.AreEqual(2, ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f), Light(.7f, 1f, .6f, 1.2f, depth: 1f) }).Count, "A window in another wall");
+        }
+
+        // A light with no glass beside a glazed one lets the light through: the window is not glazed as a whole.
+        [Test]
+        public void AWindowIsGlazedOnlyWhenEveryLightIs()
+        {
+            Assert.IsFalse(ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f) })[0].glazed);
+            Assert.IsTrue(ProbeCandidateGenerator.WholeOpenings(new[] { Light(0f, 1f, .6f, 1.2f, glazed: true), Light(.7f, 1f, .6f, 1.2f, glazed: true) })[0].glazed);
+        }    }
 }

@@ -1192,6 +1192,7 @@ namespace SashaRX.UnityMeshLab
         private static void AddOutsideOpenings(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeCandidateSettings settings,
             List<ProbeCandidate> candidates, ProbeGroupSpans spans)
         {
+            var open = new List<ProbeSpaceLeak>();
             foreach (var leak in space.Leaks.Where(leak => leak.opening).Concat(space.Glazed))
             {
                 // Glass that never opens or breaks is a wall, as a door's leaf that never opens: no probes at it.
@@ -1201,6 +1202,10 @@ namespace SashaRX.UnityMeshLab
                 // Door_08_Static entrances got 4 to 8 probes each, on both faces), as a portal between rooms is.
                 if (!leak.glazed && LeafCloses(leak, geometry, sources, spans))
                     continue;
+                open.Add(leak);
+            }
+            foreach (var leak in WholeOpenings(open))
+            {
                 var heights = new[]
                 {
                     (ProbeCandidatePurpose.WindowLow, leak.bottom + settings.Offset),
@@ -1235,6 +1240,72 @@ namespace SashaRX.UnityMeshLab
                     }
                 }
             }
+        }
+
+        // A window's bar, between two of its lights: openings of one wall no further apart are one window.
+        internal const float WindowBar = .25f;
+
+        // The openings as the light passes them: the lights of one window (its sashes beside a mullion, the transom light over
+        // them, the frame read once more as a whole) are one opening over them all, with one set of jamb probes, not a set per
+        // light (a real level's two-sash window with a transom light held 16 probes in a box 0.7 × 1.3 × 1.4 m). Lights are of
+        // one window when they are in one room's wall, in one plane, and no further apart in it than a bar, along and up.
+        // The joined opening is glazed only when every light is, a window only when every light is.
+        internal static List<ProbeSpaceLeak> WholeOpenings(IReadOnlyList<ProbeSpaceLeak> openings)
+        {
+            var sets = new DisjointSet(openings.Count);
+            for (int a = 0; a < openings.Count; a++)
+                for (int b = a + 1; b < openings.Count; b++)
+                    if (OneWindow(openings[a], openings[b]))
+                        sets.Union(a, b);
+            var whole = new List<ProbeSpaceLeak>();
+            for (int first = 0; first < openings.Count; first++)
+            {
+                if (sets.Find(first) != first)
+                    continue;
+                var parts = Enumerable.Range(first, openings.Count - first).Where(index => sets.Find(index) == first).Select(index => openings[index]).ToList();
+                if (parts.Count == 1)
+                {
+                    whole.Add(parts[0]);
+                    continue;
+                }
+                // In the frame of the largest light: the others lie in its plane.
+                var main = parts[0];
+                foreach (var part in parts)
+                    if (part.width * (part.top - part.bottom) > main.width * (main.top - main.bottom))
+                        main = part;
+                float from = float.MaxValue, to = float.MinValue;
+                var bounds = main.bounds;
+                foreach (var part in parts)
+                {
+                    float at = Vector3.Dot(part.center - main.center, main.along);
+                    from = Mathf.Min(from, at - part.width * .5f);
+                    to = Mathf.Max(to, at + part.width * .5f);
+                    bounds.Encapsulate(part.bounds);
+                }
+                float bottom = parts.Min(part => part.bottom), top = parts.Max(part => part.top);
+                var center = main.center + main.along * ((from + to) * .5f);
+                center.y = (bottom + top) * .5f;
+                whole.Add(new ProbeSpaceLeak
+                {
+                    bounds = bounds, cells = parts.Sum(part => part.cells), zone = main.zone, opening = main.opening,
+                    window = parts.All(part => part.window), glazed = parts.All(part => part.glazed),
+                    inward = main.inward, roomZone = main.roomZone, floor = main.floor, center = center, along = main.along,
+                    width = to - from, bottom = bottom, top = top,
+                });
+            }
+            return whole;
+        }
+
+        private static bool OneWindow(ProbeSpaceLeak a, ProbeSpaceLeak b)
+        {
+            if (a.roomZone != b.roomZone || Vector3.Dot(a.inward, b.inward) < .95f)
+                return false;
+            var between = b.center - a.center;
+            if (Mathf.Abs(Vector3.Dot(between, a.inward)) > WindowBar)
+                return false;
+            float apart = Mathf.Abs(Vector3.Dot(between, a.along)) - (a.width + b.width) * .5f;
+            float over = Mathf.Max(a.bottom, b.bottom) - Mathf.Min(a.top, b.top);
+            return apart <= WindowBar && over <= WindowBar;
         }
 
         // A window is no corner of the room and no piece of furniture: the corners of its reveal (the sill and the lintel between
