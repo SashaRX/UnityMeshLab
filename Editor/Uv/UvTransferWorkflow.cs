@@ -2473,16 +2473,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         void ApplyUv2ToFbx() => ctx.Assets.ApplyUv2Public();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportFbxPublic(bool overwriteSource, FbxExportIntent intent) => ctx.Assets.ExportFbxPublic(overwriteSource, intent);
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ApplyUv2Public() => ctx.Assets.ApplyUv2Public();
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx() => ctx.Assets.ExportVertexColorsToFbx();
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportVertexColorsToFbx(string path, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
             => ctx.Assets.ExportVertexColorsToFbx(path, entries, uvChannelOverride);
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public bool ExportVertexColorsToFbxAs(string sourcePath, string outputPath, IEnumerable<MeshEntry> entries, int uvChannelOverride = -1)
             => ctx.Assets.ExportVertexColorsToFbxAs(sourcePath, outputPath, entries, uvChannelOverride);
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportIsolatedChannelsToFbx(string path, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
             => ctx.Assets.ExportIsolatedChannelsToFbx(path, entries, intent);
 
