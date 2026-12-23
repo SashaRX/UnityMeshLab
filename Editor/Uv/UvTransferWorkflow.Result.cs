@@ -450,7 +450,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Before the tab itself takes another model: true when nothing unsaved is held or the user lets it go.</summary>
-        bool MayDropResult() => !HoldsResult || UiDialogs.Ask("New UV2 not saved",
+        internal bool MayDropResult() => !HoldsResult || UiDialogs.Ask("New UV2 not saved",
             "This model has new lightmap UVs that are not saved. Drop them and go on?", "Drop Them", CancelButton);
     }
 }

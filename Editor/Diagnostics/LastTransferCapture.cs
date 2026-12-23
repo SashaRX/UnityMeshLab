@@ -20,6 +20,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal const string NoCapture = "There is no capture yet: tick Capture the next UV2 run, then run UV2 Transfer.";
+        internal const string NoOtherLods = "The captured model has no other LODs, so the run has no transfer to replay.";
+        internal const string NothingToReplay = "This capture has no finished run: tick Capture the next UV2 run, then run UV2 Transfer.";
         internal const string NoFinishedRun = "The last capture has no finished run: tick Capture the next UV2 run, then run UV2 Transfer.";
 
         string path;
@@ -96,8 +98,9 @@ namespace SashaRX.UnityMeshLab
                 if (Current == null) return null;
                 if (Current.error != null) return "The last capture cannot be read: " + Current.error + ".";
                 string made = Current.made.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
+                if (Current.run == TransferCaseCapture.ModelOnly) return $"Last capture: {made}, the model as it was, no run in it.";
                 return Current.pairs == 0
-                    ? $"Last capture: {made}, the model as it was, no run in it."
+                    ? $"Last capture: {made}, a run on a model with no other LODs."
                     : $"Last capture: {made}, a run with {Current.finished} of {Current.pairs} transfers finished.";
             }
         }
@@ -110,6 +113,7 @@ namespace SashaRX.UnityMeshLab
                 if (reading) return "Wait until the last capture is read.";
                 if (Current == null) return NoCapture;
                 if (Current.error != null) return "The last capture cannot be read: " + Current.error + ".";
+                if (Current.pairs == 0 && Current.run != TransferCaseCapture.ModelOnly) return NoOtherLods;
                 return Current.finished == 0 ? NoFinishedRun : null;
             }
         }

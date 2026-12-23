@@ -167,6 +167,11 @@ namespace SashaRX.UnityMeshLab
         public bool SewCutUvShells;
 
         internal bool CaptureNextTransfer;
+        /// <summary>
+        /// A sweep runs with settings of its own in this context: UV2 Transfer, opened meanwhile, neither loads nor
+        /// keeps settings and takes no change of them until it is over.
+        /// </summary>
+        internal bool SettingsLent;
         internal TransferCaseCapture DiagnosticCapture;
 
         /// <summary>

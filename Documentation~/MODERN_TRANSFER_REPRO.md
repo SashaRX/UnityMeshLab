@@ -84,7 +84,7 @@ preparation, across six transfer methods. It also includes the seven analytic
 controls. Each real pair gets its own source atlas. The explicit 1:1 source
 texture metric is a controlled comparison: material/texture dependencies are
 not copied, and this does not reproduce the original scene's material metrics
-or UI auto-tune. Use **Capture next run** in the actual project when those
+or UI auto-tune. Use **Capture the next UV2 run** in the actual project when those
 settings matter; pass its `manifest.json` through `captures` to replay exact
 prepared meshes. Captured output is a comparison baseline, not correspondence
 ground truth. See [TRANSFER_CAPTURE.md](TRANSFER_CAPTURE.md).

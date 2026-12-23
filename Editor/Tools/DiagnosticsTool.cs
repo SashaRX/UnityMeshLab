@@ -6,7 +6,9 @@
 // left, as the work of every tab does. What the last capture, sweep or report came to stands under its buttons with
 // the file it wrote (DiagnosticResults), whether it was started here or from the menu.
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -128,7 +130,7 @@ namespace SashaRX.UnityMeshLab
                 "A UV2 run written to files with everything that goes into it, so that the developer can run it again: send its folder with a report of a wrong result.");
             UiSection.Gap();
             UiSection.Draw("Sweep and benchmark", DrawBench,
-                "The UV2 pipeline run with many settings or on many models, to compare. Nothing is saved into a model.");
+                "The UV2 pipeline run with many settings or on many models, to compare. The UVs it makes are not saved into a model.");
             UiSection.Gap();
             UiSection.Draw("Reports", DrawReports, "Measurements of models written to files under BenchmarkReports.");
             UiSection.Gap();
@@ -200,12 +202,14 @@ namespace SashaRX.UnityMeshLab
             string blocked = JobBlockedBy ?? (!suite ? NoSuite : null);
             if (UiActions.Button("Run Sweep on the Model in Mesh Lab" + (runs > 0 ? $" ({runs})" : ""),
                     "Runs UV2 Transfer on the model once for each combination of the suite's settings and writes a page that compares them. " +
-                    "The settings are put back at the end; the last run's lightmap UVs stay on the model, not saved.",
+                    "The settings are put back at the end; the last run's lightmap UVs stay on the model, not saved. As for any UV2 run, " +
+                    "Mesh Compression, Optimize Mesh and Weld Vertices are switched off in the model's import settings: Discard New UV2 in UV2 Transfer puts them back.",
                     blockedBy: blocked ?? (invalid != null || runs == 0 ? "The suite has no valid settings to try." : !Context.LodGroup ? NoLodGroup : null)))
                 Later(RunSweep);
             if (UiActions.Button("Run Benchmark on the Suite's Models" + (cases > 0 ? $" ({cases})" : ""),
                     "Puts each model of the suite in the scene for a moment and runs every technique the suite names on it. " +
-                    "The model in Mesh Lab and the scene stay as they are.",
+                    "The model in Mesh Lab and the scene stay as they are. The models are reimported without Mesh Compression, Optimize Mesh and Weld Vertices, " +
+                    "and get their import settings back at the end.",
                     blockedBy: blocked ?? (cases == 0 ? "Add models to the suite's Cases in the Inspector." : null)))
                 Later(RunBenchmark);
             if (Busy)
@@ -266,7 +270,7 @@ namespace SashaRX.UnityMeshLab
 
         void RunSweep()
         {
-            if (workflow == null || !suite) return;
+            if (workflow == null || !suite || !workflow.MayDropResult()) return;
             string folder = SweepRunner.NewFolder();
             int done = 0;
             SweepRunner.TryValidate(suite.sweep, Context, workflow.SymmetrySplitMode, out int runs, out _);
@@ -277,10 +281,7 @@ namespace SashaRX.UnityMeshLab
             {
                 sweeping = false;
                 string count = DiagnosticResults.Count(done, runs, "run", "runs", outcome != UiJobOutcome.Done);
-                // Every run of a sweep may have failed, each with its reason in the Console: then there is no page.
-                if (outcome == UiJobOutcome.Done && !File.Exists(Path.Combine(folder, ResultPage)))
-                    DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Warning, $"Sweep: {count}, and none gave a result. The Console says why.", folder);
-                else Tell("Sweep", folder, count + (modelChanged ? ": the model changed" : ""), outcome, error);
+                Tell("Sweep", folder, count + (modelChanged ? ": the model changed" : ""), done < runs, outcome, error);
             });
             // Set before the start: a job may end in its first step.
             sweeping = true;
@@ -293,6 +294,10 @@ namespace SashaRX.UnityMeshLab
             string folder = BenchmarkRunner.NewFolder();
             int done = 0, cases = suite.cases.Count;
             bool over = false;
+            // The models it reimports get their settings back, but for the one in the window: its meshes are in use there.
+            var models = suite.cases.Where(c => c != null && c.fbxAsset).Select(c => AssetDatabase.GetAssetPath(c.fbxAsset))
+                .Where(path => !string.IsNullOrEmpty(path) && path != Context.SourceFbxPath).Distinct().ToList();
+            models = models.Except(UvTransferInputPreparation.TurnedOffHere(models)).ToList();
             var stage = new BenchmarkStage(Context, workflow.SymmetrySplitMode);
             var job = BenchmarkRunner.Job(stage.Host, suite, folder, completed =>
             {
@@ -309,12 +314,22 @@ namespace SashaRX.UnityMeshLab
             {
                 // Cancelled before its first case nothing of it ran. A run it failed in closes the stage once it has stopped.
                 if (!over && outcome == UiJobOutcome.Cancelled) stage.Close();
-                Tell("Benchmark", folder, DiagnosticResults.Count(done, cases, "model", "models", outcome != UiJobOutcome.Done), outcome, error);
+                Tell("Benchmark", folder, DiagnosticResults.Count(done, cases, "model", "models", outcome != UiJobOutcome.Done), done < cases, outcome, error);
+                PutImportBack(models);
             });
             if (!Run(job)) stage.Close();
         }
 
-        static void Tell(string what, string folder, string count, UiJobOutcome outcome, Exception error)
+        // The runs switched import settings off on the models: they go back as a job of their own, once this one is over.
+        void PutImportBack(List<string> models)
+        {
+            var changed = UvTransferInputPreparation.TurnedOffHere(models);
+            if (changed.Count > 0)
+                Later(() => ModelReimport.Start("Put import settings back", changed, null, null, UvTransferInputPreparation.PutBack));
+        }
+
+        // partly: some of what was asked gave no result, each with its reason in the Console.
+        static void Tell(string what, string folder, string count, bool partly, UiJobOutcome outcome, Exception error)
         {
             string page = Path.Combine(folder, ResultPage);
             string path = File.Exists(page) ? page : Directory.Exists(folder) ? folder : null;
@@ -324,7 +339,9 @@ namespace SashaRX.UnityMeshLab
                 DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Error, $"{what} failed, {count}: {DiagnosticResults.FirstLine(error?.Message)}", path);
                 return;
             }
-            DiagnosticResults.Tell(DiagnosticGroup.Bench, outcome == UiJobOutcome.Done ? UiState.Ok : UiState.Warning, $"{what}: {count}.", path);
+            bool whole = outcome == UiJobOutcome.Done && !partly;
+            string why = outcome == UiJobOutcome.Done && partly ? " The others gave no result: the Console says why." : "";
+            DiagnosticResults.Tell(DiagnosticGroup.Bench, whole ? UiState.Ok : UiState.Warning, $"{what}: {count}.{why}", path);
         }
 
         static void RebuildReport()

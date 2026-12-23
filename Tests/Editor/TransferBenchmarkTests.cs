@@ -173,7 +173,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var task = TransferBenchmark.Run(new TransferBenchmark.Config { outputRoot = root, includeSynthetic = false, captures = new[] { file } });
             while (!task.IsCompleted) yield return null;
             var report = task.GetAwaiter().GetResult();
-            Assert.IsFalse(report.complete); StringAssert.Contains("no completed transfer pairs", report.error);
+            Assert.IsFalse(report.complete); StringAssert.Contains("no finished run", report.error);
             Assert.IsTrue(File.Exists(Path.Combine(report.folder, "comparison.json")));
         }
 

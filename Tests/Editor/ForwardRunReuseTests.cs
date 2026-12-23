@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         /// <summary>View state, pipeline flags and diagnostics; the Full Pipeline reads none of them.</summary>
         static readonly HashSet<string> NotSettings = new HashSet<string> {
-            nameof(UvToolContext.CaptureNextTransfer), nameof(UvToolContext.IsolatedMeshGroup),
+            nameof(UvToolContext.CaptureNextTransfer), nameof(UvToolContext.SettingsLent), nameof(UvToolContext.IsolatedMeshGroup),
             nameof(UvToolContext.IsolatedMeshGroupKey), nameof(UvToolContext.PreviewUvChannel), nameof(UvToolContext.PreviewLod),
             nameof(UvToolContext.PreviewCacheVersion), nameof(UvToolContext.ShellColorKeyCacheDirty),
             nameof(UvToolContext.PostResetColoring), nameof(UvToolContext.HasRepack), nameof(UvToolContext.HasTransfer),
