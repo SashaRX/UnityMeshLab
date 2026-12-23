@@ -43,6 +43,38 @@ namespace SashaRX.UnityMeshLab
             return copies;
         }
 
+        /// <summary>
+        /// The entries a save takes (<see cref="MeshEntry.TakenBySave"/>), without the copies of a mesh that hold an older
+        /// UV2 of it: the file keeps one mesh for all of them, so a copy that is not ticked gives way to a ticked one with a
+        /// new UV2. One with an edit of another channel stays, for the save to refuse.
+        /// </summary>
+        internal static List<MeshEntry> SaveTakes(IEnumerable<MeshEntry> entries)
+        {
+            var taken = entries.Where(e => e != null && e.TakenBySave).ToList();
+            var renewed = taken.Where(e => e.include && e.HasNewUv2 && e.fbxMesh != null).ToLookup(InFile);
+            taken.RemoveAll(e => !e.include && (e.writtenChannels & ~FbxExportIntent.UV1) == FbxExportIntent.None && e.fbxMesh != null
+                && renewed[InFile(e)].Any(newer => SameContent(newer.fbxMesh, e.fbxMesh)));
+            return taken;
+        }
+
+        /// <summary>
+        /// The entries of <paramref name="saved"/> with no new UV2 whose mesh has one from another entry: a sidecar keeps one
+        /// UV2 for a mesh of the file, and theirs would take the new one's place in it.
+        /// </summary>
+        internal static HashSet<MeshEntry> WithoutPlaceInSidecar(IEnumerable<MeshEntry> saved)
+        {
+            var named = saved.Where(e => e != null && e.fbxMesh != null).ToList();
+            var renewed = new HashSet<(string file, string name)>(named.Where(e => e.HasNewUv2).Select(InFile));
+            return new HashSet<MeshEntry>(named.Where(e => !e.HasNewUv2 && renewed.Contains(InFile(e))));
+        }
+
+        // The mesh as its file knows it; a part of a split that is not saved yet is of the file its node came from.
+        static (string file, string name) InFile(MeshEntry e)
+        {
+            string file = AssetDatabase.GetAssetPath(e.fbxMesh);
+            return (string.IsNullOrEmpty(file) ? MeshSplitRecords.FileOf(e.fbxMesh) ?? "" : file, e.fbxMesh.name);
+        }
+
         /// <summary>True when both meshes store the same content (<see cref="MeshAccess.Fingerprint"/>), false when either cannot be read.</summary>
         internal static bool SameContent(Mesh a, Mesh b)
         {

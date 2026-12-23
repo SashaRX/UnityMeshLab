@@ -361,7 +361,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The entries a save takes (<see cref="MeshEntry.TakenBySave"/>), grouped by the FBX they export into: the
+        /// The entries a save takes (<see cref="MeshInstances.SaveTakes"/>), grouped by the FBX they export into: the
         /// entry's own FBX when it has one, else <paramref name="sourceFbxPath"/> (generated
         /// LODs live in `.asset` files). Entries with neither are left out.
         /// </summary>
@@ -370,9 +370,8 @@ namespace SashaRX.UnityMeshLab
         {
             var groups = new Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>>();
             if (entries == null) return groups;
-            foreach (var e in entries)
+            foreach (var e in MeshInstances.SaveTakes(entries))
             {
-                if (e == null || !e.TakenBySave) continue;
                 Mesh resultMesh = resultMeshOf(e);
                 if (resultMesh == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;

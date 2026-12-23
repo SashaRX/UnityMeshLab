@@ -178,9 +178,11 @@ namespace SashaRX.UnityMeshLab
             bool MadeBefore(string path, Mesh mesh) => persistent
                 ? SidecarStore.Load(path)?.FindRobust(mesh.name, MeshFingerprint.Compute(mesh)) != null
                 : tried[path].Any(entry => entry.meshName == mesh.name);
-            foreach (var e in ctx.MeshEntries)
+            var taken = MeshInstances.SaveTakes(ctx.MeshEntries);
+            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(taken);
+            foreach (var e in taken)
             {
-                if (!e.TakenBySave) continue;
+                if (withoutPlace.Contains(e)) continue;
                 Mesh resultMesh = GetResultMesh(e);
                 if (resultMesh == null) continue;
 
@@ -2858,9 +2860,10 @@ namespace SashaRX.UnityMeshLab
         List<MeshUv2Entry> BuildSidecarEntriesForExport(List<(MeshEntry entry, Mesh resultMesh)> entries)
         {
             var sidecarEntries = new List<MeshUv2Entry>();
+            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(entries.Select(p => p.entry));
             foreach (var (e, resultMesh) in entries)
             {
-                if (resultMesh == null) continue;
+                if (resultMesh == null || withoutPlace.Contains(e)) continue;
                 if (!TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
                     continue;
 
