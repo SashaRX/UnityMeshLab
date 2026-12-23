@@ -225,7 +225,7 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                if (PipelineBusy != null) return PipelineBusy;
+                if (Busy != null) return Busy;
                 if (!HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex)) return "No other LOD is ticked: tick a mesh of another LOD.";
                 return HasTransferSource() ? null : $"LOD{ctx.SourceLodIndex} has no lightmap UV yet: make it first.";
             }
@@ -349,11 +349,11 @@ namespace SashaRX.UnityMeshLab
         {
             UiStatus.Note("Makes the layout from the simplest LOD and matches the finer LODs' islands to it, up to LOD0.");
             // A run in flight reads these: they hold still until it is over.
-            using (new EditorGUI.DisabledScope(PipelineBusy != null))
+            using (new EditorGUI.DisabledScope(_pipelineInFlight))
                 DrawReverseTransferSettings();
             bool twoLods = ctx.LodGroup && ctx.MeshEntries.Where(e => e.include).Select(e => e.lodIndex).Distinct().Count() >= 2;
             if (UiActions.Button("Run Reverse UV", "Make new lightmap UVs for every ticked LOD the other way round, from the simplest LOD to LOD0, in place of the ones made above.",
-                    UiRole.Neutral, PipelineBusy ?? (twoLods ? null : "Tick meshes of at least two LODs."))
+                    UiRole.Neutral, Busy ?? (twoLods ? null : "Tick meshes of at least two LODs."))
                 && ConfirmReverseReimport())
             {
                 ForgetRunProblems();

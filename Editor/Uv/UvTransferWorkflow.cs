@@ -202,6 +202,13 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         string PipelineBusy => _pipelineInFlight ? "Wait for the pipeline to finish." : UiJob.BusyReason;
 
+        /// <summary>
+        /// Why nothing that remakes, writes or drops the model's UV2 can start now: the run of this tab, or other work in
+        /// flight. A save reads over many frames the very meshes a run replaces, and there is one job at a time. The run
+        /// first: it shows its own progress, which would be named as other work.
+        /// </summary>
+        string Busy => PipelineBusy ?? UiJob.BusyReason;
+
         void IUvToolBusy.WhenIdle(System.Action action)
         {
             if (_pipelineInFlight) whenIdle.Add(action);
@@ -263,6 +270,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             _pipelineInFlight = true;
+            NoteHeldBeforeRun();
             // The operation awaits native packs on worker threads and holds meshes it has not
             // handed over yet. A script reload in the middle unloads the domain under them: the
             // copies and the native atlas are orphaned and nothing after the await ever runs.
@@ -279,6 +287,7 @@ namespace SashaRX.UnityMeshLab
                 task.ContinueWith(t =>
                 {
                     EndPipelineOperation();
+                    NoteLostInRun();
                     if (t.IsFaulted)
                     {
                         var ex = t.Exception?.GetBaseException();
@@ -291,6 +300,8 @@ namespace SashaRX.UnityMeshLab
                         if (UvProgress.IsActive) UvProgress.Fail(ex?.Message ?? "error");
                     }
                     else if (t.IsCanceled && runProblem == null) fullPipelineCancelled = true;
+                    // The run may have turned import settings off, or come to nothing after it did.
+                    ReadTurnedOff();
                     importChangesRead = false;
                     RequestRepaint?.Invoke();
                 }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -299,6 +310,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Synchronous throw before the Task even starts.
                 EndPipelineOperation();
+                NoteLostInRun();
                 UvtLog.Error($"[Pipeline] '{label}' failed to start: {ex.Message}");
                 RunStopped(ex);
                 if (UvProgress.IsActive) UvProgress.Fail(ex.Message);

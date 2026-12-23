@@ -270,7 +270,7 @@ namespace SashaRX.UnityMeshLab
 
         void RunSweep()
         {
-            if (workflow == null || !suite || !workflow.MayDropResult()) return;
+            if (workflow == null || !suite || !workflow.MayDropNewUvs()) return;
             string folder = SweepRunner.NewFolder();
             int done = 0;
             SweepRunner.TryValidate(suite.sweep, Context, workflow.SymmetrySplitMode, out int runs, out _);

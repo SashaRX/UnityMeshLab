@@ -109,6 +109,11 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Where the ticks stand: a model of several meshes has them in this list, one of a single mesh in Fine-tuning.
+        bool TicksInMeshList => panelParts != null && panelParts.Count > 1;
+
+        static string TicksPlace(bool meshList) => meshList ? "in the list at the right" : "in Fine-tuning ▸ LODs to work on";
+
         void IUvToolMeshPanel.DrawMeshPanel(float width) => WatchSettings(() => DrawMeshPanel(width));
 
         void DrawMeshPanel(float width)

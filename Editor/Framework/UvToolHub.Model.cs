@@ -288,8 +288,7 @@ namespace SashaRX.UnityMeshLab
         {
             // The work in flight was started on the meshes about to go.
             if (ToolBusy()) return;
-            foreach (var tool in tools)
-                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, heldBack)) holder.DropUnsaved();
+            DropUnsaved(heldBack);
             var next = heldBack;
             heldBack = null;
             heldWords = null;

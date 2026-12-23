@@ -37,6 +37,12 @@ namespace SashaRX.UnityMeshLab
         // A result was held when the tab was last drawn. Gone when the same model is read again, with no save and no
         // Discard between, it was dropped: an Undo or an edit of the model does that, and the tab says so.
         bool heldWhenDrawn, droppedUnsaved;
+        // The renderers whose mesh held a new UV2 when the run in flight began, and how many of them hold none after it.
+        List<Renderer> heldBeforeRun = new List<Renderer>();
+        int lostInRun;
+        // The import settings turned off for a new UV2 that are still off, by the model's files and in words.
+        List<string> turnedOff = new List<string>();
+        string turnedOffWords = "";
         // Why the last run or save stopped, in the words of its error.
         string runProblem;
         // Why a mesh has no result from the last run.
@@ -61,7 +67,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The first line of the tab: whether the model has a lightmap UV and what holds it.</summary>
         internal static (UiState state, string words) PlaceWords(bool held, Uv2Place place, string sidecarName)
         {
-            const string what = "Lightmap UV (UV2): ";
+            const string what = "Lightmap UV (UV2, UV1 in the canvas): ";
             if (held) return (UiState.Warning, what + "made here, not saved");
             switch (place)
             {
@@ -79,7 +85,7 @@ namespace SashaRX.UnityMeshLab
         void DrawPlaceLine()
         {
             var (state, words) = PlaceWords(HoldsResult, uv2Place, savedUv2Fbx == null ? null : Path.GetFileName(SidecarStore.PathFor(savedUv2Fbx)));
-            UiStatus.Line(state, words, "Where the light of a bake lies on the model: mesh.uv2 in Unity's scripts, UV1 in the canvas. "
+            UiStatus.Line(state, words, "Where the light of a bake lies on the model: mesh.uv2 in Unity's scripts, UV1 in the canvas, which numbers the UV sets from 0. "
                 + (savedUv2Fbx == null ? "" : "\n" + SidecarStore.PathFor(savedUv2Fbx)));
         }
 
@@ -89,6 +95,7 @@ namespace SashaRX.UnityMeshLab
             uv2Place = Uv2Place.None;
             savedUv2Fbx = null;
             var paths = fbxFiles = SidecarStore.FbxPaths(ctx?.MeshEntries);
+            ReadTurnedOff();
             if (ctx?.MeshEntries == null) return;
             triedOnModel = paths.Any(UvTransferTriedImports.Holds);
             if (triedOnModel) MarkTriedUv2();
@@ -103,6 +110,17 @@ namespace SashaRX.UnityMeshLab
                 else uv2Place = paths.Count > 0 ? Uv2Place.Fbx : Uv2Place.Mesh;
             }
         }
+
+        // Read with the model and after a run, never while drawing.
+        void ReadTurnedOff()
+        {
+            turnedOff = UvTransferInputPreparation.TurnedOffHere(fbxFiles);
+            turnedOffWords = turnedOff.Count == 0 ? "" : UvTransferInputPreparation.TurnedOffWords(turnedOff[0]);
+        }
+
+        // Import settings are off for a UV2 that is not there: dropped, or a try that another import ended. A UV2 held,
+        // saved or tried was made for the import as it is, so that import stays.
+        bool ImportLeftOff => turnedOff.Count > 0 && !HoldsResult && savedUv2Fbx == null && !triedOnModel;
 
         // The imported mesh holds the UV2 tried on it and its file does not: named as written, so that a save into the FBX
         // takes it for the edit it is (the asset mesh as imported counts as unchanged otherwise).
@@ -121,17 +139,60 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout) heldWhenDrawn = HoldsResult && !_pipelineInFlight;
             var (state, words, tooltip) = RunResult();
             UiStatus.Line(state, words, tooltip);
+            if (words != null && words == savedWords) UiStatus.Note(AfterSaveWords(triedOnModel));
         }
+
+        /// <summary>What to do after a save, and what stays changed in the model's import, under the line that says what was saved.</summary>
+        internal static string AfterSaveWords(bool tried) => tried
+            ? "Bake a test now. " + ImportSettingsMadeOff + " are off in the model's import settings meanwhile; Remove Saved UV2 puts them back."
+            : "Bake the light again: an older bake does not fit the new UVs. " + ImportSettingsMadeOff
+                + " stay off in the model's import settings (its .meta): leave them off, they would change the mesh or its UVs.";
+
+        const string ImportSettingsMadeOff = "Mesh Compression, Optimize Mesh, Weld Vertices and Generate Lightmap UVs";
 
         (UiState state, string words, string tooltip) RunResult()
         {
             if (_pipelineInFlight)
                 return (UiState.Running, "Working. Progress and Cancel are at the bottom of the window.", null);
+            var (state, words, tooltip) = LastRunResult();
+            string lost = LostWords(lostInRun, HoldsResult);
+            if (lost == null) return (state, words, tooltip);
+            return (state == UiState.Error ? state : UiState.Warning, words + " " + lost,
+                tooltip ?? "A run drops the new UV2 of the meshes it works on before it makes another.");
+        }
+
+        /// <summary>
+        /// That a run which came to nothing for <paramref name="meshes"/> meshes took the new UV2 they had, not saved;
+        /// <paramref name="othersHold"/>: other meshes still hold theirs. Null when none was lost.
+        /// </summary>
+        internal static string LostWords(int meshes, bool othersHold)
+        {
+            if (meshes == 0) return null;
+            return othersHold ? "The new UV2 made before for " + MeshCount(meshes) + ", not saved, is gone."
+                : "The new UV2 made before, not saved, is gone too.";
+        }
+
+        // Around a run: what is held before it, and what of that the run dropped without making it anew.
+        void NoteHeldBeforeRun() => heldBeforeRun = ctx?.MeshEntries == null ? new List<Renderer>()
+            : ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).Select(e => e.renderer).ToList();
+
+        void NoteLostInRun()
+        {
+            if (heldBeforeRun.Count == 0) return;
+            // By renderer: a run may read the model anew, and its entries with it.
+            var holding = new HashSet<Renderer>(ctx.MeshEntries.Where(e => e != null && e.HasNewUv2 && e.renderer).Select(e => e.renderer));
+            lostInRun = heldBeforeRun.Count(renderer => !holding.Contains(renderer));
+            heldBeforeRun.Clear();
+        }
+
+        (UiState state, string words, string tooltip) LastRunResult()
+        {
             if (partialRunRefused != null) return (UiState.Warning, partialRunRefused, null);
             if (runProblem != null) return (UiState.Error, runProblem, "The Console has the details.");
             for (int n = 1; n < kStageCount; n++)
                 if (stageOutcome[n] == StageStatus.Failed)
                     return (UiState.Error, StageTitles[n] + ": " + (StageProblem(n) ?? "failed"), "Nothing was saved. The Console has the details.");
+            if (HoldsResult && fullPipelineCancelled && lostInRun > 0) return (UiState.Warning, "Cancelled.", null);
             if (HoldsResult) return HeldResult();
             if (droppedUnsaved)
                 return (UiState.Warning, "The new UV2 was dropped before it was saved. Make it again, then save.",
@@ -141,11 +202,13 @@ namespace SashaRX.UnityMeshLab
             if (ImportChanges)
                 return (UiState.NotRun, "The model will be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off (saved in its .meta).",
                     "These import settings change the mesh, and with it the UVs just made. Discard New UV2 offers to put them back.");
+            if (ImportLeftOff)
+                return (UiState.Warning, "Import settings turned off for new UVs are still off: " + turnedOffWords + ". Check & Save can put them back.", null);
             return (UiState.NotRun, "Not made in this session yet.", null);
         }
 
         // A mesh holds a new UV2: packed, or from the source LOD.
-        static bool HasNewUv2(MeshEntry e) => e.transferredMesh != null || e.repackedMesh != null;
+        static bool HasNewUv2(MeshEntry e) => e.HasNewUv2;
 
         (UiState, string, string) HeldResult()
         {
@@ -235,6 +298,7 @@ namespace SashaRX.UnityMeshLab
         {
             runProblem = partialRunRefused = savedWords = null;
             fullPipelineCancelled = heldWhenDrawn = droppedUnsaved = false;
+            lostInRun = 0;
             meshProblems.Clear();
             Array.Clear(stageProblems, 0, stageProblems.Length);
         }
@@ -268,8 +332,8 @@ namespace SashaRX.UnityMeshLab
             if (UiActions.Button(sidecar ? "Save UV2 (Sidecar)" : "Save UV2 into FBX",
                     sidecar
                         ? "Keep the new lightmap UVs in a file beside the FBX, the sidecar: every import puts them on the model again. "
-                            + "The FBX itself is not changed, and the settings of this tab are saved with them."
-                        : "Write the new lightmap UVs into the model's own FBX, with every other change made to this model in Mesh Lab. "
+                            + "Every mesh with new ones is saved, ticked or not. The FBX itself is not changed, and the settings of this tab are saved with them."
+                        : "Write the new lightmap UVs into the model's own FBX, of every mesh that has new ones, ticked or not, with every other change made to this model in Mesh Lab. "
                             + "Asks first and lists the files; Undo does not bring the old file back.",
                     sidecar ? UiRole.Apply : UiRole.Overwrite, SaveBlocked))
             {
@@ -297,7 +361,7 @@ namespace SashaRX.UnityMeshLab
         {
             get
             {
-                if (PipelineBusy != null) return PipelineBusy;
+                if (Busy != null) return Busy;
                 if (!HoldsResult && !(triedOnModel && !SavesToSidecar)) return "There is no new UV2 to save. Make the lightmap UVs first.";
                 if (string.IsNullOrEmpty(ctx.SourceFbxPath)) return "This model has no FBX file to save into.";
 #if !LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -305,7 +369,7 @@ namespace SashaRX.UnityMeshLab
                     return "Writing an FBX needs the package FBX Exporter (com.unity.formats.fbx). Install it, or turn on Sidecar UV2 Mode in "
                         + SettingsPlace + " to keep the UV2 beside the FBX.";
 #endif
-                return UvProgress.IsActive ? "Work is in flight: wait until the strip at the bottom of the window is empty." : null;
+                return null;
             }
         }
 
@@ -323,13 +387,11 @@ namespace SashaRX.UnityMeshLab
             var unstored = ctx.Assets.ResultsApplyCannotStore(out bool writesAny);
             if (unstored.Count > 0)
             {
-                runProblem = "Not saved: " + string.Join(", ", unstored.Take(NamedMeshes)) + (unstored.Count > NamedMeshes ? " and others" : "")
-                    + (unstored.Count == 1 ? " does" : " do") + " not come from a model file. "
-                    + (writesAny ? "Untick them in the list of meshes, then save again." : "Only a mesh of an FBX can be saved.");
+                runProblem = UnstoredWords(unstored, writesAny, TicksInMeshList);
                 return;
             }
             applying = true;
-            var paths = SidecarStore.FbxPaths(ctx.MeshEntries.Where(e => e != null && e.include && HasNewUv2(e)));
+            var paths = SidecarStore.FbxPaths(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)));
             try
             {
                 if (SavesToSidecar) ApplyUv2ToFbx();
@@ -341,14 +403,30 @@ namespace SashaRX.UnityMeshLab
             runProblem = title + " wrote nothing. The Console says why.";
         }
 
+        /// <summary>
+        /// Why nothing was saved: the meshes <paramref name="names"/> hold a new UV2 no FBX can take. With
+        /// <paramref name="writesAny"/> others can be saved once these are unticked, in the list of meshes
+        /// (<paramref name="meshList"/>) or, for a model of one mesh, in Fine-tuning.
+        /// </summary>
+        internal static string UnstoredWords(IReadOnlyList<string> names, bool writesAny, bool meshList)
+        {
+            bool one = names.Count == 1;
+            string words = "Not saved: " + string.Join(", ", names.Take(NamedMeshes)) + (names.Count > NamedMeshes ? " and others" : "")
+                + (one ? " does" : " do") + " not come from a model file. ";
+            if (!writesAny) return words + "Only a mesh of an FBX can be saved.";
+            return words + "Untick " + (one ? "it " : "them ") + TicksPlace(meshList) + ", then save again: " + (one ? "its" : "their") + " new UV2 is not kept.";
+        }
+
         void DrawTryButton()
         {
             if (SavesToSidecar) return;
             EditorGUILayout.Space(UiTheme.RowGap);
             if (!UiActions.Button("Try UV2 on the Model",
                     "Reimport the model with the new lightmap UVs, to bake a test. They last until the model is imported again, on this "
-                    + "computer only: no file of the project holds them. Save UV2 into FBX still keeps them after it.",
-                    UiRole.Neutral, PipelineBusy ?? (HoldsResult ? null : "There is no new UV2 to try. Make the lightmap UVs first.")))
+                    + "computer only: no file of the project holds them. Save UV2 into FBX still keeps them after it.\n"
+                    + "The model's import settings change with it: Generate Lightmap UVs is turned off, since Unity's own UVs would take the new ones' place. "
+                    + "Remove Saved UV2 puts it back.",
+                    UiRole.Neutral, Busy ?? (HoldsResult ? null : "There is no new UV2 to try. Make the lightmap UVs first.")))
                 return;
             runProblem = null;
             ApplyNow("Try UV2 on the Model");
@@ -364,8 +442,9 @@ namespace SashaRX.UnityMeshLab
             if (!written || HoldsResult) return;
             ForgetRunProblems();
             savedWords = SavedWords(applying, SavesToSidecar, SavedFileName(applying), DateTime.Now);
-            // Saved for good, the import it was made for stays: nothing to put back any more.
-            if (!applying || SavesToSidecar) UvTransferInputPreparation.Keep(fbxFiles);
+            // In the FBX for good, the import it was made for stays: nothing to put back any more. Beside the FBX or on the
+            // model alone it can still be removed, and its import settings go back then.
+            if (!applying) UvTransferInputPreparation.Keep(fbxFiles);
         }
 
         /// <summary>What a write did with the new UV2: <paramref name="applied"/>, stored for the model's import; else written into the FBX.</summary>
@@ -385,33 +464,53 @@ namespace SashaRX.UnityMeshLab
             bool copies = ctx.MeshEntries.Any(e => e != null && (e.wasWelded || e.wasEdgeWelded || e.repackedMesh != null || e.transferredMesh != null));
             if (UiActions.Button("Discard New UV2",
                     "Drop the new lightmap UVs that are not saved: the model shows its own again. Nothing in the project's files changes.",
-                    UiRole.Danger, PipelineBusy ?? (copies ? null : "There is no new UV2 to discard.")))
+                    UiRole.Danger, Busy ?? (copies ? null : "There is no new UV2 to discard.")))
             {
                 DiscardNewUv2();
                 GUIUtility.ExitGUI();
             }
             EditorGUILayout.Space(UiTheme.RowGap);
             if (UiActions.Button(SavedUv2Removal.Title, SavedUv2Removal.Tooltip,
-                    UiRole.Danger, PipelineBusy ?? (savedUv2Fbx != null || triedOnModel ? null
+                    UiRole.Danger, Busy ?? (savedUv2Fbx != null || triedOnModel ? null
                         : "No UV2 made here is saved beside the FBX. One written into the FBX is part of that file.")))
             {
                 RemoveSavedUv2();
                 GUIUtility.ExitGUI();
             }
+            if (!ImportLeftOff) return;
+            EditorGUILayout.Space(UiTheme.RowGap);
+            if (UiActions.Button("Put Import Settings Back",
+                    "Turn on again what was turned off in the model's import settings for new UVs, as it was: " + turnedOffWords + ". The model is imported again.",
+                    UiRole.Neutral, Busy ?? ctx.ModelKeptBy))
+            {
+                PutImportSettingsBack();
+                GUIUtility.ExitGUI();
+            }
+            UiStatus.Note("Still off since the UVs they were turned off for are gone: " + turnedOffWords + ".");
         }
 
         void DiscardNewUv2()
         {
             ResetWorkingCopies();
             ForgetRunProblems();
-            // The run before may have turned import settings off for nothing now: offered back, never done unasked. A UV2
-            // saved or tried was made for the import as it is, so that import stays.
-            if (savedUv2Fbx != null || triedOnModel) return;
-            var changed = UvTransferInputPreparation.TurnedOffHere(fbxFiles);
-            if (changed.Count == 0) return;
-            if (UiDialogs.Ask("Import settings", "To make the UVs, the model was reimported with import settings turned off: "
-                    + UvTransferInputPreparation.TurnedOffWords(changed[0]) + ". Put them back as they were?", "Put Them Back", "Leave Them Off"))
-                ReimportModel("Put import settings back", changed, UvTransferInputPreparation.PutBack);
+            ReadTurnedOff();
+            // The run before may have turned import settings off for nothing now: offered back, never done unasked. Left off,
+            // or while another tab holds work the import would take, the button under this one puts them back later.
+            if (ImportLeftOff && ctx.ModelKeptBy == null && UiDialogs.Ask("Import settings", "To make the UVs, the model was reimported with import settings turned off: "
+                    + turnedOffWords + ". Put them back as they were?", "Put Them Back", "Leave Them Off"))
+                PutImportSettingsBack();
+        }
+
+        void PutImportSettingsBack()
+        {
+            if (SavedUv2Removal.ReimportShown(ctx, "Put import settings back", turnedOff, UvTransferInputPreparation.PutBack, () =>
+                {
+                    RefreshModel();
+                    ModelReadAgain();
+                })) return;
+            // The button is off while other work holds the editor; work that began since then is said here, not in the log alone.
+            ForgetRunProblems();
+            runProblem = "The import settings are not put back yet. " + (UiJob.BusyReason ?? "Other work holds the editor: try again when it is over.");
         }
 
         void RemoveSavedUv2()
@@ -446,28 +545,22 @@ namespace SashaRX.UnityMeshLab
         // What another model in the place of this one, or this one read again, would lose: every tab's work, not this one's alone.
         string UnsavedOver(GameObject next) => ctx.UnsavedWork(next) ?? (HoldsResult ? UnsavedWords : null);
 
-        // The model's FBX files reimported together in one pass (ModelReimport), each after its own step.
-        void ReimportModel(string title, IReadOnlyList<string> fbxPaths, Action<string> each)
+        /// <summary>
+        /// Before the tab itself takes the model <paramref name="next"/>: true when nothing unsaved is held of this one, or
+        /// the user lets it go.
+        /// </summary>
+        bool MayDropResult(GameObject next)
         {
-            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            bool started = ModelReimport.Start(title, fbxPaths, () => ctx.Assets.BeforeWrite?.Invoke(),
-                _ =>
-                {
-                    try
-                    {
-                        RefreshModel();
-                        // What was held went with the user's word.
-                        heldWhenDrawn = false;
-                        OnRefresh();
-                        RequestRepaint?.Invoke();
-                    }
-                    finally { previewWrite?.Dispose(); }
-                }, each);
-            if (!started) previewWrite?.Dispose();
+            string unsaved = UnsavedOver(next);
+            if (unsaved == null) return true;
+            if (!UiDialogs.Ask("Not saved yet", "This model holds work that is in no file yet: " + unsaved
+                    + ". Another model takes its place here. Drop the work and go on?", "Drop It", CancelButton)) return false;
+            ctx.DropUnsavedWork(next);
+            return true;
         }
 
-        /// <summary>Before the tab itself takes another model: true when nothing unsaved is held or the user lets it go.</summary>
-        internal bool MayDropResult() => !HoldsResult || UiDialogs.Ask("New UV2 not saved",
-            "This model has new lightmap UVs that are not saved. Drop them and go on?", "Drop Them", CancelButton);
+        /// <summary>Before a sweep of the Diagnostics tab makes UVs of its own on this model: true when no new ones are held or the user lets them go.</summary>
+        internal bool MayDropNewUvs() => !HoldsResult || UiDialogs.Ask("New UV2 not saved",
+            "This model has new lightmap UVs that are not saved. A sweep makes its own in their place. Drop them and go on?", "Drop Them", CancelButton);
     }
 }
