@@ -88,46 +88,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
 
-        // A document a worker piece may still be writing into when the job stops: released by whichever ends last.
-        sealed class SharedDocument : IDisposable
-        {
-            readonly FbxSourceDocument document;
-            readonly object gate = new object();
-            bool working, released;
-
-            internal SharedDocument(FbxSourceDocument document) => this.document = document;
-
-            /// <summary>False when the document was already let go: the work must not touch it.</summary>
-            internal bool TryStartWork()
-            {
-                lock (gate)
-                {
-                    if (released) return false;
-                    working = true;
-                    return true;
-                }
-            }
-
-            internal void WorkEnded()
-            {
-                lock (gate)
-                {
-                    working = false;
-                    if (released) document?.Dispose();
-                }
-            }
-
-            public void Dispose()
-            {
-                lock (gate)
-                {
-                    if (released) return;
-                    released = true;
-                    if (!working) document?.Dispose();
-                }
-            }
-        }
-
         // The working mesh's data, read before anything is imported.
         sealed class Donor
         {
@@ -394,9 +354,8 @@ namespace SashaRX.UnityMeshLab
                 while (load.MoveNext()) yield return load.Current;
             }
             else loaded = FbxSourceDocument.Load(fullSource);
-            // Released by this iterator, or by a worker piece still writing into it when the job stopped.
-            using var held = new SharedDocument(loaded);
-            var document = loaded;
+            using var document = loaded;
+            string file = Path.GetFileName(sourceFbxPath);
             FbxSavePhases.Mark("load FBX");
             if (sliced) yield return 0.35f;
             Dictionary<string, Tagged> tagged = null;
@@ -404,15 +363,29 @@ namespace SashaRX.UnityMeshLab
             using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
                 while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
             FbxSavePhases.Mark("reading the tags");
-            LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, Path.GetFileName(sourceFbxPath));
-            // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
-            // has them unwrapped again instead (WriteRegeneratedUv1).
-            int splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
-            // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
-            var weldClock = System.Diagnostics.Stopwatch.StartNew();
-            int joinedPoints = hasStructure ? JoinWeldedPoints(document, structure.joins, tagged, Path.GetFileName(sourceFbxPath), weld?.joined) : 0;
-            weldClock.Stop();
-            if (sliced) yield return 0.5f;
+            LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, file);
+            // A Weld by position keeps hard edges. Read here: the setting is an editor preference, out of a worker's reach.
+            bool weldKeepsHardEdges = hasStructure && WeldSettings.Mode == WeldMode.ByPosition;
+            int splitPolygons = 0, joinedPoints = 0;
+            var joinedByMesh = new Dictionary<string, int>(StringComparer.Ordinal);
+            var weldClock = new System.Diagnostics.Stopwatch();
+            // The polygons and points the channels need, before the channels: FBX SDK and arrays alone, as the channels are.
+            void SplitAndJoin()
+            {
+                // An unloaded mesh keeps its polygons: one its imported lightmap UVs do not fit
+                // has them unwrapped again instead (WriteRegeneratedUv1).
+                splitPolygons = PrepareSeamSplits(document, donors.Where(d => !unloaded.Contains(d.name)).ToList(), tagged);
+                if (!hasStructure) return;
+                // A Weld's merged vertices: their coincident points are joined in the file, corners kept.
+                weldClock.Start();
+                joinedPoints = JoinWeldedPoints(document, structure.joins, tagged, file, weldKeepsHardEdges, joinedByMesh);
+                weldClock.Stop();
+            }
+            using (var edit = document.Work("Matching the corners of " + file, SplitAndJoin, 0.5f, sliced))
+                while (edit.MoveNext()) yield return edit.Current;
+            if (weld != null)
+                foreach (var joined in joinedByMesh) weld.joined[joined.Key] = joined.Value;
+            if (sliced) yield return 0.52f;
 
             int meshesWritten = 0, cornersWritten = 0, donorsFound = 0, donorsMissing = 0;
             var written = new HashSet<int>();
@@ -464,20 +437,9 @@ namespace SashaRX.UnityMeshLab
                     cornersWritten += corners;
                 }
             }
-            if (sliced)
-            {
-                string file = Path.GetFileName(sourceFbxPath);
-                using (var writing = UiJob.Wait("Writing the channels of " + file, _ =>
-                    {
-                        if (!held.TryStartWork()) return false;
-                        try { WriteDonors(); }
-                        finally { held.WorkEnded(); }
-                        return true;
-                    }, _ => { }, 0.55f))
-                    while (writing.MoveNext()) yield return writing.Current;
-                yield return 0.6f;
-            }
-            else WriteDonors();
+            using (var writing = document.Work("Writing the channels of " + file, WriteDonors, 0.55f, sliced))
+                while (writing.MoveNext()) yield return writing.Current;
+            if (sliced) yield return 0.6f;
             if (regenerate.Count > 0)
             {
                 cornersWritten += WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, out int regeneratedSplits);
@@ -521,26 +483,38 @@ namespace SashaRX.UnityMeshLab
                 PivotMove.Verify(document, sourceFbxPath, structure);
             FbxSavePhases.Mark("trial import");
             if (sliced) yield return 0.8f;
-            var wholeMeshes = options.wholeMeshes;
-            if (wholeMeshes.Count > 0)
-            {
-                // Meshes written whole carry Unity's normals but no smoothing; give them smoothing
-                // that follows those normals. The scene is replaced, so carry meshes by ordinal.
-                var uvOrdinals = uvMeshes.Select(m => document.Meshes.IndexOf(m)).ToList();
-                var wholeOrdinals = wholeMeshes.Select(m => document.Meshes.IndexOf(m)).ToList();
-                if (uvOrdinals.Contains(-1) || wholeOrdinals.Contains(-1))
-                    throw new InvalidOperationException("FBX meshes written whole are not in the document; nothing was written.");
-                document.SmoothFromNormals(wholeMeshes);
-                uvMeshes = uvOrdinals.Select(i => document.Meshes[i]).ToHashSet();
-                wholeMeshes = wholeOrdinals.Select(i => document.Meshes[i]).ToList();
-                structureLog.Add($"{wholeMeshes.Count} mesh(es) written whole take edge smoothing that follows their normals");
-            }
             bool uv1Written = channelsWritten.Contains("UV1") || (options.uv1Written && structural > 0);
-            if (uv1Written) {
+            int seamPoints = 0;
+            // Both replace the document's scene through the FBX SDK, with no Unity object: no mesh of it taken before is good after.
+            void SmoothAndKeepSeams()
+            {
+                var wholeMeshes = options.wholeMeshes;
+                if (wholeMeshes.Count > 0)
+                {
+                    // Meshes written whole carry Unity's normals but no smoothing; give them smoothing
+                    // that follows those normals. The scene is replaced, so carry meshes by ordinal.
+                    var uvOrdinals = uvMeshes.Select(m => document.Meshes.IndexOf(m)).ToList();
+                    var wholeOrdinals = wholeMeshes.Select(m => document.Meshes.IndexOf(m)).ToList();
+                    if (uvOrdinals.Contains(-1) || wholeOrdinals.Contains(-1))
+                        throw new InvalidOperationException("FBX meshes written whole are not in the document; nothing was written.");
+                    document.SmoothFromNormals(wholeMeshes);
+                    uvMeshes = uvOrdinals.Select(i => document.Meshes[i]).ToHashSet();
+                    wholeMeshes = wholeOrdinals.Select(i => document.Meshes[i]).ToList();
+                }
+                if (!uv1Written) return;
                 if (hasStructure && options.uv1Written) uvMeshes.UnionWith(wholeMeshes);
-                int points = document.PreserveSmallUvSeams(uvMeshes, FbxUvSet(1, swapUv));
-                if (points > 0) UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {points} duplicate control points; positions and UVs unchanged.");
+                seamPoints = document.PreserveSmallUvSeams(uvMeshes, FbxUvSet(1, swapUv));
             }
+            if (options.wholeMeshes.Count > 0 || uv1Written)
+            {
+                using (var edit = document.Work("Keeping the seams and smoothing of " + file, SmoothAndKeepSeams, 0.8f, sliced))
+                    while (edit.MoveNext()) yield return edit.Current;
+                if (sliced) yield return 0.82f;
+            }
+            if (options.wholeMeshes.Count > 0)
+                structureLog.Add($"{options.wholeMeshes.Count} mesh(es) written whole take edge smoothing that follows their normals");
+            if (seamPoints > 0)
+                UvtLog.Info($"[FBX Export] Preserved nearby lightmap seams with {seamPoints} duplicate control points; positions and UVs unchanged.");
 
             // A variant none of whose meshes is in its source would be the source copied under the variant's name.
             // One asked for and not in it would be left out of the variant without a word: refused too.
@@ -2302,7 +2276,7 @@ namespace SashaRX.UnityMeshLab
         // The welded meshes' points joined in the document; one that cannot be told or has
         // deformers keeps its points, and the import brings its vertices back unwelded.
         static int JoinWeldedPoints(FbxSourceDocument document, List<string> names, Dictionary<string, Tagged> tagged, string file,
-            Dictionary<string, int> joinedByMesh)
+            bool keepHardEdges, Dictionary<string, int> joinedByMesh)
         {
             var ordinals = new Dictionary<int, string>();
             var units = new Dictionary<int, double>();
@@ -2323,15 +2297,14 @@ namespace SashaRX.UnityMeshLab
             }
             if (ordinals.Count == 0) return 0;
             var order = document.Meshes.Select(m => m.GetName()).ToArray();
-            // A Weld by position keeps hard edges: two sides it makes one take the hard edge.
+            // Two sides a Weld by position makes one take the hard edge.
             // The join replaces the scene, so the meshes are named by ordinal, not by wrapper.
-            var joined = document.JoinWeldedPoints(ordinals.Keys, WeldSettings.Mode == WeldMode.ByPosition, units);
+            var joined = document.JoinWeldedPoints(ordinals.Keys, keepHardEdges, units);
             if (!order.SequenceEqual(document.Meshes.Select(m => m.GetName())))
                 throw new InvalidOperationException("FBX mesh order changed while joining welded points; nothing was written.");
             foreach (var mesh in ordinals)
             {
-                bool reported = joined.TryGetValue(mesh.Key, out int points);
-                if (reported && joinedByMesh != null) joinedByMesh[mesh.Value] = points;
+                if (joined.TryGetValue(mesh.Key, out int points)) joinedByMesh[mesh.Value] = points;
                 if (points > 0) continue;
                 UvtLog.Warn($"[FBX Export] '{mesh.Value}': no additional control points joined in '{file}'. " +
                     "The points may already be joined, or differ in edge smoothing or per-point values, or repeat in a polygon.");

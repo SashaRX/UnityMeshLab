@@ -36,6 +36,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Unique meshes in node order; the index is the mesh's ordinal.</summary>
         public readonly List<FbxMesh> Meshes = new List<FbxMesh>();
 
+        // A worker may still be at the document when its owner disposes it: it is released by whichever ends last.
+        readonly object gate = new object();
+        bool working, disposed;
+
         FbxSourceDocument(string path)
         {
             SourceDirectory = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -461,7 +465,56 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < node.GetChildCount(); i++) CollectMeshes(node.GetChild(i), meshes);
         }
 
+        /// <summary>
+        /// Work on the document with no Unity object in it, in the steps of a job: on a worker when <paramref name="sliced"/>
+        /// (<see cref="UiJob.Wait"/>), the editor drawing meanwhile, else in the call that drains the steps. A job that stops
+        /// before the work ends disposes the document as ever: the work goes on with it, and releases it at its end.
+        /// </summary>
+        internal IEnumerator<float> Work(string phase, Action work, float progress, bool sliced)
+        {
+            if (!sliced)
+            {
+                work();
+                yield break;
+            }
+            using var wait = UiJob.Wait(phase, _ => Working(work), _ => { }, progress);
+            while (wait.MoveNext()) yield return wait.Current;
+        }
+
+        // False when the document was already let go: the work must not touch it.
+        bool Working(Action work)
+        {
+            lock (gate)
+            {
+                if (disposed) return false;
+                working = true;
+            }
+            try { work(); }
+            finally
+            {
+                bool last;
+                lock (gate)
+                {
+                    working = false;
+                    last = disposed;
+                }
+                if (last) Release();
+            }
+            return true;
+        }
+
         public void Dispose()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                disposed = true;
+                if (working) return;
+            }
+            Release();
+        }
+
+        void Release()
         {
             Manager.Destroy();
             DeleteScratch();

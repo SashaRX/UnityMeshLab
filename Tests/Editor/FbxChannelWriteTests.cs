@@ -1698,6 +1698,97 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(reimported.colors, Is.All.EqualTo(Color.red), "The written colours come back with the import.");
         }
 
+        // The seams split and the welded points joined on a worker, as a job's steps do, give the file the one call gives.
+        [Test]
+        public void ChannelWrite_StepsSplitSeamsAndJoinWeldsAsTheOneCallDoes()
+        {
+            string assetFolder = "Assets/MeshLabSplitAndWeld_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh working = null;
+            try
+            {
+                WriteSplitAndWeld(source);
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.keepQuads = false;
+                importer.importNormals = ModelImporterNormals.None;
+                importer.importTangents = ModelImporterTangents.None;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == "Split");
+                working = MakeTriangleSeams(imported, FbxExportIntent.UV1, onlyQuad: false);
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+                using var once = SplitAndWeldWritten(source, entry, sliced: false);
+                using var steps = SplitAndWeldWritten(source, entry, sliced: true);
+                AssertSameMeshes(once, steps);
+                Assert.AreEqual(2, FbxLayerChannels.UvElements(steps.Meshes.Single(m => m.GetName() == "Split")).Count);
+                foreach (var mesh in steps.Meshes) CollectionAssert.AreEqual(new[] { 3, 3 }, new FbxLayerChannels.Topology(mesh).polygonSizes, mesh.GetName());
+            }
+            finally
+            {
+                if (working != null) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // A quad for a seam of UV1 to run through, and two triangles that repeat the points of their shared edge.
+        static void WriteSplitAndWeld(string path)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT); manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "SplitAndWeld");
+            var split = new FbxMeshData {
+                controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
+                polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 }
+            };
+            split.uvNames.Add("map1"); split.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+            var weld = new FbxMeshData {
+                controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,0,0, 100,100,0, 0,100,0 },
+                polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5 }
+            };
+            foreach (var (name, data) in new[] { ("Split", split), ("Weld", weld) })
+            {
+                var node = FbxNode.Create(scene, name);
+                node.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, name, data));
+                scene.GetRootNode().AddChild(node);
+            }
+            using var exporter = FbxExporter.Create(manager, "Write");
+            int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+            Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        FbxSourceDocument SplitAndWeldWritten(string source, MeshEntry entry, bool sliced)
+        {
+            string output = Path.Combine(folder, sliced ? "steps.fbx" : "one_call.fbx");
+            using var plan = new FbxStructurePlan();
+            plan.joins.Add("Weld");
+            var run = new FbxChannelWrite.WriteRun();
+            var weld = new FbxChannelWrite.WeldWriteReport();
+            using (var write = FbxChannelWrite.WriteSteps(source, new[] { entry }, FbxExportIntent.UV1, output, null,
+                plan, null, false, weld, run, sliced))
+                while (write.MoveNext()) { /* the test is the job: each step is run right after the last */ }
+            Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
+            Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
+            return FbxSourceDocument.Load(output);
+        }
+
+        static void AssertSameMeshes(FbxSourceDocument expected, FbxSourceDocument actual)
+        {
+            CollectionAssert.AreEqual(expected.Meshes.Select(m => m.GetName()), actual.Meshes.Select(m => m.GetName()));
+            for (int i = 0; i < expected.Meshes.Count; i++)
+            {
+                var a = expected.Meshes[i]; var b = actual.Meshes[i];
+                var from = new FbxLayerChannels.Topology(a); var to = new FbxLayerChannels.Topology(b);
+                CollectionAssert.AreEqual(from.polygonSizes, to.polygonSizes, a.GetName());
+                CollectionAssert.AreEqual(from.cornerControlPoint, to.cornerControlPoint, a.GetName());
+                CollectionAssert.AreEqual(FbxStructureEdit.ControlPoints(a), FbxStructureEdit.ControlPoints(b), a.GetName());
+                CollectionAssert.AreEqual(FbxLayerChannels.UvElements(a).SelectMany(set => FbxLayerChannels.ReadUv(set, from)),
+                    FbxLayerChannels.UvElements(b).SelectMany(set => FbxLayerChannels.ReadUv(set, to)), a.GetName());
+            }
+        }
+
         // A job stopped between two steps (Cancel) leaves the file as it was.
         [Test]
         public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile()
