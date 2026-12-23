@@ -144,16 +144,12 @@ namespace SashaRX.UnityMeshLab.Tests
             using var viewport = new MeshViewport3D();
             var ribbons = Field<PreviewLines>(viewport, "lineRibbons");
             var sources = new[] { generated, preview };
-            var wires = new Mesh[sources.Length];
             var lineMeshes = new Mesh[sources.Length];
             double deadline = EditorApplication.timeSinceStartup + 10;
             for (int i = 0; i < sources.Length; ++i)
             {
-                while (!wires[i] && EditorApplication.timeSinceStartup < deadline)
-                { wires[i] = viewport.WireOf(sources[i]); yield return null; }
-                Assert.IsTrue(wires[i]);
                 while (!lineMeshes[i] && EditorApplication.timeSinceStartup < deadline)
-                { lineMeshes[i] = ribbons.Get(wires[i]); yield return null; }
+                { lineMeshes[i] = ribbons.Get(sources[i], false); yield return null; }
                 Assert.IsTrue(lineMeshes[i]);
             }
             Call(tool, "DestroyGeneratedMeshes");
@@ -161,10 +157,8 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < sources.Length; ++i)
             {
                 Assert.IsFalse(sources[i]);
-                Assert.IsFalse(wires[i], "wire caches must be released before their collision source dies");
-                Assert.IsFalse(lineMeshes[i], "uploaded wire ribbons must be released too");
+                Assert.IsFalse(lineMeshes[i], "uploaded wire ribbons must be released before their collision source dies");
             }
-            Assert.AreEqual(0, Field<IDictionary>(viewport, "wireCache").Count);
             Assert.AreEqual(0, Field<IDictionary>(ribbons, "entries").Count);
         }
 

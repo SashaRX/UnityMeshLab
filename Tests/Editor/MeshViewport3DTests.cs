@@ -179,19 +179,19 @@ namespace SashaRX.UnityMeshLab.Tests
             var mesh = Quad();
             using (var viewport = new MeshViewport3D())
             try {
-                int repaints = 0; viewport.RequestRepaint = () => ++repaints;
-                Assert.IsNull(viewport.WireOf(mesh), "First paint queues a snapshot instead of building wire edges");
+                // The ribbons DrawWire takes the mesh's wire from.
+                var ribbons = (PreviewLines)typeof(MeshViewport3D)
+                    .GetField("lineRibbons", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(viewport);
+                int repaints = 0; ribbons.Repaint = () => ++repaints;
+                Assert.IsNull(ribbons.Get(mesh, false), "First paint queues a snapshot instead of building wire edges");
                 Mesh wire = null;
                 double deadline = EditorApplication.timeSinceStartup + 10;
-                while (!wire && EditorApplication.timeSinceStartup < deadline) { yield return null; wire = viewport.WireOf(mesh); }
+                while (!wire && EditorApplication.timeSinceStartup < deadline) { yield return null; wire = ribbons.Get(mesh, false); }
                 Assert.IsTrue(wire);
-                Assert.AreEqual(MeshTopology.Lines, wire.GetTopology(0));
-                CollectionAssert.AreEqual(MeshViewport3D.EdgeIndices(mesh), wire.GetIndices(0));
-                CollectionAssert.AreEqual(mesh.vertices, wire.vertices);
                 Assert.AreEqual(1, repaints);
-                viewport.InvalidateMesh(mesh);
+                viewport.InvalidateMesh(mesh); UiDestroyLater.DestroyAll();
                 Assert.IsFalse(wire, "Uploaded preview meshes are released on invalidation");
-                Assert.IsNull(viewport.WireOf(mesh));
+                Assert.IsNull(ribbons.Get(mesh, false));
                 viewport.InvalidateCaches();
                 for (int i = 0; i < 5; ++i) yield return null;
                 Assert.AreEqual(1, repaints, "A cancelled pending upload cannot repaint a closed or changed view");
@@ -199,14 +199,13 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
-        [UnityTest]
-        public IEnumerator WirePreviewAboveFaceLimitUploadsValidMeshAndPreservesOtherSubmeshes()
+        [Test]
+        public void WireEdgesLeaveOutASubmeshAboveTheFaceLimitAndKeepTheOthers()
         {
             var indices = new int[1_000_001 * 3];
             for (int i = 0; i < indices.Length; i += 3) { indices[i + 1] = 1; indices[i + 2] = 2; }
             for (int otherSubmesh = 0; otherSubmesh < 2; ++otherSubmesh) {
                 var mesh = new Mesh { name = "AboveWireFaceLimit" };
-                using (var viewport = new MeshViewport3D())
                 try {
                     mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up };
                     mesh.subMeshCount = otherSubmesh + 1;
@@ -215,16 +214,6 @@ namespace SashaRX.UnityMeshLab.Tests
                     var expected = MeshViewport3D.EdgeIndices(mesh);
                     Assert.IsNotNull(expected, "An oversized submesh must never produce null upload indices");
                     Assert.AreEqual(otherSubmesh * 6, expected.Count);
-                    Assert.IsNull(viewport.WireOf(mesh));
-                    Mesh wire = null;
-                    double deadline = EditorApplication.timeSinceStartup + 10;
-                    while (!wire && EditorApplication.timeSinceStartup < deadline) { yield return null; wire = viewport.WireOf(mesh); }
-                    Assert.IsTrue(wire, "Even an empty wire preview must finish uploading");
-                    Assert.AreEqual(MeshTopology.Lines, wire.GetTopology(0));
-                    CollectionAssert.AreEqual(expected, wire.GetIndices(0));
-                    Assert.AreSame(wire, viewport.WireOf(mesh), "A completed preview is reused");
-                    viewport.InvalidateMesh(mesh);
-                    Assert.IsFalse(wire, "The cached preview must be released on invalidation");
                 }
                 finally { Object.DestroyImmediate(mesh); }
             }
@@ -668,7 +657,8 @@ namespace SashaRX.UnityMeshLab.Tests
                         shells = canvas.GetPreviewShellCache(context, mesh, channel);
                     }
                     Assert.IsNotNull(shells, "Async shell preparation must complete");
-                    var sceneKeys = new ShellColorModelPreview.PreviewShellCache(channel).GetOrBuild(mesh);
+                    var sceneKeys = canvas.FaceColorKeys(context, mesh, entry);   // what the hub paints on the model
+                    Assert.IsNotNull(sceneKeys);
                     foreach (var shell in shells.shells) {
                         int canvasKey = canvas.GetShellColorKey(context, shell, entry);
                         foreach (int face in shell.faceIndices)
@@ -677,30 +667,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
             }
             finally { canvas.Cleanup(); Object.DestroyImmediate(mesh); }
-        }
-
-        [Test]
-        public void SceneShellCacheUsesRequestedPreviewUvChannel()
-        {
-            var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            try {
-                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.right, Vector3.one, Vector3.up };
-                mesh.triangles = new[] { 0, 1, 2, 3, 4, 5 };
-                // Connectivity follows shared vertex indices. Omit UV0 so reading
-                // the wrong channel cannot accidentally produce the same shell IDs.
-                var layout = new List<Vector2> { Vector2.zero, Vector2.right, Vector2.up, Vector2.right, Vector2.one, Vector2.up };
-                for (int i = 3; i < layout.Count; ++i) layout[i] += Vector2.one * 2;
-                mesh.SetUVs(2, layout);
-                var uv0 = new ShellColorModelPreview.PreviewShellCache(0).GetOrBuild(mesh);
-                var uv2 = new ShellColorModelPreview.PreviewShellCache(2).GetOrBuild(mesh);
-                Assert.AreEqual(uv0[0], uv0[1], "a missing UV0 channel uses the uniform fallback");
-                Assert.AreNotEqual(uv2[0], uv2[1], "the requested channel contains two disconnected islands");
-                for (int i = 0; i < layout.Count; ++i) layout[i] += Vector2.one;
-                mesh.SetUVs(2, layout);
-                var shifted = new ShellColorModelPreview.PreviewShellCache(2).GetOrBuild(mesh);
-                CollectionAssert.AreEqual(uv2, shifted, "moving UV bounds must not recolour the same connected islands");
-            }
-            finally { Object.DestroyImmediate(mesh); }
         }
 
         static Mesh Quad()

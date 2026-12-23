@@ -287,15 +287,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Whether the import replays a stored triangle list over the mesh Unity calls
-        /// <paramref name="unityName"/> (sidecar mode, an entry with its optimised triangles): that
-        /// replay would put back the polygons a cleanup takes out of the file.
-        /// </summary>
-        internal static bool SidecarReplays(string assetPath, string unityName) => Replayed(assetPath).Contains(unityName);
-
-        /// <summary>
-        /// The names of the meshes whose triangles the import replays from the sidecar (see <see cref="SidecarReplays"/>),
-        /// read on the main thread so the file's own work may run on a worker.
+        /// The names of the meshes over which the import replays a stored triangle list from the sidecar (sidecar mode,
+        /// an entry with its optimised triangles): that replay would put back the polygons a cleanup takes out of the
+        /// file. Read on the main thread so the file's own work may run on a worker.
         /// </summary>
         internal static HashSet<string> Replayed(string assetPath)
         {

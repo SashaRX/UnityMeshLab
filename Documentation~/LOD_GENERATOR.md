@@ -126,10 +126,10 @@ square to the level's normals. `LodReducer.NativeReady` refuses an older binary.
 | `Editor/Lod/LodFeatures.cs` | Shape edges, seams, borders, corners |
 | `Editor/Lod/LodReducer.cs` | One run of the native simplifier |
 | `Editor/Lod/LodChain.cs` | The levels: error, ceilings, retries, freed shape edges |
-| `Editor/Lod/LodMeasure.cs`, `LodDistance.cs` | Measures against the source |
+| `Editor/Lod/LodDistance.cs` | Measures against the source |
 | `Editor/Lod/LodReport.cs` | A level's note and state in words |
 | `Editor/LodPipelineOps.cs` | Generate in stages (`Run`: Plan, Read, Reduce, Commit), as a job or in one call |
 | `Editor/Tools/LodGenerationTool.cs` | The LOD Gen tab, on `MeshLabTab` and `Editor/Ui` |
 
-Tests: `LodChainTests`, `LodMeasureTests` (pure, on `LodTestShapes`),
+Tests: `LodChainTests`, `LodMeasureTests` (pure, on `LodTestShapes`, with `LodMeasure`),
 `LodCoreGenerateTests` and `LodGenerationToolTests` (in Unity).

@@ -60,9 +60,6 @@ namespace SashaRX.UnityMeshLab
         readonly float[] nearestDistance;
         uint random = 0x9E3779B9u;
 
-        public int Done => next;
-        public int Total => eyes.Length;
-
         /// <summary>Null with the reason when the GPU cannot do it (no compute shaders, a shader missing or not compiled).</summary>
         public static VisibilityRaster TryCreate(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress, out string why)
         {

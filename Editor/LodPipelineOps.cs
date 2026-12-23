@@ -18,8 +18,6 @@ namespace SashaRX.UnityMeshLab
             public int count;
             /// <summary>Each level's triangle count as a share of the source's: a ceiling, the core stops earlier when its error allows no more.</summary>
             public float[] ratios;
-            public bool progressiveScaleInLightmap;
-            public int firstGeneratedLod;
             public CoreOptions core;
             /// <summary>Each level's error in pixels in place of the core's; null, or a value of zero or less, takes the core's.</summary>
             public float[] pixelErrors;
@@ -428,8 +426,6 @@ namespace SashaRX.UnityMeshLab
             internal int StartLod => startLod;
             /// <summary>How many levels each source gets.</summary>
             internal int Count => opts.count;
-            /// <summary>Each level's ceiling, as the run was planned with.</summary>
-            internal float RatioAt(int level) => opts.ratios[level];
             /// <summary>The LOD0 renderers the levels are made from.</summary>
             internal int SourceCount => sourceMeshes.Count;
             internal MeshEntry SourceEntry(int index) => sourceMeshes[index].entry;
@@ -457,7 +453,6 @@ namespace SashaRX.UnityMeshLab
                 if (opts.count > opts.ratios.Length) { error = "Missing LOD ratios"; return null; }
                 if (!opts.core.IsValid) { error = "Invalid LOD core settings"; return null; }
                 if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
-                opts.firstGeneratedLod = startLod;
                 // The run keeps its own ratios: the tab's array can change while the job runs,
                 // and the levels it writes are worded by the ratios they were made with.
                 opts.ratios = (float[])opts.ratios.Clone();
@@ -803,12 +798,6 @@ namespace SashaRX.UnityMeshLab
                             mf.sharedMesh = mesh;
                             var mr = go.AddComponent<MeshRenderer>();
                             RendererSettings.Copy(entry.renderer, mr);
-
-                            if (opts.progressiveScaleInLightmap && lodLevel > 0)
-                            {
-                                Undo.RecordObject(mr, "Set scaleInLightmap");
-                                mr.scaleInLightmap = Mathf.Pow(0.5f, lodLevel);
-                            }
 
                             GameObjectUtility.SetStaticEditorFlags(go,
                                 GameObjectUtility.GetStaticEditorFlags(entry.renderer.gameObject));

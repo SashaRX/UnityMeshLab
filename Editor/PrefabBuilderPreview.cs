@@ -27,8 +27,6 @@ namespace SashaRX.UnityMeshLab
         Material vertexColorMat;
         bool isActive;
 
-        public bool IsActive => isActive;
-
         // ── Safety guard: static instance for domain reload cleanup ──
 
         internal static PrefabBuilderPreview ActiveInstance { get; private set; }

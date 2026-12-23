@@ -134,12 +134,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The base prefab: the last prefab level, not a variant; null when the chain has only variants of a model or no prefab.</summary>
         internal EditTargetLink BasePrefab => Links.LastOrDefault(l => l.Level == EditLevel.Prefab && !l.Variant);
 
-        /// <summary>The model files the meshes come from: one through a prefab link, or every model the object's meshes come from.</summary>
-        internal IEnumerable<EditTargetLink> Models => Links.Where(l => l.Level == EditLevel.Model);
-
-        /// <summary>The first level of <paramref name="level"/>, null when the chain has none.</summary>
-        internal EditTargetLink First(EditLevel level) => Links.FirstOrDefault(l => l.Level == level);
-
         /// <summary>The chain by its names alone, for a line that has to fit a column: "Barrier → Barrier_Red.prefab → Barrier.fbx".</summary>
         internal string Names => string.Join(" → ", Links.Select(l => l.Name));
 

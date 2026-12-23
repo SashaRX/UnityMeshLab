@@ -67,7 +67,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var mesh = QuadsAndTriangle(); var original = Object.Instantiate(mesh);
             try
             {
-                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh), "The false seam must weld.");
+                Assert.IsTrue(Uv0Analyzer.WeldInPlace(mesh, WeldMode.Strict), "The false seam must weld.");
                 Assert.AreEqual(9, mesh.vertexCount);
                 AssertSameCorners(original, mesh, 0);
                 AssertSameCorners(original, mesh, 1);

@@ -67,34 +67,7 @@ namespace SashaRX.UnityMeshLab
             return $"{dir}/{System.IO.Path.GetFileNameWithoutExtension(sourcePrefabPath)}_{suffix}.prefab";
         }
 
-        // The meshes a variant paints: every mesh variant of an included, non-collision
-        // entry (originalMesh, repackedMesh, transferredMesh, fbxMesh), each once.
-        internal static List<Mesh> PaintableMeshes(IEnumerable<MeshEntry> entries)
-        {
-            var meshes = new List<Mesh>();
-            if (entries == null) return meshes;
-            var seen = new HashSet<Mesh>();
-            foreach (var entry in entries)
-            {
-                if (entry == null || entry.renderer == null || !entry.include) continue;
-                if (MeshNaming.IsCollision(entry.renderer.name)) continue;
-                foreach (var mesh in new[] { entry.originalMesh, entry.repackedMesh, entry.transferredMesh, entry.fbxMesh })
-                    if (mesh != null && mesh.vertexCount > 0 && seen.Add(mesh)) meshes.Add(mesh);
-            }
-            return meshes;
-        }
-
-        // Paint mesh.colors32 with a uniform colour across every mesh variant of an
-        // entry. Returns the number of distinct meshes painted.
-        public static int BakeSolidColorOnEntries(IEnumerable<MeshEntry> entries, Color color)
-        {
-            var meshes = PaintableMeshes(entries);
-            foreach (var mesh in meshes)
-                VertexChannels.FillColors(mesh, color, "Bake Solid Color");
-            return meshes.Count;
-        }
-
-        // A variant's entries: every entry PaintableMeshes would paint, once more, its mesh a
+        // A variant's entries: every included entry with a renderer and a mesh, no collision, once more, its mesh a
         // copy of the entry's working mesh in the variant's colour, marked as a written
         // channel. The save takes the colour as an edit from the copy alone: the scene and
         // asset meshes are never painted, and a Read/Write-disabled import (which the save

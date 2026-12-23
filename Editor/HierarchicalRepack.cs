@@ -1313,15 +1313,6 @@ namespace SashaRX.UnityMeshLab
             return n;
         }
 
-        /// <summary>PR-3 Stage 1 visualization: render up to three proxy UV2
-        /// candidates as flat UV layout PNGs for side-by-side comparison.
-        ///   proxy_uv2_clean.png — UV0 → sym-split → xatlas pack (ARAP on)
-        ///   proxy_uv2_raw.png   — UV0 → xatlas pack only (no sym-split,
-        ///                         no ARAP). Shows what those steps add.
-        ///   proxy_uv2_auto.png  — TRUE auto-unwrap from positions + normals
-        ///                         (no UV0 input). Needs the native bridge's
-        ///                         xatlasAddMesh export (post DLL rebuild).
-        /// Each PNG is skipped if its variant failed to produce data.</summary>
         /// <summary>Stage E (slice E1) diagnostic: render the packed shared
         /// domain atlas (one chart per lighting-domain group) to
         /// domains_atlas.png via the shared UV writer. UV is already [0,1].</summary>

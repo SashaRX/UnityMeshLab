@@ -5,7 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using Autodesk.Fbx;
 
 namespace SashaRX.UnityMeshLab
@@ -13,10 +12,6 @@ namespace SashaRX.UnityMeshLab
     /// <summary>Turns extracted embedded media into durable external references before a save.</summary>
     internal static class FbxExternalMedia
     {
-        static readonly Regex FilenameLine = new Regex(
-            "^(\\s*(?:(?:FileName|Filename|RelativeFilename)\\s*:\\s*|P:\\s*\"(?:Path|RelPath)\"(?:,\\s*\"[^\"]*\"){3},\\s*)\")([^\"]*)(\".*)$",
-            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-
         // Existing path components are canonicalized from directory entries, so
         // exact keys preserve distinct files on any case-sensitive directory.
         static readonly StringComparer PathComparer = StringComparer.Ordinal;
@@ -29,9 +24,6 @@ namespace SashaRX.UnityMeshLab
             ".pic", ".pict", ".png", ".psb", ".psd", ".tga", ".tif", ".tiff", ".webp",
             ".avi", ".mov", ".mp4", ".mpeg", ".mpg", ".ogv", ".webm"
         };
-        static readonly Regex FilenamePrefix = new Regex(
-            "^\\s*(?:(?:FileName|Filename|RelativeFilename)\\s*:|P:\\s*\"(?:Path|RelPath)\")",
-            RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
         internal static FbxScene Prepare(FbxSourceDocument document, string scratch, string targetPath, List<string> created, List<string> createdFolders, List<string> referenced)
         {
@@ -297,94 +289,6 @@ namespace SashaRX.UnityMeshLab
             return paths;
         }
 
-        // Geometry and opaque properties are copied with fixed-size buffers, even
-        // when an SDK array occupies one enormous line. Media blocks are spooled
-        // to owned scratch storage; only their bounded filename records are read.
-        internal static void RewriteAscii(TextReader reader, TextWriter writer, string scratch, string source, string target,
-            IReadOnlyDictionary<string, string> extractedPaths, IReadOnlyDictionary<string, string> originalPaths, bool requireMedia)
-        {
-            string spool = Path.Combine(scratch, "media-block.tmp");
-            var buffer = new char[4096];
-            try
-            {
-                string prefix;
-                while ((prefix = ReadPrefix(reader)) != null)
-                {
-                    string header = prefix.TrimStart();
-                    if (!header.StartsWith("Texture:", StringComparison.Ordinal) && !header.StartsWith("Video:", StringComparison.Ordinal))
-                    {
-                        CopyRecord(reader, writer, prefix, buffer, extractedPaths, scratch, target, null);
-                        continue;
-                    }
-                    string closing = prefix.Substring(0, prefix.Length - header.Length) + "}";
-                    var names = new List<string>();
-                    using (var block = new StreamWriter(spool))
-                    {
-                        CopyRecord(reader, block, prefix, buffer, extractedPaths, scratch, target, null);
-                        while ((prefix = ReadPrefix(reader)) != null)
-                        {
-                            bool closed = prefix.EndsWith("\n", StringComparison.Ordinal) && prefix.TrimEnd() == closing;
-                            CopyRecord(reader, block, prefix, buffer, extractedPaths, scratch, target, names);
-                            if (closed) break;
-                        }
-                    }
-                    var paths = ResolveBlockPaths(names, scratch, source, originalPaths, requireMedia);
-                    using (var block = new StreamReader(spool))
-                        while ((prefix = ReadPrefix(block)) != null)
-                            CopyRecord(block, writer, prefix, buffer, paths, scratch, target, null);
-                }
-            }
-            finally { if (File.Exists(spool)) File.Delete(spool); }
-        }
-
-        static string ReadPrefix(TextReader reader)
-        {
-            var prefix = new StringBuilder(256);
-            int value;
-            while (prefix.Length < 256 && (value = reader.Read()) >= 0)
-            {
-                prefix.Append((char)value);
-                if (value == '\n') break;
-            }
-            return prefix.Length == 0 ? null : prefix.ToString();
-        }
-
-        static void CopyRecord(TextReader reader, TextWriter writer, string prefix, char[] buffer,
-            IReadOnlyDictionary<string, string> paths, string scratch, string target, List<string> names)
-        {
-            if (FilenamePrefix.IsMatch(prefix))
-            {
-                var record = new StringBuilder(prefix);
-                if (!prefix.EndsWith("\n", StringComparison.Ordinal))
-                {
-                    int value;
-                    while ((value = reader.Read()) >= 0)
-                    {
-                        if (record.Length >= 65536) throw new IOException("An FBX media filename record is too long.");
-                        record.Append((char)value);
-                        if (value == '\n') break;
-                    }
-                }
-                string full = record.ToString(), line = full.TrimEnd('\r', '\n');
-                string rewritten = RewriteFilename(line, paths, scratch, target);
-                var match = FilenameLine.Match(rewritten);
-                if (names != null && match.Success && !string.IsNullOrEmpty(match.Groups[2].Value)) names.Add(match.Groups[2].Value);
-                writer.Write(rewritten);
-                writer.Write(full.Substring(line.Length));
-                return;
-            }
-            writer.Write(prefix);
-            if (prefix.EndsWith("\n", StringComparison.Ordinal)) return;
-            int count = 0, next;
-            while ((next = reader.Read()) >= 0)
-            {
-                buffer[count++] = (char)next;
-                if (count == buffer.Length || next == '\n') { writer.Write(buffer, 0, count); count = 0; }
-                if (next == '\n') break;
-            }
-            if (count > 0) writer.Write(buffer, 0, count);
-        }
-
         static Dictionary<string, string> ResolveBlockPaths(List<string> names, string scratch, string source,
             IReadOnlyDictionary<string, string> originalPaths, bool requireMedia)
         {
@@ -434,16 +338,6 @@ namespace SashaRX.UnityMeshLab
             // authored metadata. GetRelativePath cannot represent its other root.
             if (IsForeignAbsolute(output)) return output;
             return (relative ? Path.GetRelativePath(Path.GetDirectoryName(target), output) : output).Replace('\\', '/');
-        }
-
-        internal static string RewriteFilename(string line, IReadOnlyDictionary<string, string> paths, string scratch, string target)
-        {
-            var match = FilenameLine.Match(line);
-            if (!match.Success || string.IsNullOrEmpty(match.Groups[2].Value)) return line;
-            string absolute = MediaPath(match.Groups[2].Value, scratch);
-            if (!paths.TryGetValue(absolute, out string output)) return line;
-            bool relative = match.Groups[1].Value.Contains("RelativeFilename") || match.Groups[1].Value.Contains("\"RelPath\"");
-            return match.Groups[1].Value + MediaFilename(output, relative, target) + match.Groups[3].Value;
         }
 
         internal static void DeleteCreated(string file)

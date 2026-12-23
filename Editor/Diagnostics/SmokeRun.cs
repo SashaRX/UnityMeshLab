@@ -576,7 +576,7 @@ namespace SashaRX.UnityMeshLab
                 float lastRatio = Mathf.Clamp((float)lastTris / sourceTris, .01f, 1f);
                 var options = new LodPipelineOps.Options
                 {
-                    count = count, ratios = new[] { lastRatio / 3, lastRatio / 9 }, firstGeneratedLod = start,
+                    count = count, ratios = new[] { lastRatio / 3, lastRatio / 9 },
                     core = LodPipelineOps.CoreOptions.Default, sourceRatio = 1,
                 };
                 LodPipelineOps.Result result = null;

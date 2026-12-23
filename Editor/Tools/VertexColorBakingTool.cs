@@ -20,7 +20,6 @@ namespace SashaRX.UnityMeshLab
         IUvToolFbxExport, IUvToolSave, IUvToolUnsaved, IUvToolWorkRoot, IUvToolWindowPreferences
     {
         UvToolContext ctx;
-        UvCanvasView canvas;
         // The tab is the one shown. A bake goes on while it is not; the preview on the model is drawn only while it is.
         bool shown;
 
@@ -124,7 +123,6 @@ namespace SashaRX.UnityMeshLab
         GameObject lastHierarchySelection;
         bool lastHierarchyMode;
         bool hierarchyEntriesBuilt;
-        bool hierarchyEntriesFoldout = true;
         Vector2 hierarchyEntriesScroll;
         Vector2 fbxOverwriteScroll;
         Dictionary<string, bool> fbxOverwriteMap = new Dictionary<string, bool>();
@@ -223,7 +221,6 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             ctx = Context;
-            canvas = Canvas;
             shown = true;
             refreshedFor = Selection.activeGameObject;
             textureAo.Activate(Repaint);
