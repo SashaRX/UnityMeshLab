@@ -49,6 +49,8 @@ namespace SashaRX.UnityMeshLab
             internal MeshEntry entry;
             // The mesh of the model it was baked for, as it stood then, and the UV channel it is laid out in.
             internal Mesh target;
+            // The object it was baked for: two objects can show one mesh.
+            internal Renderer renderer;
             internal BakedMeshPrint print;
             internal int uv, lodIndex;
             // Where it was saved; null while it is only in memory.
@@ -88,6 +90,20 @@ namespace SashaRX.UnityMeshLab
             foreach (var r in results) Destroy(r);
             results.Clear(); resultIndex = 0;
             status = Idle;
+        }
+        // A bake's textures take the place of those of the same objects. What was baked for other objects and LODs stays, saved
+        // or not. The list stands by LOD, and the first new one is shown.
+        void TakeResults(List<Result> baked)
+        {
+            foreach (var old in results.Where(held => baked.Exists(item => item.target == held.target && item.renderer == held.renderer)).ToList())
+            {
+                results.Remove(old);
+                Destroy(old);
+            }
+            var all = results.Concat(baked).OrderBy(result => result.lodIndex).ToList();
+            results.Clear();
+            results.AddRange(all);
+            resultIndex = results.IndexOf(baked[0]);
         }
         /// <summary>The model was read anew: a bake in flight was for the meshes as they were. What is baked stays (KeepResultsOf).</summary>
         internal void Stop()
@@ -177,6 +193,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal string SaveLabel => lighting ? "Save Lit TGA" : "Save AO TGA";
+        const string BakeKeeps = "Nothing is saved yet. A texture baked before for the same object is replaced; those of other objects and LODs stay in the list.";
         string BakeLabel => lighting ? "Bake Texture Lighting" : "Bake Texture AO";
 
         // What ResolveOccluderRoot of the tab hands over: with no LODGroup or prefab around a mesh, its top object in the
@@ -220,8 +237,8 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Note((levels == null ? "Bakes into " : $"Bakes into {levels.Name}: ") +
                               (targets.Count == 1 ? "1 mesh, 1 texture." : $"{targets.Count} meshes, a texture each."));
             if (UiActions.Primary(BakeLabel, lighting
-                    ? "Bake the model as the scene lights it into a texture in its UVs. Nothing is saved yet."
-                    : "Bake soft shadows in corners and crevices into a texture in the model's UVs. Nothing is saved yet.", blocked))
+                    ? "Bake the model as the scene lights it into a texture in its UVs. " + BakeKeeps
+                    : "Bake soft shadows in corners and crevices into a texture in the model's UVs. " + BakeKeeps, blocked))
             {
                 var inputs = targets.ToArray();
                 _ = Bake(inputs, root);
@@ -248,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             if (selected.savedPath == null)
             {
                 UiStatus.Line(UiState.Warning, $"Not saved yet: {SaveLabel} saves it.",
-                    "The texture is kept while this window is open and its mesh stays as it is, also when another tab is opened.");
+                    "The texture is kept while this window is open and its mesh stays as it is, also when another tab is opened. Pressing Play or compiling scripts drops it.");
                 return;
             }
             UiStatus.Line(UiState.Ok, "Saved: " + selected.savedPath, selected.savedPath);
@@ -408,7 +425,7 @@ namespace SashaRX.UnityMeshLab
                     var geometry = CaptureTarget(mesh, uv);
                     Matrix4x4 toSource = PreviewSpace.LocalToRoot(entry.renderer.transform, root.transform);
                     await Task.Run(() => TransformTarget(geometry, toSource), token);
-                    var item = new Result { name = entry.renderer.name, geometry = geometry, target = mesh,
+                    var item = new Result { name = entry.renderer.name, geometry = geometry, target = mesh, renderer = entry.renderer,
                         print = new BakedMeshPrint(mesh), uv = uv, lodIndex = entry.lodIndex };
                     item.maps = await BakeMaps(source, geometry, options, token, beauty);
                     var pixels = lighting ? item.maps.color : item.maps.ao;
@@ -429,13 +446,11 @@ namespace SashaRX.UnityMeshLab
                     if (shader) item.material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, mainTexture = item.texture };
                     item.entry = new MeshEntry { originalMesh = item.mesh, previewTexture = item.texture, lodIndex = item.lodIndex };
                 }
-                foreach (var old in results) Destroy(old);
-                results.Clear(); resultIndex = 0;
-                results.AddRange(completed);
+                status = Outcome(completed.Count, completed.Sum(r => r.maps.misses), string.Join(", ", completed.Select(r => BackendLabel(r.maps)).Distinct()),
+                    !lighting && options.gpuProjection && completed.Any(r => !r.maps.gpuAO), beauty?.occluderSummary);
+                TakeResults(completed);
+                if (results.Count > completed.Count) status.text += " The textures baked before for other objects stay in the list.";
                 completed.Clear();
-                int misses = results.Sum(r => r.maps.misses);
-                status = Outcome(results.Count, misses, string.Join(", ", results.Select(r => BackendLabel(r.maps)).Distinct()),
-                    !lighting && options.gpuProjection && results.Any(r => !r.maps.gpuAO), beauty?.occluderSummary);
                 UvtLog.Info($"[{Name}] " + status.text);
             }
             catch (OperationCanceledException) { UvProgress.NoteCutShort(); if (version == generation) status = (UiState.Skipped, "Cancelled. What was there before stays."); }

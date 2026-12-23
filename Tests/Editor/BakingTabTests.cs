@@ -744,13 +744,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 foreach (string name in new[] { "Red", "Blue" })
                     variants.Add(new VariantExportPipeline.Variant { suffix = name, stack = VertexColorStack.Solid(Color.white) });
 
+                Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.Layers);
+                StringAssert.StartsWith("Saves the colours of the stack", tool.SaveNote);
                 Call(tool, "OpenVariant", 1);
+                StringAssert.StartsWith("The variant \"Blue\" is open", tool.SaveNote, "A save would write it into the model's own file");
                 Assert.AreSame(variants[1].stack, Get<VertexColorStack>(tool, "layerStack"), "The variant's own stack, not a copy");
                 Assert.IsTrue(Get<bool>(tool, "layerInUse"), "It is shown on the model");
                 Call(tool, "RemoveVariant", 0);
                 Assert.AreEqual(0, Get<int>(tool, "editedVariant"), "Blue is open and first now");
 
                 Call(tool, "OpenVariant", -1);
+                StringAssert.StartsWith("Saves the colours of the stack", tool.SaveNote);
                 Assert.AreSame(model, Get<VertexColorStack>(tool, "layerStack"));
                 Assert.IsFalse(Get<bool>(tool, "layerInUse"), "The model's stack was not in use before");
             }

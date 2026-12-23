@@ -66,7 +66,8 @@ namespace SashaRX.UnityMeshLab
                         + "where none of them stands. P in the Scene view unpins the selected ones.", UiRole.Neutral,
                         draft.probes.Count == 0 ? EmptyDraftReason : AllPinned() ? "Every probe of the draft is pinned." : null))
                     PinAll();
-                if (UiActions.Button("Clear", "Remove every probe and every place kept empty from the draft (Undo brings them back).", UiRole.Neutral,
+                if (UiActions.Button("Clear", "Remove every probe and every place kept empty from the draft (Undo, Ctrl+Z, brings them back until "
+                        + "the scene or this window is closed, Play starts or scripts compile).", UiRole.Neutral,
                         draft.probes.Count == 0 && draft.deleted.Count == 0 ? EmptyDraftReason : null, GUILayout.ExpandWidth(false)))
                 {
                     Undo.RecordObject(draft, "Clear the probe draft");

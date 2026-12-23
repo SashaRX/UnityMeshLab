@@ -121,9 +121,9 @@ namespace SashaRX.UnityMeshLab
                 AskLayerCheck(false);
                 FollowLayerStack();
             }
-            string variant = editedVariant >= 0 && editedVariant < layerVariants.Count ? layerVariants[editedVariant].suffix : null;
+            string variant = VariantOpen;
             UiSection.Draw(variant == null ? "Stack" : "Stack: " + variant, DrawStackSection,
-                "The layers that make the vertex colours, the top one over the others.", "VertexColors.Stack");
+                "The layers that make the vertex colours, the top one over the others. " + StackHasNoUndo, "VertexColors.Stack");
             UiSection.Gap();
             var layer = SelectedLayer;
             if (layer != null)
@@ -140,6 +140,12 @@ namespace SashaRX.UnityMeshLab
         // ── Variants: each a stack of its own, saved as an FBX of its own ──
 
         readonly List<VariantExportPipeline.Variant> layerVariants = new List<VariantExportPipeline.Variant>();
+
+        const string StackHasNoUndo = "Undo (Ctrl+Z) does not take back a change made here.";
+        const string RemovedForGood = "Undo (Ctrl+Z) does not bring it back.";
+
+        // The name of the variant open in the stack; null: the model's own stack is there.
+        string VariantOpen => editedVariant >= 0 && editedVariant < layerVariants.Count ? layerVariants[editedVariant].suffix ?? "" : null;
 
         void DrawLayerVariants()
         {
@@ -172,7 +178,7 @@ namespace SashaRX.UnityMeshLab
                                 ? "Back to the model's own stack. The variant keeps its changes."
                                 : "Open this variant in the stack above: what you change there is changed in the variant. The model's own stack is kept and comes back with Close.",
                             UiTheme.RowWideButtonWidth)) open = i == editedVariant ? -1 : i;
-                    if (UiActions.Row("−", "Remove this variant. The files it was saved into stay.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                    if (UiActions.Row("−", "Remove this variant. The files it was saved into stay. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
                 }
                 layerVariants[i] = v;
             }
@@ -457,7 +463,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (editedVariant >= 0)
             {
-                UiStatus.Note("This is the variant's own stack: the preview, Apply and Overwrite FBX use it while it is open.");
+                UiStatus.Line(UiState.Warning, "This is the variant's own stack. While it is open, Apply and Overwrite FBX put its colours into the model itself.",
+                    "Export Variants, under Variants, writes each variant into an FBX file of its own and leaves the model's file as it is.");
                 if (UiActions.Button("Back to the Model's Stack", "Close the variant. It keeps its changes."))
                     Later(() => OpenVariant(-1));
             }
@@ -486,7 +493,7 @@ namespace SashaRX.UnityMeshLab
                             i == layerStack.layers.Count - 1 ? "It is the top layer." : null)) up = i;
                     if (UiActions.Row("▼", "Move the layer down: under the one below it.", UiTheme.RowIconButtonWidth, UiRole.Neutral,
                             i == 0 ? "It is the bottom layer." : null)) down = i;
-                    if (UiActions.Row("−", "Remove the layer.", UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
+                    if (UiActions.Row("−", "Remove the layer. " + RemovedForGood, UiTheme.RowIconButtonWidth, UiRole.Danger)) remove = i;
                 }
             }
             if (up.HasValue) { Swap(up.Value, up.Value + 1); selectedLayer = up.Value + 1; }
