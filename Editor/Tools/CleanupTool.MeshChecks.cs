@@ -689,8 +689,10 @@ namespace SashaRX.UnityMeshLab
         bool TryGetShownUvs(UvCanvasView view, ShownShape shown, out Vector2[] uv)
         {
             uv = null;
+            // Of a mesh whose Read/Write is off the canvas draws a readable copy, vertex for vertex: what the shape was read
+            // from is told by the mesh the context shows, not by that copy.
             var mesh = view.DisplayMesh(ctx, shown.entry);
-            if (mesh == null || mesh != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) return false;
+            if (mesh == null || ctx.DMesh(shown.entry) != shown.mesh || mesh.vertexCount != shown.shape.positions.Length) return false;
             var raw = view.RdUvCached(mesh, ctx.PreviewUvChannel);
             if (raw == null) return false;
             var displayed = view.DisplayUvs(ctx, shown.entry, raw);

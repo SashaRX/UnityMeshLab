@@ -124,12 +124,19 @@ namespace SashaRX.UnityMeshLab.Tests
                 canvas.ValidationFilterMask = TransferValidator.TriIssue.None;
                 foreach (var issue in new[] { TransferValidator.TriIssue.ZeroArea, TransferValidator.TriIssue.Stretched,
                     TransferValidator.TriIssue.Overlap, TransferValidator.TriIssue.OutOfBounds,
-                    TransferValidator.TriIssue.TexelDensity, TransferValidator.TriIssue.Inverted }) {
+                    TransferValidator.TriIssue.TexelDensity }) {
                     var overlay = Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3, new[] { issue }));
                     Assert.Greater(Mathf.Max(overlay.r, Mathf.Max(overlay.g, overlay.b)), .05f, "each validation issue must paint the surface");
                 }
                 Assert.Less(Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3,
                     new[] { TransferValidator.TriIssue.None })).r, .01f, "clean faces have no validation overlay");
+                var mirrored = new[] { TransferValidator.TriIssue.Inverted };
+                Assert.Less(Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3, mirrored)).r, .01f,
+                    "a mirrored face does no harm: it keeps its island's colour");
+                canvas.ValidationFilterMask = TransferValidator.TriIssue.Inverted;
+                Assert.Greater(Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3, mirrored)).r, .05f,
+                    "ticked, a mirrored face is painted");
+                canvas.ValidationFilterMask = TransferValidator.TriIssue.None;
                 ctx.UvBoundaryEdgeCache[(long)mesh.GetInstanceID() << 8] = UvTopology.UvBoundaryEdgePairs(mesh, 0);
                 Render(() => canvas.GlUvBoundary(ctx, 0, 0, 32, mesh, uv, triangles, 3));
                 int boundaryPixels = 0;

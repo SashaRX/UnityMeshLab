@@ -38,11 +38,28 @@ namespace SashaRX.UnityMeshLab
         GuidePane Guide => guide ??= new GuidePane(SelectToolById, () => SetGuide(false));
 
         /// <summary>
-        /// The width the guide takes of a window this wide: what the user gave it, less where the tab beside it would be
-        /// left too little to work in.
+        /// The width the guide takes of a window this wide: what the user gave it, less where the tab beside it, with a
+        /// <paramref name="rightColumn"/> or without, would be left too little to work in.
         /// </summary>
-        internal static float GuideWidthFor(float wanted, float window) =>
-            Mathf.Clamp(Mathf.Min(wanted, window - UiTheme.SplitWidth - UiTheme.GuideLeaves), UiTheme.GuideMinWidth, UiTheme.GuideMaxWidth);
+        internal static float GuideWidthFor(float wanted, float window, bool rightColumn = false) =>
+            Mathf.Clamp(Mathf.Min(wanted, window - UiTheme.SplitWidth - LeavesTab(rightColumn)), UiTheme.GuideMinWidth, UiTheme.GuideMaxWidth);
+
+        static float LeavesTab(bool rightColumn) =>
+            UiTheme.GuideLeaves + (rightColumn ? UiTheme.SplitWidth + UiTheme.RightColumnMinWidth : 0f);
+
+        /// <summary>
+        /// The narrowest the window can be made: with the guide open the tab beside it keeps room for its settings, its view
+        /// and its right column, where it has one.
+        /// </summary>
+        internal static float LeastWidth(bool guide, bool rightColumn) =>
+            guide ? UiTheme.SplitWidth + UiTheme.GuideMinWidth + LeavesTab(rightColumn) : 800f;
+
+        // Not while the window is being drawn: it may be made wider at once.
+        void KeepLeastSize()
+        {
+            var least = new Vector2(LeastWidth(guideOpen, ActiveTool is IUvToolRightSidebar), 500f);
+            if (minSize != least) minSize = least;
+        }
 
         void SetGuide(bool open)
         {
@@ -85,7 +102,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (layoutPass)
             {
-                guideTakes = guideOpen ? GuideWidthFor(guideWidth, position.width) + UiTheme.SplitWidth : 0f;
+                guideTakes = guideOpen ? GuideWidthFor(guideWidth, position.width, ActiveTool is IUvToolRightSidebar) + UiTheme.SplitWidth : 0f;
                 if (guideOpen)
                 {
                     Guide.TakePending();
@@ -237,7 +254,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Where the lesson's words stand clear of a control's neighbours, the best first: for a tab's button the body under
         /// the rows and then the canvas, for a control of a column the canvas beside it, or in a full-window tab what the
-        /// column leaves of the body. <paramref name="canvas"/> is empty where the tab has none.
+        /// column leaves of the body: of the pane at the right that is what stands left of it, for a control near that edge
+        /// (one far into the pane keeps the words at its own side). <paramref name="canvas"/> is empty where the tab has none.
         /// </summary>
         internal static Rect[] RoomsFor(Rect target, Rect column, Rect body, Rect canvas)
         {
@@ -245,9 +263,9 @@ namespace SashaRX.UnityMeshLab
             if (target.center.y <= body.yMin || target.center.y >= body.yMax)
                 return hasCanvas ? new[] { body, canvas } : new[] { body };
             if (hasCanvas) return canvas.Contains(target.center) ? Array.Empty<Rect>() : new[] { canvas };
-            return column.xMax < body.xMax - UiTheme.SplitWidth
-                ? new[] { Rect.MinMaxRect(column.xMax, body.yMin, body.xMax, body.yMax) }
-                : Array.Empty<Rect>();
+            if (column.xMax < body.xMax - UiTheme.SplitWidth) return new[] { Rect.MinMaxRect(column.xMax, body.yMin, body.xMax, body.yMax) };
+            bool nearLeft = column.xMin > body.xMin + UiTheme.SplitWidth && target.xMin - column.xMin < UiTheme.GuideCalloutWidth;
+            return nearLeft ? new[] { Rect.MinMaxRect(body.xMin, body.yMin, column.xMin, body.yMax) } : Array.Empty<Rect>();
         }
 
         // The part of the window the model or its UVs are drawn in, between the canvas's bars; none in a full-window tab.

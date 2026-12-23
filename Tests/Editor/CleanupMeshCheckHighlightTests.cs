@@ -249,7 +249,6 @@ namespace SashaRX.UnityMeshLab.Tests
 
         [TestCase("repacked")]
         [TestCase("transferred")]
-        [TestCase("override")]
         public void UvHighlightRejectsAnotherDisplayedMeshWithTheSameVertexCount(string display)
         {
             var mesh = UnusedMesh();
@@ -265,12 +264,11 @@ namespace SashaRX.UnityMeshLab.Tests
             other.vertices = mesh.vertices.Reverse().ToArray();
             other.uv2 = mesh.uv2.Reverse().ToArray();
             if (display == "repacked") entry.repackedMesh = other;
-            else if (display == "transferred")
+            else
             {
                 context.SourceLodIndex = 1;
                 entry.transferredMesh = other;
             }
-            else canvas.DisplayMeshes[entry] = other;
 
             Assert.AreEqual(mesh.vertexCount, other.vertexCount);
             Assert.AreSame(other, canvas.DisplayMesh(context, entry), "Exercise the canvas's actual display selection.");
@@ -282,6 +280,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(mesh, canvas.DisplayMesh(context, entry));
             Assert.IsTrue(TryUvs(shown, out var uv0));
             CollectionAssert.AreEqual(mesh.uv, uv0);
+        }
+
+        [Test]
+        public void UvHighlightStandsOnTheReadableCopyTheCanvasDraws()
+        {
+            var mesh = UnusedMesh();
+            var entry = AddEntry(mesh);
+            Run("Unused", false);
+            Show("Unused");
+            var shown = Shapes[0];
+
+            // What the hub draws of a model whose FBX has Read/Write off, as most have: a copy with the same vertices.
+            var readable = Object.Instantiate(mesh);
+            owned.Add(readable);
+            canvas.DisplayMeshes[entry] = readable;
+            Assert.AreSame(readable, canvas.DisplayMesh(context, entry), "Exercise the canvas's actual display selection.");
+            Assert.IsTrue(TryUvs(shown, out var uvs));
+            CollectionAssert.AreEqual(mesh.uv2, uvs);
+
+            var repacked = Object.Instantiate(mesh);
+            owned.Add(repacked);
+            entry.repackedMesh = repacked;
+            Assert.IsFalse(TryUvs(shown, out _), "The copy is of another mesh by now.");
         }
 
         [Test]

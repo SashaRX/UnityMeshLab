@@ -553,7 +553,8 @@ namespace SashaRX.UnityMeshLab
             }
             previews.Draw(previewData);
             DrawSyntheticFaceSelection();
-            if (!highlightFilterPreview || !previews.IsSource) return;
+            // The key to the parts left out stands under the stages: under a texture it would read as the key to that.
+            if (!highlightFilterPreview || !previews.IsSource || previews.ShowsTextures) return;
             EnsureHighlight();
             DrawLeftOutKey();
         }

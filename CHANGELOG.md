@@ -205,9 +205,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Menu: every item of Tools ▸ Mesh Lab ▸ Diagnostics works only with **Show Debug UI** on, and the submenu stands last. A script that starts one by its path needs the setting on.
 - Menu: Validators ▸ Check Imported MeshLab Artifacts is **Check Meshes Edited Outside Unity**, and answers in a dialog. Assets ▸ Create ▸ Mesh Lab ▸ UV2 Data is gone.
 - For scripts that call Mesh Lab: `MeshAssetOperations.ExportFbxPublic`, `ExportIsolatedChannelsToFbx` and `ExportToolEntries` with an `FbxExportIntent` write UV sets, vertex colours, normals and tangents; an intent with `Materials` or `Collision` added, which used to export the whole file again from Unity's meshes, is refused and the Console says why. `ExportIsolatedChannelsToFbx` and `ExportToolEntries` refuse `Hierarchy`, `LodGroup` and `All` the same way; `ExportFbxPublic` still takes them, and without an intent it writes everything, as before.
-- The Guide: every lesson was walked step by step with the mouse in the window, and what stood in the way is changed: a step's callout stands beside its control and not over it, a step that is done lets go of the control, a step can wait for Next so that its last words can be read, and the pane says when what a step is about is not in the window or is off.
-- The window: an empty canvas says that no model is shown, or that the model has no meshes at the chosen LOD.
-- The window: UV quality is off with its reason while there is nothing to rate; the canvas bars go on in a second row where the window is narrow, and the right column gives way before the canvas does.
+- The Guide: every lesson was walked step by step with the mouse in the window, and what stood in the way is changed: a step's callout stands beside its control and not over it, a step that is done lets go of the control, a step can wait for Next so that its last words can be read, and the pane says when what a step is about is not in the window or is off. The callout keeps off the words a step asks to read too, a finding, a note under a button or the line that says there is no result yet.
+- The window: an empty canvas says that no model is shown, or that the model has no meshes at the chosen LOD, on a ground of its own.
+- The window: UV quality is off with its reason while there is nothing to rate; the canvas bars, the one under the canvas too, go on in a second row where the window is narrow, and the right column gives way before the canvas does. With the guide open the window cannot be made so narrow that the tab has no room left, and a narrow canvas keeps its UV | 3D switch.
+- The window: the colour of a state is lighter on a picked row or a filter that is on, where it was hard to read.
 - The window: numbers are written one way, with a point, whatever the system's language is.
 - The window: a click on the words of a tick box turns it.
 - The window: Zoom is a bar with its name, like Fill.
@@ -216,15 +217,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: the Pivot part draws the point of a new pivot only while there is one.
 - Collision: Fine-tuning is compared with the chosen kind of object, and Defaults gives back the values of that kind.
 - Collision: the collision's edges are seen through the model too, fainter; a note says when the largest distance of a Proxy or Wrap can lie inside the model.
-- LOD Gen: a level is said to be held by its edges or its seams only where they are what holds it.
+- LOD Gen: a level is said to be held by its edges or its seams only where they are what holds it, and not when it was tried without them in vain; a level that is not lighter than the one before it says so and what to do.
 - LOD Setup: Edges on Model draws the level chosen over the canvas and not all of them on top of each other; a group without lightmap UVs has a button to UV2 Transfer.
 - UV2 Transfer: the line over the save says that it asks first; a model with one LOD says so under Quality and has no Transfer to LODs button.
 - Prepare: a finding stands with its details, its meaning and its buttons close under it, and what is the same for several findings is written once; the line over Apply names the import settings last.
 - Prepare: with nothing selected the steps show what a new project's recipe turns on.
 - Foliage Normals: Crown shape 'Around the Leaves' names the choice that fits a shell around the leaves.
 - Remesh & Bake: Reset All Settings is off while every setting is at its default, and a line says when settings differ.
+- Remesh & Bake: the names in the right column are not cut off, and what is said about the textures' islands stands only where they are looked at.
 - Texture Packer: Folder shows the path from Assets; a new preview is scrolled into view.
-- Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane.
+- Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane. A remark about a room shows where the room is and says what to do.
 - Visibility: a missing AI module is said with where to turn it on.
 
 ### Deprecated
@@ -1115,6 +1117,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Removed
 - The **UV1 Hierarchy** tab, and with it the public type `SashaRX.UnityMeshLab.UvPackHierarchyTool`, without a deprecation period: a tab class is not an API (the hub finds tabs by `[MeshLabTool]`, and a setting that still names `uv1_hierarchy` is ignored). The UV2 Transfer pipeline now handles models without a LODGroup (**New UV2 without LODGroup** in Setup), which was that tab's reason to exist; its pack also waited on the native pack on the main thread.
 - reStruct: with the field of a name open, a click on Revert, Undo Edit or Apply Names & Hierarchy only closed the field; it now does what the button says too.
+- Light Probes: after a calculation of rooms and open space, places at a doorway were still listed as outside the probes when the open space's probes had closed them in.
+- Cleanup: Show in the UV view draws a check's findings on the island of a mesh that has a readable copy too; before, only the 3D view had them.
 - Light Probes: writing the probes into a Light Probe Group, or taking an old group off, no longer marks the result out of date.
 - The canvas showed Baking's grey preview in place of the model's own surface under Shaded.
 - The window: the triangle count over the canvas counts the meshes that are shown.

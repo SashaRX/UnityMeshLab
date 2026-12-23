@@ -24,6 +24,7 @@ namespace SashaRX.UnityMeshLab
         void OnInspectorUpdate()
         {
             if (ctx == null || inspection == null) return;
+            KeepLeastSize();
             int key = UvQualityKey();
             if (!uvQualityHasKey || uvQualityKey != key) {
                 CancelUvQuality(); uvQualityKey = key; uvQualityHasKey = true;

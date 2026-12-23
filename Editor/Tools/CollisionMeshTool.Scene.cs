@@ -295,6 +295,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiToolbar.Pick(model, "Model + Collision",
                         UiActions.Tooltip("The model, with the edges of its collision over it: whether the collision follows it.", blocked))) previewSource = true;
+                UiToolbarRows.NextPart();
                 if (UiToolbar.Pick(!model, "Collision Only",
                         UiActions.Tooltip("The collision meshes alone, as surfaces: what the game will collide with.", blocked))) previewSource = false;
             }

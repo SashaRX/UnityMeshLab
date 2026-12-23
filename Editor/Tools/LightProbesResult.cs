@@ -29,7 +29,9 @@ namespace SashaRX.UnityMeshLab
             bool oneLine = UiFlow.Joined(UiColumns.ResultWidth, UiTheme.ToolbarJoinWidth);
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.Label($"Result: {MeshValidation.Plural(classCounts.Sum(), Probe, Probes)}", EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                string count = $"Result: {MeshValidation.Plural(classCounts.Sum(), Probe, Probes)}";
+                GUILayout.Label(count, EditorStyles.boldLabel, GUILayout.ExpandWidth(false));
+                UiLandmarks.TextLast(count, EditorStyles.boldLabel);
                 if (oneLine)
                 {
                     GUILayout.Space(UiTheme.SectionGap);
@@ -245,8 +247,12 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Fold(ProblemsFold, "Places to look at", true, ProblemsSummary()))
                 return;
             UiStatus.Note(ProblemPointsKey);
-            foreach (var (room, note) in roomNotes)
-                UiStatus.Line(UiState.Warning, OnScreen($"{room}: {note}"), OnScreen(note));
+            foreach (var (room, note, at) in roomNotes)
+            {
+                string words = OnScreen($"{room}: {note}");
+                if (at.HasValue) StepRow("remark/" + words, words, new[] { at.Value }, state: UiState.Warning);
+                else UiStatus.Line(UiState.Warning, words, OnScreen(note));
+            }
             foreach (var room in problems)
             {
                 var parts = new List<string>();
@@ -302,12 +308,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The words and one button that walks through the places: each press shows the next one. The words take as many lines
-        // as they need: what to do about the places stands at their end.
-        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null)
+        // as they need: what to do about the places stands at their end. A line with a state has its icon before them.
+        void StepRow(string key, string text, IReadOnlyList<Vector3> places, Action<int> shown = null, UiState? state = null)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiStatus.Note(text, text);
+                if (state.HasValue) UiStatus.Line(state.Value, text, text);
+                else UiStatus.Note(text, text);
                 cursor.TryGetValue(key, out int at);
                 if (UiActions.Row("Show ›", places.Count > 1 ? $"Next place: {at % places.Count + 1} of {places.Count}" : "Frame it in the Scene view",
                         UiTheme.RowButtonWidth))

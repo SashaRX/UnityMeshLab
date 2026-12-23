@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -167,6 +168,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new[] { "Area_B", "Area_C" }, notes.Select(note => note.room).ToArray());
             StringAssert.Contains("nowhere to stand", notes[0].note);
             StringAssert.Contains("fewer than four", notes[1].note);
+            Assert.IsTrue(notes.All(note => note.at == null), "a run room by room keeps no room's box");
+        }
+
+        // A closed-off room is found by the tab itself, so the remark says what it is about and where it is.
+        [Test]
+        public void ARoomWithNowhereToStandSaysWhatToDoAndWhereItIs()
+        {
+            ProbeSpaceZone Zone(string name, float x, bool stands) => new ProbeSpaceZone
+                { name = name, selected = true, bounds = new Bounds(new Vector3(x, 1f, 0f), Vector3.one * 2f), hasFreeSeed = true, hasReachSeed = stands };
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var result = new ProbeRunResult { Analysis = space };
+            space.Exits.Clear();
+            space.Zones.Clear();
+            space.Zones.AddRange(new[] { Zone("Area_A", 0f, false), Zone("Area_B", 5f, true), Zone("Area_C", 10f, false) });
+            result.Candidates.Add(Probe(ProbeCandidatePurpose.Corner, zone: "Area_C"));
+
+            var notes = ProbeResultSummary.RoomNotes(result);
+
+            Assert.AreEqual(new[] { "Area_A", "Area_B", "Area_C" }, notes.Select(note => note.room).ToArray());
+            StringAssert.StartsWith("no probes: no place for the player to stand", notes[0].note);
+            StringAssert.Contains("needs a collider", notes[0].note);
+            StringAssert.StartsWith("fewer than four probes", notes[1].note);
+            StringAssert.StartsWith("1 probe: no place", notes[2].note);
+            Assert.AreEqual(new Vector3(0f, 1f, 0f), notes[0].at);
+            Assert.AreEqual(new Vector3(10f, 1f, 0f), notes[2].at);
         }
 
         private static ProbeCandidate Probe(ProbeCandidatePurpose purpose, ProbeCandidateStatus status = ProbeCandidateStatus.Accepted, string zone = "Area_A") =>
