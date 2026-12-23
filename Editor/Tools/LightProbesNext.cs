@@ -59,21 +59,24 @@ namespace SashaRX.UnityMeshLab
                 case Kind.Calculate:
                     return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
-                case Kind.Take: return "Next: take the result into the draft.";
-                case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3).";
-                case Kind.Bake: return "Next: bake the lighting in Unity (Window > Rendering > Lighting), then check it in After a Bake.";
-                case Kind.Check: return "Next: check the bake (step 4): " + Checks(facts) + ".";
+                case Kind.Take: return "Next: take the result into the draft. Until then it is not kept: it goes when the window closes or scripts compile.";
+                case Kind.Write: return "Next: write the draft to a LightProbeGroup (step 3). Until then the scene has none of it.";
+                case Kind.Bake: return "Next: save the scene (Ctrl+S) and bake the lighting (Window > Rendering > Lighting), then check it in After a Bake.";
+                case Kind.Check:
+                    return "Next: Refine the Draft from the Bake (step 4) checks the bake and mends the draft in one step. To look first: " + Checks(facts) + ".";
                 case Kind.Refine: return "Next: Refine the Draft from the Bake (step 4), then write it and bake again.";
                 default: return null;
             }
         }
 
+        const string MissingCheck = "Find Missing and Unneeded Probes";
+
         // The checks of the bake not made yet.
         static string Checks(Facts facts)
         {
             if (facts.darkLooked)
-                return "Measure Interpolation";
-            return facts.interpolationMeasured ? "Find Dark Probes" : "Find Dark Probes, Measure Interpolation";
+                return MissingCheck;
+            return facts.interpolationMeasured ? "Find Dark Probes" : "Find Dark Probes, " + MissingCheck;
         }
     }
 
@@ -198,7 +201,8 @@ namespace SashaRX.UnityMeshLab
                 unwritten = DraftUnwritten(),
                 writtenAfterBake = WrittenAfterBake,
                 baked = BakedCount,
-                darkLooked = dark != null,
+                // A refinement looks for the dark probes itself: one that ran through leaves nothing to look for.
+                darkLooked = dark != null || refined != null,
                 interpolationMeasured = prediction != null,
                 findings = RefinementFindings(),
                 probeVolumes = probeVolumes,

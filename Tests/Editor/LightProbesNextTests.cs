@@ -47,10 +47,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(LightProbesNext.Kind.Bake, Of(facts), "the bake is older than the group");
             facts.writtenAfterBake = false;
             Assert.AreEqual(LightProbesNext.Kind.Check, Of(facts));
-            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Find Dark Probes").And.Contain("Measure Interpolation"));
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Find Dark Probes").And.Contain("Find Missing and Unneeded Probes"));
             facts.darkLooked = true;
-            Assert.AreEqual(LightProbesNext.Kind.Check, Of(facts), "no dark probe found says nothing of the interpolation");
-            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Measure Interpolation").And.Not.Contain("Find Dark Probes"));
+            Assert.AreEqual(LightProbesNext.Kind.Check, Of(facts), "no dark probe found says nothing of the missing and the unneeded ones");
+            Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Check, facts), Does.Contain("Find Missing and Unneeded Probes").And.Not.Contain("Find Dark Probes"));
             facts.interpolationMeasured = true;
             Assert.AreEqual(LightProbesNext.Kind.None, Of(facts), "checked and nothing found");
             facts.findings = 3;

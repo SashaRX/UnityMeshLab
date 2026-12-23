@@ -134,7 +134,7 @@ namespace SashaRX.UnityMeshLab
                 case Step.Areas: return "What of the scene is a street, a group of rooms, or left out";
                 case Step.Calculate: return "Probes inside the ticked rooms, then on the open ground outside them";
                 case Step.Draft: return "Take a result, edit it in the Scene view, write it to a LightProbeGroup";
-                case Step.Bake: return "After a bake: dark probes, how well the probes predict each other";
+                case Step.Bake: return "After a bake: which probes came out dark, which are not needed, where one is missing";
                 default: return "Every LightProbeGroup of the scene";
             }
         }
@@ -212,7 +212,7 @@ namespace SashaRX.UnityMeshLab
             if (dark != null)
                 parts.Add($"{dark.Count} dark");
             if (gaps != null)
-                parts.Add(MeshValidation.Plural(gaps.Count, "gap", "gaps"));
+                parts.Add($"{gaps.Count} missing");
             return string.Join(", ", parts);
         }
 

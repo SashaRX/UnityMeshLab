@@ -137,7 +137,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Message(UiState.Warning,
                 $"Writing replaces the {MeshValidation.Plural(writeLossOf, Probe, Probes)} of {writeTarget.name}: {writeLoss} of them "
                 + $"{(writeLoss == 1 ? "is" : "are")} not in the draft and will be gone. To keep them, select {writeTarget.name} in the Hierarchy "
-                + "and Load it into the draft before taking a result or adding at the gaps, or empty Group to write the draft as a new group "
+                + "and Load it into the draft before taking a result or adding missing probes, or empty Group to write the draft as a new group "
                 + "at the root of the scene, blended with this one.");
         }
 

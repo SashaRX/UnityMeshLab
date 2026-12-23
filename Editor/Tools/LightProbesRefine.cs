@@ -26,16 +26,18 @@ namespace SashaRX.UnityMeshLab
         void DrawRefineSettings(string noBake)
         {
             string blockedBy = noBake ?? RefineBlockedBy;
-            if (UiActions.Button("Refine the Draft from the Bake", "Measures the bake if it was not measured yet, then changes the draft in one Undo step: a dark probe "
+            if (UiActions.Primary("Refine the Draft from the Bake", "Checks the bake if it was not checked yet, then changes the draft in one Undo step: a dark probe "
                     + "(black, or darker than its neighbours and inside geometry) is moved to the first free place in sight of a lit probe next to it, or taken out "
-                    + "where it stands inside geometry with no such place; the redundant probes that can go at once are taken out; a probe is added at each gap. "
-                    + "Pinned probes stay. Write the draft and bake, then refine again for what is left.", UiRole.Apply, blockedBy))
+                    + "where it stands inside geometry with no such place; the unneeded probes that can go at once are taken out; a probe is added where one is "
+                    + "missing. Pinned probes stay. Write the draft and bake, then refine again for what is left.", blockedBy))
                 Later(RefineFromBake);
+            UiStatus.Note("Moves or removes the dark probes of the draft, takes out the unneeded ones and adds the missing ones. The scene changes when you write the "
+                + "draft (step 3).");
             UiStatus.Note(refined);
             if (refinedBefore != null && refinedAfter != null)
                 UiStatus.Line(ProbeResultSummary.QualityNotWorse(refinedBefore, refinedAfter) ? UiState.Ok : UiState.Warning,
                     ProbeResultSummary.QualityChange(refinedBefore, refinedAfter),
-                    "The draft against the places of the player, the objects and the walls of the last Calculate, with the probes tetrahedralized as Unity will.");
+                    "The draft against the places of the player, the objects and the walls of the last Calculate, with the probes joined as Unity will.");
         }
 
         string RefineBlockedBy

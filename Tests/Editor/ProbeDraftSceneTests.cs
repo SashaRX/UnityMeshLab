@@ -437,7 +437,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeBakedRefine.MovedReason, moved.reason);
             Assert.AreEqual(measurement.id, draft.predictionId);
             StringAssert.Contains("1 dark probe moved toward the light", (string)refined.GetValue(tool));
-            StringAssert.Contains("1 redundant probe taken out", (string)refined.GetValue(tool));
+            StringAssert.Contains("1 unneeded probe taken out", (string)refined.GetValue(tool));
 
             refine.Invoke(tool, null);
             job = UiJob.Current;
@@ -626,7 +626,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionGenerateJobTests.Pump(job);
             Assert.AreEqual(editStage >= 0, edited);
             Assert.AreEqual(edited ? 5 : 4, draft.probes.Count, "four probes after refinement, then the user's addition when requested");
-            StringAssert.Contains("1 redundant probe taken out", ReadToolField<string>("refined"));
+            StringAssert.Contains("1 unneeded probe taken out", ReadToolField<string>("refined"));
             var before = ReadToolField<ProbeQualityReport>("refinedBefore");
             var after = ReadToolField<ProbeQualityReport>("refinedAfter");
             if (edited)
