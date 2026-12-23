@@ -1021,7 +1021,16 @@ namespace SashaRX.UnityMeshLab
         internal void ReadMadeWithOthers()
         {
             MadeWithOthers = holdsGenerated && lastRun != null && baselineStartLod >= lastRunAfter && baselineStartLod <= lastRunStart
-                && !SettingsNow(baselineStartLod).SequenceEqual(lastRun.settings);
+                && !Same(SettingsNow(baselineStartLod), lastRun.settings);
+        }
+
+        // Read on every layout event: no enumerator, nothing allocated.
+        static bool Same(List<float> now, float[] then)
+        {
+            if (now.Count != then.Length) return false;
+            for (int i = 0; i < then.Length; i++)
+                if (now[i] != then[i]) return false;
+            return true;
         }
 
         // The last run whose levels the group still holds, and where it stands now: a slot emptied before its levels, or a
