@@ -214,8 +214,8 @@ namespace SashaRX.UnityMeshLab
                 Later(RunSweep);
             if (UiActions.Button("Run Benchmark on the Suite's Models" + (cases > 0 ? $" ({cases})" : ""),
                     "Puts each model of the suite in the scene for a moment and runs every technique the suite names on it. " +
-                    "The model in Mesh Lab and the scene stay as they are. The models are reimported without Mesh Compression, Optimize Mesh and Weld Vertices, " +
-                    "and get their import settings back at the end.",
+                    "The scene stays as it is. The models are reimported without Mesh Compression, Optimize Mesh and Weld Vertices, " +
+                    "and get their import settings back at the end. A model shown in Mesh Lab keeps them off: Put Import Settings Back in UV2 Transfer turns them on again.",
                     blockedBy: blocked ?? (cases == 0 ? "Add models to the suite's Cases in the Inspector." : null)))
                 Later(RunBenchmark);
             if (Busy)
@@ -300,10 +300,12 @@ namespace SashaRX.UnityMeshLab
             string folder = BenchmarkRunner.NewFolder();
             int done = 0, cases = suite.cases.Count;
             bool over = false;
-            // The models it reimports get their settings back, but for the one in the window: its meshes are in use there.
+            // The models it reimports get their settings back, but for the ones in the window: their meshes are in use there.
             var models = suite.cases.Where(c => c != null && c.fbxAsset).Select(c => AssetDatabase.GetAssetPath(c.fbxAsset))
-                .Where(path => !string.IsNullOrEmpty(path) && path != Context.SourceFbxPath).Distinct().ToList();
+                .Where(path => !string.IsNullOrEmpty(path)).Distinct().ToList();
             models = models.Except(UvTransferInputPreparation.TurnedOffHere(models)).ToList();
+            var shown = models.Intersect(SidecarStore.FbxPaths(Context.MeshEntries).Append(Context.SourceFbxPath)).ToList();
+            models = models.Except(shown).ToList();
             var stage = new BenchmarkStage(Context, workflow.SymmetrySplitMode);
             var job = BenchmarkRunner.Job(stage.Host, suite, folder, completed =>
             {
@@ -320,7 +322,8 @@ namespace SashaRX.UnityMeshLab
             {
                 // Cancelled before its first case nothing of it ran. A run it failed in closes the stage once it has stopped.
                 if (!over && outcome == UiJobOutcome.Cancelled) stage.Close();
-                Tell("Benchmark", folder, DiagnosticResults.Count(done, cases, "model", "models", outcome != UiJobOutcome.Done), done < cases, outcome, error);
+                Tell("Benchmark", folder, DiagnosticResults.Count(done, cases, "model", "models", outcome != UiJobOutcome.Done), done < cases, outcome, error,
+                    KeptOffWords(UvTransferInputPreparation.TurnedOffHere(shown)));
                 PutImportBack(models);
             });
             if (!Run(job)) stage.Close();
@@ -334,20 +337,31 @@ namespace SashaRX.UnityMeshLab
                 Later(() => ModelReimport.Start("Put import settings back", changed, null, null, UvTransferInputPreparation.PutBack));
         }
 
-        // partly: some of what was asked gave no result, each with its reason in the Console.
-        static void Tell(string what, string folder, string count, bool partly, UiJobOutcome outcome, Exception error)
+        /// <summary>That the models <paramref name="fbxPaths"/>, shown in the window, did not get their import settings back; empty for none.</summary>
+        internal static string KeptOffWords(IReadOnlyList<string> fbxPaths)
+        {
+            if (fbxPaths.Count == 0) return "";
+            string stands = fbxPaths.Count == 1 ? " is shown in Mesh Lab and keeps its" : " are shown in Mesh Lab and keep their";
+            return " " + string.Join(", ", fbxPaths.Select(Path.GetFileName)) + stands
+                + " import settings off: Put Import Settings Back in UV2 Transfer turns them on again.";
+        }
+
+        // partly: some of what was asked gave no result, each with its reason in the Console. also: a sentence more for the line.
+        static void Tell(string what, string folder, string count, bool partly, UiJobOutcome outcome, Exception error, string also = "")
         {
             string page = Path.Combine(folder, ResultPage);
             string path = File.Exists(page) ? page : Directory.Exists(folder) ? folder : null;
             if (outcome == UiJobOutcome.Failed)
             {
                 if (error != null) UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] {what} failed: {error.Message}");
-                DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Error, $"{what} failed, {count}: {DiagnosticResults.FirstLine(error?.Message)}", path);
+                string reason = DiagnosticResults.FirstLine(error?.Message);
+                if (also.Length > 0) reason = reason.TrimEnd('.') + "." + also;
+                DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Error, $"{what} failed, {count}: {reason}", path);
                 return;
             }
             bool whole = outcome == UiJobOutcome.Done && !partly;
             string why = outcome == UiJobOutcome.Done && partly ? " The others gave no result: the Console says why." : "";
-            DiagnosticResults.Tell(DiagnosticGroup.Bench, whole ? UiState.Ok : UiState.Warning, $"{what}: {count}.{why}", path);
+            DiagnosticResults.Tell(DiagnosticGroup.Bench, whole ? UiState.Ok : UiState.Warning, $"{what}: {count}.{why}{also}", path);
         }
 
         static void RebuildReport()
