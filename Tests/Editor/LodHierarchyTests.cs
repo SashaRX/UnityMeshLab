@@ -638,6 +638,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AHullAssignedToTheRootMakesItsColliderConvex()
+        {
+            var root = Node("Wall", null);
+            var hull = Node("Wall_COL_Hull0", root.transform, Solid());
+            var whole = Node("Wall_COL", root.transform, Solid());
+            Assert.IsFalse(LodHierarchy.AssignCollider(root, whole.GetComponent<MeshFilter>().sharedMesh, whole.transform).convex);
+            Assert.IsTrue(LodHierarchy.AssignCollider(root, hull.GetComponent<MeshFilter>().sharedMesh, hull.transform).convex);
+        }
+
+        [Test]
         public void ABoxColliderCountsAsTheModelsCollider()
         {
             var root = Node("Wall", null);

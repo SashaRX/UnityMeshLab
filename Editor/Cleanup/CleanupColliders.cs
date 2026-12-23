@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
             public Mesh mesh;
             /// <summary>The root of the model checked: a collider anywhere in it may use the mesh.</summary>
             public Transform model;
+            /// <summary>Of two copies of one collision mesh, the object that stays.</summary>
+            public GameObject kept;
             public string description;
             /// <summary>What Fix does about it; null when no fix exists (<see cref="ICleanupFinding.Repair"/>).</summary>
             public string repair;
@@ -33,7 +35,7 @@ namespace SashaRX.UnityMeshLab
         internal static void Scan(Transform root, List<Issue> issues)
         {
             // Scene children with _COL in name
-            var collided = CollidedMeshes(root);
+            var colliders = MeshColliders(root);
             var colObjects = MeshHygieneUtility.FindCollisionObjects(root);
             foreach (var go in colObjects)
             {
@@ -49,7 +51,8 @@ namespace SashaRX.UnityMeshLab
 
                 // Check if _COL has active Renderer (should be collision-only)
                 var renderer = go.GetComponent<Renderer>();
-                bool collides = go.GetComponent<Collider>() != null || collided.Contains(mesh);
+                bool collides = go.GetComponent<Collider>() != null || Collides(colliders, go.transform, mesh);
+                string adds = IsHull(go) ? "adds a convex MeshCollider" : "adds a MeshCollider";
                 if (renderer != null && renderer.enabled)
                 {
                     issues.Add(new Issue
@@ -59,7 +62,7 @@ namespace SashaRX.UnityMeshLab
                         mesh = mesh,
                         model = root,
                         description = $"{go.name}: a collision mesh that is drawn in the game" + (!collides ? ", and no collider uses it" : ""),
-                        repair = "turns its renderer off" + (!collides ? " and adds a MeshCollider" : ""),
+                        repair = "turns its renderer off" + (!collides ? " and " + adds : ""),
                     });
                 }
                 else if (!collides)
@@ -71,42 +74,66 @@ namespace SashaRX.UnityMeshLab
                         mesh = mesh,
                         model = root,
                         description = $"{go.name}: a collision mesh no collider uses",
-                        repair = "adds a MeshCollider",
+                        repair = adds,
                     });
                 }
             }
 
-            // Check duplicates (scene objects only)
-            for (int i = 0; i < colObjects.Count; i++)
+            ScanCopies(root, colObjects, issues);
+        }
+
+        // One collision mesh on several objects at one place. The same mesh at another place is no copy: a post's
+        // collision on the left and on the right is one mesh of the file on two objects. Each copy is one finding,
+        // against the object that stays: the one with a collider, else the first.
+        static void ScanCopies(Transform root, List<GameObject> colObjects, List<Issue> issues)
+        {
+            var left = colObjects.Where(go => MeshOf(go) != null).ToList();
+            while (left.Count > 1)
             {
-                var mfA = colObjects[i].GetComponent<MeshFilter>();
-                var meshA = mfA != null ? mfA.sharedMesh : null;
-                if (meshA == null) continue;
-                for (int j = i + 1; j < colObjects.Count; j++)
+                var first = left[0];
+                var same = left.Where(go => go == first || (LodHierarchy.OffsetFromRoot(first.transform, go.transform) == null
+                    && MeshHygieneUtility.AreMeshesDuplicate(MeshOf(first), MeshOf(go)))).ToList();
+                left.RemoveAll(same.Contains);
+                // One that collides now, before one on an object turned off.
+                var kept = same.Find(go => go.activeInHierarchy && go.GetComponent<Collider>() != null)
+                    ?? same.Find(go => go.GetComponent<Collider>() != null) ?? first;
+                foreach (var copy in same)
                 {
-                    var mfB = colObjects[j].GetComponent<MeshFilter>();
-                    var meshB = mfB != null ? mfB.sharedMesh : null;
-                    if (meshB == null) continue;
-                    if (MeshHygieneUtility.AreMeshesDuplicate(meshA, meshB))
+                    if (copy == kept) continue;
+                    // What else hangs on the copy would go with it.
+                    bool more = CarriesMore(copy);
+                    issues.Add(new Issue
                     {
-                        issues.Add(new Issue
-                        {
-                            kind = Issue.Kind.Duplicate,
-                            gameObject = colObjects[j],
-                            mesh = meshB,
-                            description = $"{colObjects[j].name}: the same collision mesh as {colObjects[i].name}",
-                            repair = "deletes it",
-                        });
-                    }
+                        kind = Issue.Kind.Duplicate,
+                        gameObject = copy,
+                        mesh = MeshOf(copy),
+                        model = root,
+                        kept = kept,
+                        description = $"{copy.name}: the same collision mesh as {kept.name}, in the same place"
+                            + (more ? "; objects or components of its own are on it" : ""),
+                        repair = more ? null : "deletes it",
+                    });
                 }
             }
         }
 
-        // The meshes the model's colliders use, wherever they are. A collision node needs no collider when it has one (a
-        // box in place of its mesh too) or when its mesh is here: the model's root often has it, and one more on the node
-        // would collide twice.
-        static HashSet<Mesh> CollidedMeshes(Transform root)
-            => new HashSet<Mesh>(root.GetComponentsInChildren<MeshCollider>(true).Select(c => c.sharedMesh).Where(m => m != null));
+        static Mesh MeshOf(GameObject go) => go.TryGetComponent(out MeshFilter filter) ? filter.sharedMesh : null;
+
+        // Children, or a component that is neither the mesh, its renderer nor a collider.
+        static bool CarriesMore(GameObject go) => go.transform.childCount > 0
+            || go.GetComponents<Component>().Any(c => !(c is Transform || c is MeshFilter || c is Renderer || c is Collider));
+
+        static bool IsHull(GameObject go) => MeshNaming.ParseTags(go.name).Hull >= 0;
+
+        static List<MeshCollider> MeshColliders(Transform root)
+            => root.GetComponentsInChildren<MeshCollider>(true).Where(c => c.sharedMesh != null).ToList();
+
+        // Whether one of the model's colliders is this node's mesh where the node stands, on whatever object it is. A
+        // collision node needs no collider when it has one (a box in place of its mesh too) or when this holds: the model's
+        // root often has the mesh, and one more on the node would collide twice. The mesh alone does not tell: two nodes at
+        // two places may share it, and each needs its own.
+        static bool Collides(IEnumerable<MeshCollider> colliders, Transform node, Mesh mesh)
+            => colliders.Any(c => c != null && c.sharedMesh == mesh && LodHierarchy.OffsetFromRoot(node, c.transform) == null);
 
         // The channels of a mesh of a model file are no finding: Unity's import gives every mesh normals (and
         // tangents, and the file's UVs) whatever the file holds, so no save can take them away, and a stripped copy in
@@ -138,12 +165,26 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Judged as the model stands now, after the fixes before it: the copy goes only while the other object is there
+        // and the place keeps a collider if it has one.
+        static bool CopyMayGo(Issue issue)
+        {
+            var copy = issue.gameObject;
+            string because = null;
+            if (issue.kept == null) because = "the object it copies is gone";
+            else if (CarriesMore(copy)) because = "objects or components of its own are on it";
+            else if (copy.GetComponent<Collider>() != null && issue.kept.GetComponent<Collider>() == null
+                && !Collides(MeshColliders(issue.model).Where(c => c.gameObject != copy), copy.transform, issue.mesh))
+                because = "it holds the only collider there";
+            if (because != null) UvtLog.Warn($"[Cleanup] '{copy.name}' is left: {because}.");
+            return because == null;
+        }
+
         /// <summary>Fixes <paramref name="issues"/> in the scene in one Undo group.</summary>
         internal static void Fix(List<Issue> issues)
         {
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Fix Colliders");
 
-            var collided = new Dictionary<Transform, HashSet<Mesh>>();
             // A drawn collision mesh is hidden first: the channels of a mesh that is drawn are left alone.
             foreach (var issue in issues.OrderBy(i => i.kind == Issue.Kind.RendererActive ? 0 : 1))
             {
@@ -238,7 +279,7 @@ namespace SashaRX.UnityMeshLab
                         break;
 
                     case Issue.Kind.Duplicate:
-                        if (issue.gameObject != null)
+                        if (issue.gameObject != null && CopyMayGo(issue))
                         {
                             UvtLog.Info($"Removed duplicate collider: {issue.gameObject.name}");
                             Undo.DestroyObjectImmediate(issue.gameObject);
@@ -248,12 +289,14 @@ namespace SashaRX.UnityMeshLab
                     case Issue.Kind.RendererActive:
                         if (issue.gameObject == null) break;
 
-                        // Add a MeshCollider if none of the model uses this mesh: a fix before this one may have given it one
+                        // Add a MeshCollider if none of the model has this mesh here: a fix before this one may have given it one
                         var model = issue.model != null ? issue.model : issue.gameObject.transform;
-                        if (!collided.TryGetValue(model, out var used)) collided[model] = used = CollidedMeshes(model);
-                        if (issue.mesh != null && issue.gameObject.GetComponent<Collider>() == null && used.Add(issue.mesh))
+                        if (issue.mesh != null && issue.gameObject.GetComponent<Collider>() == null
+                            && !Collides(MeshColliders(model), issue.gameObject.transform, issue.mesh))
                         {
                             var mc = Undo.AddComponent<MeshCollider>(issue.gameObject);
+                            // A hull of a convex decomposition: as a plain mesh it could not collide on a moving Rigidbody.
+                            if (IsHull(issue.gameObject)) mc.convex = true;
                             // A Strip Collider Attributes fix before this one leaves the
                             // cleaned working copy on the MeshFilter; the collider takes that
                             // copy, and a scene save puts the imported mesh back on both.
@@ -265,7 +308,7 @@ namespace SashaRX.UnityMeshLab
                             if (colliderMesh != fileMesh) FbxSceneSaveGuard.TrackCollider(mc, fileMesh, colliderMesh);
                             mc.sharedMesh = colliderMesh;
                             PrefabUtility.RecordPrefabInstancePropertyModifications(mc);
-                            UvtLog.Info($"Added MeshCollider to {issue.gameObject.name}");
+                            UvtLog.Info($"Added {(mc.convex ? "convex MeshCollider" : "MeshCollider")} to {issue.gameObject.name}");
                         }
 
                         // Disable Renderer

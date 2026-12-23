@@ -642,7 +642,8 @@ namespace SashaRX.UnityMeshLab
         /// The root's MeshCollider (added when missing, recorded when present) set to
         /// <paramref name="mesh"/>. With the node the mesh comes from, refused (null, with a
         /// warning) when that node sits off the root's placement: on the root the mesh would
-        /// land elsewhere.
+        /// land elsewhere. A hull's mesh (<c>_COL_Hull{N}</c>) makes the collider convex, as it
+        /// does on its own node.
         /// </summary>
         internal static MeshCollider AssignCollider(GameObject root, Mesh mesh, Transform from = null)
         {
@@ -665,6 +666,7 @@ namespace SashaRX.UnityMeshLab
                 Undo.RecordObject(mc, "Assign Collision Mesh");
             }
             mc.sharedMesh = mesh;
+            if (from != null && MeshNaming.ParseTags(from.name).Hull >= 0) mc.convex = true;
             return mc;
         }
     }
