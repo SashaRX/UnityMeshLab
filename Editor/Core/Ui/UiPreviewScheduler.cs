@@ -18,12 +18,6 @@ namespace SashaRX.UnityMeshLab
         static readonly ProfilerMarker marker = new ProfilerMarker("MeshLab.Preview.Update");
         static readonly Pump shared = new Pump(Stopwatch.GetTimestamp, Stopwatch.Frequency, Hook);
 
-        internal static int Clients => shared.Pending;
-        internal static long LastTickId => shared.TickId;
-        internal static double LastTickMilliseconds => shared.LastMilliseconds;
-        internal static double LastOvershootMilliseconds => shared.LastOvershoot;
-        internal static int LastTickSteps => shared.LastSteps;
-
         static void Hook(bool on)
         {
             EditorApplication.update -= Advance;
@@ -86,10 +80,8 @@ namespace SashaRX.UnityMeshLab
             }
 
             internal int Pending => ready.Count + waiting.Count;
-            internal long TickId { get; private set; }
             internal double LastMilliseconds { get; private set; }
             internal double LastOvershoot { get; private set; }
-            internal int LastSteps { get; private set; }
 
             internal void Add(Work work)
             {
@@ -102,8 +94,6 @@ namespace SashaRX.UnityMeshLab
 
             internal void Tick()
             {
-                ++TickId;
-                LastSteps = 0;
                 long started = clock();
                 long until = started + (long)(StepSeconds * frequency);
                 while (waiting.Count > 0) ready.Enqueue(waiting.Dequeue());
@@ -120,7 +110,6 @@ namespace SashaRX.UnityMeshLab
                         UvtLog.Error("Preview: " + exception.Message);
                         result = Result.Done;
                     }
-                    ++LastSteps;
                     // A repaint or source event can replace a build from inside its callback.
                     // Its old completion must not cancel the newly scheduled generation.
                     if (work.version != version) result = work.active ? Result.Wait : Result.Done;
