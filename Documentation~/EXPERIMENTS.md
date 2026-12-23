@@ -1689,6 +1689,9 @@ The stages are "Forward donor seam trial", "Forward seam quality measures" and
 
 ## Reverse face projection on worker threads — 2026-10-21
 
+The native batch and the query backend option this entry names were removed on
+2026-12-23; the number of target faces is the one condition left.
+
 `ProjectFaces` projected every target face in order on one thread: the chart
 search, three corner snaps, four interior probes and the parent-footprint
 coverage per face, for every LOD pass of Forward seam preparation and Reverse
@@ -2589,7 +2592,7 @@ candidate overflow keep the managed path. Final UVs, ancestry, ambiguity,
 comparison budgets and packing decisions remain the strict qualification gate.
 The optional `meshlab-queries` target built from `Native~/src/embree_queries.cpp`
 with pinned Embree 4.3.3 and was never published; it was removed on 2026-12-23 with
-the C# backend and the ISPC / IPP sources (commit `97e92e3` is the last with them).
+the C# backend and the ISPC / IPP sources (commit `97e92e3` has them).
 Paired full-workflow measurements and limits:
 [REVERSE_QUERY_BACKEND.md](REVERSE_QUERY_BACKEND.md).
 

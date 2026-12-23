@@ -173,7 +173,7 @@ are reproducible with the default harness command.
 
 ## Reproduction and dependencies
 
-The ISPC, Embree and IPP sources, options and scripts below were removed on 2026-12-23; commit `97e92e3` is the last with them.
+The ISPC, Embree and IPP sources, options and scripts below were removed on 2026-12-23; commit `97e92e3` has them.
 
 Sources: `Native~/src/ispc_masks.ispc`, opt-in native CMake option,
 `Tools~/IntelLibraryBench/{CMakeLists.txt,EmbreeQueryBench.cs,embree_query_bench.cpp,

@@ -799,14 +799,13 @@ namespace SashaRX.UnityMeshLab
         internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
     }
 
-    /// <summary>The Pivot tab's Scene view colours that are no state.</summary>
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
     /// <summary>
     /// A pivot write in the steps a tab's <c>UiJob</c> runs, so the editor never waits on all of it:
     /// <see cref="Checking"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
-    /// the scenes and the prefabs, a few a frame), <see cref="Writing"/> (the FBX write and its import,
-    /// the one call that cannot be split), <see cref="Applying"/> (the instances kept in place, a prefab
-    /// asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
+    /// the scenes and the prefabs, a few a frame), <see cref="Writing"/> (the FBX edited in steps; its save
+    /// with the import is the last of them and cannot be split), <see cref="Applying"/> (the instances kept
+    /// in place, a prefab asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
     /// Once the file is written its instances must follow: a job cancelled then calls
     /// <see cref="FinishApplying"/>, which does the rest at once.
     /// </summary>
@@ -1110,8 +1109,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// What is left of <see cref="Applying"/>, at once: after a write whose job was cancelled (the
-        /// file is replaced, its instances must still follow).
+        /// What is left of <see cref="Applying"/>, at once: in the step of <see cref="Writing"/> that replaces the
+        /// file, and after a job cancelled past it (its instances must still follow).
         /// </summary>
         internal void FinishApplying()
         {

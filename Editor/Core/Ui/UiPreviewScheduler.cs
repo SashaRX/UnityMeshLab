@@ -18,10 +18,6 @@ namespace SashaRX.UnityMeshLab
         static readonly ProfilerMarker marker = new ProfilerMarker("MeshLab.Preview.Update");
         static readonly Pump shared = new Pump(Stopwatch.GetTimestamp, Stopwatch.Frequency, Hook);
 
-        internal static long LastTickId => shared.TickId;
-        internal static double LastTickMilliseconds => shared.LastMilliseconds;
-        internal static double LastOvershootMilliseconds => shared.LastOvershoot;
-
         static void Hook(bool on)
         {
             EditorApplication.update -= Advance;
@@ -84,7 +80,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             internal int Pending => ready.Count + waiting.Count;
-            internal long TickId { get; private set; }
             internal double LastMilliseconds { get; private set; }
             internal double LastOvershoot { get; private set; }
 
@@ -99,7 +94,6 @@ namespace SashaRX.UnityMeshLab
 
             internal void Tick()
             {
-                ++TickId;
                 long started = clock();
                 long until = started + (long)(StepSeconds * frequency);
                 while (waiting.Count > 0) ready.Enqueue(waiting.Dequeue());

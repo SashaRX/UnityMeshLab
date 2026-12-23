@@ -41,7 +41,7 @@ alone is not evidence that its concurrent implementation runs. Their prior
 experiments are retained in `EXPERIMENTS.md` and the stack commits.
 
 Intel experiments had distinct outcomes (the ISPC, Embree query and IPP sources were
-removed on 2026-12-23; commit `97e92e3` is the last with them):
+removed on 2026-12-23; commit `97e92e3` has them):
 
 | Backend | Retained result | Production decision |
 |---|---|---|
