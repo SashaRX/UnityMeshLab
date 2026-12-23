@@ -130,7 +130,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", null));
             Assert.AreEqual("Calculates the probes.", UiActions.Tooltip("Calculates the probes.", ""));
-            Assert.AreEqual("Tick a room first.", UiActions.Tooltip("Calculates the probes.", "Tick a room first."));
+            Assert.AreEqual("Tick a room first.\n\nCalculates the probes.", UiActions.Tooltip("Calculates the probes.", "Tick a room first."),
+                "Why it is off comes first, what it is for stays");
+            Assert.AreEqual("Tick a room first.", UiActions.Tooltip(null, "Tick a room first."));
         }
 
         [Test]

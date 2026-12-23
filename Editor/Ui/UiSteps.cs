@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void Draw(string key, IReadOnlyList<UiStep> steps, int current, Action<int> select, Action<int> act, Action<float> content)
         {
-            float window = EditorGUIUtility.currentViewWidth;
+            float window = UiColumns.WindowWidth;
             int picked = -1, acted = -1;
             if (!Beside(window))
             {
@@ -125,7 +125,11 @@ namespace SashaRX.UnityMeshLab
                         content(ContentWidthFor(window, width));
                 }
             }
-            if (picked >= 0) UiKeys.Claim(KeysOf(key));
+            if (picked >= 0)
+            {
+                UiKeys.Claim(KeysOf(key));
+                UiLandmarks.Pressed(steps[picked].Title);
+            }
             else picked = KeyPicked(key, steps.Count, current);
             if (acted >= 0) act(acted);
             else if (picked >= 0 && picked != current) select(picked);
@@ -156,7 +160,11 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Repaint)
             {
                 Rect row = GUILayoutUtility.GetLastRect();
-                for (int i = 0; i < steps.Count; i++) DrawProgress(TabRect(row, i, steps.Count), steps[i]);
+                for (int i = 0; i < steps.Count; i++)
+                {
+                    DrawProgress(TabRect(row, i, steps.Count), steps[i]);
+                    UiLandmarks.Mark(steps[i].Title, steps[i].Tooltip, TabRect(row, i, steps.Count));
+                }
             }
             return picked == current ? -1 : picked;
         }
@@ -195,6 +203,7 @@ namespace SashaRX.UnityMeshLab
             if (step.State.HasValue && Event.current.type == EventType.Repaint)
                 UiStatus.Icon(new Rect(row.x + UiTheme.RowGap, row.y, IconRoom, row.height), step.State.Value);
             if (Event.current.type == EventType.Repaint) DrawProgress(row, step);
+            UiLandmarks.Mark(step.Title, step.Tooltip, row);
             return clicked;
         }
 
@@ -229,8 +238,12 @@ namespace SashaRX.UnityMeshLab
         static bool StepAction(UiStep step)
         {
             if (string.IsNullOrEmpty(step.Action)) return false;
+            bool pressed;
             using (new EditorGUI.DisabledScope(!string.IsNullOrEmpty(step.ActionBlockedBy)))
-                return GUILayout.Button(new GUIContent(step.Action, UiActions.Tooltip(step.ActionTooltip, step.ActionBlockedBy)), EditorStyles.miniButton);
+                pressed = GUILayout.Button(new GUIContent(step.Action, UiActions.Tooltip(step.ActionTooltip, step.ActionBlockedBy)), EditorStyles.miniButton);
+            UiLandmarks.MarkLast(step.Action, step.ActionTooltip);
+            if (pressed) UiLandmarks.Pressed(step.Action);
+            return pressed;
         }
     }
 }

@@ -113,6 +113,7 @@ namespace SashaRX.UnityMeshLab
                     UiTheme.RowButtonWidth, fix ? UiRole.Apply : UiRole.Check, blockedBy))
                 press = fix ? UiCheckPress.Fix : UiCheckPress.Check;
             EditorGUILayout.EndHorizontal();
+            UiLandmarks.MarkLast(check.Name, check.Tooltip);
             return press;
         }
 
