@@ -688,9 +688,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
-                if (UiActions.Row("Scene Rules…", "Opens Project Settings at Mesh Lab, where the project says what is glass, which components make a door and on " +
+                if (UiActions.Row("Scene Rules…", "Opens Scene Rules in Project Settings > Mesh Lab, where the project says what is glass, which components make a door and on " +
                         "which layer the player stands. Shared with the Light Probes tab.", UiTheme.LabelWidth))
-                    Later(() => SettingsService.OpenProjectSettings("Project/Mesh Lab"));
+                    Later(() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules));
             }
         }
 

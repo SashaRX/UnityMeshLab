@@ -146,7 +146,7 @@ namespace SashaRX.UnityMeshLab
                 x += version;
             }
             if (GUI.Button(new Rect(x, rect.y, SettingsButtonWidth, rect.height), SettingsLabel, EditorStyles.toolbarButton))
-                SettingsService.OpenProjectSettings("Project/Mesh Lab");
+                MeshLabProjectSettingsPage.Open();
             UiLandmarks.Mark(SettingsLabel.text, SettingsLabel.tooltip, new Rect(x, rect.y, SettingsButtonWidth, rect.height));
             x += SettingsButtonWidth + 2f;
             GUI.Label(new Rect(x, rect.y, LogLabelWidth, rect.height), LogLabel, EditorStyles.miniLabel);

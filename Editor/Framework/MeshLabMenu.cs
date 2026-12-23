@@ -13,6 +13,6 @@ namespace SashaRX.UnityMeshLab
         internal const string SettingsPath = "Tools/Mesh Lab/Project Settings…";
 
         [MenuItem(SettingsPath, false, 60)]
-        static void OpenSettings() => SettingsService.OpenProjectSettings("Project/Mesh Lab");
+        static void OpenSettings() => MeshLabProjectSettingsPage.Open();
     }
 }

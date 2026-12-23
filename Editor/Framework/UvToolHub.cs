@@ -96,10 +96,8 @@ namespace SashaRX.UnityMeshLab
         string pendingToolId;
         string windowDebugTag;
 
-        // The window opener and the validator submenu must share the same
-        // top-level "Tools/Mesh Lab" namespace, otherwise Unity collapses the
-        // action item into the submenu and the entry to open the window
-        // disappears (only "Validators ▸" remains visible).
+        // An item of its own under Tools/Mesh Lab, beside the submenus: an item named "Tools/Mesh Lab"
+        // itself would be lost under the submenu of that name.
         [MenuItem("Tools/Mesh Lab/Open Mesh Lab", false, 0)]
         static void Open()
         {
