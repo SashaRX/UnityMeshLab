@@ -509,11 +509,11 @@ namespace SashaRX.UnityMeshLab
         {
             var hard = issues?.Where(i => i.isHardIssue).ToList();
             var row = IssueRow("FBX importers",
-                "Import settings of the model's FBX files that change lightmap UVs made by Mesh Lab: Generate Lightmap UVs, Weld Vertices, " +
-                "Mesh Compression and Optimize Mesh. Found only on a model that has such UVs.",
+                "Import settings of the model's FBX files that change lightmap UVs made by Mesh Lab: " + ImportSettingNames +
+                ". Found only on a model that has such UVs.",
                 hard, LevelOf, hard != null && hard.Count > 0,
-                "Turns off Generate Lightmap UVs, Weld Vertices, Mesh Compression and Optimize Mesh on these FBX files and imports them again. No Undo.");
-            row.FixLabel = "Fix and Reimport";
+                "Asks first, then turns off " + ImportSettingNames + " on these FBX files and imports them again. No Undo.");
+            row.FixLabel = "Fix and Reimport…";
             row.FixOverwrites = true;
             if (hard != null && hard.Count == 0 && issues.Count > 0)
                 row.StatusTooltip = string.Join("\n", issues.Where(i => !i.isHardIssue).Select(i => i.description));
@@ -1263,11 +1263,25 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Info($"Import Settings scan: {importIssues.Count(i => i.isHardIssue)} issue(s) across {fbxPaths.Count} FBX file(s).");
         }
 
+        const string ImportSettingNames = "Generate Lightmap UVs, Weld Vertices, Mesh Compression and Optimize Mesh";
+        const int ImportFilesNamed = 10;
+
+        /// <summary>What Fix and Reimport asks before it changes the import settings of <paramref name="paths"/>.</summary>
+        internal static string ImportQuestion(IReadOnlyCollection<string> paths)
+        {
+            string files = string.Join("\n", paths.Take(ImportFilesNamed).Select(System.IO.Path.GetFileName));
+            if (paths.Count > ImportFilesNamed) files += $"\nand {paths.Count - ImportFilesNamed:N0} more";
+            return $"{ImportSettingNames} are turned off in the import settings, and Unity imports again:\n\n{files}\n\n" +
+                "Every scene and prefab that uses these files takes the new import. Undo does not bring the settings back: " +
+                "turn them on again in the Inspector of the file.";
+        }
+
         void FixImportSettings()
         {
             var paths = new HashSet<string>((importIssues ?? new List<MeshHygieneUtility.ImportSettingsIssue>())
                 .Where(i => i.isHardIssue).Select(i => i.assetPath));
             if (paths.Count == 0) return;
+            if (!UiDialogs.Ask("Fix import settings", ImportQuestion(paths), "Fix and Reimport", "Cancel")) return;
             foreach (var path in paths)
             {
                 Uv2AssetPostprocessor.PrepareImportSettings(path, force: true);
