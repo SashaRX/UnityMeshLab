@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed partial class LightProbesTool
     {
         // The scenes whose draft changed since it was last written to a group or loaded from one: the change is not in the
-        // group yet. By scene, not by the draft's object: leaving the tab releases the draft and coming back loads a new one.
+        // group yet. By scene, not by the draft's object: another scene releases the draft and coming back loads a new one.
         // Known for this session only; a draft of a session before is taken as written until it changes.
         static readonly HashSet<string> UnwrittenDrafts = new HashSet<string>(System.StringComparer.Ordinal);
 

@@ -171,14 +171,14 @@ namespace SashaRX.UnityMeshLab
             StartBakeCheck(job, "The refinement could not start.");
         }
 
-        // The bake's findings stand, but the draft the job was for was put away: the tab was left (DeactivateDraft), and what is
-        // shown now is a fresh read of its file. What was changed before that is in it; a change that did not come is said.
+        // The bake's findings stand, but the draft the job was for was put away: its scene was closed or saved over another one's
+        // draft. What was changed before that is in its file; a change that did not come is said.
         void SayDraftPutAway(UiJobOutcome outcome, ProbeBakedRefine.Outcome? done)
         {
             if (done.HasValue)
                 refined = done.Value.Summary();
             else if (outcome != UiJobOutcome.Cancelled)
-                bakedError = "The tab was left before the draft was refined: nothing was changed. Refine it again and stay on the tab until it is done.";
+                bakedError = "The draft was put away before it was refined, so nothing was changed: its scene was closed or saved over another one. Refine it again.";
             Repaint();
         }
 

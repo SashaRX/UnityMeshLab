@@ -659,7 +659,8 @@ scene under `Library/` and survives closing the editor.
   Calculate step says so while the draft holds such probes.
 * **Pin All** pins every probe of the draft, so that a later **Take Result** keeps
   them all.
-* **Clear** empties the draft (Undo brings it back).
+* **Clear** empties the draft (Undo brings it back, also after another tab was shown, while the
+  scene and the window stay open).
 
 With **Editing in Scene** on: click selects a probe, Shift+click adds to the
 selection, the arrows move it, Ctrl+click on a surface puts a new probe 15 cm off

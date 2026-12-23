@@ -301,7 +301,8 @@ namespace SashaRX.UnityMeshLab
 
         // A calculation from the press of its button on, a run and a check of the baked probes go on behind the next tab: the
         // tab's button in the row shows them. What goes is what showing the tab needs: the read for the room list and its watch
-        // over the hierarchy, the draft's editing, the debug view.
+        // over the hierarchy, the draft's editing, the debug view. The draft and the areas' Undo object stay while the window is
+        // open: Unity's Undo steps are of those objects, and Ctrl+Z must bring back a cleared draft or a deleted area here or away.
         protected override void OnDeactivating()
         {
             DropGroupsRead();
@@ -313,7 +314,6 @@ namespace SashaRX.UnityMeshLab
                 WatchRooms(false);
             }
             DeactivateDraft();
-            ReleaseAreasUndo();
             ReleaseDebug();
             // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
             // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
@@ -339,6 +339,7 @@ namespace SashaRX.UnityMeshLab
             }
             Bakes(OnBaked, false);
             StopBakeCheck();
+            ReleaseDraft();
             ReleaseAreasUndo();
             SceneChanges(OnSceneChanged, false);
         }
@@ -1560,12 +1561,13 @@ namespace SashaRX.UnityMeshLab
         bool draftMessageIsError, editDraft, saveScheduled;
         double overlapAt;
 
-        // The saved path and retry belong to the editor session. Only visible tabs are held by the event handlers.
+        // The saved path and retry belong to the editor session. A tab holds its draft from its first show until its window
+        // closes, also behind another tab: the event handlers find it here.
         static readonly HashSet<LightProbesTool> activeDraftTabs = new HashSet<LightProbesTool>();
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
         static readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
         static double retryAt;
-        // Keep the last path until sceneClosed. Saved, inactive drafts can still be released to disk.
+        // Keep the last path until sceneClosed. The draft of a scene no longer shown can still be released to disk.
         static readonly Dictionary<Scene, string> scenePaths = new Dictionary<Scene, string>();
         // The first write at a new scene path must never replace a draft another writer already owns.
         static readonly HashSet<ProbeDraft> firstWrites = new HashSet<ProbeDraft>();
@@ -1585,11 +1587,21 @@ namespace SashaRX.UnityMeshLab
             ReplaceDraft(SceneManager.GetActiveScene());
         }
 
+        // The tab is left: the draft is written and no longer edited, but held. An Undo step of it made meanwhile is followed
+        // by TakeUndo, which the window asks of every tab.
         void DeactivateDraft()
+        {
+            UndoRedo(OnUndoRedo, false);
+            editDraft = false;
+            saveScheduled = false;
+            SaveDraft(draft);
+        }
+
+        // The window closes, and the draft goes with it: its Undo steps are of this object.
+        void ReleaseDraft()
         {
             activeDraftTabs.Remove(this);
             UndoRedo(OnUndoRedo, false);
-            editDraft = false;
             var held = draft;
             draft = null;
             saveScheduled = false;
@@ -1597,24 +1609,26 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A calculation starts with the draft's probes in mind, those it keeps and those it takes out. Behind another tab the
-        // draft is not held (DeactivateDraft): it is read for the start and let go again.
+        // draft held may be of another scene than the one open now: that scene's is read for the start and let go again.
         void WithDraft(Action start)
         {
-            if (IsActive || draft != null)
+            var scene = SceneManager.GetActiveScene();
+            if (IsActive || draft != null && draftScene == scene)
             {
                 start();
                 return;
             }
-            draft = GetSceneDraft(SceneManager.GetActiveScene());
+            var held = draft;
+            draft = GetSceneDraft(scene);
             try
             {
                 start();
             }
             finally
             {
-                var held = draft;
-                draft = null;
-                SaveAndReleaseIfHidden(held);
+                var read = draft;
+                draft = held;
+                SaveAndReleaseIfHidden(read);
             }
         }
 
@@ -1799,6 +1813,9 @@ namespace SashaRX.UnityMeshLab
             areasUndone = false;
             // Asked whatever the areas took: the draft counts the step by it.
             bool ofDraft = draft != null && draft.TookUndo();
+            // Behind another tab the tab's own OnUndoRedo is not called: the draft is written as the step left it.
+            if (ofDraft && !IsActive)
+                FollowUndo();
             return ofAreas || ofDraft;
         }
 
@@ -1817,10 +1834,13 @@ namespace SashaRX.UnityMeshLab
             if (draft == null)
                 return;
             OnHierarchyChanged();
+            FollowUndo();
+        }
+
+        void FollowUndo()
+        {
             SetDraftMessage("", false);
             draft.version++;
-            if (!draftMessageIsError)
-                SetDraftMessage("", false);
             FollowDraft();
         }
 
