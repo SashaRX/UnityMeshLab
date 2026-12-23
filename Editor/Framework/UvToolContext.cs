@@ -405,6 +405,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
         }
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public event Action OnSelectionChanged;
 
         // ── Helpers ──
@@ -797,6 +798,7 @@ namespace SashaRX.UnityMeshLab
             return e.originalMesh;
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void FireSelectionChanged() => OnSelectionChanged?.Invoke();
     }
 }

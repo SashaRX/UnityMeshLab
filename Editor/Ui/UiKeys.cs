@@ -80,9 +80,6 @@ namespace SashaRX.UnityMeshLab
         static int pass, ownerPass;
         static bool viewUnderPointer;
 
-        /// <summary>The list that hears the keys now, or null while none was clicked.</summary>
-        internal static string Owner => owner;
-
         /// <summary>
         /// A click on a list's row: the list hears the keys from now on, and a text field that had the keyboard lets go of
         /// it, as a click in the Hierarchy does.
@@ -115,9 +112,6 @@ namespace SashaRX.UnityMeshLab
         /// F frames there, not a list's row.
         /// </summary>
         internal static void ViewUnderPointer(bool over) => viewUnderPointer = over;
-
-        /// <summary>Whether a key reaches the lists now: no text field has the keyboard.</summary>
-        internal static bool Free => !EditorGUIUtility.editingTextField && GUIUtility.keyboardControl == 0;
 
         /// <summary>
         /// The key pressed for <paramref name="list"/> in this event: None unless a key went down, no text field has the
