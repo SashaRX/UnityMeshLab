@@ -191,11 +191,33 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Area_A", space.Zones[opening.roomZone].name);
 
             var candidates = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
-            AssertNear(scene, candidates, new Vector3(1f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
-            AssertNear(scene, candidates, new Vector3(2f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
-            AssertNear(scene, candidates, new Vector3(1f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
-            AssertNear(scene, candidates, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+            // A metre wide: one line in its middle, low and high, as a doorway of that width.
+            AssertNear(scene, candidates, new Vector3(1.5f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
+            AssertNear(scene, candidates, new Vector3(1.5f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+            Assert.AreEqual(2, candidates.Count(IsWindow));
         }
+
+        // A window wider than a doorway's one line keeps both its jambs; one so low that its two heights would stand a step
+        // apart has one height, in its middle.
+        [Test]
+        public void AWideWindowKeepsBothJambsAndALowOneTakesOneHeight()
+        {
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity, window: true);
+            var space = Space(scene, false);
+
+            var wide = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings { PortalOneLine = .5f }, CancellationToken.None);
+            Assert.AreEqual(4, wide.Count(IsWindow), "two jambs, low and high");
+            AssertNear(scene, wide, new Vector3(1f, 1.15f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
+            AssertNear(scene, wide, new Vector3(2f, 1.85f, .15f), ProbeCandidatePurpose.WindowHigh, .15f);
+
+            // The window's heights stand 0.7 m apart.
+            var low = ProbeCandidateGenerator.Run(space, scene.Triangles, scene.Sources, new ProbeCandidateSettings { OpeningOneHeight = 1f }, CancellationToken.None);
+            Assert.AreEqual(1, low.Count(IsWindow), "one line, one height");
+            AssertNear(scene, low, new Vector3(1.5f, 1.5f, .15f), ProbeCandidatePurpose.WindowLow, .15f);
+        }
+
+        private static bool IsWindow(ProbeCandidate candidate) =>
+            candidate.purpose == ProbeCandidatePurpose.WindowLow || candidate.purpose == ProbeCandidatePurpose.WindowHigh;
 
         [Test]
         public void ADoorsLeafInAWallIsNoFurnitureToStandProbesRound()
@@ -268,9 +290,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var scene = ProbeTestGeometry.Rooms(world, window: true);
             var candidates = ProbeCandidateGenerator.Run(Space(scene, false), scene.Triangles, scene.Sources, new ProbeCandidateSettings(), CancellationToken.None);
-            AssertNear(scene, candidates, new Vector3(1.15f, 1.15f, -.35f), ProbeCandidatePurpose.WindowOutsideLow, .15f);
-            AssertNear(scene, candidates, new Vector3(1.85f, 1.15f, -.35f), ProbeCandidatePurpose.WindowOutsideLow, .15f);
-            AssertNear(scene, candidates, new Vector3(1.15f, 1.85f, -.35f), ProbeCandidatePurpose.WindowOutsideHigh, .15f);
+            AssertNear(scene, candidates, new Vector3(1.5f, 1.15f, -.35f), ProbeCandidatePurpose.WindowOutsideLow, .15f);
+            AssertNear(scene, candidates, new Vector3(1.5f, 1.85f, -.35f), ProbeCandidatePurpose.WindowOutsideHigh, .15f);
             foreach (var outside in Accepted(candidates).Where(candidate => ProbeCandidateGenerator.IsOutside(candidate.purpose)))
             {
                 Assert.IsNull(outside.zone, "Outside the rooms");
