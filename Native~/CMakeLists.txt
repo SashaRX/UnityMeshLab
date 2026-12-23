@@ -5,27 +5,6 @@ project(xatlas-unity-bridge LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Optional ISPC mask experiment; generated dispatch supports SSE2 and AVX2.
-# No published plugin uses this backend until paired model results justify it.
-option(MESHLAB_ISPC_PACKING "Use ISPC integer SIMD for large packing masks" OFF)
-if(MESHLAB_ISPC_PACKING)
-    find_program(MESHLAB_ISPC_EXECUTABLE NAMES ispc REQUIRED)
-    set(MESHLAB_ISPC_OBJECTS "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks.obj"
-        "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks_sse2.obj" "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks_avx2.obj")
-    if(NOT WIN32)
-        message(FATAL_ERROR "Experimental ISPC benchmark currently supports Windows only")
-    endif()
-    add_custom_command(OUTPUT ${MESHLAB_ISPC_OBJECTS} "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks.h"
-        COMMAND "${MESHLAB_ISPC_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/ispc_masks.ispc"
-            --arch=x86-64 --target=sse2-i32x4,avx2-i32x8 -O2
-            -h "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks.h" -o "${CMAKE_CURRENT_BINARY_DIR}/ispc_masks.obj"
-        DEPENDS src/ispc_masks.ispc VERBATIM)
-    add_library(meshlab-ispc-masks STATIC ${MESHLAB_ISPC_OBJECTS})
-    set_target_properties(meshlab-ispc-masks PROPERTIES LINKER_LANGUAGE CXX)
-    target_include_directories(meshlab-ispc-masks INTERFACE "${CMAKE_CURRENT_BINARY_DIR}")
-    target_compile_definitions(meshlab-ispc-masks INTERFACE MESHLAB_ISPC_PACKING=1)
-endif()
-
 # ── Dependencies ──
 include(FetchContent)
 FetchContent_Declare(
@@ -123,9 +102,6 @@ target_include_directories(xatlas-unity PRIVATE
 # Link meshoptimizer (static lib baked into our shared lib)
 target_link_libraries(xatlas-unity PRIVATE meshoptimizer)
 target_link_libraries(xatlas-unity PRIVATE meshlab-coacd)
-if(MESHLAB_ISPC_PACKING)
-    target_link_libraries(xatlas-unity PRIVATE meshlab-ispc-masks)
-endif()
 if(MESHLAB_TBB_PACKING)
     target_link_libraries(xatlas-unity PRIVATE TBB::tbb)
     target_compile_definitions(xatlas-unity PRIVATE MESHLAB_TBB_PACKING=1)
@@ -171,9 +147,6 @@ else()
 endif()
 option(MESHLAB_RAYS "Build meshlab-rays (Embree ray queries)" ${MESHLAB_RAYS_DEFAULT})
 if(MESHLAB_RAYS)
-    if(MESHLAB_EMBREE_QUERIES)
-        message(FATAL_ERROR "MESHLAB_RAYS builds Embree from source; turn it off for the MESHLAB_EMBREE_QUERIES experiment")
-    endif()
     enable_language(C)
     FetchContent_Declare(
         embree
@@ -216,28 +189,6 @@ if(MESHLAB_RAYS)
     endif()
 endif()
 
-option(MESHLAB_EMBREE_QUERIES "Build optional compatible Embree discovery backend" OFF)
-set(MESHLAB_EMBREE_ROOT "" CACHE PATH "Pinned Embree 4.3.3 CPU distribution")
-if(MESHLAB_EMBREE_QUERIES)
-    if(MESHLAB_COPY_PLUGINS)
-        message(FATAL_ERROR "Embree runtime/license publication is not integrated; use MESHLAB_COPY_PLUGINS=OFF")
-    endif()
-    find_package(embree 4.3.3 EXACT CONFIG REQUIRED PATHS "${MESHLAB_EMBREE_ROOT}" NO_DEFAULT_PATH)
-    add_library(meshlab-queries SHARED src/embree_queries.cpp)
-    target_link_libraries(meshlab-queries PRIVATE embree)
-    target_compile_options(meshlab-queries PRIVATE
-        "$<$<CXX_COMPILER_ID:MSVC>:/O2;/fp:strict>"
-        "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2;-ffp-contract=off>")
-    if(WIN32)
-        foreach(runtime embree4 tbb12 tbbmalloc)
-            add_custom_command(TARGET meshlab-queries POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${MESHLAB_EMBREE_ROOT}/bin/${runtime}.dll" "$<TARGET_FILE_DIR:meshlab-queries>")
-        endforeach()
-    endif()
-endif()
-if(MESHLAB_ISPC_PACKING AND MESHLAB_COPY_PLUGINS)
-    message(FATAL_ERROR "Experimental ISPC builds require MESHLAB_COPY_PLUGINS=OFF")
-endif()
 if(MESHLAB_TBB_PACKING AND MESHLAB_COPY_PLUGINS)
     message(FATAL_ERROR "Experimental oneTBB builds require MESHLAB_COPY_PLUGINS=OFF; runtime publication is not integrated")
 endif()
@@ -285,9 +236,6 @@ if(MESHLAB_BUILD_TESTS)
     target_link_libraries(meshlab-filter-faces-test PRIVATE xatlas-unity)
     add_test(NAME filter-faces COMMAND meshlab-filter-faces-test)
     add_executable(meshlab-bit-image-test tests/bit_image_test.cpp)
-    if(MESHLAB_ISPC_PACKING)
-        target_link_libraries(meshlab-bit-image-test PRIVATE meshlab-ispc-masks)
-    endif()
     add_test(NAME bit-image COMMAND meshlab-bit-image-test)
     add_executable(meshlab-footprint-search-test tests/footprint_search_test.cpp)
     target_link_libraries(meshlab-footprint-search-test PRIVATE xatlas-unity)

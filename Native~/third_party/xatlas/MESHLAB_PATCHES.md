@@ -64,17 +64,6 @@ and first-inside versus closest-position ties. The normal build leaves this
 experiment disabled and has no oneTBB runtime dependency. Private ON builds use
 pinned 2021.12.0 sources and must replay every real packing request bit for bit.
 
-## Optional ISPC masks
-
-`MESHLAB_ISPC_PACKING=ON` compiles `Native~/src/ispc_masks.ispc` with SSE2/AVX2
-runtime dispatch for large integer mask comparisons and dilation. The scalar
-immediate-collision prefix and small masks remain unchanged. No float, scoring,
-candidate-order or shape decisions are delegated to SIMD. Expanded reference
-tests and all 74 model requests match exactly, but measured native packing does
-not improve and Cafe overlap regresses. Keep the experiment OFF in normal
-builds; it requires `MESHLAB_COPY_PLUGINS=OFF`. Results and other library trials
-are documented in `Documentation~/INTEL_LIBRARY_BENCHMARKS.md`.
-
 ## Chart placement beside a full, unlimited atlas
 
 Without a resolution limit (`maxResolution == 0`) upstream's random chart search

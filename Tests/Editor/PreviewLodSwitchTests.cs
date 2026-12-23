@@ -2614,7 +2614,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 && System.Environment.GetEnvironmentVariable("MESHLAB_TRANSFER_USER_SETTINGS")!="1")
                 Assert.Ignore("Current-project transfer diagnostics are not configured.");
             using var nativeSearch=NativeFootprintTestLibrary.OpenFromEnvironment();
-            using var nativeQuery=NativeQueryTestLibrary.OpenFromEnvironment();
             using var burstCompiler=System.Environment.GetEnvironmentVariable("MESHLAB_REQUIRE_BURST_RASTER")=="1"
                 ?ReverseUvRasterAcceleration.beginTestScope?.Invoke():null;
             using var nativePacking=System.Environment.GetEnvironmentVariable("MESHLAB_COMBINED_NATIVE")=="1"
@@ -2742,9 +2741,6 @@ namespace SashaRX.UnityMeshLab.Tests
                             reuseOccupancySnapshots = System.Environment.GetEnvironmentVariable("MESHLAB_DISABLE_OCCUPANCY_SNAPSHOT_REUSE") != "1",
                             burstFootprintRaster = System.Environment.GetEnvironmentVariable("MESHLAB_DISABLE_BURST_RASTER") != "1",
                             footprintSearchApi = nativeSearch?.api,
-                            queryApi=nativeQuery?.api,
-                            queryBackend=System.Environment.GetEnvironmentVariable("MESHLAB_QUERY_BACKEND")=="legacy"
-                                ?ReverseUvQueryBackend.Mode.Legacy:ReverseUvQueryBackend.Mode.Auto,
                             seedResolution = useForward ? forward.atlasWidth : 256, padding = 2, boundaryToleranceTexels = tolerance,
                             preserveProjectedOverlap = overlap, projectionReach = .05f, cutNarrowJunctions = true,
                             rotateCharts = true, rotateChartsToAxis = true, splitDonorSeams = true,

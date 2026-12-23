@@ -172,8 +172,7 @@ namespace SashaRX.UnityMeshLab.Tests
             // An empty surface between two halves crosses every surface boundary.
             ReverseUvTransfer.Surface[] Targets()=>new[] {ProjectionGrid(false,17,-.15f,0,9),
                 ProjectionGrid(false,17,-.15f,9,9),ProjectionGrid(false,17,-.15f,9,17)};
-            ReverseUvTransfer.Options Options(long budget)=>new ReverseUvTransfer.Options {comparisonBudget=budget,
-                queryBackend=ReverseUvQueryBackend.Mode.Managed};
+            ReverseUvTransfer.Options Options(long budget)=>new ReverseUvTransfer.Options {comparisonBudget=budget};
             var fields=typeof(ReverseUvTransfer.Face).GetFields(System.Reflection.BindingFlags.Instance
                 |System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic);
             void AssertSameState(ReverseUvTransfer.Surface[] expected,ReverseUvTransfer.Surface[] actual,string label)

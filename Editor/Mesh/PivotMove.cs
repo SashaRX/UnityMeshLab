@@ -568,37 +568,7 @@ namespace SashaRX.UnityMeshLab
         // ── The write ──
 
         /// <summary>
-        /// Moves the pivot of <paramref name="target"/>'s model to <paramref name="pivot"/> (the
-        /// instance root's space, as the tab shows it) in its FBX, and keeps the objects that show it in
-        /// place, all at once. Returns what happened in a line, with <paramref name="state"/> its state.
-        /// <paramref name="committed"/> says whether the file was replaced (then the pivot is moved, even
-        /// when what followed failed); nothing is changed while it is false. A tab runs it in steps
-        /// through <see cref="PivotWriting"/>.
-        /// </summary>
-        internal static string Write(PivotTarget target, Vector3 pivot, out UiState state, out bool committed)
-        {
-            using var writing = new PivotWriting(target, pivot);
-            writing.Check();
-            var scanning = writing.Scanning();
-            while (scanning.MoveNext()) { /* each step does its work */ }
-            writing.WriteFile();
-            writing.FinishApplying();
-            state = writing.State;
-            committed = writing.Committed;
-            return writing.Line;
-        }
-
-        // A point shift per mesh: the mesh's own offset, and the points its import must have after it.
-        internal static string PlanShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan)
-        {
-            string refused = null;
-            using (var steps = PlanningShifts(target, pivot, plan, why => refused = why))
-                while (steps.MoveNext()) { /* a mesh a step */ }
-            return refused;
-        }
-
-        /// <summary>
-        /// <see cref="PlanShifts"/> a mesh a step (each mesh's points are read for what its import must give back);
+        /// A point shift per mesh, a mesh a step: the mesh's own offset, and the points its import must have after it;
         /// <paramref name="refused"/> hears why the shifts cannot be planned, and the steps end there.
         /// </summary>
         internal static IEnumerator<float> PlanningShifts(PivotTarget target, Vector3 pivot, FbxStructurePlan plan, Action<string> refused)
@@ -829,14 +799,13 @@ namespace SashaRX.UnityMeshLab
         internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
     }
 
-    /// <summary>The Pivot tab's Scene view colours that are no state.</summary>
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
     /// <summary>
     /// A pivot write in the steps a tab's <c>UiJob</c> runs, so the editor never waits on all of it:
-    /// <see cref="Check"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
-    /// the scenes and the prefabs, a few a frame), <see cref="WriteFile"/> (the FBX write and its import,
-    /// the one call that cannot be split), <see cref="Applying"/> (the instances kept in place, a prefab
-    /// asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
+    /// <see cref="Checking"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
+    /// the scenes and the prefabs, a few a frame), <see cref="Writing"/> (the FBX edited in steps; its save
+    /// with the import is the last of them and cannot be split), <see cref="Applying"/> (the instances kept
+    /// in place, a prefab asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
     /// Once the file is written its instances must follow: a job cancelled then calls
     /// <see cref="FinishApplying"/>, which does the rest at once.
     /// </summary>
@@ -964,14 +933,7 @@ namespace SashaRX.UnityMeshLab
             State = state;
         }
 
-        /// <summary>The blocks, and each mesh's shift with the points its import must have after it, at once.</summary>
-        internal void Check()
-        {
-            using var steps = Checking();
-            while (steps.MoveNext()) { /* a mesh a step */ }
-        }
-
-        /// <summary><see cref="Check"/> in steps: the blocks, then a mesh's shift a step.</summary>
+        /// <summary>The blocks, then each mesh's shift with the points its import must have after it, a mesh a step.</summary>
         internal IEnumerator<float> Checking()
         {
             if (Over) yield break;
@@ -1033,21 +995,14 @@ namespace SashaRX.UnityMeshLab
             End(why);
         }
 
-        /// <summary>The FBX written and imported, then its instances kept in place, at once (<see cref="PivotMove.Write"/>).</summary>
-        internal void WriteFile()
-        {
-            using var steps = Writing(sliced: false);
-            while (steps.MoveNext()) { /* each step does its work */ }
-        }
-
         /// <summary>
-        /// The FBX written and imported in the steps of a job's sliced stage when <paramref name="sliced"/> (the meshes read,
+        /// The FBX written and imported in the steps of a job's sliced stage (the meshes read,
         /// the FBX loaded and edited on a worker while the editor draws, the trial imports a step each:
         /// <see cref="FbxChannelWrite.WriteSteps"/>), and the instances kept in place in the same step as the save and its
         /// import, so nothing can change between the two. An object of an open scene changed before that last step stops
         /// the write, the file as it was; a job stopped before it (Cancel) leaves the file as it was too.
         /// </summary>
-        internal IEnumerator<float> Writing(bool sliced)
+        internal IEnumerator<float> Writing()
         {
             if (Over)
             {
@@ -1069,7 +1024,7 @@ namespace SashaRX.UnityMeshLab
             bool stopped = false;
             try
             {
-                using var steps = FbxChannelWrite.WriteSteps(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan, null, false, null, run, sliced);
+                using var steps = FbxChannelWrite.WriteSteps(target.fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan, null, false, null, run, sliced: true);
                 while (true)
                 {
                     // Checked before each step up to the save. Once the file is replaced, its import and the
@@ -1154,8 +1109,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// What is left of <see cref="Applying"/>, at once: after a write whose job was cancelled (the
-        /// file is replaced, its instances must still follow) or for <see cref="PivotMove.Write"/>.
+        /// What is left of <see cref="Applying"/>, at once: in the step of <see cref="Writing"/> that replaces the
+        /// file, and after a job cancelled past it (its instances must still follow).
         /// </summary>
         internal void FinishApplying()
         {
