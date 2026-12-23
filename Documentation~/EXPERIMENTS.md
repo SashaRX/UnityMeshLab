@@ -2587,9 +2587,10 @@ each original chart. A global nearest proposal must never narrow another
 chart's search. Small batches, missing plugins, oversized donor inputs and
 candidate overflow keep the managed path. Final UVs, ancestry, ambiguity,
 comparison budgets and packing decisions remain the strict qualification gate.
-The optional `meshlab-queries` target builds from `Native~/src/embree_queries.cpp`
-with pinned Embree 4.3.3; runtime publication stays gated by native CI and
-dependency/license integration. Paired full-workflow measurements and limits:
+The optional `meshlab-queries` target built from `Native~/src/embree_queries.cpp`
+with pinned Embree 4.3.3 and was never published; it was removed on 2026-12-23 with
+the C# backend and the ISPC / IPP sources (commit `97e92e3` is the last with them).
+Paired full-workflow measurements and limits:
 [REVERSE_QUERY_BACKEND.md](REVERSE_QUERY_BACKEND.md).
 
 ## Remesh chart merge continuation: fitted thin parts — 2026-10-10

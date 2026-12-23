@@ -40,7 +40,8 @@ are not claimed as part of the current result. The presence of an option field
 alone is not evidence that its concurrent implementation runs. Their prior
 experiments are retained in `EXPERIMENTS.md` and the stack commits.
 
-Intel experiments also remain available, with their distinct outcomes:
+Intel experiments had distinct outcomes (the ISPC, Embree query and IPP sources were
+removed on 2026-12-23; commit `97e92e3` is the last with them):
 
 | Backend | Retained result | Production decision |
 |---|---|---|
