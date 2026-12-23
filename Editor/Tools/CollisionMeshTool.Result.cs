@@ -394,7 +394,8 @@ namespace SashaRX.UnityMeshLab
             if (bareMeshes == 0)
             {
                 if (collidersWords != null) return;
-                if (existingObjects.Exists(o => o.collides)) UiStatus.Line(UiState.Ok, "Every collision mesh under this model has its collider.");
+                if (unnamedWords != null) UiStatus.Line(UiState.Warning, unnamedWords);
+                else if (existingObjects.Exists(o => o.collides)) UiStatus.Line(UiState.Ok, "Every collision mesh under this model has its collider.");
                 else if (colliderOn != null) UiStatus.Line(UiState.Ok, $"The model collides by the collider on {colliderOn}.");
                 else UiStatus.Note("The file has the collision meshes now, but this object in the scene has none of them under it. Put the model's file into the scene, select that object, and make their colliders here.");
                 return;
@@ -544,17 +545,19 @@ namespace SashaRX.UnityMeshLab
         struct ExistingObject
         {
             internal string name, info;
-            // It has a collider, or one is made of it elsewhere; how many of its meshes have none.
+            // It has a collider, or one is made of it elsewhere; how many of its meshes have none, and how many have none
+            // and are not named as collision, so that they get none.
             internal bool collides;
-            internal int bare;
+            internal int bare, unnamed;
         }
 
         // The collision objects under the model and in its file, read on an event, never while drawing.
         readonly List<ExistingObject> existingObjects = new List<ExistingObject>();
         int existingInFile;
-        // Of them, the meshes that nothing collides with; and the first object of the model with a collider, in words.
+        // Of them, the meshes that nothing collides with, and those that get no collider for their names, in words; and the
+        // first object of the model with a collider, in words.
         int bareMeshes;
-        string colliderOn;
+        string unnamedWords, colliderOn;
         // How the last Remove from FBX ended; for the model it was of.
         LODGroup removeOf;
         UiState removeState;
@@ -570,8 +573,9 @@ namespace SashaRX.UnityMeshLab
                 bool any = existingObjects.Exists(o => o.collides);
                 if (existingObjects.Count > 0)
                 {
-                    UiStatus.Line(bareMeshes > 0 ? UiState.Warning : UiState.Ok, CountOf(existingObjects.Count, "collision object in the scene", "collision objects in the scene") +
+                    UiStatus.Line(bareMeshes > 0 || unnamedWords != null ? UiState.Warning : UiState.Ok, CountOf(existingObjects.Count, "collision object in the scene", "collision objects in the scene") +
                         (bareMeshes == 0 ? any ? ", with colliders" : "" : any ? $", {CountOf(bareMeshes, "mesh", "meshes")} with no collider yet" : ", no collider yet"));
+                    if (unnamedWords != null) UiStatus.Line(UiState.Warning, unnamedWords);
                     if (UiSection.Fold("Collision.Existing", "Objects", false, $"{existingObjects.Count}"))
                         foreach (var existing in existingObjects)
                             GUILayout.Label(new GUIContent($"  {existing.name}: {existing.info}", existing.name), EditorStyles.miniLabel);
@@ -617,7 +621,7 @@ namespace SashaRX.UnityMeshLab
             existingStale = false;
             existingObjects.Clear();
             existingInFile = bareMeshes = 0;
-            colliderOn = null;
+            unnamedWords = colliderOn = null;
             if (ctx?.LodGroup == null) return;
             // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
             var users = new Dictionary<Mesh, string>();
@@ -637,6 +641,7 @@ namespace SashaRX.UnityMeshLab
                 existingObjects.Add(one);
                 bareMeshes += one.bare;
             }
+            unnamedWords = UnnamedWords(existingObjects.FindAll(one => one.unnamed > 0));
             // Made, and then taken back by an Undo or by hand: the words are not true any more.
             if (bareMeshes > collidersLeft || collidersLeft == 0 && colliderOn == null) collidersWords = null;
             foreach (string fbx in files)
@@ -651,11 +656,21 @@ namespace SashaRX.UnityMeshLab
         bool OfModel(Collider collider, List<string> files) => collider.transform.IsChildOf(ctx.LodGroup.transform)
             || collider is MeshCollider made && files.Contains(AssetDatabase.GetAssetPath(made.sharedMesh));
 
+        // Make Colliders goes by the names: a mesh under a collision object that has another kind of name gets none.
+        static string UnnamedWords(List<ExistingObject> holders)
+        {
+            if (holders.Count == 0) return null;
+            int count = holders.Sum(holder => holder.unnamed);
+            string which = $"{CountOf(count, "mesh", "meshes")} under {PrepareRunStamp.Named(holders.ConvertAll(holder => holder.name))}";
+            return count == 1 ? $"{which} is not named as collision, so it gets no collider. Give it a name that ends in _COL in the 3D program."
+                : $"{which} are not named as collision, so they get no collider. Give them names that end in _COL in the 3D program.";
+        }
+
         // A collision object in words: its triangles, and the collider that is made of it.
         static ExistingObject ExistingInfo(GameObject go, Dictionary<Mesh, string> users)
         {
             long triangles = 0;
-            int meshes = 0, bare = 0;
+            int meshes = 0, bare = 0, unnamed = 0;
             string user = null;
             foreach (var filter in go.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -664,7 +679,9 @@ namespace SashaRX.UnityMeshLab
                 triangles += TriangleCount(filter.sharedMesh);
                 bool used = users.TryGetValue(filter.sharedMesh, out string by);
                 if (user == null) user = by;
-                if (!used && !Collides(filter.gameObject)) bare++;
+                if (used || Collides(filter.gameObject)) continue;
+                if (MeshNaming.IsCollision(filter.name)) bare++;
+                else unnamed++;
             }
             var kinds = new List<string>();
             foreach (var collider in go.GetComponentsInChildren<Collider>(true))
@@ -679,9 +696,10 @@ namespace SashaRX.UnityMeshLab
             string size = triangles == 0 ? "" : FormattableString.Invariant($"{triangles:N0} tris") + (meshes > 1 ? $" in {meshes} meshes" : "") + ", ";
             return new ExistingObject
             {
-                name = go.name, collides = kinds.Count > 0 || user != null, bare = bare,
+                name = go.name, collides = kinds.Count > 0 || user != null, bare = bare, unnamed = unnamed,
                 info = size + (kinds.Count > 0 ? string.Join(" and ", kinds) : user != null ? $"used by the Mesh Collider on '{user}'"
-                    : meshes > 0 ? "mesh, no collider yet" : "empty") + (bare > 0 && (kinds.Count > 0 || user != null) ? $", {bare} of {meshes} with no collider yet" : ""),
+                    : meshes > 0 ? "mesh, no collider yet" : "empty") + (bare > 0 && (kinds.Count > 0 || user != null) ? $", {bare} of {meshes} with no collider yet" : "") +
+                    (unnamed > 0 ? $", {unnamed} of {meshes} not named as collision" : ""),
             };
         }
 

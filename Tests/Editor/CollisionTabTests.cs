@@ -395,6 +395,29 @@ namespace SashaRX.UnityMeshLab.Tests
         string Words(string field) => (string)typeof(CollisionMeshTool).GetField(field, Private).GetValue(tool);
 
         [Test]
+        public void AMeshUnderACollisionObjectWithAnotherKindOfName_IsSaid_AndNotOfferedACollider()
+        {
+            Model(1);
+            var rock = Child(ctx.LodGroup.transform, "Rock_COL").transform;
+            CollisionNode(rock, "Cube");
+            CollisionNode(rock, "Cube.001");
+            Assert.IsNull(tool.MakeCollidersJob(), "there is nothing the button could do");
+            StringAssert.StartsWith("2 meshes under Rock_COL are not named as collision", Words("unnamedWords"));
+
+            CollisionNode(ctx.LodGroup.transform, "Stone_COL");
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            StringAssert.StartsWith("The collision mesh has its collider", Words("collidersWords"), "the others were not counted in");
+            Assert.AreEqual(1, ctx.LodGroup.GetComponentsInChildren<Collider>(true).Length);
+
+            Object.DestroyImmediate(rock.GetChild(1).gameObject);
+            Assert.IsNull(tool.MakeCollidersJob());
+            StringAssert.StartsWith("1 mesh under Rock_COL is not named as collision", Words("unnamedWords"));
+            Object.DestroyImmediate(rock.GetChild(0).gameObject);
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(Words("unnamedWords"));
+        }
+
+        [Test]
         public void AColliderOfAnotherObjectInTheSamePrefab_IsNotTheModels()
         {
             assets = "Assets/__MeshLabHouse_" + Guid.NewGuid().ToString("N");
