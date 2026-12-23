@@ -95,7 +95,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Show(tool, Model(ModelA));
             Pick(tool, 1);
             Call(tool, "DeletePicked", false);
-            StringAssert.Contains("'Holder' and 1 node(s) below leave the FBX", Get<string>(tool, "resultLine"));
+            StringAssert.Contains("'Holder' and 1 node below leave the FBX", Get<string>(tool, "resultLine"));
+            Assert.AreEqual(UiState.NotRun, Get<UiState>(tool, "resultState"), "an edit done as asked is no warning");
+        }
+
+        [Test]
+        public void AButtonThatPlacesThePivotWhereItStands_SaysSo()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            Call(tool, "PressPlace", Vector3.zero);
+            Assert.AreEqual("The pivot stands there already.", Get<string>(tool, "resultLine"));
+            Assert.AreEqual(UiState.NotRun, Get<UiState>(tool, "resultState"));
+            Call(tool, "PressPlace", new Vector3(0, 2, 0));
+            Assert.IsNull(Get<string>(tool, "resultLine"), "a pivot that moved needs no word: the mark shows it");
         }
 
         [Test]

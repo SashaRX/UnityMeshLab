@@ -595,9 +595,13 @@ namespace SashaRX.UnityMeshLab
         internal static string MovesAlong(int parts, int empties)
         {
             if (parts + empties <= 0) return null;
-            string what = parts > 0 && empties > 0 ? $"The pivots of its {parts} part(s) and {empties} empty node(s) move"
-                : parts > 0 ? $"The pivots of its {parts} part(s) move" : $"Its {empties} empty node(s) move";
-            return what + " with it: a door turns about another line, an attachment point stands elsewhere. To move one part's pivot alone, pick the part.";
+            string part = MeshValidation.Plural(parts, "part", "parts"), empty = MeshValidation.Plural(empties, "empty node", "empty nodes");
+            string what = parts > 0 && empties > 0 ? $"The pivots of its {part} and {empty} move"
+                : parts > 0 ? parts == 1 ? $"The pivot of its {part} moves" : $"The pivots of its {part} move"
+                : $"Its {empty} {(empties == 1 ? "moves" : "move")}";
+            return what + " by the same distance." +
+                (parts > 0 ? " A part that turns on its own, such as a door, will then turn around another line." : "") +
+                " To move one pivot alone, pick its row in the tree.";
         }
 
         /// <summary>
@@ -868,10 +872,10 @@ namespace SashaRX.UnityMeshLab
             return Mathf.Abs(q.x) + Mathf.Abs(q.y) + Mathf.Abs(q.z) <= 1e-6f && (node.localScale - Vector3.one).sqrMagnitude <= 1e-10f;
         }
 
-        internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
+        internal static string Format(Vector3 v) => $"({UiNumber.Of(v.x, "0.####")}, {UiNumber.Of(v.y, "0.####")}, {UiNumber.Of(v.z, "0.####")})";
 
         /// <summary>A size or a move in metres, to the millimetre.</summary>
-        internal static string Metres(Vector3 v) => $"{v.x:0.###} × {v.y:0.###} × {v.z:0.###} m";
+        internal static string Metres(Vector3 v) => $"{UiNumber.Of(v.x, "0.###")} × {UiNumber.Of(v.y, "0.###")} × {UiNumber.Of(v.z, "0.###")} m";
     }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -977,7 +981,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 foreach (string note in keepNotes) backup.AddNote(note);
-                if (leftBehind.Count > 0) backup.AddNote("not open, so the copies they place, or what they add to them, stand off by the move: " + string.Join(", ", leftBehind));
+                if (leftBehind.Count > 0) backup.AddNote("not open, so the copies they place, or what they add to them, are shifted by the move: " + string.Join(", ", leftBehind));
                 if (ClosedUnread) backup.AddNote("scenes that were not open were not looked for: the project does not save them as text");
                 if (Line != null) backup.AddNote(Line);
                 backup.Dispose();
@@ -998,7 +1002,7 @@ namespace SashaRX.UnityMeshLab
             leftBehind = found;
             if (goOn) return;
             Waits = found;
-            End($"Not written yet: {found.Count} scene(s) that are not open place this model or add something to it, which would stand off by the move: " +
+            End($"Not written yet: {(found.Count == 1 ? "a scene that is not open places" : found.Count + " scenes that are not open place")} this model or {(found.Count == 1 ? "adds" : "add")} something to it, which would be shifted by the move: " +
                 $"{PivotClosedScenes.Names(found)}. Open them beside this scene, so that they are set right too, or move the pivot anyway.", UiState.Warning);
         }
 
@@ -1291,15 +1295,15 @@ namespace SashaRX.UnityMeshLab
         {
             var (scene, prefabs, added, unsaved) = consumers.Applied;
             string line = (part != null
-                    ? $"'{file}': the pivot of '{part.name}' moved by {Moved()}" + Count(plan.nodeMoves.Sum(m => m.kept.Count), "child object(s) kept in place")
-                    : $"'{file}': the model's pivot moved by {Moved()} in {plan.pointShifts.Count} mesh(es)")
-                + Count(scene, "object(s) in the open scenes set back in place: save the scenes (Ctrl+S)")
-                + Count(prefabs, "prefab(s) saved with the model in place")
-                + Count(added, "added object(s) or collider(s) kept where they were")
-                + Count(consumers.Unpacked, "unpacked object(s) show its meshes and moved with them")
-                + (leftBehind.Count > 0 ? $"; in {leftBehind.Count} scene(s) that are not open the model's copies, or what was added to them, stand off by the move: {PivotClosedScenes.Names(leftBehind)}" : "")
-                + (ClosedUnread ? "; scenes that are not open were not looked for (the project does not save them as text): copies of the model placed in one stand off by the move" : "")
-                + (unsaved.Count > 0 ? $"; prefab(s) that could not be saved, so the model shifted in them: {string.Join(", ", unsaved)}" : "")
+                    ? $"'{file}': the pivot of '{part.name}' moved by {Moved()}" + Count(plan.nodeMoves.Sum(m => m.kept.Count), "child object", "child objects", "kept in place")
+                    : $"'{file}': the model's pivot moved by {Moved()} in {MeshValidation.Plural(plan.pointShifts.Count, "mesh", "meshes")}")
+                + Count(scene, "object", "objects", "in the open scenes set back in place: save the scenes (Ctrl+S)")
+                + Count(prefabs, "prefab", "prefabs", "saved with the model in place")
+                + Count(added, "added object or collider", "added objects or colliders", "kept in place")
+                + Count(consumers.Unpacked, "unpacked object that shows its meshes", "unpacked objects that show its meshes", "moved with them")
+                + (leftBehind.Count > 0 ? $"; in {MeshValidation.Plural(leftBehind.Count, "scene that is", "scenes that are")} not open the model's copies, or what was added to them, are shifted by the move: {PivotClosedScenes.Names(leftBehind)}" : "")
+                + (ClosedUnread ? "; scenes that are not open were not looked for (the project does not save them as text): copies of the model placed in one are shifted by the move" : "")
+                + (unsaved.Count > 0 ? $"; {(unsaved.Count == 1 ? "a prefab that could not be saved, so the model is shifted in it" : "prefabs that could not be saved, so the model is shifted in them")}: {string.Join(", ", unsaved)}" : "")
                 + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
                 + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "")
                 + (consumers.notes.Count > 0 ? "; " + string.Join("; ", consumers.notes) : "");
@@ -1309,7 +1313,7 @@ namespace SashaRX.UnityMeshLab
                 || leftBehind.Count > 0 || ClosedUnread || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
         }
 
-        static string Count(int n, string what) => n > 0 ? $"; {n} {what}" : "";
+        static string Count(int n, string one, string many, string what) => n > 0 ? $"; {MeshValidation.Plural(n, one, many)} {what}" : "";
 
         // The move as the tab shows it: metres of the scene along the node's axes.
         string Moved()

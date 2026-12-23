@@ -312,6 +312,46 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ALargestDistancePastTheTolerance_IsSaidToLieInsideTheModelMaybe()
+        {
+            var node = Proxy();
+            node.fit = new CollisionFit.Fit { max = .021f, mean = .004f, diagonal = 1 };
+            Assert.AreEqual(1, CollisionReport.Remarks(node).Count, "within the tolerance there is nothing to explain");
+            node.tolerance = node.raisedTo = .015f;
+            Assert.AreEqual("The largest distance can lie inside the model, where nothing touches the collider: go by the average and by the lines on the model",
+                CollisionReport.Remarks(node)[1]);
+            node.leftOutParts = 2;
+            StringAssert.StartsWith("The largest distance can lie at a piece left out, or inside the model, where", CollisionReport.Remarks(node)[1]);
+            node.raisedTo = .022f;
+            StringAssert.DoesNotContain("The largest distance", string.Join("\n", CollisionReport.Remarks(node)), "the tolerance as it was raised is what it is held to");
+            node.raisedTo = .015f;
+            node.built = CollisionReport.Built.Wrap;
+            StringAssert.Contains("The largest distance", string.Join("\n", CollisionReport.Remarks(node)));
+            // A compound closes what is hollow: its largest distance can be a real one.
+            node.built = CollisionReport.Built.Compound;
+            StringAssert.DoesNotContain("The largest distance", string.Join("\n", CollisionReport.Remarks(node)));
+        }
+
+        [Test]
+        public void ARowSaysItsMethodOnce_AndItsCountsAsTheReportDoes()
+        {
+            string Said(string method, CollisionReport.Built built, string shape = null, int hulls = 0) => method + ": " +
+                CollisionMeshTool.MadeBy(method, new CollisionReport.Node { built = built, shape = shape, hulls = hulls, resultTriangles = 2480 });
+            var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ru-RU");
+                Assert.AreEqual("Proxy: 2,480 tris", Said("Proxy", CollisionReport.Built.Proxy));
+                Assert.AreEqual("Auto: proxy, 2,480 tris", Said("Auto", CollisionReport.Built.Proxy), "what Auto came to is news");
+                Assert.AreEqual("Hull: 2,480 tris", Said("Hull", CollisionReport.Built.Shape, "hull"));
+                Assert.AreEqual("Primitive: box, 2,480 tris", Said("Primitive", CollisionReport.Built.Shape, "box"));
+                Assert.AreEqual("Compound: 1 convex shape, 2,480 tris", Said("Compound", CollisionReport.Built.Compound, null, 1));
+                Assert.AreEqual("LOD: LOD0, 2,480 tris", Said("LOD", CollisionReport.Built.Lod));
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        [Test]
         public void NumbersAreWrittenTheSameInEveryLocale()
         {
             var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
@@ -386,6 +426,36 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionPresets.Apply(CollisionPresets.All[CollisionPresets.DefaultIndex], plan);
             plan.target = CollisionPlan.Target.Dynamic;
             Assert.AreEqual(-1, CollisionPresets.Matching(plan), "A proxy on a model that moves is no preset.");
+        }
+
+        [Test]
+        public void WhatTheKindOfObjectSets_IsNoChangeOfTheUsers()
+        {
+            var uses = CollisionPlan.Uses(CollisionPlan.Method.Proxy);
+            var plan = new CollisionPlan.Model();
+            Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, uses), "nothing is set on Automatic");
+            int prop = CollisionPresets.DefaultIndex;
+            CollisionPresets.Apply(CollisionPresets.All[prop], plan);
+            Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, uses), "Static Prop sets the corners and the triangles itself");
+            CollisionPlan.Edit(plan, "").maxTriangles = 200;
+            Assert.IsFalse(CollisionPresets.IsTunedAsKind(plan, uses));
+            Assert.AreEqual(-1, CollisionPresets.Matching(plan));
+            CollisionPresets.TuneAsKind(plan);
+            Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, uses));
+            Assert.AreEqual(prop, CollisionPresets.Matching(plan), "Defaults gives back what the kind set, not a kind without it");
+            foreach (var preset in CollisionPresets.All)
+            {
+                if (!CollisionPresets.Apply(preset, plan)) continue;
+                Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, CollisionPlan.Uses(preset.row.method, preset.target)), preset.name);
+            }
+            // A method no kind has on this body: what a plan starts with.
+            CollisionPresets.Apply(CollisionPresets.All[prop], plan);
+            CollisionPlan.Edit(plan, "").method = CollisionPlan.Method.Hull;
+            Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, CollisionPlan.Uses(CollisionPlan.Method.Hull)));
+            CollisionPlan.Edit(plan, "").maxVertices = 40;
+            Assert.IsFalse(CollisionPresets.IsTunedAsKind(plan, CollisionPlan.Uses(CollisionPlan.Method.Hull)));
+            CollisionPresets.TuneAsKind(plan);
+            Assert.IsTrue(CollisionPresets.IsTunedAsKind(plan, CollisionPlan.Uses(CollisionPlan.Method.Hull)));
         }
 
         [Test]

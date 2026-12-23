@@ -515,16 +515,16 @@ namespace SashaRX.UnityMeshLab
                 if (r.shapeReports != null)
                     foreach (var shape in r.shapeReports)
                     {
-                        string fit = shape.sampledError >= 0 ? $"{shape.sampledError:P1}" : "n/a";
+                        string fit = shape.sampledError >= 0 ? UiNumber.Of(shape.sampledError, "0.#%") : "n/a";
                         GUILayout.Label(new GUIContent($"  Group {shape.groupIndex + 1}: {ShapeWords(shape.kind)}, up to {fit} of its size off", shape.detail), EditorStyles.miniLabel);
                     }
                 if (r.elementReports == null) continue;
                 foreach (var element in r.elementReports)
                 {
-                    string fill = element.boxFill >= 0 ? $"fills {element.boxFill:P0} of its box" : "open or not valid as a solid";
+                    string fill = element.boxFill >= 0 ? $"fills {UiNumber.Of(element.boxFill, "0%")} of its box" : "open or not valid as a solid";
                     GUILayout.Label(new GUIContent(
-                        $"  Group {element.groupIndex + 1}, piece {element.elementIndex + 1}: {fill}, {PreparedWords(element.preparation)}, {element.sourceTriangles} → {element.preparedTriangles} tris",
-                        $"Size along its own axes: {element.principalSize}. Off by up to {element.sampledError:P2} of its size. {element.detail}"), EditorStyles.miniLabel);
+                        $"  Group {element.groupIndex + 1}, piece {element.elementIndex + 1}: {fill}, {PreparedWords(element.preparation)}, {UiNumber.Count(element.sourceTriangles)} → {UiNumber.Count(element.preparedTriangles)} tris",
+                        $"Size along its own axes: {element.principalSize}. Off by up to {UiNumber.Of(element.sampledError, "0.##%")} of its size. {element.detail}"), EditorStyles.miniLabel);
                 }
             }
         }
