@@ -432,7 +432,8 @@ namespace SashaRX.UnityMeshLab
                     level.trianglesWithoutHold = best;
                     return;
                 }
-                if (littleGained) level.limit = LodLimit.Tolerance;
+                // The same where nothing let go takes a triangle away and the level was tried without its seams already.
+                if (littleGained || level.refused != LodFeatures.Holds.None) level.limit = LodLimit.Tolerance;
             }
 
             LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, LodFeatures.Holds released, int budget)

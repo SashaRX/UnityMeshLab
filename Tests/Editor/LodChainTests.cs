@@ -292,6 +292,22 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // A plain box has no triangle to lose, with its texture seams or without them: they were let go in vain here too.
+        [TestCase(1)]
+        [TestCase(2)]
+        public void SeamsWithNothingBehindThemAreNotWhatHoldsABox(int cells)
+        {
+            bool tried = false;
+            foreach (var level in LodChain.Run(LodTestShapes.Box(cells), LodChainSettings.Default(3)))
+            {
+                if (level.refused == LodFeatures.Holds.None || level.trianglesWithoutHold > 0) continue;
+                tried = true;
+                Assert.AreEqual(LodLimit.Tolerance, level.limit, "LOD" + level.lod);
+                Assert.IsNull(level.alsoHeldBy);
+            }
+            Assert.IsTrue(tried, "no level let its seams go in vain, or the test says nothing");
+        }
+
         static LodFeatures.Holds Hold(LodLimit limit) => limit switch
         {
             LodLimit.ShapeEdge => LodFeatures.Holds.ShapeEdge,
