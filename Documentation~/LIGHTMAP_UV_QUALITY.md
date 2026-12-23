@@ -1,7 +1,7 @@
 # Lightmap UV quality in the Viewer
 
 The **UV quality** badge measures the actual displayed meshes and selected UV
-channel together. Click it for the component bars and occupied-bbox map. The
+channel together. Click it for the bars of its parts and the **Used space** map. The
 calculation is read-only, runs on captured arrays in a cancellable background
 worker and refreshes after mesh/cache changes, LOD/channel changes and renderer
 transform changes. **Recheck** explicitly refreshes an in-place edit made by an

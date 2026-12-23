@@ -157,7 +157,7 @@ namespace SashaRX.UnityMeshLab
                 if (aoUnsaved.Count > 0) words = Joined(words, aoOrigin != null && aoOrigin.Thickness ? "the baked thickness" : "the baked occlusion");
                 if (textureAo.Unsaved) words = Joined(words, "the baked occlusion texture");
                 if (textureLight.Unsaved) words = Joined(words, "the baked light texture");
-                if (stackOnlyHere) words = Joined(words, "the colour layers");
+                if (stackOnlyHere) words = Joined(words, "the colour layers (kept once the scene is saved)");
                 return words;
             }
         }

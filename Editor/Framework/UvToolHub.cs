@@ -1583,6 +1583,7 @@ namespace SashaRX.UnityMeshLab
 
         void FinishAssetWrite()
         {
+            UpdateSelectedSidecar();   // the write may have made the file Remove Saved UV2 is about, or emptied it
             if (!suspendedPreviewMode.HasValue) return;
             canvas.CurrentPreviewMode = suspendedPreviewMode.Value;
             suspendedPreviewMode = null;
