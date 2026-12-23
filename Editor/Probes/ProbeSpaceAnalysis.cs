@@ -732,7 +732,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Whether the player stands in front of the opening on that side: within the reach of ClassifyOpening's own look, a
-        // place the player gets to under the opening's middle, no lower than a sill's height under its bottom and with nothing
+        // place the player gets to under the opening's middle, no lower than a tall sill under its bottom and with nothing
         // between. Not the air the player's reach is carried up through: over an open gallery that air stands in front of
         // every storey's windows up to the sky.
         private bool Reached(ProbeSpaceLeak leak, Vector3 side)
@@ -753,8 +753,9 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        // How far under an opening's bottom the floor the player stands on is looked for: a high sill.
-        private const float SillBelow = 1.5f;
+        // How far under an opening's bottom the floor the player stands on is looked for: a transom light over a window or
+        // a door, under a storey's height (the floor in front of the storey below is not this opening's).
+        private const float SillBelow = 2.5f;
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
         {
