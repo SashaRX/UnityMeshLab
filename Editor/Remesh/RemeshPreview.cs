@@ -324,9 +324,12 @@ namespace SashaRX.UnityMeshLab
                 stateStyle.normal.textColor = new Color(.8f, .8f, .8f);
                 GUI.Label(new Rect(r.x + 4, r.y + 5, Mathf.Max(0, r.width - 8), 17), labels[i], titleStyle);
                 GUI.Label(new Rect(r.x + 4, r.y + 23, Mathf.Max(0, r.width - 8), 15), state, stateStyle);
+                string tip = tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown.";
+                UiLandmarks.Mark(labels[i], tip, r);
                 using (new EditorGUI.DisabledScope(!ready[i]))
-                    if (GUI.Button(r, new GUIContent("", tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown."), GUIStyle.none)) {
+                    if (GUI.Button(r, new GUIContent("", tip), GUIStyle.none)) {
                         stage = value; RequestRepaint?.Invoke();
+                        UiLandmarks.Pressed(labels[i]);
                     }
             }
         }
