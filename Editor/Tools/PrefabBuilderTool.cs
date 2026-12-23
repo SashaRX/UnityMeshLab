@@ -857,7 +857,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e.include && e.originalMesh != null);
+        public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e != null && e.TakenBySave && e.originalMesh != null);
         public void BeforeAssetWrite() => preview?.Restore();
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);
