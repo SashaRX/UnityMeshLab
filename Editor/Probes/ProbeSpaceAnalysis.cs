@@ -249,6 +249,7 @@ namespace SashaRX.UnityMeshLab
             analysis.FloodReachable(settings, cancel);
             analysis.ReachAir(settings, cancel);
             analysis.OpenClosedRooms(cancel);
+            analysis.FaceOpeningsToThePlayer(cancel);
             analysis.Lap("Reachable volume", watch);
             analysis.FindPortals(settings, cancel);
             analysis.CountZones();
@@ -667,61 +668,90 @@ namespace SashaRX.UnityMeshLab
                 return;
             var center = mean + along * ((aMin + aMax) * .5f) + axis * ((tMin + tMax) * .5f);
             center.y = (yMin + yMax) * .5f;
-            // The room's side: where a zone's enclosed air stands within reach of the plane. With such air on both sides (the
-            // wall's far side is over the same zone's floor) the side that holds more of it in one piece from the plane, so that the lights of one window
-            // look into the same room whichever way their cells turned the plane's axis.
-            float side = 0f;
-            int cellAt = -1, most = 0;
-            var pointAt = center;
             foreach (float sign in new[] { 1f, -1f })
             {
-                int first = -1, count = 0;
-                var at = center;
                 for (int k = 2; k <= 12; k++)
                 {
                     var point = center + axis * (sign * k * grid.CellSize);
                     if (!grid.TryCell(point, out int cell))
                         break;
                     if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
-                    {
-                        // Past the room's air: what stands behind its far wall is another room's.
-                        if (first >= 0)
-                            break;
                         continue;
-                    }
-                    if (first < 0)
-                    {
-                        first = cell;
-                        at = point;
-                    }
-                    count++;
+                    // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
+                    if (!grid.TryCell(point + axis * (sign * .5f), out int inside))
+                        break;
+                    // Glass between two rooms is a partition, glass without the wall at its ends is furniture (a cabinet door).
+                    if (glazed && (RoomAlong(center, -axis * sign) || !Framed(center, along, width)))
+                        return;
+                    leak.opening = true;
+                    leak.glazed = glazed;
+                    leak.inward = axis * sign;
+                    leak.roomZone = ZoneBelow[cell];
+                    leak.floor = FloorBelow(inside);
+                    leak.center = center;
+                    leak.along = along;
+                    leak.width = width;
+                    leak.bottom = yMin - grid.CellSize * .5f;
+                    leak.top = yMax + grid.CellSize * .5f;
+                    leak.window = leak.bottom - leak.floor > WindowSill;
+                    return;
                 }
-                // The room floor half a metre inside, past the reveal (whose "floor" is the sill).
-                if (first < 0 || !grid.TryCell(at + axis * (sign * .5f), out _) || count <= most)
-                    continue;
-                side = sign;
-                cellAt = first;
-                pointAt = at;
-                most = count;
             }
-            if (cellAt < 0)
-                return;
-            grid.TryCell(pointAt + axis * (side * .5f), out int inside);
-            // Glass between two rooms is a partition, glass without the wall at its ends is furniture (a cabinet door).
-            if (glazed && (RoomAlong(center, -axis * side) || !Framed(center, along, width)))
-                return;
-            leak.opening = true;
-            leak.glazed = glazed;
-            leak.inward = axis * side;
-            leak.roomZone = ZoneBelow[cellAt];
-            leak.floor = FloorBelow(inside);
-            leak.center = center;
-            leak.along = along;
-            leak.width = width;
-            leak.bottom = yMin - grid.CellSize * .5f;
-            leak.top = yMax + grid.CellSize * .5f;
-            leak.window = leak.bottom - leak.floor > WindowSill;
         }
+
+        // An opening looks into the room from the side the player gets to. ClassifyOpening takes the first side with a zone's
+        // enclosed air, before the player's reach is known; where both sides hold such air (the wall's far side stands over the
+        // same zone's floor) that was the side the cells' principal axis happened to point to: of the lights of one window some
+        // looked into the room and some out of it, their room probes outside and no outer ones. With the reach known, an
+        // opening whose side the player does not get to, while getting to the other, is turned round. Glass is left: a pane
+        // with a room on both sides is no opening (ClassifyOpening).
+        private void FaceOpeningsToThePlayer(CancellationToken cancel)
+        {
+            foreach (var leak in Leaks)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (!leak.opening || Reached(leak, leak.inward) || !Reached(leak, -leak.inward))
+                    continue;
+                var grid = Grid;
+                for (int k = 2; k <= 12; k++)
+                {
+                    var point = leak.center - leak.inward * (k * grid.CellSize);
+                    if (!grid.TryCell(point, out int cell))
+                        break;
+                    if (!Has(cell, ProbeCellStates.Free) || Has(cell, ProbeCellStates.Leak) || ZoneBelow[cell] < 0)
+                        continue;
+                    if (!grid.TryCell(point - leak.inward * .5f, out int inside))
+                        break;
+                    leak.inward = -leak.inward;
+                    leak.roomZone = ZoneBelow[cell];
+                    leak.floor = FloorBelow(inside);
+                    leak.window = leak.bottom - leak.floor > WindowSill;
+                    break;
+                }
+            }
+        }
+
+        // Whether the player gets to the air in front of the opening on that side: within the reach of ClassifyOpening's own
+        // look, at the opening's middle height or under it down to the floor (a transom light stands over the player's head).
+        private bool Reached(ProbeSpaceLeak leak, Vector3 side)
+        {
+            var grid = Grid;
+            for (int k = 2; k <= 12; k++)
+            {
+                var point = leak.center + side * (k * grid.CellSize);
+                for (float down = 0f; down <= ReachBelow; down += grid.CellSize)
+                {
+                    if (!grid.TryCell(point + Vector3.down * down, out int cell) || Blocked(cell))
+                        break;
+                    if (Has(cell, ProbeCellStates.Reachable))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // How far under an opening's middle the player's air is looked for: a light over a tall window.
+        private const float ReachBelow = 2.5f;
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
         {
