@@ -450,7 +450,7 @@ The hub's `All` save adds or replaces geometry in the same document
 * Nothing is renamed, moved or normalised; a node is removed only when a new
   one takes its name next to the same source (same parent; a same-named node
   in another branch is left alone; a replaced node with children is refused). Hierarchy
-  normalisation stays the explicit Prefab Builder action (the LOD-rebuild path).
+  normalisation stays the explicit LOD Setup action (the LOD-rebuild path).
 * A renderer whose materials differ from the ones its mesh's node gives it
   (Cleanup's material fixes; compared with the prefab source renderer, or for a
   renderer that is no prefab instance with the model's renderer of its name, or
@@ -586,7 +586,7 @@ texture outputs through their texture controls.
 | Tool | Result selected by the footer | FBX write |
 |---|---|---|
 | UV Transfer, LOD Gen, Cleanup | Current included context entries | Shared document save, including UVs, geometry, LODs and collision |
-| Prefab Builder | Same context, freshly validated | Same complete document save |
+| LOD Setup | Same context, freshly validated | Same complete document save |
 | Baking | Computed AO/channel copies or meshes the Colours stack was applied to | Shared selected-channel save; Apply is optional for AO |
 | Collision | Generated collision grouped by source FBX, plus context entries | Sidecar capture followed by shared document save |
 | Foliage | Captured normals/tangents and selected submesh masks | Shared channel writer with shading-selection adapter |

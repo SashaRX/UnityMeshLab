@@ -81,9 +81,10 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",
-            // Prefab Builder.
+            // LOD Setup.
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",
+            "Editor/Tools/PrefabBuilderTool.WithoutLodGroup.cs",
             // The Start tab, and the guide beside every tab.
             "Editor/Tools/StartTool.cs",
             "Editor/Guide/GuidePane.cs",

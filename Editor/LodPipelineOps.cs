@@ -248,7 +248,7 @@ namespace SashaRX.UnityMeshLab
                     yield return (i + 1f) / targets.Count;
                 }
             }
-            return new UiJob($"Regenerate LOD{lodIndex}")
+            return new UiJob($"Remake LOD{lodIndex}")
                 .InSlices("Reading meshes", () => ReadChains(chains))
                 .OnWorker("Reducing", worker =>
                 {
@@ -268,7 +268,7 @@ namespace SashaRX.UnityMeshLab
                     RefuseChangedLevel(group, lodIndex, entryHeight, targets);
                     Undo.IncrementCurrentGroup();
                     int undoGroup = Undo.GetCurrentGroup();
-                    Undo.SetCurrentGroupName($"Regenerate LOD{lodIndex}");
+                    Undo.SetCurrentGroupName($"Remake LOD{lodIndex}");
                     try
                     {
                         foreach (var (filter, chain) in targets)
@@ -276,8 +276,8 @@ namespace SashaRX.UnityMeshLab
                             if (filter == null || chain.mesh == null || !meshes.TryGetValue(filter, out var mesh) || !mesh) continue;
                             meshes.Remove(filter);
                             // Undo owns the mesh before the filter shows it: undone, it goes with the change.
-                            Undo.RegisterCreatedObjectUndo(mesh, "Regenerate LOD Mesh");
-                            Undo.RecordObject(filter, "Regenerate LOD");
+                            Undo.RegisterCreatedObjectUndo(mesh, "Remake LOD Mesh");
+                            Undo.RecordObject(filter, "Remake LOD");
                             filter.sharedMesh = mesh;
                             UvtLog.Info($"[LOD] {mesh.name}: {chain.levels[0].sourceTriangles:N0} → {chain.levels[0].triangles:N0} tris. {LodReport.Note(chain.levels[0])}");
                             replaced++;
@@ -285,7 +285,7 @@ namespace SashaRX.UnityMeshLab
                         if (group != null)
                         {
                             // The bounds go back with the meshes on Undo.
-                            Undo.RecordObject(group, "Regenerate LOD");
+                            Undo.RecordObject(group, "Remake LOD");
                             group.RecalculateBounds();
                         }
                         Undo.CollapseUndoOperations(undoGroup);

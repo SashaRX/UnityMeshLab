@@ -3,7 +3,7 @@
 // from renderers, detected siblings or every renderer by its name, the compaction of
 // a LOD array, a root mesh moved into a LOD0 child with the children sorted by
 // polycount, and the root MeshCollider fed from a collision child. The Cleanup,
-// Prefab Builder and LOD Generation tabs and the tool context each carried their
+// LOD Setup and LOD Generation tabs and the tool context each carried their
 // own; this is the one implementation.
 // LodGroupUtility stays the component-level half (recreate, apply, transitions).
 using System;
@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab
         {
             /// <summary>0.5, 0.25, 0.125 … (the Cleanup tab and detected-sibling groups).</summary>
             Halving,
-            /// <summary>1.0 down to 0.01 in equal steps; 0.01 for a single level (the Prefab Builder).</summary>
+            /// <summary>1.0 down to 0.01 in equal steps; 0.01 for a single level (LOD Setup's Normalize).</summary>
             Linear,
         }
 
@@ -99,14 +99,24 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Rebuilds <paramref name="lodGroup"/>'s LOD array from the names under its root
         /// (see <see cref="CollectByName"/> and <see cref="LodsFromNames"/>), with Undo and
-        /// recalculated bounds. Returns the number of LOD levels set; 0 when no LOD-named
-        /// renderer was found and the group was left alone.
+        /// recalculated bounds. A group that already has as many levels keeps their distances with
+        /// <paramref name="keepDistances"/>: they are the user's, and only a new count needs the
+        /// scheme. Returns the number of LOD levels set; 0 when no LOD-named renderer was found and
+        /// the group was left alone.
         /// </summary>
-        internal static int RebuildFromNames(LODGroup lodGroup, bool recursive, bool keepEmptySlots, Transitions scheme, string undoLabel = "Rebuild LODGroup")
+        internal static int RebuildFromNames(LODGroup lodGroup, bool recursive, bool keepEmptySlots, Transitions scheme, string undoLabel = "Rebuild LODGroup",
+            bool keepDistances = false)
         {
             if (lodGroup == null) return 0;
             var lods = LodsFromNames(CollectByName(lodGroup.transform, recursive), keepEmptySlots, scheme);
             if (lods.Length == 0) return 0;
+            var before = keepDistances ? lodGroup.GetLODs() : Array.Empty<LOD>();
+            if (before.Length == lods.Length)
+                for (int i = 0; i < lods.Length; i++)
+                {
+                    lods[i].screenRelativeTransitionHeight = before[i].screenRelativeTransitionHeight;
+                    lods[i].fadeTransitionWidth = before[i].fadeTransitionWidth;
+                }
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();

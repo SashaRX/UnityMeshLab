@@ -416,10 +416,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Direct children named _LOD{n}: one slot per index up to the highest (gaps stay
-        // empty), halving transitions.
+        // empty), the distances kept while the level count is the same, else each half of the one before.
         static void RebuildLodGroupFromHierarchy(LODGroup lodGroup)
         {
-            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
+            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving, keepDistances: true);
             if (levels > 0) UvtLog.Info($"Rebuilt LODGroup with {levels} LOD level(s).");
         }
     }

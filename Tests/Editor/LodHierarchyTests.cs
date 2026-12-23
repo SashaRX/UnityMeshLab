@@ -126,6 +126,26 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void RebuildFromNamesKeepsTheDistancesWhileTheLevelCountIsTheSame()
+        {
+            var root = Node("Shelf", null);
+            var lg = root.AddComponent<LODGroup>();
+            var lod0 = Node("Shelf_LOD0", root.transform, Tris(4));
+            var lod1 = Node("Shelf_LOD1", root.transform, Tris(2));
+            lg.SetLODs(new[] { new LOD(.7f, new[] { lod1.GetComponent<Renderer>() }), new LOD(.03f, new[] { lod0.GetComponent<Renderer>() }) });
+
+            LodHierarchy.RebuildFromNames(lg, true, false, LodHierarchy.Transitions.Linear, keepDistances: true);
+            var lods = lg.GetLODs();
+            Assert.AreEqual("Shelf_LOD0", lods[0].renderers[0].name, "The levels follow the names");
+            Assert.AreEqual(.7f, lods[0].screenRelativeTransitionHeight, 1e-5f, "The distances stay the user's");
+            Assert.AreEqual(.03f, lods[1].screenRelativeTransitionHeight, 1e-5f);
+
+            Node("Shelf_LOD2", root.transform, Tris(1));
+            LodHierarchy.RebuildFromNames(lg, true, false, LodHierarchy.Transitions.Linear, keepDistances: true);
+            Assert.AreEqual(1f, lg.GetLODs()[0].screenRelativeTransitionHeight, 1e-5f, "Another count: laid out anew");
+        }
+
+        [Test]
         public void CreateByNameGathersEveryRendererByItsLodSuffix()
         {
             var root = Node("Cabinet", null);

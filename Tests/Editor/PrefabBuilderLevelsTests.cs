@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // Prefab Builder's names and LOD levels written at the level Names & LOD levels picks: the
+    // LOD Setup's names and LOD levels written at the level Names & LOD levels picks: the
     // instance's overrides, or the prefab the instance comes from, loaded, edited and saved.
     public sealed class PrefabBuilderLevelsTests
     {
@@ -69,6 +69,54 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, lodGroup.lodCount);
             Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 2));
             Assert.AreEqual(1, lodGroup.lodCount);
+        }
+
+        [Test]
+        public void ARemovedLevelsObjectsGoToTheLevelBefore()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lod0 = instance.transform.Find("Crate_LOD0").GetComponent<Renderer>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 1, 2));
+            CollectionAssert.AreEquivalent(new[] { lod0, lod1 }, lodGroup.GetLODs()[0].renderers,
+                "An object in no level is drawn at every distance over the others.");
+        }
+
+        [Test]
+        public void ARemovedFirstLevelsObjectsGoToTheNext()
+        {
+            var lodGroup = instance.GetComponent<LODGroup>();
+            var lod0 = instance.transform.Find("Crate_LOD0").GetComponent<Renderer>();
+            var lod1 = instance.transform.Find("Crate_LOD1").GetComponent<Renderer>();
+
+            Assert.IsTrue(PrefabBuilderTool.RemoveLevel(lodGroup, 0, 2));
+            var lods = lodGroup.GetLODs();
+            Assert.AreEqual(1, lods.Length);
+            CollectionAssert.AreEquivalent(new[] { lod0, lod1 }, lods[0].renderers);
+            Assert.AreEqual(.1f, lods[0].screenRelativeTransitionHeight, 1e-5f, "The level kept has its own distance.");
+        }
+
+        [Test]
+        public void NormalizeIsRefusedWhereAPlacementCannotGoIntoAMesh()
+        {
+            var root = instance.transform;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Meshes right under the root take their own placement.");
+            root.Find("Crate_LOD1").localPosition = Vector3.right;
+            root.localScale = Vector3.one * 2f;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "And the root's scale.");
+
+            var group = new GameObject("Lids");
+            group.transform.SetParent(root, false);
+            var lid = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            lid.name = "Lid_LOD0";
+            lid.transform.SetParent(group.transform, false);
+            StringAssert.Contains("Lids", PrefabBuilderTool.NormalizeBlockedBy(root), "A mesh inside a group would change its size with the root's scale.");
+            root.localScale = Vector3.one;
+            Assert.IsNull(PrefabBuilderTool.NormalizeBlockedBy(root), "Without a scale on the root the group stays where it is.");
+
+            lid.transform.SetParent(root.Find("Crate_LOD1"), false);
+            StringAssert.Contains("Lid_LOD0", PrefabBuilderTool.NormalizeBlockedBy(root), "It would move with the placement taken off its parent.");
         }
 
         [Test]

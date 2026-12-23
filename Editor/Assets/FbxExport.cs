@@ -764,7 +764,7 @@ namespace SashaRX.UnityMeshLab
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 
-            // Hierarchy, material and collision intents (Prefab Builder's explicit rebuild)
+            // Hierarchy, material and collision intents (LOD Setup's explicit rebuild)
             // still re-export the file through Unity's FBX Exporter (polygons are rebuilt
             // from Unity's triangles).
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;

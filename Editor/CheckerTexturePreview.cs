@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
             if (ShellColorModelPreview.IsActive)
                 ShellColorModelPreview.Restore();
 
-            // Prefab Builder preview is per-tool instance — static guard.
+            // LOD Setup preview is per-tool instance — static guard.
             PrefabBuilderPreview.RestoreIfActive();
 
             // Lightmap preview is per-window instance — find open Mesh Lab windows and restore.

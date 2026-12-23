@@ -14,7 +14,7 @@
 //     named after each Unity material, mapped to it on the importer).
 //
 // A node is removed only when a new one takes its name or a merge took it in; nothing is renamed, moved or
-// normalised (that stays the explicit Prefab Builder action). Unity-space geometry goes
+// normalised (that stays the explicit LOD Setup action). Unity-space geometry goes
 // back into control-point space through the map fitted to the source mesh's tagged import
 // (FbxSpaceFit), so it lands exactly where Unity shows it, whatever the import settings.
 // What cannot be placed that way is refused with the reason, and the file is not written.
@@ -2539,7 +2539,7 @@ namespace SashaRX.UnityMeshLab
                 || !string.Equals(sourceBase, newBase, StringComparison.OrdinalIgnoreCase))
                 throw new FbxStructureRefusalException(
                     $"'{name}' would not be grouped with '{sourceNode}': Unity groups LODs by one base name with _LOD<N> suffixes, " +
-                    "and renaming the source node is the explicit hierarchy normalisation (Prefab Builder)");
+                    "and renaming the source node is the explicit hierarchy normalisation (Normalize in LOD Setup)");
             RequireSiblingRoom(scene, source, preserveHierarchy);
         }
 
@@ -2567,7 +2567,7 @@ namespace SashaRX.UnityMeshLab
             if (!preserveHierarchy && FbxStructureEdit.IsSoleTopNode(scene, source.node))
                 throw new FbxStructureRefusalException(
                     $"'{source.node.GetName()}' is the FBX's only top-level node, which Unity imports as the model root; a node next to it " +
-                    "would change the imported hierarchy (normalise it in Prefab Builder first)");
+                    "would change the imported hierarchy (use Normalize in LOD Setup first)");
         }
 
         /// <summary>

@@ -1,7 +1,7 @@
 # LOD generator
 
-The LOD Gen tab and Prefab Builder's Build make every level with the LOD core
-(`Editor/Lod/`). It replaced the research reducer (loop removal, candidate
+The LOD Gen tab makes every level with the LOD core (`Editor/Lod/`), and LOD Setup's
+Remake makes one level again with it. It replaced the research reducer (loop removal, candidate
 selection, screen guides, small-part removal, attribute correction), whose code,
 tests and measurement notes were removed in the rebuild (December 2026).
 
@@ -40,8 +40,8 @@ tab is shown.
    and every mesh made destroyed.
 
 Nothing is made before the last stage, so a cancelled run leaves the group as it was.
-Prefab Builder's Build runs the same stages in one call; its per-level ↻ makes one
-level's meshes again in place, as a job (`LodPipelineOps.RegenerateLevelJob`).
+LOD Setup's Remake… on a level makes that level's meshes again in place, as a job
+(`LodPipelineOps.RegenerateLevelJob`).
 
 ## Levels made again
 
