@@ -93,6 +93,18 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// What is kept under one of <paramref name="keys"/> stands under the others too: the mesh got a name it had not when
+        /// the stack was written into it. True when a name was added.
+        /// </summary>
+        internal bool AlsoUnder(IReadOnlyCollection<string> keys)
+        {
+            string known = keys.FirstOrDefault(passes.ContainsKey);
+            var added = known == null ? new List<string>() : keys.Where(key => !passes.ContainsKey(key)).ToList();
+            foreach (string key in added) passes[key] = new List<Pass>(passes[known]);
+            return added.Count > 0;
+        }
+
         static bool SameBytes(Color32[] a, Color32[] b)
         {
             for (int i = 0; i < a.Length; i++)

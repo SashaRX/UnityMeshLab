@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -470,6 +471,18 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMeshNamedLaterKeepsItsRecordUnderBothNames()
+        {
+            var record = new VertexColorsBefore();
+            record.Keep(new[] { "id:5" }, Before, After);
+            Assert.IsFalse(record.AlsoUnder(new[] { "id:6", "in:6" }), "Nothing is known of it");
+            Assert.IsTrue(record.AlsoUnder(new[] { "id:5", "in:5" }));
+            Assert.IsFalse(record.AlsoUnder(new[] { "id:5", "in:5" }), "Named already");
+            Assert.AreEqual(VertexColorsBefore.Held.Result, record.Start(new[] { "in:5" }, After, out var start, out _));
+            CollectionAssert.AreEqual(Before, start);
+        }
+
+        [Test]
         public void TheColoursBeforeAreKeptBetweenSessions()
         {
             var record = new VertexColorsBefore();
@@ -563,6 +576,42 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(.4f, mesh.colors[0].r, ByteStep, "Applied twice is as applied once");
             }
             finally { Call(tool, "ForgetLayers"); }
+        }
+
+        // Applied in a scene never saved, a mesh of that scene is known by this session alone: saved then, the scene names the
+        // object showing it, and the next session finds the colours before by that name.
+        [Test]
+        public void TheColoursBeforeAreKeptOnceTheSceneIsSaved()
+        {
+            string name = "MeshLabBakingScene_" + Guid.NewGuid().ToString("N");
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var tool = Halving(out var entry);
+            try
+            {
+                var painted = entry.renderer.gameObject;
+                Set(tool, "stackOwner", painted);
+                Set(tool, "stackUnkept", true);
+                ReadAgain(tool);
+                Call(tool, "ApplyLayers");
+                Call(tool, "KeepLayerStack");
+                Assert.IsTrue(Get<bool>(tool, "stackOnlyHere"), "Nothing to keep it by yet");
+
+                AssetDatabase.CreateFolder("Assets", name);
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, "Assets/" + name + "/Painted.unity"));
+                tool.CheckLayerTargetsNow();
+                Call(tool, "KeepLayerStack");
+
+                var kept = VertexColorStackStore.LoadColours(folder, VertexColorStackStore.KeyOf(painted, null));
+                string shownBy = "in:" + GlobalObjectId.GetGlobalObjectIdSlow(entry.renderer);
+                Assert.AreEqual(VertexColorsBefore.Held.Result, kept.Start(new[] { shownBy }, entry.originalMesh.colors, out var start, out _));
+                Assert.AreEqual(.8f, start[0].r, ByteStep);
+            }
+            finally
+            {
+                Call(tool, "ForgetLayers");
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                AssetDatabase.DeleteAsset("Assets/" + name);
+            }
         }
 
         // UV2 Transfer shows the model through copies of its meshes: a copy of a painted one carries the result and has no
