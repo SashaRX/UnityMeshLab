@@ -506,8 +506,11 @@ The hub's `All` save adds or replaces geometry in the same document
 | `None` | No-op (logged + early-return) |
 
 A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and
-tangent flags. An intent with `Materials` or `Collision` and no `Hierarchy` / `LodGroup`
-is refused in the log, nothing written; only outside code can ask for one.
+tangent flags. An intent with anything else in it is refused in the log, nothing written;
+only outside code can ask for one. `ExportFbxPublic` sends an intent with `Hierarchy` or
+`LodGroup` (and `All`) to the full save instead, so it refuses only `Materials` or
+`Collision` without those two; `ExportIsolatedChannelsToFbx` and `ExportToolEntries`
+have no other path and refuse all four.
 
 ### Per-tool intent recipe
 

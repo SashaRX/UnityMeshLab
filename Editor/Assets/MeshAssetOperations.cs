@@ -1186,7 +1186,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         /// <param name="sourceFbxPath">Project path to the FBX to overwrite.</param>
         /// <param name="entries">Mesh entries supplying source data. Matched
-        /// against the FBX clone by sub-asset name.</param>
+        /// to the FBX's meshes by sub-asset name.</param>
         /// <param name="intent">Channels the caller is allowed to write: UV sets, vertex colours,
         /// normals and tangents; an intent with anything else is refused (logged + returns false).
         /// <see cref="FbxExportIntent.None"/> is a no-op (logged + returns false).</param>
@@ -1670,8 +1670,8 @@ namespace SashaRX.UnityMeshLab
 
 
         // ExportFbx with intent. Narrow intent (no Hierarchy and no LodGroup bits)
-        // delegates per group to the isolated channel re-save (atomic write, preflight,
-        // nothing but the intended channels touched). The hub's All edits the FBX document
+        // delegates per group to the isolated channel re-save (atomic write, nothing but the
+        // intended channels touched; Materials or Collision in it is refused). The hub's All edits the FBX document
         // (channels plus generated LODs, sidecar collision and edited faces as nodes next to
         // their source). Other wide intents (LOD Setup's explicit Hierarchy / LodGroup)
         // are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
