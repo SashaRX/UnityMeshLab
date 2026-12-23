@@ -641,6 +641,15 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AToolbarWhoseLastRowIsGoneIsDrawnAgain()
+        {
+            Assert.IsTrue(UiToolbarRows.TakesOtherRows(new[] { false, false }, new[] { false, false, true }), "its only part is no longer drawn");
+            Assert.IsTrue(UiToolbarRows.TakesOtherRows(new[] { false, true }, new[] { false, false }));
+            Assert.IsFalse(UiToolbarRows.TakesOtherRows(new[] { false, false }, new[] { false, false, false }), "the part gone stood in the same row");
+            Assert.IsFalse(UiToolbarRows.TakesOtherRows(new[] { false, true }, new[] { false, true }));
+        }
+
+        [Test]
         public void ASliderTooNarrowForItsBarIsANumber()
         {
             Assert.IsTrue(UiFields.SliderHasBar(UiTheme.FieldWidth));

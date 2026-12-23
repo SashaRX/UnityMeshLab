@@ -407,13 +407,6 @@ namespace SashaRX.UnityMeshLab
             if (!previews.IsSource && MeshUvState.IsDraft(previews.DisplayMesh(previewData)))
                 GUILayout.Label(new GUIContent("Temporary UVs", "This stage has no real UVs yet: the ones shown are a flat projection. The stage Normals & UV makes the real ones."), EditorStyles.miniLabel);
         }
-        // As small as the window's own words beside it, which it does not push out of the bar; the tooltip has the whole of it.
-        public override void OnDrawStatusBar()
-        {
-            string words = saveError ?? savedAs ?? pipeline.Status;
-            if (string.IsNullOrEmpty(words)) return;
-            GUILayout.Label(UiContent.Temp(words, words), EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
-        }
         // The canvas's UV mode shows the selected stage, including the source before
         // any stages run, and the result's atlas once Normals & UV ran: the same
         // islands, wire, border and spot picking as any mesh, over the baked base color

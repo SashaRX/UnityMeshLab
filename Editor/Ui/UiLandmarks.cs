@@ -225,14 +225,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// What the layout placed last is words to read, <paramref name="words"/> in this style: a step may ask to read them,
-        /// so what the guide draws over the tab keeps off them. No control: never pointed at, never explained.
+        /// so what the guide draws over the tab keeps off them. <paramref name="before"/> px stand before the words, an icon.
+        /// No control: never pointed at, never explained.
         /// </summary>
-        internal static void TextLast(string words, GUIStyle style)
+        internal static void TextLast(string words, GUIStyle style, float before = 0f)
         {
             if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(words)) return;
             Rect rect = GUILayoutUtility.GetLastRect();
             // A label is as wide as its row: the empty rest of it is no words.
-            rect.width = Mathf.Min(rect.width, style.CalcSize(UiContent.Temp(words, null)).x);
+            rect.width = Mathf.Min(rect.width, before + style.CalcSize(UiContent.Temp(words, null)).x);
             Rect inside = InWindow(rect, out _);
             if (inside.width >= 1f && inside.height >= 1f) drawingTexts.Add(new UiTextPlace(inside, column));
         }

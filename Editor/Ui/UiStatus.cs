@@ -130,6 +130,9 @@ namespace SashaRX.UnityMeshLab
             GUI.contentColor = previous;
         }
 
+        // Unity's icon at the head of a message box.
+        const float MessageIcon = 32f;
+
         /// <summary>
         /// A message box, for what the user has to act on. An explanation of a field is
         /// its tooltip, never a box. Nothing is drawn for an empty text.
@@ -138,7 +141,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(text)) return;
             EditorGUILayout.HelpBox(text, Box(state));
-            UiLandmarks.TextLast(text, EditorStyles.helpBox);
+            UiLandmarks.TextLast(text, EditorStyles.helpBox, MessageIcon);
         }
 
         internal static MessageType Box(UiState state) => state switch
