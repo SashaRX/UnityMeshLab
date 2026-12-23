@@ -269,9 +269,6 @@ namespace SashaRX.UnityMeshLab
         // Softens the mask's edges (a hard step, a band) before it mixes in.
         public VertexColorBlur maskBlur = new VertexColorBlur();
 
-        public bool Writes(int component)
-            => component == 0 ? writeR : component == 1 ? writeG : component == 2 ? writeB : writeA;
-
         public VertexColorLayer Clone()
         {
             var copy = (VertexColorLayer)MemberwiseClone();
