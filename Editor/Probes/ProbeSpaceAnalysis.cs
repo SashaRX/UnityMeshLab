@@ -732,8 +732,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var beside = decided.Where(other => Beside(leak, other)).OrderBy(other => (other.center - leak.center).sqrMagnitude)
                     .ThenBy(other => other.center.x).ThenBy(other => other.center.y).ThenBy(other => other.center.z).FirstOrDefault();
+                // Its room and floor are that light's too: nothing was found before this one to read them from.
                 if (beside != null && Vector3.Dot(beside.inward, leak.inward) < 0f)
-                    Turn(leak);
+                {
+                    leak.inward = -leak.inward;
+                    leak.roomZone = beside.roomZone;
+                    leak.floor = beside.floor;
+                    leak.window = leak.bottom - leak.floor > WindowSill;
+                }
             }
         }
 
