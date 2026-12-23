@@ -727,12 +727,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(28.2f, report.Rooms.Single().bounds.size.x, 1e-3f);
             Assert.IsFalse(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.ShellContainer
                 && problem.severity == ProbeStructureSeverity.Warning), "Its walls are read: noted, not warned of");
+        }
 
-            // Taken (ProbeAreas: ShellObjects of the containers alone), the same room and the same pieces.
+        // The same pieces before and after the structure is taken. A take marks the containers read as a shell (ProbeAreas:
+        // ShellObjects) and no piece: here the Walls of a workshop beside the stall, whose mark does not reach the stall.
+        [Test]
+        public void AFoundRoomKeepsItsShellPiecesWhenTheStructureIsTaken()
+        {
+            var nodes = new List<ProbeStructureNode>();
+            int level = Folder(nodes, "Level");
+            int stall = Folder(nodes, "FairStall", level);
+            int props = Shell(nodes, stall, Vector3.zero, 28f, 8f, "StaticProps");
+            for (int i = 0; i < 7; i++)
+                Model(nodes, "Crate", props, new Vector3(i, .3f, 0f), Vector3.one * .5f);
+            int workshop = Room(nodes, "Workshop", level, Vector3.right * 40f, container: "Walls");
+
+            var report = ProbeSceneStructure.Analyse(nodes, Settings());
+            CollectionAssert.AreEqual(new[] { stall, workshop }, report.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(Enumerable.Range(props + 1, 5), report.ShellPieces, "The stall's floor and four walls");
+            CollectionAssert.AreEqual(new[] { workshop + 1 }, report.ShellNodes, "The workshop's Walls: what a take marks");
+
             foreach (int node in report.ShellNodes)
                 nodes[node].shellContainer = true;
             var taken = ProbeSceneStructure.Analyse(nodes, Settings());
-            CollectionAssert.AreEqual(new[] { stall }, taken.Rooms.Select(room => room.node));
+            CollectionAssert.AreEqual(new[] { stall, workshop }, taken.Rooms.Select(room => room.node));
             CollectionAssert.AreEqual(report.ShellPieces, taken.ShellPieces);
         }
 
