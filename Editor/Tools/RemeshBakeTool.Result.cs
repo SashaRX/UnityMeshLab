@@ -150,7 +150,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note("It has no lightmap UV, LODs or collider yet.");
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button("Show", "Selects the saved prefab in the Project window.")) ShowSaved();
+                if (UiActions.Button("Show in Project", "Selects the saved prefab in the Project window.")) ShowSaved();
                 if (UiActions.Button("Place in Scene", "Puts the saved model where the original stands, to compare them or to replace it. Undo takes it out again.")) Later(() => PlaceSaved());
             }
             using (new EditorGUILayout.HorizontalScope())

@@ -19,7 +19,7 @@ not the strict geometry validation of Remesh/Reverse UV stages.
 
 ## Workflow
 
-The left column holds, from the top: **Model** (the source and its size), **Settings**
+The left column holds, from the top: **Original model** (the source and its size), **Main settings**
 (the few most models need: shape, voxel resolution, triangle limit, texture size, bake
 mode), **Run All Stages**, the **Result** with its save once there is one, and under them
 the four stages, each a closed fold whose header says what it holds, whether it is out of
@@ -175,7 +175,8 @@ own, or the temporary ones of the remesh.
    cheapest edges first, so with *Even triangles* off flat areas reduce to a few
    large triangles while curved or detailed areas keep their density. *Maximum
    error* is relative to the mesh size. *Stop at triangles* ends simplification
-   at that count or at the error limit, whichever comes first; 0 lets the error
+   at that count or at the error limit, whichever comes first: a count is no
+   upper limit, and it never gives fewer triangles than 0, which lets the error
    alone decide. *Light* and *Strong* even out triangle sizes instead.
    *Keep folds* keeps sharp creases; *Remove small parts* drops tiny
    disconnected pieces. Turn *Simplify* off to unwrap the voxel mesh as is.

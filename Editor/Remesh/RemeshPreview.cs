@@ -205,7 +205,7 @@ namespace SashaRX.UnityMeshLab
             if (data.canvasShowsUv)
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    UiStatus.Line(UiState.NotRun, "The canvas shows the UVs, not the model of the stage.", "The switch UV | 3D stands over the canvas; Tab over the canvas turns it too.");
+                    UiStatus.Line(UiState.NotRun, "The canvas shows the UVs, not the model of the stage.", "The switch UV | 3D stands at the bottom of the canvas; Tab over the canvas turns it too.");
                     if (UiActions.Row("Show 3D", "Turns the canvas to the 3D view, as its switch UV | 3D does.", UiTheme.RowButtonWidth)) data.showIn3D?.Invoke();
                 }
             if (stage != Stage.Source && stage != Stage.Closure) DrawPart(data);
@@ -249,7 +249,7 @@ namespace SashaRX.UnityMeshLab
 
         void DrawClosure(Data data)
         {
-            closureSurface = (ClosureSurface)UiFields.Popup("Show", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
+            closureSurface = (ClosureSurface)UiFields.Popup("Faces shown", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
                 (int)closureSurface, ClosureSurfaceNames);
             if (closureSelectionMesh != data.meshes[(int)Stage.Closure]) { closureSelectionMesh = data.meshes[(int)Stage.Closure]; closureContour = 0; }
             DrawClosureSearch(data);
