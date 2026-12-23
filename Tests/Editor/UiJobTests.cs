@@ -691,6 +691,47 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(3, UiJob.OverBudget.Count);
         }
 
+        [Test]
+        public void AStepOverTheBudgetByACallOfUnitysAloneIsNoStageToSplit()
+        {
+            UiJob.ClearOverBudget();
+            double held = UiJob.StepBudgetSeconds + 0.03;
+            LogAssert.Expect(UnityEngine.LogType.Warning, new System.Text.RegularExpressions.Regex(
+                "\"Ours too\" held the editor \\d+ ms in one main-thread step \\(our slow part\\)\\. A step must stay"));
+            // The call alone is over the budget: the step is no step to split.
+            IEnumerator<float> Call()
+            {
+                UiJob.Doing("a quick start");
+                UiJob.UnityCall("Unity.TheCall");
+                Busy(held);
+                UiJob.Doing("a quick end");
+                yield return 1f;
+            }
+            // What the step does besides the call is over the budget too: named as ever, by our part.
+            IEnumerator<float> OursToo()
+            {
+                UiJob.UnityCall("Unity.TheCall");
+                Busy(held + 0.03);
+                UiJob.Doing("our slow part");
+                Busy(held);
+                yield return 1f;
+            }
+
+            job = new UiJob("Calls")
+                .InSlices("Call", Call)
+                .InSlices("Ours too", OursToo);
+            Assert.IsTrue(job.Start(pump: false));
+            Pump(job);
+            // Outside a job's main-thread step it says nothing to nobody.
+            UiJob.UnityCall("nothing in flight");
+
+            Assert.AreEqual(1, UiJob.OverBudget.Count);
+            StringAssert.StartsWith("Calls / Ours too", UiJob.OverBudget[0].Key);
+            Assert.AreEqual(1, UiJob.CallsOverBudget.Count);
+            Assert.AreEqual("Calls / Call (Unity.TheCall)", UiJob.CallsOverBudget[0].Key);
+            Assert.Greater(UiJob.CallsOverBudget[0].Value, UiJob.StepBudgetSeconds);
+        }
+
         // The main thread kept busy for the given time, as a slow step keeps it.
         static void Busy(double seconds)
         {

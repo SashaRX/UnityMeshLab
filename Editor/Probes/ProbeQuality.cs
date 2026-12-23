@@ -304,7 +304,8 @@ namespace SashaRX.UnityMeshLab
                 yield return 0f;
                 if (_candidates.Count >= 4)
                 {
-                    UiJob.Doing("Lightmapping.Tetrahedralize, one call of Unity's");
+                    // One call of Unity's over every probe (60 to 80 ms for 8,000 of them): nothing in it is ours to split.
+                    UiJob.UnityCall("Lightmapping.Tetrahedralize");
                     ProbeLayout.Hull.Tetrahedralized(_candidates, _tetrahedralize, out _indices, out _positions);
                     yield return .5f;
                 }

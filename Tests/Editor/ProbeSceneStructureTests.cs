@@ -1177,6 +1177,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(node.colliders, same.colliders);
             Assert.AreEqual(node.renderers, same.renderers);
             Assert.AreEqual(node.colliderBounds, same.colliderBounds);
+
+            // A step's time over, the part in hand is its last: with no time at all a step reads one part, and the node
+            // is the same (parts slow to read for the first time, their meshes brought in from the disk, are not read by the
+            // hundred in one step).
+            var slow = new ProbeSceneStructureReading(level.scene, new ProbeSceneRules()) { LeafSeconds = 0 };
+            int slowSteps = 0;
+            using (var steps = slow.Steps())
+            {
+                while (steps.MoveNext())
+                {
+                    if (slow.Result.Objects.Contains(model.transform) && !slow.Result.Objects.Contains(after.transform))
+                        slowSteps++;
+                }
+            }
+            Assert.GreaterOrEqual(slowSteps, 2 * parts, "A part a step when the step's time is over at once");
+            var slowly = slow.Result.Nodes[slow.Result.Objects.IndexOf(model.transform)];
+            Assert.AreEqual(node.colliders, slowly.colliders);
+            Assert.AreEqual(node.renderers, slowly.renderers);
+            Assert.AreEqual(node.colliderBounds, slowly.colliderBounds);
+            Assert.AreEqual(node.bounds, slowly.bounds);
         }
 
         // An object moved during a stepped read from a folder already read into one not read yet is read once.
