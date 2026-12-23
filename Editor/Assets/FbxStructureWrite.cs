@@ -1176,7 +1176,7 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var handMade in handMadeNodes)
             {
-                log.Add($"'{handMade.GetName()}': removed the collision mesh made by hand; the collision written takes its place");
+                log.Add($"'{handMade.GetName()}': removed the collision mesh made by hand");
                 FbxStructureEdit.RemoveSubtree(handMade);
             }
             // Material edits first: a generated LOD starts with its source node's materials,
