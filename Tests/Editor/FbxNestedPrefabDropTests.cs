@@ -109,6 +109,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(true)]
         public void RemovingNestedInstancePreservesLiveReferencesAndNeighbors(bool removeUnusedOverrides)
         {
+            // The scene's files before and after the drop; set the variable to keep them past the test project.
             string evidenceRoot = Environment.GetEnvironmentVariable("MESHLAB_NESTED_DROP_ARTIFACTS");
             if (string.IsNullOrEmpty(evidenceRoot)) evidenceRoot = Path.Combine("Temp", "MeshLabNestedDrop", Guid.NewGuid().ToString("N"));
             artifacts = Path.GetFullPath(Path.Combine(evidenceRoot, removeUnusedOverrides ? "cleanup" : "without-cleanup"));

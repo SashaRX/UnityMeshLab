@@ -50,8 +50,8 @@ foreach ($visFile in @('VisibilityAnalysisTests.cs', 'VisibilityGpuVerificationT
 }
 $visExpectedCases = [ordered]@{
     'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 28
-    'SashaRX.UnityMeshLab.Tests.VisibilityGpuVerificationTests' = 15
-    'SashaRX.UnityMeshLab.Tests.VisibilityTurnOffTests' = 5
+    'SashaRX.UnityMeshLab.Tests.VisibilityGpuVerificationTests' = 18
+    'SashaRX.UnityMeshLab.Tests.VisibilityTurnOffTests' = 6
 }
 if ($Mode -eq 'Gpu') {
     $visExpectedCases['SashaRX.UnityMeshLab.Tests.VisibilityRasterVerificationTests'] = 3
