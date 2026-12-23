@@ -556,6 +556,20 @@ namespace SashaRX.UnityMeshLab
             return written;
         }
 
+        /// <summary>
+        /// How the last save of a tab's result ended, for the tab to say where the user looks: the files written, the
+        /// files that already held what was asked for, or a save cancelled before its first file.
+        /// </summary>
+        internal sealed class ToolSaveEnd
+        {
+            internal bool cancelled;
+            internal readonly List<string> written = new List<string>();
+            internal readonly List<string> upToDate = new List<string>();
+        }
+
+        /// <summary>The last tab save's end; read it where the save says it is over.</summary>
+        internal ToolSaveEnd LastToolSave { get; private set; } = new ToolSaveEnd();
+
         sealed class ToolSaveScope : IDisposable
         {
             IDisposable previewWrite;
@@ -642,6 +656,7 @@ namespace SashaRX.UnityMeshLab
             Action<IReadOnlyList<string>> done, bool asJob, Action release = null, bool insideJob = false)
         {
             var scope = new ToolSaveScope(PreservePreviewDuringWrite(), release);
+            var end = LastToolSave = new ToolSaveEnd();
             bool handedOff = false;
             try
             {
@@ -656,14 +671,20 @@ namespace SashaRX.UnityMeshLab
                 if (chosen == null)
                 {
                     UvtLog.Info("[FBX Export] Save cancelled: no file overwritten.");
+                    end.cancelled = true;
                     done?.Invoke(written);
                     return false;
                 }
+                end.cancelled = chosen.Count == 0 && groups.Count > 0;
                 RestoreAllPreviews();
                 handedOff = RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
                 {
                     bool ok = SaveToolFile(chosen[i]);
-                    if (ok) written.Add(chosen[i].source);
+                    if (ok)
+                    {
+                        written.Add(chosen[i].source);
+                        end.written.Add(string.IsNullOrEmpty(chosen[i].output) ? chosen[i].source : chosen[i].output);
+                    }
                     return ok;
                 }, (okCount, reached) =>
                 {
@@ -1034,6 +1055,18 @@ namespace SashaRX.UnityMeshLab
             return chosen;
         }
 
+        // Named as the button that opens it.
+        const string NewFileTitle = "Export New FBX";
+
+        /// <summary>What a new file's name says it holds: Crate_uv.fbx, Crate_vcolor.fbx, Crate_collision.fbx.</summary>
+        internal static string NewFileSuffix(FbxExportIntent intent)
+        {
+            if ((intent & FbxExportIntent.AnyUv) != 0) return "_uv";
+            if ((intent & FbxExportIntent.VertexColors) != 0) return "_vcolor";
+            if ((intent & FbxExportIntent.Collision) != 0) return "_collision";
+            return (intent & FbxExportIntent.Normals) != 0 ? "_normals" : "_new";
+        }
+
         static string FullOutputPath(string sourceFbxPath, string outputFbxPath)
             => System.IO.Path.GetFullPath(string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath);
 
@@ -1064,16 +1097,13 @@ namespace SashaRX.UnityMeshLab
             {
                 string dir = System.IO.Path.GetDirectoryName(sourceFbxPath);
                 string baseName = System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath);
-                string suffix = "_isolated";
-                if ((intent & FbxExportIntent.AnyUv) != 0) suffix = "_uv";
-                else if ((intent & FbxExportIntent.VertexColors) != 0) suffix = "_vcolor";
-                string picked = UiDialogs.SaveFile(
-                    "Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                string suffix = NewFileSuffix(intent);
+                string picked = UiDialogs.SaveFile(NewFileTitle, dir, baseName + suffix + ".fbx", "fbx");
                 while (!string.IsNullOrEmpty(picked) && taken != null && taken.Contains(System.IO.Path.GetFullPath(picked)))
                 {
-                    UiDialogs.Ask("Export FBX (isolated)",
+                    UiDialogs.Ask(NewFileTitle,
                         $"{System.IO.Path.GetFileName(picked)} is already where another file of this save goes. Pick another name for {System.IO.Path.GetFileName(sourceFbxPath)}.", "OK");
-                    picked = UiDialogs.SaveFile("Export FBX (isolated)", dir, baseName + suffix + ".fbx", "fbx");
+                    picked = UiDialogs.SaveFile(NewFileTitle, dir, baseName + suffix + ".fbx", "fbx");
                 }
                 if (string.IsNullOrEmpty(picked)) return false;
                 string dataPath = Application.dataPath;
@@ -1227,7 +1257,11 @@ namespace SashaRX.UnityMeshLab
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.
                 if (collisionWrittenOnly) { SaveCollisionSidecar(); RelinkStandalone(); }
-                if (collisionAlreadyThere) SaveCollisionSidecar();
+                if (collisionAlreadyThere)
+                {
+                    SaveCollisionSidecar();
+                    LastToolSave.upToDate.Add(collisionTarget);
+                }
                 // As after a failure past the replacement: the sidecar takes the written UVs, so a later
                 // import does not replay the old ones over the file.
                 if (channelsWrittenOnly) { ApplySidecarSync(sidecar); RelinkStandalone(); }
