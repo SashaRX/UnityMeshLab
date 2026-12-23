@@ -911,7 +911,7 @@ namespace SashaRX.UnityMeshLab.Tests
             step.renames.Add(("Crate[0]", "Box"));
             var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { step }, new[] { ".", "Wrong[0]" });
             Assert.IsFalse(outcome.Done);
-            StringAssert.Contains("hierarchy changed", outcome.refusal);
+            StringAssert.Contains("the model changed", outcome.refusal);
             CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
         }
 
