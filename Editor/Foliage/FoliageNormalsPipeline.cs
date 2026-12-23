@@ -103,7 +103,13 @@ namespace SashaRX.UnityMeshLab
         {
             get; private set;
         }
+        /// <summary>The last run in the log's words; what the tab says is <see cref="FoliageNormalsWords"/>.</summary>
         internal string Status { get; private set; } = "Select a foliage root and capture its triangle submeshes.";
+        /// <summary>Why the last run stopped, and at which stage (null before the first); null after a run that ended well or was cancelled.</summary>
+        internal string Failure { get; private set; }
+        internal Stage? FailedStage { get; private set; }
+        /// <summary>The last run was cancelled.</summary>
+        internal bool WasCancelled { get; private set; }
         internal double ElapsedSeconds => IsRunning && runClock != null ? runClock.Elapsed.TotalSeconds : elapsedSeconds;
         internal int ProxyComponents
         {
@@ -122,6 +128,11 @@ namespace SashaRX.UnityMeshLab
         internal bool CanApply => !IsRunning && Has(Stage.Transfer) && TransferDiagnostics?.transferred > 0 && CaptureCurrent();
         internal bool InPrefabMode => CapturedRoot && PrefabStageUtility.GetPrefabStage(CapturedRoot) != null;
         internal bool CanApplyToScene => CanApply && !InPrefabMode;
+        // The result Apply put into the scene: a run after it makes another one.
+        FoliageNormalTransfer.Diagnostics appliedDiagnostics;
+        /// <summary>The scene shows this result on copies <see cref="Apply"/> put there: an Undo of it takes them away again.</summary>
+        internal bool IsApplied => TransferDiagnostics != null && ReferenceEquals(appliedDiagnostics, TransferDiagnostics) &&
+            targets.All(t => t.applied && t.filter && t.filter.sharedMesh == t.applied);
         internal bool CaptureCurrent()
         {
             if (!CapturedRoot || CapturedRoot.transform.localToWorldMatrix != rootToWorld)
@@ -195,22 +206,60 @@ namespace SashaRX.UnityMeshLab
             return settings.remeshProxy ? FormattableString.Invariant($"{settings.remeshEdgeLength:R}|{settings.remeshIterations}|{settings.remeshRelaxation:R}|{settings.automaticProxyTriangleBudget}|{settings.ProxyTriangleLimit}") : "Disabled";
         }
 
+        /// <summary>
+        /// The first finished stage made with other settings than these: its result and those after it are out of date and
+        /// stand until the stages run again. Null when every result is of these settings.
+        /// </summary>
+        internal Stage? StaleFrom(FoliageNormalsSettings settings, GameObject root)
+        {
+            for (var stage = Stage.Capture; stage <= Stage.Transfer; stage++)
+                if (keys[(int)stage] != null && keys[(int)stage] != Key(stage, settings, root)) return stage;
+            return null;
+        }
+
+        /// <summary>
+        /// Drops every result when the object or its meshes are no longer what was read: it fits nothing any more. Why the
+        /// last run stopped still stands: a change of the source is often the reason.
+        /// </summary>
+        internal void DropChangedSource(GameObject root)
+        {
+            if (IsRunning || !Has(Stage.Capture)) return;
+            if (CapturedRoot == root && CaptureCurrent()) return;
+            ClearFromCore(Stage.Capture);
+            Changed?.Invoke();
+        }
+
+        /// <summary>A shape refused for its triangles is offered to be built again only for the settings it was refused with.</summary>
+        internal void ForgetOtherBudgetFailure(FoliageNormalsSettings settings, GameObject root)
+        {
+            if (IsRunning || EnvelopeBudgetExceeded == null || rejectedEnvelopeKey == EnvelopeRecoveryKey(settings, root)) return;
+            ClearEnvelopeBudgetFailure();
+            ClearFailure();
+        }
+
+        /// <summary>
+        /// Drops every result that is not of these settings and this source. For code that drives the pipeline and shows no
+        /// result out of date; the tab keeps one, marked (<see cref="StaleFrom"/>).
+        /// </summary>
         internal void InvalidateChanged(FoliageNormalsSettings settings, GameObject root)
         {
-            if (IsRunning)
-            {
-                return;
-            }
+            if (IsRunning) return;
+            ForgetOtherBudgetFailure(settings, root);
+            DropChangedSource(root);
+            if (StaleFrom(settings, root) is Stage stale) ClearFrom(stale);
+        }
 
-            if (EnvelopeBudgetExceeded != null && rejectedEnvelopeKey != EnvelopeRecoveryKey(settings, root)) ClearEnvelopeBudgetFailure();
-            for (var stage = Stage.Capture; stage <= Stage.Transfer; stage++)
-            {
-                if (keys[(int)stage] != null && (keys[(int)stage] != Key(stage, settings, root) || stage == Stage.Capture && !CaptureCurrent()))
-                {
-                    ClearFrom(stage);
-                    break;
-                }
-            }
+        void ClearFailure()
+        {
+            Failure = null;
+            FailedStage = null;
+            WasCancelled = false;
+        }
+
+        void Fail(string message, Stage? stage)
+        {
+            Failure = message;
+            FailedStage = stage;
         }
 
         static string EnvelopeRecoveryKey(FoliageNormalsSettings settings, GameObject root) =>
@@ -247,6 +296,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ClearEnvelopeBudgetFailure();
+            ClearFailure();
             cancellation = CancellationTokenSource.CreateLinkedTokenSource(externalToken);
             var token = cancellation.Token;
             var clock = Stopwatch.StartNew();
@@ -285,17 +335,25 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Info("[Foliage] " + Status);
                 return true;
             }
-            catch (OperationCanceledException) { if (RunningStage.HasValue) { ClearFromCore(RunningStage.Value); } Status = "Cancelled."; return false; }
+            catch (OperationCanceledException) { if (RunningStage.HasValue) { ClearFromCore(RunningStage.Value); } Status = "Cancelled."; WasCancelled = true; return false; }
             catch (FoliageProxyBudgetException e) when (RunningStage == Stage.Envelope)
             {
                 ClearFromCore(Stage.Envelope);
                 EnvelopeBudgetExceeded = e;
                 rejectedEnvelopeKey = EnvelopeRecoveryKey(live, root);
                 Status = e.Message + $" Voxel resolution {live.voxelResolution} was kept.";
+                Fail(e.Message, Stage.Envelope);
                 UvtLog.Warn("[Foliage] " + Status);
                 return false;
             }
-            catch (Exception e) { if (RunningStage.HasValue) { ClearFromCore(RunningStage.Value); } Status = e.Message; UvtLog.Error("[Foliage] " + e); return false; }
+            catch (Exception e)
+            {
+                if (RunningStage.HasValue) ClearFromCore(RunningStage.Value);
+                Status = e.Message;
+                Fail(e.Message, RunningStage);
+                UvtLog.Error("[Foliage] " + e);
+                return false;
+            }
             finally
             {
                 cancellation.Dispose();
@@ -603,6 +661,7 @@ namespace SashaRX.UnityMeshLab
                     target.filter.sharedMesh = clone;
                     PrefabUtility.RecordPrefabInstancePropertyModifications(target.filter);
                 }
+                appliedDiagnostics = TransferDiagnostics;
             }
             catch { Undo.RevertAllDownToGroup(group); throw; }
             finally { Undo.CollapseUndoOperations(group); }
@@ -642,6 +701,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ClearFromCore(stage);
+            ClearFailure();
             Changed?.Invoke();
         }
         void ClearFromCore(Stage stage)
