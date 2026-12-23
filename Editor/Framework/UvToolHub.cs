@@ -479,7 +479,7 @@ namespace SashaRX.UnityMeshLab
             // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
-            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); }
+            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); MeasureHeldStrip(); }
 
             canvas.SyncSnapshotVersion(ctx);
             BeginGuide(layoutPass);

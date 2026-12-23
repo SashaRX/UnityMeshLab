@@ -250,7 +250,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Message(UiState.Warning, "The objects under it form no LODGroup yet. Create LODGroup gathers " +
                     "them into one LODGroup: names ending _LOD{N} go to LOD N, the rest of a chain to LOD0, a mesh with fewer LODs " +
-                    "than the group (none, or a chain that ends early) stays out of it or fills the levels it misses, by the switch below; LODGroups below are replaced, their levels kept.");
+                    "than the group (none, or a chain that ends early) stays out of it or fills the levels it misses, by the switch below; LODGroups below are replaced by the new one, their meshes parts with the LODs they have there.");
                 DrawAddLodGroupByNameButton(selected);
                 return;
             }
@@ -269,7 +269,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiActions.Button("Create LODGroup",
                     "Gather the renderers into one LODGroup on '" + selected.name + "': names ending _LOD{N} go to LOD N, " +
                     "the rest of a chain to LOD0, a mesh with fewer LODs than the group stays out of it or fills the levels it misses (the switch); LODGroups below are " +
-                    "replaced, their levels kept. With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
+                    "replaced by the new one, their meshes parts with the LODs they have there. With Undo.", UiRole.Apply, CreateLodGroupBlockedBy)) return;
             AddLodGroupByName(selected);
             GUIUtility.ExitGUI();
         }
