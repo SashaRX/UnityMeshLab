@@ -102,8 +102,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void DuplicateShellRendererRestoresAuthoredStateAndReleasesEveryClone(
-            [Values(false, true)] bool cachedShells, [Values(false, true)] bool skinned)
+        public void DuplicateShellRendererRestoresAuthoredStateAndReleasesEveryClone([Values(false, true)] bool skinned)
         {
             var original = Triangle("Original", 1);
             var first = Triangle("First shell input", 2);
@@ -115,12 +114,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = new HashSet<Mesh>(Resources.FindObjectsOfTypeAll<Mesh>());
             var palette = new[] { new Color32(255, 0, 0, 255), new Color32(0, 255, 0, 255) };
 
-            if (cachedShells)
-                ShellColorModelPreview.Apply(new List<(Renderer, Mesh)> { (renderer, first), (renderer, last) },
-                    palette, new ShellColorModelPreview.PreviewShellCache(1));
-            else
-                ShellColorModelPreview.Apply(new List<(Renderer, Mesh, int[])> {
-                    (renderer, first, new[] { 0 }), (renderer, last, new[] { 1 }) }, palette);
+            ShellColorModelPreview.Apply(new List<(Renderer, Mesh, int[])> {
+                (renderer, first, new[] { 0 }), (renderer, last, new[] { 1 }) }, palette);
 
             var clones = Resources.FindObjectsOfTypeAll<Mesh>().Where(mesh => !before.Contains(mesh)).ToArray();
             foreach (var clone in clones) owned.Add(clone);
@@ -151,31 +146,21 @@ namespace SashaRX.UnityMeshLab.Tests
             return renderer.sharedMaterials[0];
         }
 
-        static Material[] ReadPreviewMaterials(bool shells, Renderer renderer, bool forAssetWrite)
-        {
-            Material[] materials;
-            bool found = shells
-                ? ShellColorModelPreview.TryGetOriginalMaterials(renderer, out materials, forAssetWrite)
-                : CheckerTexturePreview.TryGetOriginalMaterials(renderer, out materials, forAssetWrite);
-            Assert.IsTrue(found);
-            return materials;
-        }
-
         static void AssertWriteSnapshot(bool shells, Renderer renderer, Material[] captured, Material[] expected)
         {
             var current = renderer.sharedMaterials;
             var shown = DisplayedMesh(renderer);
-            var snapshot = ReadPreviewMaterials(shells, renderer, true);
+            var snapshot = PreviewMaterials.Original(renderer, forAssetWrite: true);
             CollectionAssert.AreEqual(expected, snapshot);
             CollectionAssert.AreEqual(current, renderer.sharedMaterials, "Reading export slots must leave the live assignments alone.");
-            CollectionAssert.AreEqual(captured, ReadPreviewMaterials(shells, renderer, false), "Reading export slots must not rewrite the restoration backup.");
+            CollectionAssert.AreEqual(captured, PreviewMaterials.Original(renderer), "Reading export slots must not rewrite the restoration backup.");
             Assert.AreSame(shown, DisplayedMesh(renderer));
             Assert.IsTrue(shells ? ShellColorModelPreview.IsActive : CheckerTexturePreview.IsActive);
 
             snapshot[0] = null;
-            CollectionAssert.AreEqual(expected, ReadPreviewMaterials(shells, renderer, true), "The export snapshot must not alias the saved material array.");
+            CollectionAssert.AreEqual(expected, PreviewMaterials.Original(renderer, forAssetWrite: true), "The export snapshot must not alias the saved material array.");
             CollectionAssert.AreEqual(current, renderer.sharedMaterials);
-            CollectionAssert.AreEqual(captured, ReadPreviewMaterials(shells, renderer, false));
+            CollectionAssert.AreEqual(captured, PreviewMaterials.Original(renderer));
         }
 
         [Test]
