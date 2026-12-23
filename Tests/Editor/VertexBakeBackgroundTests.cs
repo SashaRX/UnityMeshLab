@@ -389,6 +389,40 @@ namespace SashaRX.UnityMeshLab.Tests
             panel.Clear();
         }
 
+        // LOD1 baked after LOD0: the texture of LOD0, not saved yet, is not lost with it.
+        [Test]
+        public void ANewTextureBakeReplacesOnlyTheTexturesOfTheSameMeshes()
+        {
+            var type = typeof(TextureAoBakePanel).GetNestedType("Result", BindingFlags.NonPublic);
+            Mesh first = Plane(), second = Plane();
+            object Baked(Mesh target, int lod)
+            {
+                var result = Activator.CreateInstance(type, true);
+                type.GetField("target", Private).SetValue(result, target);
+                type.GetField("lodIndex", Private).SetValue(result, lod);
+                return result;
+            }
+            void Take(TextureAoBakePanel into, params object[] baked)
+            {
+                var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(type));
+                foreach (var result in baked) list.Add(result);
+                typeof(TextureAoBakePanel).GetMethod("TakeResults", Private).Invoke(into, new object[] { list });
+            }
+            var panel = new TextureAoBakePanel();
+            var results = (IList)PanelField("results").GetValue(panel);
+            object lod1 = Baked(second, 1), lod0 = Baked(first, 0), again = Baked(second, 1);
+
+            Take(panel, lod1);
+            Take(panel, lod0);
+            CollectionAssert.AreEqual(new[] { lod0, lod1 }, results, "Both stay, by LOD");
+            Assert.AreEqual(0, (int)PanelField("resultIndex").GetValue(panel), "The new one is shown");
+
+            Take(panel, again);
+            CollectionAssert.AreEqual(new[] { lod0, again }, results, "Baked again: its own texture is replaced");
+            Assert.AreEqual(1, (int)PanelField("resultIndex").GetValue(panel));
+            panel.Clear();
+        }
+
         [Test]
         public void ABakedTextureStaysWhenTheTabIsLeftUntilItsMeshIsNoLongerTheModels()
         {
