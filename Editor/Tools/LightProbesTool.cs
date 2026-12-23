@@ -382,7 +382,7 @@ namespace SashaRX.UnityMeshLab
         // The window is gone: nothing put off, a calculation's next part among it, starts any more.
         bool closed;
 
-        // A calculation is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
+        // A calculation or a look for rooms is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
         bool Calculating => run != null || calculateWaits;
 
         // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.

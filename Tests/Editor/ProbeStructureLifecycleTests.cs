@@ -216,6 +216,52 @@ namespace SashaRX.UnityMeshLab.Tests
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.Result, room.name);
         }
 
+        // Look for Rooms has the same two parts: the read of where the player can be is not thrown away because another tab's job
+        // holds the strip at its end.
+        [UnityTest]
+        public IEnumerator LookingForRoomsWaitsForAnotherTabsJob()
+        {
+            fixture.CreateRoom("Workshop_Found", Vector3.zero);
+            // The setup's own hierarchy changes are delivered before the read begins: a scene edited during it is rejected.
+            yield return null;
+            yield return null;
+            Physics.SyncTransforms();
+            ProbeStructureIntegrationFixture.Invoke(fixture.Tool, "FindRoomsAutomatically");
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            Assert.IsNotNull(fixture.Running, "The read of where the player can be is going on.");
+            var work = (IUvToolOwnWork)fixture.Tool;
+            var blocker = new UiJob("Another tab's work").InSlices("Holding the strip", OneStep);
+            Assert.IsTrue(blocker.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (fixture.Running != null)
+                {
+                    Assert.Less(clock.Elapsed.TotalSeconds, 180, "The read of where the player can be did not end.");
+                    yield return null;
+                }
+                for (int i = 0; i < 5; i++)
+                    yield return null;
+                Assert.IsTrue(work.OwnWorkInFlight, "It waits, and the strip shows that it does: "
+                    + ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+                Assert.AreSame(blocker, UiJob.Current);
+            }
+            finally
+            {
+                blocker.Cancel();
+                ProbeStructureIntegrationFixture.CompleteRead(blocker);
+            }
+            while (work.OwnWorkInFlight || fixture.Tool.Busy)
+            {
+                Assert.Less(clock.Elapsed.TotalSeconds, 180, "The rooms were not looked for after the other job.");
+                yield return null;
+            }
+            var read = ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "spaceRead");
+            Assert.IsNotNull(read, ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+            Assert.AreSame(read, ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "foundRoomsOf"), "The rooms were looked for in that read.");
+            Assert.IsNull(fixture.Result, "Nothing is calculated after it.");
+        }
+
         [Test]
         public void AreaEditedDuringTheReadIsDiscardedAndTheRetryUsesTheNewExclusion()
         {

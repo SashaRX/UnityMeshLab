@@ -291,15 +291,17 @@ namespace SashaRX.UnityMeshLab
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms are looked for in it. No probe was placed.", false);
                     state.step = (int)Step.Areas;
-                    Later(() => FindRooms(spaceRead));
+                    calculateWaits = true;
+                    Later(() => FindRoomsThenCalculate(null));
                 }
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
 
-        // The second part of Calculate, a job in the strip. Another tab may have started its own while the first part ran: the
-        // calculation waits for the end of that one, looking again every editor update, until its Cancel or the window's end.
+        // The second part of Calculate, and of Look for Rooms (calculated null: nothing is calculated after it), a job in the
+        // strip. Another tab may have started its own while the first part ran: this one waits for the end of that one, looking
+        // again every editor update, until its Cancel or the window's end.
         void FindRoomsThenCalculate(Dictionary<string, Bounds> calculated)
         {
             if (!calculateWaits)
@@ -310,10 +312,19 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             calculateWaits = false;
+            RequestRepaint?.Invoke();
+            if (calculated == null)
+            {
+                // An edit of the scene drops the read, another scene has other rooms to match them with.
+                if (spaceRead != null && spaceReadScene == SceneManager.GetActiveScene())
+                    FindRooms(spaceRead);
+                else
+                    SetStatus("The scene changed before the rooms could be looked for: look for them again.", false);
+                return;
+            }
             if (spaceRead == null)
             {
                 SetStatus(ChangedBeforeStart, false);
-                RequestRepaint?.Invoke();
                 return;
             }
             var scene = spaceReadScene;
