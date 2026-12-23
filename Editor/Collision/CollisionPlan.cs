@@ -346,7 +346,8 @@ namespace SashaRX.UnityMeshLab
                 decision.blocked = row.method == Method.Lod ? "A piece has no LOD of its own: set LOD on its mesh's row"
                     : "A piece has no collision mesh of its own in the model: set Keep Existing on its mesh's row";
             else if (target == Target.Dynamic && IsMesh(row.method))
-                decision.blocked = "A mesh collider that is not convex does not collide on a body that moves: choose Compound, Hull or Primitive, or set The Object to Stands Still";
+                // A piece is one lump: it is offered no Compound, which would make one shape of it as Hull does.
+                decision.blocked = $"A mesh collider that is not convex does not collide on a body that moves: choose {(facts.element ? "Hull" : "Compound, Hull")} or Primitive, or set The Object to Stands Still";
             else if (row.method == Method.Lod && row.lod >= facts.lods)
                 decision.blocked = facts.lods <= 1 ? "The part has no other LOD level" : $"The part has no LOD{row.lod}: its last is LOD{facts.lods - 1}";
             else if (row.method == Method.Keep && !facts.handMade && !facts.own)
