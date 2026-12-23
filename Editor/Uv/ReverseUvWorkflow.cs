@@ -144,6 +144,7 @@ namespace SashaRX.UnityMeshLab
                 // The preparation and the regrouping were awaited: publish only onto entries the context still holds.
                 ThrowIfDropped(groups.SelectMany(group => group));
                 int reportNode = 0;
+                uv2Runs++;
                 for (int level = 0; level < groups.Count; ++level)
                     for (int node = 0; node < groups[level].Count; ++node)
                     {
@@ -154,6 +155,7 @@ namespace SashaRX.UnityMeshLab
                         if (level == 0) entry.repackedMesh = result.meshes[level][node];
                         else entry.transferredMesh = result.meshes[level][node];
                         result.meshes[level][node] = null;
+                        entry.uv2Run = uv2Runs;
                         entry.repackedAtlasWidth = entry.repackedAtlasHeight = (uint)result.report.nodes[reportNode].AtlasSide(result.report);
                         entry.shellTransferResult = null; entry.validationReport = null;
                         entry.reverseTransferJson = json[reportNode++];

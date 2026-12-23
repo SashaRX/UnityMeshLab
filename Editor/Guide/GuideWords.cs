@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab
             ["The page about the tab shown."] = "Страница об открытой вкладке.",
             ["Lesson"] = "Урок",
             ["Lessons"] = "Уроки",
+            ["Start the lesson"] = "Начать урок",
             ["Pages"] = "Страницы",
             ["Take the job step by step: the lesson points at each control in the window."] = "Пройти работу по шагам: урок показывает в окне каждую нужную кнопку.",
             ["{0} min"] = "{0} мин",

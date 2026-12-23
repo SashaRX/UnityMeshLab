@@ -92,12 +92,18 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// What the tabs hold of the model that no file has yet, in words ("the new lightmap UVs (UV2 Transfer)"), for a
-        /// question asked before the model is read again or <paramref name="next"/> takes its place: the work of a tab that
-        /// goes on where the model goes is no part of it. Null when nothing would be lost.
+        /// question asked before <paramref name="next"/> takes the model's place: the work of a tab that goes on where the
+        /// model goes is no part of it. Null when nothing would be lost.
         /// </summary>
         internal string UnsavedWork(GameObject next = null) => NamesUnsaved?.Invoke(next);
 
-        /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: every tab lets go of its own.</summary>
+        /// <summary>
+        /// The work no file has yet that may go when <paramref name="files"/>, FBX files of the model, are imported again: also
+        /// a tab's on another object made of them. For a question on a click: it looks through that object's meshes.
+        /// </summary>
+        internal string UnsavedIn(IReadOnlyList<string> files) => NamesUnsavedIn?.Invoke(files);
+
+        /// <summary>The user chose <paramref name="next"/> over the work <see cref="UnsavedWork"/> names: the tabs let go of it, and of nothing else.</summary>
         internal void DropUnsavedWork(GameObject next) => DropsUnsaved?.Invoke(next);
 
         /// <summary>The saved UV2 of FBX files went (<see cref="SavedUv2Removal"/>); true: the model shown is made of them, and was read again.</summary>
@@ -105,6 +111,7 @@ namespace SashaRX.UnityMeshLab
 
         // Set by the window, which knows the tabs; null where a context has none (batch, tests).
         internal Func<GameObject, string> NamesUnsaved;
+        internal Func<IReadOnlyList<string>, string> NamesUnsavedIn;
         internal Action<GameObject> DropsUnsaved;
 
         // ── Settings (defaults from Project Settings > Mesh Lab) ──
@@ -649,9 +656,16 @@ namespace SashaRX.UnityMeshLab
 
         // A renderer a model without a LODGroup takes; root bounds the collision nodes looked for above it.
         internal static bool TakesNewUv2(MeshRenderer r, Transform root)
+            => r && r.enabled && r.gameObject.activeInHierarchy && IsStandaloneMesh(r, root);
+
+        /// <summary>
+        /// Whether a renderer, switched on or not, has a mesh and is neither a collision object nor inside a LODGroup;
+        /// <paramref name="root"/> bounds the collision nodes looked for above it.
+        /// </summary>
+        internal static bool IsStandaloneMesh(MeshRenderer r, Transform root)
         {
-            if (!r || !r.enabled || !r.gameObject.activeInHierarchy || UnderCollisionNode(r.transform, root)) return false;
-            if (r.GetComponentInParent<LODGroup>() != null) return false;
+            if (UnderCollisionNode(r.transform, root)) return false;
+            if (r.GetComponentsInParent<LODGroup>(true).Length > 0) return false;
             var mf = r.GetComponent<MeshFilter>();
             return mf != null && mf.sharedMesh != null && mf.sharedMesh.vertexCount > 0;
         }

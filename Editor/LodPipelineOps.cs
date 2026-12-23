@@ -935,6 +935,90 @@ namespace SashaRX.UnityMeshLab
                     if (!Mathf.Approximately(a[i], b[i])) return false;
                 return true;
             }
+
+            /// <summary>
+            /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
+            /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
+            /// free to the tab; destroying it would lose what the tab cannot generate again. The same for an object
+            /// with something else on it or below it in the Hierarchy: the LODGroup itself, a part of a level that stays,
+            /// a collider, a light. <paramref name="remade"/>: the generated objects of an earlier run that go too.
+            /// </summary>
+            static void RefuseUnsafeReplacement(LODGroup group, List<LOD> lods, int startLod, int count, IReadOnlyCollection<GameObject> remade)
+            {
+                var staying = RenderersOutside(lods, startLod, count);
+                var going = new HashSet<Renderer>();
+                for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
+                    if (lods[level].renderers != null) going.UnionWith(lods[level].renderers);
+                going.ExceptWith(staying);
+                foreach (var go in remade)
+                    if (go.TryGetComponent<Renderer>(out var made)) going.Add(made);
+                for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
+                {
+                    if (lods[level].renderers == null) continue;
+                    foreach (var renderer in lods[level].renderers)
+                        if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
+                            throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
+                                "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
+                    foreach (var renderer in lods[level].renderers)
+                    {
+                        if (renderer == null || !going.Contains(renderer)) continue;
+                        string held = WouldGoWith(group, renderer, going);
+                        if (held != null) throw new System.InvalidOperationException($"LOD{level}'s object '{renderer.name}' cannot be replaced: {held}");
+                    }
+                }
+                foreach (var go in remade)
+                {
+                    string held = go.TryGetComponent<Renderer>(out var made) ? WouldGoWith(group, made, going) : null;
+                    if (held != null) throw new System.InvalidOperationException($"'{go.name}', made here before, cannot be replaced: {held}");
+                }
+            }
+
+            // What goes with a level's object when a run replaces it, in the words of the refusal; null when nothing does.
+            static string WouldGoWith(LODGroup group, Renderer renderer, HashSet<Renderer> going)
+            {
+                const string Below = " stands on it or below it in the Hierarchy and would go with it. Move it out first, or start at a later level.";
+                if (group.transform.IsChildOf(renderer.transform)) return "the LODGroup" + Below;
+                foreach (var other in renderer.GetComponentsInChildren<Renderer>(true))
+                    if (!going.Contains(other)) return $"'{other.name}'" + Below;
+                // An object of a prefab is only switched off in its instance, with all it holds: the save switches it on again.
+                if (LodGroupUtility.OwnedByPrefab(renderer.gameObject)) return null;
+                foreach (var component in renderer.GetComponents<Component>())
+                    if (!(component is Transform || component is MeshFilter || component is MeshRenderer))
+                        return $"its {(component == null ? "missing script" : component.GetType().Name)} would go with it. Remove it first, or start at a later level.";
+                foreach (var below in renderer.GetComponentsInChildren<Transform>(true))
+                {
+                    // The object of another replaced renderer is looked at in its own turn, a node that only holds such objects is nothing itself.
+                    if (below == renderer.transform || below.TryGetComponent<Renderer>(out _)) continue;
+                    if (below.childCount == 0 || below.GetComponents<Component>().Length > 1) return $"'{below.name}'" + Below;
+                }
+                return null;
+            }
+
+            // The renderers shown at a level the run does not write.
+            static HashSet<Renderer> RenderersOutside(List<LOD> lods, int startLod, int count)
+            {
+                var renderers = new HashSet<Renderer>();
+                for (int level = 0; level < lods.Count; level++)
+                    if ((level < startLod || level >= startLod + count) && lods[level].renderers != null) renderers.UnionWith(lods[level].renderers);
+                return renderers;
+            }
+
+            /// <summary>
+            /// After a run the context's entries follow their levels to the slots they stand in now (<paramref name="slotNow"/>,
+            /// by the slot before). Those of a level made again go: they stand for objects no longer in the group, and with
+            /// them in the list the new level's would not be added.
+            /// </summary>
+            static void MoveEntries(UvToolContext ctx, int[] slotNow, int startLod, int count)
+            {
+                int Now(int slot) => slot < 0 || slot >= slotNow.Length ? slot : slotNow[slot];
+                var lods = ctx.LodGroup.GetLODs();
+                bool Shown(Renderer renderer, int slot) =>
+                    slot >= 0 && slot < lods.Length && lods[slot].renderers != null && System.Array.IndexOf(lods[slot].renderers, renderer) >= 0;
+                ctx.MeshEntries.RemoveAll(entry => entry.renderer == null || Now(entry.lodIndex) < 0 ||
+                    entry.lodIndex >= startLod && entry.lodIndex < startLod + count && !Shown(entry.renderer, Now(entry.lodIndex)));
+                foreach (var entry in ctx.MeshEntries) entry.lodIndex = Now(entry.lodIndex);
+                ctx.SourceLodIndex = System.Math.Max(0, Now(ctx.SourceLodIndex));
+            }
         }
 
         /// <summary>
@@ -1073,73 +1157,6 @@ namespace SashaRX.UnityMeshLab
             => lodLevel > 0 && lodLevel - 1 < plannedHeights.Length ? plannedHeights[lodLevel - 1] : 1;
 
         /// <summary>
-        /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
-        /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
-        /// free to the tab; destroying it would lose what the tab cannot generate again. The same for an object
-        /// with something else on it or below it in the Hierarchy: the LODGroup itself, a part of a level that stays,
-        /// a collider, a light. <paramref name="remade"/>: the generated objects of an earlier run that go too.
-        /// </summary>
-        static void RefuseUnsafeReplacement(LODGroup group, List<LOD> lods, int startLod, int count, IReadOnlyCollection<GameObject> remade)
-        {
-            var staying = RenderersOutside(lods, startLod, count);
-            var going = new HashSet<Renderer>();
-            for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
-                if (lods[level].renderers != null) going.UnionWith(lods[level].renderers);
-            going.ExceptWith(staying);
-            foreach (var go in remade)
-                if (go.TryGetComponent<Renderer>(out var made)) going.Add(made);
-            for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
-            {
-                if (lods[level].renderers == null) continue;
-                foreach (var renderer in lods[level].renderers)
-                    if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
-                        throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
-                            "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
-                foreach (var renderer in lods[level].renderers)
-                {
-                    if (renderer == null || !going.Contains(renderer)) continue;
-                    string held = WouldGoWith(group, renderer, going);
-                    if (held != null) throw new System.InvalidOperationException($"LOD{level}'s object '{renderer.name}' cannot be replaced: {held}");
-                }
-            }
-            foreach (var go in remade)
-            {
-                string held = go.TryGetComponent<Renderer>(out var made) ? WouldGoWith(group, made, going) : null;
-                if (held != null) throw new System.InvalidOperationException($"'{go.name}', made here before, cannot be replaced: {held}");
-            }
-        }
-
-        // What goes with a level's object when a run replaces it, in the words of the refusal; null when nothing does.
-        static string WouldGoWith(LODGroup group, Renderer renderer, HashSet<Renderer> going)
-        {
-            const string Below = " stands on it or below it in the Hierarchy and would go with it. Move it out first, or start at a later level.";
-            if (group.transform.IsChildOf(renderer.transform)) return "the LODGroup" + Below;
-            foreach (var other in renderer.GetComponentsInChildren<Renderer>(true))
-                if (!going.Contains(other)) return $"'{other.name}'" + Below;
-            // An object of a prefab is only switched off in its instance, with all it holds: the save switches it on again.
-            if (LodGroupUtility.OwnedByPrefab(renderer.gameObject)) return null;
-            foreach (var component in renderer.GetComponents<Component>())
-                if (!(component is Transform || component is MeshFilter || component is MeshRenderer))
-                    return $"its {(component == null ? "missing script" : component.GetType().Name)} would go with it. Remove it first, or start at a later level.";
-            foreach (var below in renderer.GetComponentsInChildren<Transform>(true))
-            {
-                // The object of another replaced renderer is looked at in its own turn, a node that only holds such objects is nothing itself.
-                if (below == renderer.transform || below.TryGetComponent<Renderer>(out _)) continue;
-                if (below.childCount == 0 || below.GetComponents<Component>().Length > 1) return $"'{below.name}'" + Below;
-            }
-            return null;
-        }
-
-        // The renderers shown at a level the run does not write.
-        static HashSet<Renderer> RenderersOutside(List<LOD> lods, int startLod, int count)
-        {
-            var renderers = new HashSet<Renderer>();
-            for (int level = 0; level < lods.Count; level++)
-                if ((level < startLod || level >= startLod + count) && lods[level].renderers != null) renderers.UnionWith(lods[level].renderers);
-            return renderers;
-        }
-
-        /// <summary>
         /// Puts a generated object under <paramref name="parent"/> where its source stands.
         /// The source's local position, rotation and scale are relative to its own parent, so
         /// they are taken there first and the object is then moved keeping its place: copied
@@ -1161,23 +1178,6 @@ namespace SashaRX.UnityMeshLab
             if (!UvProgress.CancelRequested && cancelled?.Invoke() != true) return;
             UvProgress.RequestCancel();
             throw new System.OperationCanceledException(CancellationMessage);
-        }
-
-        /// <summary>
-        /// After a run the context's entries follow their levels to the slots they stand in now (<paramref name="slotNow"/>,
-        /// by the slot before). Those of a level made again go: they stand for objects no longer in the group, and with
-        /// them in the list the new level's would not be added.
-        /// </summary>
-        static void MoveEntries(UvToolContext ctx, int[] slotNow, int startLod, int count)
-        {
-            int Now(int slot) => slot < 0 || slot >= slotNow.Length ? slot : slotNow[slot];
-            var lods = ctx.LodGroup.GetLODs();
-            bool Shown(Renderer renderer, int slot) =>
-                slot >= 0 && slot < lods.Length && lods[slot].renderers != null && System.Array.IndexOf(lods[slot].renderers, renderer) >= 0;
-            ctx.MeshEntries.RemoveAll(entry => entry.renderer == null || Now(entry.lodIndex) < 0 ||
-                entry.lodIndex >= startLod && entry.lodIndex < startLod + count && !Shown(entry.renderer, Now(entry.lodIndex)));
-            foreach (var entry in ctx.MeshEntries) entry.lodIndex = Now(entry.lodIndex);
-            ctx.SourceLodIndex = System.Math.Max(0, Now(ctx.SourceLodIndex));
         }
 
         static void RegisterNewLodEntries(UvToolContext ctx)

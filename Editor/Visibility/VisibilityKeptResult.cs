@@ -280,7 +280,9 @@ namespace SashaRX.UnityMeshLab
         internal const string WatchedKey = "MeshLab.Visibility.KeptResult.Watched", ChangeKey = "MeshLab.Visibility.KeptResult.Change";
 
         /// <summary>The tab shows a result and watches the scenes itself (it knows more of what its run read): this watch waits.</summary>
-        internal static bool TabWatches;
+        internal static bool TabWatches { get; private set; }
+
+        internal static void WatchedByTab(bool on) => TabWatches = on;
 
         /// <summary>
         /// The kept result is watched from here on, over a reload of the scripts too. change: what is known to have changed

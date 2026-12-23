@@ -79,8 +79,11 @@ namespace SashaRX.UnityMeshLab
             if (indices.Count == 1 || withoutLods.Count > 0) AddAll(plan.levels, indices.Count == 1 ? indices.Min : 0, withoutLods);
         }
 
-        // Short: it misses a level of the group from its first one on.
-        static bool IsShort<T>(SortedDictionary<int, List<T>> chain, SortedSet<int> indices)
+        /// <summary>
+        /// Whether a chain is short in a group of the levels <paramref name="indices"/>: it misses one of them from its first one
+        /// on. One with levels past the group's, or only from a later level on, is not.
+        /// </summary>
+        internal static bool IsShort<T>(SortedDictionary<int, List<T>> chain, SortedSet<int> indices)
         {
             int first = FirstIndex(chain);
             return indices.Any(i => i >= first && (!chain.TryGetValue(i, out var at) || at.Count == 0));

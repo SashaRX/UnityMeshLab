@@ -365,9 +365,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Fine-tuning ──
 
-        bool BakeTuningIsDefault => bakeMode == Defaults.device && intensity == Defaults.darkness && groundOffset == Defaults.groundOffset
+        bool BakeTuningIsDefault => bakeMode == Defaults.device && Mathf.Approximately(intensity, Defaults.darkness) && Mathf.Approximately(groundOffset, Defaults.groundOffset)
             && backfaceCulling == Defaults.skipBacks && cosineWeighted == Defaults.byAngle && binaryHit == Defaults.anyHit
-            && occluderModeIndex == Defaults.occluders && occluderRadiusMultiplier == Defaults.occluderRadius
+            && occluderModeIndex == Defaults.occluders && Mathf.Approximately(occluderRadiusMultiplier, Defaults.occluderRadius)
             && includeCollisionOccluders == Defaults.collisionOccludes;
 
         void ResetBakeTuning()
@@ -383,10 +383,10 @@ namespace SashaRX.UnityMeshLab
             includeCollisionOccluders = Defaults.collisionOccludes;
         }
 
-        bool AdjustIsDefault => faceAreaStrength == Defaults.faceArea && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
-            && topoBlurStr == Defaults.surfaceStrength && spatialBlurStr == Defaults.spaceStrength && spatialBlurRadius == Defaults.spaceRadius
+        bool AdjustIsDefault => Mathf.Approximately(faceAreaStrength, Defaults.faceArea) && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
+            && Mathf.Approximately(topoBlurStr, Defaults.surfaceStrength) && Mathf.Approximately(spatialBlurStr, Defaults.spaceStrength) && Mathf.Approximately(spatialBlurRadius, Defaults.spaceRadius)
             && topoCrossHardEdges == Defaults.crossHardEdges && topoCrossUvSeams == Defaults.crossUvSeams
-            && ppBrightness == Defaults.brightness && ppContrast == Defaults.contrast && matchLods == Defaults.matchLods;
+            && Mathf.Approximately(ppBrightness, Defaults.brightness) && Mathf.Approximately(ppContrast, Defaults.contrast) && matchLods == Defaults.matchLods;
 
         void ResetAdjust()
         {

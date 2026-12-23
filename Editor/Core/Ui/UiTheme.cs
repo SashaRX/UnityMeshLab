@@ -85,6 +85,15 @@ namespace SashaRX.UnityMeshLab
         internal const float SectionGap = 6f;
         /// <summary>Between rows of one section.</summary>
         internal const float RowGap = 2f;
+        /// <summary>Over the first line of a full-window tab's panes.</summary>
+        internal const float PaneTopGap = 4f;
+
+        // ── The settings of a tab beside the canvas ──
+        /// <summary>
+        /// The sidebar's width until the user drags it: a label and a field that holds the longest words of a choice
+        /// ("Ambient Occlusion") with its arrow.
+        /// </summary>
+        internal const float SidebarWidth = 330f;
 
         // ── The settings column of a full-window tab ──
         // A label and a field (150 + 180), a section's box and margins around them, and
@@ -255,7 +264,7 @@ namespace SashaRX.UnityMeshLab
         // ── The guide: its pane beside a tab, and what it points at in the tab ──
         internal const float GuideWidth = 340f, GuideMinWidth = 260f, GuideMaxWidth = 640f;
         /// <summary>A tab's body keeps this much beside the guide: its settings, the divider and a view wide enough for its UV | 3D switch.</summary>
-        internal const float GuideLeaves = 300f + SplitWidth + 200f;
+        internal const float GuideLeaves = SidebarWidth + SplitWidth + 200f;
         internal const float GuidePadding = 8f;
         internal const int GuideTitleFontSize = 15, GuideHeadingFontSize = 12;
         /// <summary>A link's words, readable on both skins.</summary>

@@ -504,7 +504,6 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        /// <summary>Asks the job to stop. The stage in flight ends at its next safe point; Then gets Cancelled.</summary>
         // Holds of Cancel (HoldCancel) open now, and whether a Cancel waits for the last to end.
         int cancelHolds;
         bool cancelWaiting;
@@ -561,6 +560,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>Asks the job to stop. The stage in flight ends at its next safe point; Then gets Cancelled.</summary>
         internal void Cancel()
         {
             if (!IsRunning || cancelRequested || stall != null) return;

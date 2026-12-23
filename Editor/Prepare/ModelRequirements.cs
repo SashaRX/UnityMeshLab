@@ -174,7 +174,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>One check as the settings list it: its name, its level, the limit it holds to.</summary>
         internal sealed class Row
         {
-            internal string Group { get; }
+            /// <summary>The heading it stands under.</summary>
+            internal string Heading { get; }
 
             /// <summary>Its name in the settings, and on a report's line (<see cref="PrepareLine.check"/>).</summary>
             internal string Check { get; }
@@ -185,10 +186,10 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The numbers the check holds to, with their units.</summary>
             internal IReadOnlyList<Limit> Limits { get; }
 
-            internal Row(string group, string check, Func<ModelRequirements, RequirementLevel> get,
+            internal Row(string heading, string check, Func<ModelRequirements, RequirementLevel> get,
                 Action<ModelRequirements, RequirementLevel> set, params Limit[] limits)
             {
-                Group = group; Check = check; Get = get; Set = set; Limits = limits;
+                Heading = heading; Check = check; Get = get; Set = set; Limits = limits;
             }
         }
 

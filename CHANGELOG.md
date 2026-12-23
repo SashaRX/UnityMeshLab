@@ -93,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The UV quality mark of the canvas names its parts in plain words.
 - Export New FBX: the dialog has the button's name, and the file it offers is named by what it holds (Crate_collision.fbx).
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
-- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. A single level is hidden only below 1 % of the screen, before below half of it.
+- Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on, a second copy of a LOD that is drawn stays off. A single level is hidden only below 1 % of the screen, before below half of it.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
 - 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
@@ -194,7 +194,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Overwrite FBX keeps the importer's remap of a material named Lit or No Name while the model shows its material.
 - A tab that is not shown because another tab has its id is named in the Console.
 - Overwrite FBX writes the lightmap UV that Mesh Lab keeps beside a model into its file also when the model is imported with Read/Write off. It said there was nothing to save, and Remove Saved UV2 then deleted the only copy.
-- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not.
+- A save of a new UV2 no longer drops the new UV2 of meshes that were unticked after it was made: every mesh with a new UV2 is saved, ticked or not. Where several objects show one mesh of the FBX, the UV2 made last for it is saved, whichever of them is ticked, and LOD Setup's check before a save looks at the same meshes the save writes.
+- UV2 Transfer: on a model of one mesh a run no longer drops the unsaved new UV2 of a LOD that is not ticked.
 - Try UV2 on the Model and a sidecar save no longer turn Generate Lightmap UVs off with no way back: the setting is remembered and put back with the others.
 - UV2 Transfer: another LODGroup put into the field no longer leaves the old one held on one LOD in the Scene view.
 - UV2 Transfer: resetting a model's UV2, in the tab or in the canvas toolbar, no longer deletes its saved collision, the collision plan and the tool settings.
@@ -213,12 +214,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Setup: **Open Prefab** and **Back to Scene** in place of a tick that could not be set.
 - LOD Setup: meshes that could not be read are named in the Edges and Problems previews and in the checks, never passed over as clean.
 - LOD Setup, Normalize: mesh colliders move with their meshes, a collider it would move or resize turns the button off with the object named, and one Undo brings back every mesh. Names with a dash or a space before LOD, or a number after it (`Crate_LOD1.001`), are read as LOD names.
+- LOD Setup, Normalize; Cleanup, Fix Scene: a part left out of the LODGroup for its fewer LODs, or a mesh without LODs, stays out and is drawn at every distance. It was put back into its few levels and was gone at the others. A mesh of a LODGroup further down stays in that one alone, and the last LOD a part repeats is kept beside another model's part of the same name.
+- Add LODGroup and Create LODGroup: LODs placed side by side as models of their own (Crate_LOD0.fbx, Crate_LOD1.fbx) are the levels of one part. LOD0 was left out, drawn at every distance.
+- LOD Setup: Normalize is off, with the reason, when it would move a light, a reflection probe, an audio source, a particle system or another component that acts where it stands.
 - LOD Setup, Check before Saving: finds an object of a level with an empty MeshFilter, and empty material slots while a preview is on.
 - Cleanup: Mesh Attributes starts from the channels of the model shown, not of the one before it, and says which channels Apply removes from how many meshes.
 - Cleanup: the import settings found on one model are cleared when another is selected.
 - Cleanup: no longer reports what no fix could keep: Unity's " (1)" after a copy's name, normals on the collision meshes of a model file, a collision mesh the root's collider already uses.
 - Cleanup: Fix Scene keeps the LOD distances when the number of levels stays.
 - Cleanup, Fix Scene: LOD0 is no longer emptied when it is the root's own mesh or an object without _LOD0 in its name; what a level shows without a number stays there. A model laid out so is no finding any more.
+- Cleanup, Fix Scene: a new LOD of a part, in no level yet, is put into its level and switched on. Its line said that Fix deletes it, and Fix did so before it filled the levels; deleting it now waits for a tick.
 - Cleanup, Fix Colliders: a collision object is deleted as a copy only when it has the same shape in the same place; before, two objects sharing one mesh at two places, or two hulls of nearly the same size, lost one. Each place gets its own collider, and a `_COL_Hull{N}` a convex one.
 - Cleanup, Material slots: only the ticked pair of slots is joined and never empty ones. On an FBX's mesh the line has no fix, since Overwrite FBX refused the whole file after it.
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
@@ -281,7 +286,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Visibility: a result goes out of date when a model, prefab or mesh is imported or deleted, when scenes are opened or closed (also during the calculation), when an invisible wall is turned off or changes its layer, when a collider or NavMesh component is removed, and when a rename makes or unmakes a door.
 - Visibility: a script changed during a calculation no longer costs its result; the scripts reload once the result is written.
 - Visibility: the message after a cancelled read of the places names the Read Again button.
-- Diagnostics: a sweep runs every cell with the same settings but for the ones it varies, asks before unsaved lightmap UVs go, and leaves the settings of UV2 Transfer as they were, also when that tab is opened meanwhile. A benchmark puts the models' import settings back, and a run that gave no result is said.
+- Diagnostics: a sweep runs every cell with the same settings but for the ones it varies, asks before unsaved lightmap UVs go, and leaves the settings of UV2 Transfer as they were, also when that tab is opened meanwhile. A benchmark puts the models' import settings back, but for a model shown in the window, which it names, and a run that gave no result is said.
 - Menu: the check of meshes edited outside Unity counted a mesh it could not read as a good one; it says now how many it could not check.
 - Light Probes, rooms: a room is walked where the player gets to. With **Rooms from the geometry** on, Calculate reads the player's space first, and each room's walk now starts in every part of the room the player reaches there and in none he does not: of a row of stalls read as one room the open ones get probes and the locked ones none, and a facade's ledge or a garage behind a shut door, read as a room from the scene's structure alone, is no place of the player's (a room the level names that the read reaches no part of is walked as before). A room of several compartments behind one front has its air in each of them, not in one.
 - Light Probes, rooms: a room that stands on the ground is walked. A tent on the street's asphalt, or a canopy round a pavement, has walls and a roof and no floor of its own, and its air was read as having no floor: the room got no volume and "no place to start from inside its box", so no probes. Where a room's roof stands over ground that is no architecture, and over next to no floor of its own, the air between that ground and the roof is the room's. A building keeps its floor: the ground under its eaves stays outside. A room that is several compartments behind one front (a row of stalls) is walked from the compartment its air is found in; the walk started in the next one, at the same height, and reached nothing.

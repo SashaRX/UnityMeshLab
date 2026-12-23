@@ -45,12 +45,30 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A box's title as a fold, inside the box; open, the body under it.</summary>
         static bool BoxFold(string key, GUIContent header, bool open, Action body)
         {
-            bool now = EditorGUILayout.Foldout(open, header, true, BoxTitleStyle);
+            bool now = Foldout(open, header, BoxTitleStyle);
             int title = UiLandmarks.MarkLast(header.text, header.tooltip);
             UiFolds.Set(key, now);
             if (now) body();
             UiLandmarks.Ends(title);
             return now;
+        }
+
+        /// <summary>
+        /// A fold's header, a click anywhere on it. Unity draws the words of its own only as far as a field's label
+        /// goes (<see cref="EditorGUIUtility.labelWidth"/>) and cuts the rest: these take the whole of <paramref name="row"/>.
+        /// </summary>
+        internal static bool Foldout(Rect row, bool open, GUIContent header, GUIStyle style)
+        {
+            float label = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = Mathf.Max(1f, row.width);
+            try { return EditorGUI.Foldout(row, open, header, true, style); }
+            finally { EditorGUIUtility.labelWidth = label; }
+        }
+
+        static bool Foldout(bool open, GUIContent header, GUIStyle style)
+        {
+            float least = EditorGUIUtility.fieldWidth, line = EditorGUIUtility.singleLineHeight;
+            return Foldout(GUILayoutUtility.GetRect(least, least, line, line, style, GUILayout.ExpandWidth(true)), open, header, style);
         }
 
         static GUIStyle boxTitleStyle, headerStyle;
@@ -97,7 +115,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A fold; closed, its header carries the summary of what is inside.</summary>
         internal static bool Fold(ref bool open, string title, string summary = null)
         {
-            open = EditorGUILayout.Foldout(open, Header(title, summary, open), true, HeaderStyle);
+            open = Foldout(open, Header(title, summary, open), HeaderStyle);
             int mark = UiLandmarks.MarkLast(title);
             if (!open) UiLandmarks.Ends(mark);
             return open;
@@ -138,8 +156,7 @@ namespace SashaRX.UnityMeshLab
                 int mark;
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    now = EditorGUILayout.Foldout(open, Header(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open),
-                        true, BoxTitleStyle);
+                    now = Foldout(open, Header(BoxText(title, isDefault, open), open ? null : summary?.Invoke(), open), BoxTitleStyle);
                     mark = UiLandmarks.MarkLast(title);
                     DefaultsButton(isDefault, reset);
                 }
@@ -178,10 +195,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                open = EditorGUILayout.Foldout(open, TuningText(isDefault), true, HeaderStyle);
+                open = Foldout(open, new GUIContent(TuningText(isDefault)), HeaderStyle);
                 int title = UiLandmarks.MarkLast(TuningTitle, TuningHelp);
                 if (!open) UiLandmarks.Ends(title);
-                GUILayout.FlexibleSpace();
                 DefaultsButton(isDefault, reset, blockedBy);
             }
             return open;
@@ -203,7 +219,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Debug(ref bool open, string title = DebugTitle)
         {
             if (!DebugUi.Enabled) return false;
-            open = EditorGUILayout.Foldout(open, title, true, HeaderStyle);
+            open = Foldout(open, new GUIContent(title), HeaderStyle);
             if (open) DebugUi.Banner();
             return open;
         }

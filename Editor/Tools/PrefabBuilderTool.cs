@@ -371,8 +371,8 @@ namespace SashaRX.UnityMeshLab
                     pendingNames.Remove(id);
         }
 
-        const string NormalizeTooltip = "With no _LOD ending on any child, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
-            "Else only adds the ending to those without: their level in the LODGroup, or _LOD0. " +
+        const string NormalizeTooltip = "With no _LOD ending on any mesh of the levels, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
+            "Else only adds the ending to those without: their level in the LODGroup. A mesh in no level stays as it is, drawn at every distance. " +
             "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
             "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
             "else each is half of the one before. Changes the object in the scene only. One Undo step.";
@@ -380,7 +380,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Why Normalize cannot put every placement under <paramref name="root"/> into the meshes, with the object named; null
         /// when it can. It bakes the meshes right under the root, with the mesh colliders on them, and sets their placement,
-        /// and the root's scale, back to nothing: whatever else hangs on one of those would move or change its size.
+        /// and the root's scale, back to nothing: another collider, an object or a component that acts where it stands
+        /// (<see cref="ActsWhereItStands"/>) on one of those would move or change its size.
         /// </summary>
         internal static string NormalizeBlockedBy(Transform root)
         {
@@ -396,12 +397,30 @@ namespace SashaRX.UnityMeshLab
                         return $"'{child.GetChild(0).name}' stands under '{child.name}' and would move when that object's placement goes into its mesh. " +
                                "Put it directly under the root first.";
                     if (KeepsPlacement(child.gameObject) is string atChild) return atChild;
+                    if (HasPlacement(child) && ActsWhereItStands(child) is string component)
+                        return $"'{child.name}' has a {component}, which would move: a placement goes only into meshes. " +
+                               "Put it on an empty object of its own under the root first.";
                 }
                 if (!mesh && rootScaled && (child.childCount > 0 || child.localPosition != Vector3.zero || child.GetComponent<Renderer>() != null
                     || child.GetComponent<Collider>() != null))
                     return $"The root's scale cannot go into '{child.name}': it is no mesh right under the root, and it would change its size or place. " +
                            "Set the root's scale to 1 first.";
             }
+            return null;
+        }
+
+        // By name: the package needs none of the modules they come from.
+        static readonly HashSet<string> PlacedComponents = new HashSet<string>
+        {
+            "Light", "ReflectionProbe", "LightProbeGroup", "AudioSource", "ParticleSystem", "NavMeshObstacle", "LODGroup",
+        };
+
+        // The first component on an object that acts at the object's place, by its name in the Inspector; null for none.
+        static string ActsWhereItStands(Transform t)
+        {
+            foreach (var component in t.GetComponents<Component>())
+                if (component != null && PlacedComponents.Contains(component.GetType().Name))
+                    return ObjectNames.NicifyVariableName(component.GetType().Name);
             return null;
         }
 
@@ -474,6 +493,7 @@ namespace SashaRX.UnityMeshLab
                     newMr.receiveShadows = rootMr.receiveShadows;
                     GameObjectUtility.SetStaticEditorFlags(lod0Child,
                         GameObjectUtility.GetStaticEditorFlags(root.gameObject));
+                    LodHierarchy.Replace(ctx.LodGroup, rootMr, newMr, "Move Root Mesh");
                     Undo.DestroyObjectImmediate(rootMr);
                 }
                 Undo.DestroyObjectImmediate(rootMf);
@@ -499,19 +519,27 @@ namespace SashaRX.UnityMeshLab
                 // Children with same or similar polycount are in the same LOD tier.
                 meshChildren.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
 
-                // If children already have valid _LOD{N} suffixes, just ensure suffix is correct
-                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name));
+                // If meshes already have valid _LOD{N} suffixes, here or on a level's mesh in a group container, just ensure suffix
+                // is correct. One further down that is in no level says nothing about the levels here.
+                var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
+                bool hasExistingLodNames = meshChildren.Any(m => MeshNaming.HasLodSuffix(m.t.name))
+                    || byName.Values.Any(level => level.Exists(r => r.transform != root && MeshNaming.HasLodSuffix(r.name)));
 
                 if (hasExistingLodNames)
                 {
                     // Multi-mesh LODs: preserve names, only fix missing LOD suffix.
                     // Don't renumber — existing suffixes reflect the intended LOD level.
-                    // Without a suffix: the level the LODGroup shows it at, LOD0 when it shows it at none.
-                    var byName = LodHierarchy.LevelsByName(ctx.LodGroup, recursive: true);
+                    // Without a suffix: the level the LODGroup shows it at. One it shows at none is drawn at every distance and
+                    // stays so, unless it is the LOD0 of a part with other LODs; an empty LODGroup takes them all as LOD0.
+                    var parts = LodHierarchy.PartsShown(ctx.LodGroup);
+                    bool empty = parts.Count == 0;
+                    parts.UnionWith(meshChildren.Where(m => MeshNaming.HasLodSuffix(m.t.name)).Select(m => LodHierarchy.PartOf(m.t, root)));
                     foreach (var (t, _) in meshChildren)
                     {
                         if (MeshNaming.HasLodSuffix(t.name)) continue;
-                        int level = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).DefaultIfEmpty(0).First();
+                        var shownAt = byName.Where(kv => kv.Value.Any(r => r.transform == t)).Select(kv => kv.Key).ToList();
+                        if (shownAt.Count == 0 && !empty && !parts.Contains(LodHierarchy.PartOf(t, root))) continue;
+                        int level = shownAt.DefaultIfEmpty(0).First();
                         Undo.RecordObject(t.gameObject, "Add LOD Suffix");
                         t.name = MeshNaming.LodName(t.name, level);
                     }
@@ -855,7 +883,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e.include && e.originalMesh != null);
+        public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e != null && e.TakenBySave && e.originalMesh != null);
         public void BeforeAssetWrite() => preview?.Restore();
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);
@@ -950,8 +978,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUILayout.LabelField($"LOD{li}", EditorStyles.boldLabel, GUILayout.Width(UiTheme.SmallLabelWidth));
-                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Count(meshes, "mesh", "meshes")}, {triangles:N0} tris",
-                        $"{Count(meshes, "mesh", "meshes")}, {vertices:N0} vertices, {triangles:N0} triangles in this level."),
+                EditorGUILayout.LabelField(new GUIContent(meshes == 0 ? "empty" : $"{Meshes(meshes)}, {triangles:N0} tris",
+                        $"{Meshes(meshes)}, {vertices:N0} vertices, {triangles:N0} triangles in this level."),
                     EditorStyles.miniLabel, GUILayout.MinWidth(UiTheme.NumberWidth));
 
                 // LOD0 is what the others are made from.
@@ -1043,6 +1071,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static string Count(int n, string one, string many) => n == 1 ? "1 " + one : $"{n:N0} {many}";
+        static string Meshes(int n) => Count(n, "mesh", "meshes");
 
         // The prefab on its own: a change made there has Undo, unlike one saved into the prefab from the scene.
         void DrawPrefabMode()
@@ -1412,7 +1441,7 @@ namespace SashaRX.UnityMeshLab
         void DrawMeshInfo()
         {
             if (ctx.MeshEntries == null || ctx.MeshEntries.Count == 0) return;
-            if (!Section("MeshInfo", "Mesh Sizes", false, Count(ctx.MeshEntries.Count, "mesh", "meshes"))) return;
+            if (!Section("MeshInfo", "Mesh Sizes", false, Meshes(ctx.MeshEntries.Count))) return;
 
             int lodCount = ctx.LodCount;
             for (int li = 0; li < lodCount; li++)
@@ -1429,7 +1458,7 @@ namespace SashaRX.UnityMeshLab
                     totalTris += MeshHygieneUtility.GetTriangleCount(m);
                 }
 
-                UiStatus.Note($"LOD{li}: {Count(entries.Count, "mesh", "meshes")}, {totalVerts:N0} vertices, {totalTris:N0} triangles");
+                UiStatus.Note($"LOD{li}: {Meshes(entries.Count)}, {totalVerts:N0} vertices, {totalTris:N0} triangles");
             }
         }
 
@@ -1474,13 +1503,13 @@ namespace SashaRX.UnityMeshLab
         void DrawUnreadMeshes()
         {
             if (unreadMeshes.Count == 0) return;
-            UiStatus.Line(UiState.Warning, $"{Count(unreadMeshes.Count, "mesh", "meshes")} not checked: {string.Join(", ", unreadMeshes)}. " +
+            UiStatus.Line(UiState.Warning, $"{Meshes(unreadMeshes.Count)} not checked: {string.Join(", ", unreadMeshes)}. " +
                 "Turn on Read/Write in the FBX's import settings.", "Unity gave no access to the points and faces of these meshes.");
         }
 
         void DrawEdgeReportSection()
         {
-            if (!Section("EdgeReport", "Edges Found", true, Count(edgeReports.Count, "mesh", "meshes"))) return;
+            if (!Section("EdgeReport", "Edges Found", true, Meshes(edgeReports.Count))) return;
 
             foreach (var er in edgeReports)
             {
@@ -1551,7 +1580,7 @@ namespace SashaRX.UnityMeshLab
         void DrawProblemSummarySection()
         {
             if (!Section("Problems", "Problems Found", true,
-                    problemSummaries.Count == 0 && unreadMeshes.Count == 0 ? "none" : Count(problemSummaries.Count, "mesh", "meshes"))) return;
+                    problemSummaries.Count == 0 && unreadMeshes.Count == 0 ? "none" : Meshes(problemSummaries.Count))) return;
 
             DrawUnreadMeshes();
             if (problemSummaries.Count == 0)

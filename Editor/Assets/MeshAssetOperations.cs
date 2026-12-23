@@ -178,9 +178,11 @@ namespace SashaRX.UnityMeshLab
             bool MadeBefore(string path, Mesh mesh) => persistent
                 ? SidecarStore.Load(path)?.FindRobust(mesh.name, MeshFingerprint.Compute(mesh)) != null
                 : tried[path].Any(entry => entry.meshName == mesh.name);
-            foreach (var e in ctx.MeshEntries)
+            var taken = MeshInstances.SaveTakes(ctx.MeshEntries);
+            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(taken);
+            foreach (var e in taken)
             {
-                if (!e.TakenBySave) continue;
+                if (withoutPlace.Contains(e)) continue;
                 Mesh resultMesh = GetResultMesh(e);
                 if (resultMesh == null) continue;
 
@@ -611,7 +613,7 @@ namespace SashaRX.UnityMeshLab
             /// there: what a tab counts as saved.
             /// </summary>
             internal readonly List<string> saved = new List<string>();
-            internal int Reached => written.Count + unfinished.Count + upToDate.Count;
+            internal int FilesReached => written.Count + unfinished.Count + upToDate.Count;
         }
 
         /// <summary>The last tab save's end; read it where the save says it is over.</summary>
@@ -726,14 +728,14 @@ namespace SashaRX.UnityMeshLab
                 RestoreAllPreviews();
                 handedOff = RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
                 {
-                    int reachedBefore = end.Reached;
+                    int reachedBefore = end.FilesReached;
                     bool ok = SaveToolFile(chosen[i]);
                     if (ok)
                     {
                         written.Add(chosen[i].source);
                         end.written.Add(string.IsNullOrEmpty(chosen[i].output) ? chosen[i].source : chosen[i].output);
                     }
-                    if (end.Reached > reachedBefore) end.saved.Add(chosen[i].source);
+                    if (end.FilesReached > reachedBefore) end.saved.Add(chosen[i].source);
                     return ok;
                 }, (okCount, reached) =>
                 {
@@ -1110,6 +1112,9 @@ namespace SashaRX.UnityMeshLab
         // Named as the button that opens it.
         const string NewFileTitle = "Export New FBX";
 
+        // The ending of a new file's name when no one kind of change gives it.
+        const string AnyChange = "_new";
+
         /// <summary>What a new file's name says it holds: Crate_uv.fbx, Crate_vcolor.fbx, Crate_collision.fbx.</summary>
         internal static string NewFileSuffix(FbxExportIntent intent)
         {
@@ -1118,9 +1123,6 @@ namespace SashaRX.UnityMeshLab
             if ((intent & FbxExportIntent.Collision) != 0) return "_collision";
             return (intent & FbxExportIntent.Normals) != 0 ? "_normals" : AnyChange;
         }
-
-        // The ending of a new file's name when no one kind of change gives it.
-        const string AnyChange = "_new";
 
         /// <summary>
         /// The same for the full save, which writes whatever the model has: by the channels it found changed, else by the
@@ -1673,8 +1675,8 @@ namespace SashaRX.UnityMeshLab
         // delegates per group to the isolated channel re-save (atomic write, nothing but the
         // intended channels touched; Materials or Collision in it is refused). The hub's All edits the FBX document
         // (channels plus generated LODs, sidecar collision and edited faces as nodes next to
-        // their source). Other wide intents (LOD Setup's explicit Hierarchy / LodGroup)
-        // are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
+        // their source). Other wide intents (Hierarchy or LodGroup named by a caller outside the package:
+        // no tab passes them, LOD Setup saves with All) are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
         // child pruning, hierarchy normalisation, collision injection from the sidecar.
         // The mechanics live in FbxExport; the policy — dialogs, backups, importer lock,
         // sidecar storage, relink, what to refresh — stays here.
@@ -2855,9 +2857,10 @@ namespace SashaRX.UnityMeshLab
         List<MeshUv2Entry> BuildSidecarEntriesForExport(List<(MeshEntry entry, Mesh resultMesh)> entries)
         {
             var sidecarEntries = new List<MeshUv2Entry>();
+            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(entries.Select(p => p.entry));
             foreach (var (e, resultMesh) in entries)
             {
-                if (resultMesh == null) continue;
+                if (resultMesh == null || withoutPlace.Contains(e)) continue;
                 if (!TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
                     continue;
 

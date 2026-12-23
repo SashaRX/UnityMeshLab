@@ -65,8 +65,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawHeaderSwitches()
         {
-            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp) | UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp))
-                SceneView.RepaintAll();
+            bool switched = UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp);
+            switched |= UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp);
+            if (switched) SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
                 OpenSceneRules();
         }

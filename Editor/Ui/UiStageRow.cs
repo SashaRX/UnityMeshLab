@@ -107,7 +107,7 @@ namespace SashaRX.UnityMeshLab
             var title = new Rect(x, row.y, Mathf.Max(0f, row.xMax - x), row.height);
             bool open = UiFolds.Get(key, openByDefault);
             using (new EditorGUI.DisabledScope(switchable && !enabled))
-                open = EditorGUI.Foldout(title, open, new GUIContent(HeaderText(stage), stage.Tooltip), true, EditorStyles.foldoutHeader);
+                open = UiSection.Foldout(title, open, new GUIContent(HeaderText(stage), stage.Tooltip), EditorStyles.foldoutHeader);
             int mark = UiLandmarks.Mark(stage.Title, stage.Tooltip, row);
             if (!open || !enabled) UiLandmarks.Ends(mark);
             UiFolds.Set(key, open);
