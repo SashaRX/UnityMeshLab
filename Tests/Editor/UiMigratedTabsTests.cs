@@ -92,6 +92,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",
+            // The FBX files of a group of models, each with its tick, in Hierarchy Mode.
+            "Editor/Framework/FbxSaveSelection.cs",
             // LOD Setup.
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",

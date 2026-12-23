@@ -126,7 +126,6 @@ namespace SashaRX.UnityMeshLab
         bool hierarchyEntriesBuilt;
         bool hierarchyEntriesFoldout = true;
         Vector2 hierarchyEntriesScroll;
-        bool fbxOverwriteFoldout = true;
         Vector2 fbxOverwriteScroll;
         Dictionary<string, bool> fbxOverwriteMap = new Dictionary<string, bool>();
         int listVisibleRows = 8;
@@ -610,7 +609,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
             }
-            listVisibleRows = UiFields.IntSlider("Rows", "Rows shown before the list scrolls: the Meshes and Overwrite FBX lists.",
+            listVisibleRows = UiFields.IntSlider("Rows", "Rows shown before the list scrolls: the Meshes and FBX Files lists.",
                 listVisibleRows, 3, 30);
 
             float listHeight = Mathf.Min(hierarchyEntries.Count, listVisibleRows) * UiTheme.RowHeight + UiTheme.RowGap * 2f;
@@ -1333,7 +1332,7 @@ namespace SashaRX.UnityMeshLab
         // Per-FBX overwrite picker for Hierarchy Mode. Lists each unique FBX
         // referenced by hierarchyEntries; only checked files get rewritten.
         void DrawFbxOverwritePicker()
-            => FbxSaveSelection.Draw(hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteFoldout, ref fbxOverwriteScroll, listVisibleRows);
+            => FbxSaveSelection.Draw("VertexColors.FbxFiles", hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
             !OnTextures && HoldsSaveResult && ActiveEntries().Any(IsSaveEntry);
