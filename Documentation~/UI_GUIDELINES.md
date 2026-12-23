@@ -29,7 +29,7 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
 | `UiToolbar` | The controls of a toolbar over or under a view (the hub's canvas bars): `Button`, `Toggle`, `Pick` (one of several), `Popup`, `Bar` (a value dragged along a bar); each takes its tooltip and is found by the guide |
-| `UiLandmarks` | Where each control stands in the window now, by the words on it: what the guide points at and explains. The helpers of the layer mark what they draw; a tab calls `Mark` / `MarkLast` only for a control it draws by hand |
+| `UiLandmarks` | Where each control stands in the window now, by the words on it: what the guide points at and explains. The helpers of the layer mark what they draw; a tab calls `Mark` / `MarkLast` only for a control it draws by hand, and `Ends` after what stands inside a title it draws by hand |
 | `UiLater` | Work put off until the current event is over, run at the editor's next update (`Run`, `RunOnce`, `Cancel`). Never `EditorApplication.delayCall` for work a user waits for: Unity holds it back while its window is not in focus |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 

@@ -26,6 +26,7 @@ namespace SashaRX.UnityMeshLab
         UiLandmark? underPointer;
         // What the lesson points at: the control found, and since when.
         string pointedKey;
+        bool pointedReached;
         GuideStep pointedStep;
         double pointedAt;
         bool revealed;
@@ -56,7 +57,7 @@ namespace SashaRX.UnityMeshLab
         {
             SetGuide(true);
             Guide.StopLesson();
-            Guide.ShowPage(page);
+            Guide.ShowPage(page, ActiveTool?.ToolId);
         }
 
         /// <summary>Opens the guide with a lesson in it.</summary>
@@ -95,7 +96,18 @@ namespace SashaRX.UnityMeshLab
             if (guideOpen) UiLandmarks.PressedNow += OnControlPressed;
         }
 
-        void OnControlPressed(string key) => guide?.Run?.Pressed(key, EditorApplication.timeSinceStartup);
+        // Closing the window: nothing of it is told about controls any more, and nothing is marked for it.
+        void ForgetGuide()
+        {
+            UiLandmarks.PressedNow -= OnControlPressed;
+            UiLandmarks.Begin(false, default);
+        }
+
+        void OnControlPressed(string key, Vector2? at)
+        {
+            var run = guide?.Run;
+            if (run != null && UiLandmarks.IsPressOf(UiLandmarks.Shown, run.Step.Target, key, at)) run.Pressed(key, EditorApplication.timeSinceStartup);
+        }
 
         // Holds the lesson's step against the window: a step done by what the user did brings the next one.
         void LookAtLesson()
@@ -103,7 +115,7 @@ namespace SashaRX.UnityMeshLab
             var run = guide.Run;
             if (run == null) return;
             bool found = UiLandmarks.Find(UiLandmarks.Shown, run.Step.Target, out _, out bool reached);
-            run.Look(new GuideSight
+            bool moved = run.Look(new GuideSight
             {
                 Tab = ActiveTool?.ToolId,
                 Model = ctx.MeshEntries != null && ctx.MeshEntries.Count > 0,
@@ -111,6 +123,7 @@ namespace SashaRX.UnityMeshLab
                 Target = found && reached,
                 Time = EditorApplication.timeSinceStartup,
             });
+            if (moved) guide.BackToLesson();
         }
 
         bool AnyToolWorking()
@@ -153,11 +166,14 @@ namespace SashaRX.UnityMeshLab
             var run = guideOpen ? guide?.Run : null;
             if (run == null) { pointedKey = null; pointedStep = null; return; }
             var path = PathOf(run.Step, out bool elsewhere);
-            if (!UiLandmarks.Find(UiLandmarks.Shown, path, out var target, out bool reached)) { pointedKey = null; return; }
+            int mark = UiLandmarks.Find(UiLandmarks.Shown, path, out bool reached);
+            if (mark < 0) { pointedKey = null; return; }
+            var target = UiLandmarks.Shown[mark];
             double now = EditorApplication.timeSinceStartup;
-            if (pointedKey != target.Key || pointedStep != run.Step)
+            if (pointedKey != target.Key || pointedReached != reached || pointedStep != run.Step)
             {
                 pointedKey = target.Key;
+                pointedReached = reached;
                 pointedStep = run.Step;
                 pointedAt = now;
                 revealed = false;
@@ -165,7 +181,7 @@ namespace SashaRX.UnityMeshLab
             if (!target.OnScreen)
             {
                 // Scrolled in once for a step; after that the user may scroll it away.
-                if (!revealed) UiLandmarks.Reveal(target.Key);
+                if (!revealed) UiLandmarks.Reveal(mark);
                 revealed = true;
                 return;
             }

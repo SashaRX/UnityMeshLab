@@ -64,6 +64,9 @@ namespace SashaRX.UnityMeshLab
         bool reapplyPreview;        // re-apply the preview once the entries list the newly selected model/LOD
         int preferredUvChannel = 1; // the channel the user picked; a LOD switch returns to it when the LOD has it
         Vector2 viewportSpotPointer;
+        // Where the left button went down over the 3D view with Spot on: it comes up there for a click, elsewhere for a turn.
+        Vector2? viewportSpotPress;
+        const float SpotClickSlop = 4f;
         bool viewportSpotPointerValid, selectViewportSpotWhenReady;
         Rect canvasArea;   // the canvas column's content rect, from the last repaint
         float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
@@ -225,7 +228,7 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        void SelectToolById(string toolId)
+        internal void SelectToolById(string toolId)
         {
             if (string.IsNullOrEmpty(toolId) || tools == null || tools.Count == 0) return;
             int idx = tools.FindIndex(t => t.ToolId == toolId);
@@ -237,6 +240,7 @@ namespace SashaRX.UnityMeshLab
         void OnDisable()
         {
             OnLostFocus();
+            ForgetGuide();
             // Cleanup order matters:
             // 1. Deactivate active tool (lets it restore its own preview state)
             // 2. Restore all remaining previews (checker, shell color, lightmap)
@@ -524,8 +528,6 @@ namespace SashaRX.UnityMeshLab
             // A draw (or a button's handler inside it) that holds the editor is named in the log.
             using var hold = UiHoldMeter.Measure("Mesh Lab window", ActiveTool?.ToolName, Event.current?.type);
             if (reloadModules) { reloadModules = false; ConfigureModules(); }
-            if (tools == null || tools.Count == 0)
-                UiStatus.Message(UiState.Warning, "Every tab is turned off in Project Settings > Mesh Lab. The model can still be looked at here.");
 
             // The selection that changed during a tool's operation, now that it is over.
             if (selectionChangePending && !ToolBusy()) OnSelectionChange();
@@ -548,6 +550,7 @@ namespace SashaRX.UnityMeshLab
                 float top = HubToolbarHeight;
                 var whole = new Rect(0, top, BodyWidth, Mathf.Max(0, position.height - top - ProgressStripsHeight));
                 UiLandmarks.Column(whole);
+                UiLandmarks.DrawnByWindow(false);
                 GUILayout.BeginArea(whole);
                 fullWindow.OnDrawWindowContent();
                 GUILayout.EndArea();
@@ -580,10 +583,14 @@ namespace SashaRX.UnityMeshLab
             float outerColumn = UiFields.BeginColumn(widths.x);
             try
             {
+                if (ActiveTool == null)
+                    UiStatus.Message(UiState.Warning, "Every tab is turned off in Project Settings > Mesh Lab. The model can still be looked at here.");
                 using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                UiLandmarks.DrawnByWindow(false);
                 using (UiHoldMeter.Part("sidebar")) ActiveTool?.OnDrawSidebar();
             }
             finally { UiFields.EndColumn(outerColumn); }
+            UiLandmarks.DrawnByWindow(true);
             EditorGUILayout.EndScrollView();
             DrawSidebarFooter();
             GUILayout.EndArea();
@@ -687,6 +694,7 @@ namespace SashaRX.UnityMeshLab
             {
                 DrawResizeHandle(new Rect(canvasRect.xMax, body.y, handleW, body.height), true, widths, true);
                 UiLandmarks.Column(rightRect);
+                UiLandmarks.DrawnByWindow(false);
                 GUILayout.BeginArea(rightRect);
                 rightSideScroll = EditorGUILayout.BeginScrollView(rightSideScroll);
                 using (UiHoldMeter.Part("right sidebar")) rightSidebar.OnDrawRightSidebar();
@@ -1091,7 +1099,7 @@ namespace SashaRX.UnityMeshLab
         void HandleCanvasModeKey(Rect canvasRect)
         {
             var e = Event.current;
-            if (e.type != EventType.KeyDown || e.keyCode != KeyCode.Tab || GUIUtility.keyboardControl != 0) return;
+            if (e.type != EventType.KeyDown || e.keyCode != KeyCode.Tab || EditorGUIUtility.editingTextField) return;
             if (!canvasRect.Contains(e.mousePosition)) return;
             SetCanvas3D(!canvas3D);
             e.Use();
@@ -1197,7 +1205,17 @@ namespace SashaRX.UnityMeshLab
         // on the UV layout, a pivot, a collider or a LOD level on the model (HubTabInfo.WorksInUv).
         readonly Dictionary<string, bool> canvasOfTab = new Dictionary<string, bool>();
 
-        bool CanvasOfTab(string toolId) => canvasOfTab.TryGetValue(toolId, out bool on) ? on : HubTabGroups.Info(toolId)?.WorksInUv != true;
+        bool CanvasOfTab(string toolId) => canvasOfTab.TryGetValue(toolId, out bool on) ? on : OpensIn3D(tools.Find(tool => tool.ToolId == toolId));
+
+        /// <summary>
+        /// The view a tab opens in while the user has not turned it: the table's word, and for a project's own tab the one
+        /// it draws in (IUvTool3D, else its overlay on the UV canvas).
+        /// </summary>
+        internal static bool OpensIn3D(IUvTool tool)
+        {
+            var info = HubTabGroups.Info(tool?.ToolId);
+            return info != null ? !info.WorksInUv : tool is IUvTool3D;
+        }
 
         void TurnCanvas(bool on)
         {
@@ -1490,28 +1508,42 @@ namespace SashaRX.UnityMeshLab
         void HandleViewportSpot(Rect rect, Event e)
         {
             if (!canvas.SpotMode) { viewportSpotPointerValid = false; return; }
-            if (!UvCanvasView.IsSpotInput(e.type)) return;
+            bool select = SpotClick(rect, e);
+            if (!select && !UvCanvasView.IsSpotInput(e.type)) return;
             viewport.PrepareRect(rect, e.type);
             if (!rect.Contains(e.mousePosition)) {
                 viewportSpotPointerValid = false; selectViewportSpotWhenReady = false;
                 if (!canvas.SpotSelectionLocked) canvas.ClearSpotHover();
                 return;
             }
-            bool select = e.type == EventType.MouseDown && e.button == 0 && !e.alt;
             if (!canvas.SpotSelectionLocked) {
                 viewportSpotPointer = e.mousePosition; viewportSpotPointerValid = true;
                 selectViewportSpotWhenReady = select;
                 RefreshViewportSpot();
                 Repaint(); SceneView.RepaintAll();
             }
-            if (select) {
-                if (e.clickCount == 2 && canvas.HasSelectedShell) {
-                    try { canvas.OnDoubleClickShell?.Invoke(canvas.SelectedShell); }
-                    catch (Exception ex) { UvtLog.Error($"[3D] Double-click shell focus failed: {ex.Message}"); }
-                }
-                // Surface selection consumes the left click before orbit input sees it.
+            if (e.type == EventType.MouseDown && e.button == 0 && e.clickCount == 2 && canvas.HasSelectedShell) {
+                viewportSpotPress = null;
+                try { canvas.OnDoubleClickShell?.Invoke(canvas.SelectedShell); }
+                catch (Exception ex) { UvtLog.Error($"[3D] Double-click shell focus failed: {ex.Message}"); }
                 e.Use();
             }
+        }
+
+        // True when the left button came up where it went down. The view turns by a drag with it, as without Spot, so
+        // the press itself picks nothing and is left to the view.
+        bool SpotClick(Rect rect, Event e)
+        {
+            if (e.button != 0) return false;
+            if (e.type == EventType.MouseDown)
+            {
+                viewportSpotPress = !e.alt && rect.Contains(e.mousePosition) ? e.mousePosition : (Vector2?)null;
+                return false;
+            }
+            if (e.type != EventType.MouseUp) return false;
+            var press = viewportSpotPress;
+            viewportSpotPress = null;
+            return press.HasValue && (e.mousePosition - press.Value).sqrMagnitude <= SpotClickSlop * SpotClickSlop;
         }
 
         void DrawViewport()
@@ -2277,7 +2309,8 @@ namespace SashaRX.UnityMeshLab
                 return;
 
             if (!UiDialogs.Ask("Reset UV2",
-                $"Delete UV2 sidecar for '{selectedResetLabel}'?\nFBX will be reimported without UV2.",
+                $"Delete the lightmap UVs Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
+                "The colliders and the tab settings kept in the same file go too. Undo does not bring it back.",
                 "Delete", "Cancel"))
                 return;
 

@@ -24,7 +24,8 @@ namespace SashaRX.UnityMeshLab
             ["Next"] = "Дальше",
             ["Back"] = "Назад",
             ["Finish"] = "Готово",
-            ["Stop the lesson"] = "Закончить урок",
+            ["Stop the lesson"] = "Прервать урок",
+            ["Back to the lesson"] = "Вернуться к уроку",
             ["Done"] = "Сделано",
             ["Go to the next step."] = "К следующему шагу.",
             ["Go to the step before."] = "К предыдущему шагу.",
@@ -34,7 +35,10 @@ namespace SashaRX.UnityMeshLab
             ["Press this"] = "Нажмите это",
             ["Look here"] = "Смотрите сюда",
             ["Under the pointer"] = "Под курсором",
-            ["Point at a control of the tab to read what it does."] = "Наведите курсор на элемент вкладки, чтобы прочитать, что он делает.",
+            ["Point at a control in the window to read what it does."] = "Наведите курсор на элемент окна, чтобы прочитать, что он делает.",
+            ["Nothing is written about it yet."] = "Описания пока нет.",
+            ["The guide has no page about this tab yet. Below is the page about the window."] =
+                "Страницы об этой вкладке пока нет. Ниже страница об окне.",
             ["Links"] = "Ссылки",
             ["Reading the guide…"] = "Читаю руководство…",
             ["This copy of the package came without the guide. It is on the package's page on GitHub."] =
@@ -45,7 +49,7 @@ namespace SashaRX.UnityMeshLab
             ["Five minutes: how to show a model, find a tab, check a result and save it."] =
                 "Пять минут: как показать модель, найти вкладку, проверить результат и сохранить его.",
             ["Read the guide"] = "Открыть руководство",
-            ["The guide opens beside the tabs and follows the one you are in."] = "Руководство откроется рядом с вкладками и следует за открытой.",
+            ["The guide opens beside the tabs and follows the one you are in."] = "Руководство откроется рядом с вкладкой и будет переключаться вместе с ней.",
             ["Language of the guide"] = "Язык руководства",
             ["Open"] = "Открыть",
             ["Whole jobs"] = "Работа целиком",
@@ -53,6 +57,9 @@ namespace SashaRX.UnityMeshLab
             ["No model is shown"] = "Модель не выбрана",
             ["Select an object with a mesh or a LODGroup in the Hierarchy. The tabs of Model and Surface work on it."] =
                 "Выделите в Hierarchy объект с мешем или LODGroup. С ним работают вкладки групп Model и Surface.",
+            ["'{0}' has no LODGroup"] = "У объекта «{0}» нет LODGroup",
+            ["Its meshes can be shown together as they are, as one level."] = "Его меши можно показать вместе как есть, одним уровнем.",
+            ["Show Its Meshes ({0})"] = "Показать его меши ({0})",
             ["Shown now: {0}"] = "Сейчас показана модель: {0}",
             ["LOD levels: {0}"] = "Уровней LOD: {0}",
             ["No LOD levels"] = "Уровней LOD нет",

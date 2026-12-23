@@ -31,15 +31,26 @@ namespace SashaRX.UnityMeshLab
         internal readonly Rect Rect;
         /// <summary>It is in view: not scrolled out of its column.</summary>
         internal readonly bool OnScreen;
+        /// <summary>The window drew it (the rows of tabs, the canvas's bars, the save buttons), not the tab.</summary>
+        internal readonly bool OfWindow;
+        /// <summary>
+        /// Of a title: the place in the list past the last control inside it, one past its own while it is closed. 0 while
+        /// it is not known: what stands inside is then somewhere after it.
+        /// </summary>
+        internal readonly int End;
 
-        internal UiLandmark(string label, string tooltip, Rect rect, bool onScreen = true)
+        internal UiLandmark(string label, string tooltip, Rect rect, bool onScreen = true, bool ofWindow = false, int end = 0)
         {
             Key = UiLandmarks.Key(label);
             Label = label;
             Tooltip = tooltip;
             Rect = rect;
             OnScreen = onScreen;
+            OfWindow = ofWindow;
+            End = end;
         }
+
+        internal UiLandmark Ending(int end) => new UiLandmark(Label, Tooltip, Rect, OnScreen, OfWindow, end);
     }
 
     internal static class UiLandmarks
@@ -49,7 +60,10 @@ namespace SashaRX.UnityMeshLab
         static List<UiLandmark> shown = new List<UiLandmark>();
         static Vector2 origin;
         static Rect column;
+        static bool ofWindow;
+        // The control to scroll into view: its name, and how many of that name stand before it.
         static string reveal;
+        static int revealAfter, revealSeen;
 
         /// <summary>Marks are kept: the guide points at a control or tells about the one under the pointer.</summary>
         internal static bool Recording { get; private set; }
@@ -57,16 +71,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The controls of the last repaint, in the order they were drawn.</summary>
         internal static IReadOnlyList<UiLandmark> Shown => shown;
 
-        /// <summary>A button was pressed: its label's <see cref="Key"/>. Told while <see cref="Recording"/>.</summary>
-        internal static event Action<string> PressedNow;
+        /// <summary>
+        /// A button was pressed: its label's <see cref="Key"/> and where the pointer was, in the window; null for a press by
+        /// the keyboard or a choice from a menu. Told while <see cref="Recording"/>.
+        /// </summary>
+        internal static event Action<string, Vector2?> PressedNow;
 
         /// <summary>
         /// Starts the window's pass: whether marks are kept in it. Called at the top of the window's OnGUI, outside
-        /// every area, whose origin is then the window's.
+        /// every area, whose origin is then the window's. What is drawn first is the window's own (<see cref="DrawnByWindow"/>).
         /// </summary>
         internal static void Begin(bool recording, Rect window)
         {
             Recording = recording;
+            ofWindow = true;
             if (!recording)
             {
                 if (shown.Count > 0) shown.Clear();
@@ -74,11 +92,15 @@ namespace SashaRX.UnityMeshLab
                 reveal = null;
                 return;
             }
+            origin = GUIUtility.GUIToScreenPoint(Vector2.zero);
             if (Event.current.type != EventType.Repaint) return;
             drawing.Clear();
-            origin = GUIUtility.GUIToScreenPoint(Vector2.zero);
+            revealSeen = 0;
             column = window;
         }
+
+        /// <summary>Whether what is drawn next is the window's own, or the tab's.</summary>
+        internal static void DrawnByWindow(bool yes) => ofWindow = yes;
 
         /// <summary>The column drawn next, in the window: what is scrolled out of it is not on the screen.</summary>
         internal static void Column(Rect rect)
@@ -102,48 +124,103 @@ namespace SashaRX.UnityMeshLab
             public void Dispose() => Recording = outer;
         }
 
-        /// <summary>The window's pass is over: what was marked in it is what is shown.</summary>
+        /// <summary>
+        /// The window's pass is over: what was marked in it is what is shown. What is drawn outside a pass (another
+        /// window, a panel in the Scene view) is never marked.
+        /// </summary>
         internal static void End()
         {
             if (Recording && Event.current.type == EventType.Repaint) (shown, drawing) = (drawing, shown);
+            Recording = false;
         }
 
-        /// <summary>Marks the control the layout placed last; <paramref name="more"/> px of what follows it are its own.</summary>
-        internal static void MarkLast(string label, string tooltip = null, float more = 0f)
+        /// <summary>
+        /// Marks the control the layout placed last; <paramref name="more"/> px of what follows it are its own. Returns its
+        /// place in the list, for <see cref="Ends"/>; -1 when nothing is marked.
+        /// </summary>
+        internal static int MarkLast(string label, string tooltip = null, float more = 0f)
         {
-            if (!Recording || Event.current.type != EventType.Repaint) return;
+            if (!Recording || Event.current.type != EventType.Repaint) return -1;
             Rect rect = GUILayoutUtility.GetLastRect();
             rect.width += more;
-            Mark(label, tooltip, rect);
+            return Mark(label, tooltip, rect);
         }
 
-        /// <summary>Marks a control at <paramref name="rect"/> of the group being drawn.</summary>
-        internal static void Mark(string label, string tooltip, Rect rect)
+        /// <summary>Everything inside the title at <paramref name="mark"/> is drawn, or nothing is: it is closed.</summary>
+        internal static void Ends(int mark)
         {
-            if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(label)) return;
-            Vector2 at = GUIUtility.GUIToScreenPoint(rect.position) - origin;
-            Rect inside = Intersection(new Rect(at, rect.size), column);
-            // Half of it hidden is not in view: a button cut by the column's edge is scrolled in.
-            bool onScreen = inside.width >= rect.width * .5f && inside.height >= rect.height * .5f && inside.height >= 1f;
-            var mark = new UiLandmark(label, tooltip, inside, onScreen);
-            if (mark.Key.Length == 0) return;
-            if (reveal != null && reveal == mark.Key)
+            if (mark >= 0 && mark < drawing.Count) drawing[mark] = drawing[mark].Ending(drawing.Count);
+        }
+
+        /// <summary>Marks a control at <paramref name="rect"/> of the group being drawn; its place in the list, or -1.</summary>
+        internal static int Mark(string label, string tooltip, Rect rect)
+        {
+            if (!Recording || Event.current.type != EventType.Repaint || string.IsNullOrEmpty(label)) return -1;
+            Rect inside = InWindow(rect, out bool onScreen);
+            var mark = new UiLandmark(label, tooltip, inside, onScreen, ofWindow);
+            if (mark.Key.Length == 0) return -1;
+            if (reveal != null && reveal == mark.Key && revealSeen++ == revealAfter)
             {
                 // The scroll view takes the new place on the window's next pass.
                 GUI.ScrollTo(rect);
                 reveal = null;
             }
             drawing.Add(mark);
+            return drawing.Count - 1;
+        }
+
+        /// <summary>
+        /// The row the layout placed last is the one of the name at <paramref name="mark"/>: all of it is its place, and
+        /// what was marked since stands on it.
+        /// </summary>
+        internal static void EndsRow(int mark)
+        {
+            if (mark < 0 || mark >= drawing.Count) return;
+            var name = drawing[mark];
+            Rect row = InWindow(GUILayoutUtility.GetLastRect(), out bool onScreen);
+            drawing[mark] = new UiLandmark(name.Label, name.Tooltip, row, onScreen, name.OfWindow, drawing.Count);
+        }
+
+        // A rect of the group being drawn as the part of it in its column, in the window.
+        static Rect InWindow(Rect rect, out bool onScreen)
+        {
+            Vector2 at = GUIUtility.GUIToScreenPoint(rect.position) - origin;
+            Rect inside = Intersection(new Rect(at, rect.size), column);
+            // Half of it hidden is not in view: a button cut by the column's edge is scrolled in.
+            onScreen = inside.width >= rect.width * .5f && inside.height >= rect.height * .5f && inside.height >= 1f;
+            return inside;
         }
 
         /// <summary>Tells that the control of this label was pressed.</summary>
         internal static void Pressed(string label)
         {
-            if (Recording) PressedNow?.Invoke(Key(label));
+            if (!Recording || PressedNow == null) return;
+            // The event is used by now and says no more what it was, only what it carried: a key, a menu's command, or
+            // neither, which is the mouse.
+            var e = Event.current;
+            bool byMouse = e != null && e.keyCode == KeyCode.None && string.IsNullOrEmpty(e.commandName);
+            PressedNow(Key(label), byMouse ? GUIUtility.GUIToScreenPoint(e.mousePosition) - origin : (Vector2?)null);
         }
 
-        /// <summary>Scrolls the control of this <see cref="Key"/> into view when it is drawn next: the caller repaints the window.</summary>
-        internal static void Reveal(string key) => reveal = key;
+        /// <summary>
+        /// A press of <paramref name="key"/> at <paramref name="at"/> is one of the control a path leads to: a namesake
+        /// elsewhere in the window is not. A press without a place is told by its name alone.
+        /// </summary>
+        internal static bool IsPressOf(IReadOnlyList<UiLandmark> marks, IReadOnlyList<string> path, string key, Vector2? at)
+        {
+            int found = Find(marks, path, out bool reached);
+            return found >= 0 && reached && marks[found].Key == key && (at == null || marks[found].Rect.Contains(at.Value));
+        }
+
+        /// <summary>Scrolls the control at <paramref name="mark"/> of <see cref="Shown"/> into view when it is drawn next: the caller repaints the window.</summary>
+        internal static void Reveal(int mark)
+        {
+            if (mark < 0 || mark >= shown.Count) return;
+            reveal = shown[mark].Key;
+            revealAfter = 0;
+            for (int i = 0; i < mark; i++)
+                if (shown[i].Key == reveal) revealAfter++;
+        }
 
         /// <summary>
         /// The deepest control of a path that is drawn: "Fine-tuning > Max Triangles" is the field while its fold is open
@@ -151,26 +228,33 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool Find(IReadOnlyList<UiLandmark> marks, IReadOnlyList<string> path, out UiLandmark found, out bool reached)
         {
-            found = default;
-            reached = false;
-            for (int i = (path?.Count ?? 0) - 1; i >= 0; i--)
-            {
-                // What stands before it in the path tells two controls of one name apart: the one drawn after it.
-                int from = i > 0 ? IndexOf(marks, Key(path[i - 1]), 0) : -1;
-                string key = Key(path[i]);
-                int at = IndexOf(marks, key, from + 1);
-                if (at < 0 && from >= 0) at = IndexOf(marks, key, 0);
-                if (at < 0) continue;
-                found = marks[at];
-                reached = i == path.Count - 1;
-                return true;
-            }
-            return false;
+            int at = Find(marks, path, out reached);
+            found = at < 0 ? default : marks[at];
+            return at >= 0;
         }
 
-        static int IndexOf(IReadOnlyList<UiLandmark> marks, string key, int from)
+        /// <summary><see cref="Find(IReadOnlyList{UiLandmark}, IReadOnlyList{string}, out UiLandmark, out bool)"/> as a place in the list; -1 for none.</summary>
+        internal static int Find(IReadOnlyList<UiLandmark> marks, IReadOnlyList<string> path, out bool reached)
         {
-            for (int i = from; i < marks.Count; i++)
+            reached = false;
+            int count = path?.Count ?? 0;
+            // Each title of the path narrows where the next is looked for: a namesake over it, or past its end, is another's.
+            int title = -1, from = 0, to = marks.Count;
+            for (int i = 0; i < count; i++)
+            {
+                int at = IndexOf(marks, Key(path[i]), from, to);
+                if (at < 0) return title;
+                title = at;
+                from = at + 1;
+                if (marks[at].End > 0) to = Math.Min(to, marks[at].End);
+            }
+            reached = title >= 0;
+            return title;
+        }
+
+        static int IndexOf(IReadOnlyList<UiLandmark> marks, string key, int from, int to)
+        {
+            for (int i = from; i < to; i++)
                 if (marks[i].Key == key) return i;
             return -1;
         }
@@ -193,7 +277,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// A label as it is compared: what stands before a colon, a bracket or a ▸, without rich text, digits that count
-        /// something, an ellipsis or a star, in lower case. "Fix 3 meshes" and "Fix 12 meshes" are one control.
+        /// something, an ellipsis or a star, in lower case. "Fix 3 meshes" and "Fix 12 meshes" are one control, and
+        /// "Fix N meshes" names it on a page.
         /// </summary>
         internal static string Key(string label)
         {
@@ -227,8 +312,11 @@ namespace SashaRX.UnityMeshLab
         {
             char c = label[at];
             if (c == '\u2026' || c == '*' || c == '.' && at == label.Length - 1) return true;
+            if (c == 'N') return !LetterAt(label, at - 1) && !LetterAt(label, at + 1);
             return char.IsDigit(c) && !PartOfAWord(label, at);
         }
+
+        static bool LetterAt(string label, int at) => at >= 0 && at < label.Length && char.IsLetterOrDigit(label[at]);
 
         // "UV2", "LOD0", "3D": the digit is the name's. "12 meshes": a count.
         static bool PartOfAWord(string label, int at)

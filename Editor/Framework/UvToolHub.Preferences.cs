@@ -52,6 +52,8 @@ namespace SashaRX.UnityMeshLab
             // The tab the window was closed on comes back as it stood; another one opens its own way.
             string shown = ActiveTool?.ToolId;
             canvas3D = shown != null && shown != state.toolId ? CanvasOfTab(shown) : state.canvas3D;
+            // Settings written before each tab kept its own view hold one for the window: it was this tab's.
+            if (shown != null && state.canvas3D != CanvasOfTab(shown) && shown == state.toolId) canvasOfTab[shown] = state.canvas3D;
             inspectMesh = state.inspect;
             planarProjection = Mathf.Clamp(state.projection, 0, 3);
             ctx.PreviewUvChannel = preferredUvChannel = Mathf.Clamp(state.uvChannel, 0, 3);

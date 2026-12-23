@@ -11,7 +11,7 @@ only their consumers; cyclic dependencies and duplicate tool IDs are rejected.
 All tools use the shared `mesh_view` library for universal 2D/3D inspection.
 
 Project Settings → Mesh Lab → Tools & required libraries controls availability.
-The hub's **Modules** button opens it. These are project-local runtime module
+The hub's **Settings** button opens it. These are project-local runtime module
 settings, independent of `Show Debug UI`; disabling a tab does not disable its
 libraries. Libraries remain available for other consumers. This does not strip
 code or native plugins from the editor assembly.

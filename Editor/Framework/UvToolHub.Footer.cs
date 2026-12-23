@@ -63,7 +63,7 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(said)) return said;
             return tool is IUvToolFbxExport
                 ? "Saves the result of " + tool.ToolName + " into the model's FBX."
-                : "Saves every change made to this model in Mesh Lab into its FBX.";
+                : "Saves what is already on this model's meshes into its FBX. A result another tab still holds is saved from that tab.";
         }
 
         /// <summary>Why nothing can be saved now; null when it can.</summary>

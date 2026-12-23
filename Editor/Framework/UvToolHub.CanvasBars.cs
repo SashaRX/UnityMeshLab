@@ -150,7 +150,7 @@ namespace SashaRX.UnityMeshLab
         void DrawSpotControls()
         {
             bool spot = UiToolbar.Toggle(canvas.SpotMode, "Spot",
-                "Point at a place in the UV layout to see it on the model in the Scene view, and the other way round. A click picks the UV island.", 52f);
+                "Light the UV island under the pointer. A click picks it: it stays lit when you turn between UV and 3D. In UV2 Transfer the Scene view shows the place too.", 52f);
             if (spot != canvas.SpotMode)
             {
                 canvas.SpotMode = spot;
@@ -167,7 +167,9 @@ namespace SashaRX.UnityMeshLab
         void DrawToolbarTail()
         {
             // ── Tool extra toolbar ──
+            UiLandmarks.DrawnByWindow(false);
             ActiveTool?.OnDrawToolbarExtra();
+            UiLandmarks.DrawnByWindow(true);
 
             // ── Right side ──
             GUILayout.FlexibleSpace();
@@ -177,7 +179,7 @@ namespace SashaRX.UnityMeshLab
             {
                 using (new UiActions.TintScope(UiRole.Danger))
                     if (UiToolbar.Button("Reset UV2: " + selectedResetLabel,
-                            "Delete the file beside this FBX in which Mesh Lab keeps its lightmap UVs, and import the FBX again without it. Asks first."))
+                            "Delete the file beside this FBX in which Mesh Lab keeps its lightmap UVs, and import the FBX again without it. The colliders and the tab settings kept in the same file go too. Asks first."))
                         ResetSelectedUv2();
                 GUILayout.Space(6);
             }
@@ -207,7 +209,9 @@ namespace SashaRX.UnityMeshLab
             GUILayout.FlexibleSpace();
 
             // ── Tool status ──
+            UiLandmarks.DrawnByWindow(false);
             ActiveTool?.OnDrawStatusBar();
+            UiLandmarks.DrawnByWindow(true);
 
             EditorGUILayout.EndHorizontal();
         }

@@ -60,7 +60,12 @@ namespace SashaRX.UnityMeshLab
             GUI.Box(new Rect(0, 0, position.width, height), GUIContent.none, EditorStyles.toolbar);
             float controls = SettingsButtonWidth + LogLabelWidth + LogPopupWidth + 4f;
             float version = position.width >= VersionFromWidth ? VersionWidth : 0f;
-            DrawGroupRow(groups, shown, height);
+            if (DrawGroupRow(groups, shown, height))
+            {
+                // Another tab is open, and one that failed to open has left the list: the rows are read again.
+                groups = TabGroups(debug);
+                shown = ShownGroup(groups);
+            }
             DrawWindowControls(new Rect(position.width - controls - version, 0, controls + version, height), version);
 
             GUI.Box(new Rect(0, height, position.width, height), GUIContent.none, EditorStyles.toolbar);
@@ -90,18 +95,20 @@ namespace SashaRX.UnityMeshLab
             return -1;
         }
 
-        void DrawGroupRow(List<HubTabGroups.Shown> groups, int shown, float height)
+        // True when a press opened another tab.
+        bool DrawGroupRow(List<HubTabGroups.Shown> groups, int shown, float height)
         {
             float x = 0;
             for (int i = 0; i < groups.Count; i++)
             {
                 float width = TabWidth(groups[i].Group.Title, GroupStyle);
-                DrawGroup(groups[i], i == shown, new Rect(x, 0, width, height));
+                if (DrawGroup(groups[i], i == shown, new Rect(x, 0, width, height))) return true;
                 x += width;
             }
+            return false;
         }
 
-        void DrawGroup(HubTabGroups.Shown group, bool selected, Rect rect)
+        bool DrawGroup(HubTabGroups.Shown group, bool selected, Rect rect)
         {
             // Work behind a tab of another group is seen on that group; in the group shown its own tab says it.
             IUvTool working = selected ? null : WorkingTool(group);
@@ -111,13 +118,16 @@ namespace SashaRX.UnityMeshLab
             var bg = GUI.backgroundColor;
             GUI.backgroundColor = bg * Color.Lerp(Color.white, accent, TabTint(selected));
             bool pressed = GUI.Button(rect, new GUIContent(group.Group.Title, tooltip), GroupStyle);
-            UiLandmarks.Mark(group.Group.Title, tooltip, rect);
+            int mark = UiLandmarks.Mark(group.Group.Title, tooltip, rect);
+            if (!selected) UiLandmarks.Ends(mark);
             GUI.backgroundColor = bg;
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
             if (working != null && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
-            if (!pressed || selected) return;
+            if (pressed) UiLandmarks.Pressed(group.Group.Title);
+            if (!pressed || selected) return false;
             lastInGroup.TryGetValue(group.Group.Id, out string lastUsed);
             OpenTab(HubTabGroups.Entry(group, toolIds, lastUsed));
+            return true;
         }
 
         IUvTool WorkingTool(HubTabGroups.Shown group)
@@ -175,7 +185,8 @@ namespace SashaRX.UnityMeshLab
             foreach (int index in tabs)
             {
                 float width = TabWidth(tools[index].ToolName, EditorStyles.toolbarButton);
-                DrawTab(index, new Rect(x, 0, width, row.height));
+                // Opened: a tab that failed to open has left the list, and the places of the row with it.
+                if (DrawTab(index, new Rect(x, 0, width, row.height))) break;
                 x += width;
             }
             GUI.EndScrollView();
@@ -203,7 +214,8 @@ namespace SashaRX.UnityMeshLab
             return selected ? .4f : .2f;
         }
 
-        void DrawTab(int index, Rect rect)
+        // True when a press opened it.
+        bool DrawTab(int index, Rect rect)
         {
             var tool = tools[index];
             var bg = GUI.backgroundColor;
@@ -215,12 +227,18 @@ namespace SashaRX.UnityMeshLab
             bool working = background != null && background.Working;
             float fraction = working ? background.WorkProgress : 0f;
             string tooltip = working ? HubTabBar.ProgressTooltip(tool.ToolName, fraction) : HubTabGroups.Info(tool.ToolId)?.About;
-            if (GUI.Button(rect, new GUIContent(tool.ToolName, tooltip), EditorStyles.toolbarButton) && !selected)
-                OpenTab(index);
+            bool pressed = GUI.Button(rect, new GUIContent(tool.ToolName, tooltip), EditorStyles.toolbarButton);
             UiLandmarks.Mark(tool.ToolName, tooltip, rect);
             GUI.backgroundColor = bg;
+            if (pressed) UiLandmarks.Pressed(tool.ToolName);
+            if (pressed && !selected)
+            {
+                OpenTab(index);
+                return true;
+            }
             if (selected) EditorGUI.DrawRect(new Rect(rect.x + 1, rect.yMax - 2, rect.width - 2, 2), accent);
             if (working && Event.current.type == EventType.Repaint) DrawTabProgress(rect, fraction);
+            return false;
         }
 
         // A hold of this event is the switch (the old tab let go, the new one opened and drawn): named after it.

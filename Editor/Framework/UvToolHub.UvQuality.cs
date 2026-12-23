@@ -149,9 +149,9 @@ namespace SashaRX.UnityMeshLab
             string label = report != null ? $"UV quality {report.score}/100" : "UV quality …";
             var color = GUI.backgroundColor;
             if (report != null) GUI.backgroundColor = QualityColor(report.score);
-            uvQualityExpanded = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label,
-                "Approximate lightmap UV assessment for all displayed meshes. Click for component scores, defects and bbox occupancy."),
-                EditorStyles.toolbarButton, GUILayout.Width(125));
+            const string tooltip = "A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Press it for its parts: packing, stretch, density, defects, match with LOD0.";
+            uvQualityExpanded = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label, tooltip), EditorStyles.toolbarButton, GUILayout.Width(125));
+            UiLandmarks.MarkLast("UV quality", tooltip);
             GUI.backgroundColor = color;
         }
 

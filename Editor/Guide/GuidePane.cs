@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab
     {
         /// <summary>The page about the window itself: the tabs' rows, the canvas, the save.</summary>
         internal const string WindowPage = "window";
-        const float UnderPointerHeight = 104f;
+        const float UnderPointerHeight = 120f;
 
         readonly Action<string> openTab;
         readonly Action close;
@@ -24,6 +24,8 @@ namespace SashaRX.UnityMeshLab
         string page;
         string pageTab;
         bool contents;
+        // A page or the contents read in the middle of a lesson, which waits.
+        bool aside;
         Rect seen;
 
         internal GuidePane(Action<string> openTab, Action close)
@@ -40,25 +42,40 @@ namespace SashaRX.UnityMeshLab
             var lesson = GuideLibrary.Book?.Find(id);
             if (lesson == null || !lesson.IsLesson || lesson.Steps.Count == 0) return;
             Run = new GuideLessonRun(lesson);
-            scroll = Vector2.zero;
-            contents = false;
+            BackToLesson();
         }
 
         internal void StopLesson()
         {
             Run = null;
+            aside = false;
             scroll = Vector2.zero;
         }
 
-        internal void ShowPage(string id)
+        /// <summary>The lesson going on is shown again, from the top of its step.</summary>
+        internal void BackToLesson()
+        {
+            aside = false;
+            contents = false;
+            scroll = Vector2.zero;
+        }
+
+        /// <summary>
+        /// Shows a page, or the page of the tab shown without one; a lesson going on waits. From outside the pane
+        /// <paramref name="tab"/> is the tab shown, so that the pane does not take it for one opened since.
+        /// </summary>
+        internal void ShowPage(string id, string tab = null)
         {
             page = id;
+            if (tab != null) pageTab = tab;
+            aside = Run != null;
             contents = false;
             scroll = Vector2.zero;
         }
 
         internal void ShowContents()
         {
+            aside = Run != null;
             contents = true;
             scroll = Vector2.zero;
         }
@@ -74,7 +91,7 @@ namespace SashaRX.UnityMeshLab
             if (pageTab != tab)
             {
                 pageTab = tab;
-                if (Run == null && !contents) ShowPage(null);
+                if ((Run == null || aside) && !contents) ShowPage(null);
             }
             GUILayout.BeginArea(rect);
             using (UiLandmarks.Off())
@@ -83,12 +100,14 @@ namespace SashaRX.UnityMeshLab
                 var book = GuideLibrary.Book;
                 if (book == null || book.Empty)
                     UiStatus.Note(GuideWords.Of(book == null ? "Reading the guide…" : "This copy of the package came without the guide. It is on the package's page on GitHub."));
-                else if (Run != null)
+                else if (Run != null && !aside)
                     Lesson(rect.width, tab, tabName);
-                else if (contents)
-                    Contents(book);
                 else
-                    Page(book, rect.width);
+                {
+                    if (Run != null && UiActions.Button(GuideWords.Of("Back to the lesson"), Run.Lesson.Title, UiRole.Primary)) BackToLesson();
+                    if (contents) Contents(book);
+                    else Page(book, rect.width);
+                }
                 if (book != null && !book.Empty && !contents) UnderPointer(book, tab, under);
             }
             GUILayout.EndArea();
@@ -98,17 +117,9 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
             {
-                bool lesson = Run != null;
-                if (ToolbarButton("This tab", "The page about the tab shown.", !contents && !lesson && page == null))
-                {
-                    StopLesson();
-                    ShowPage(null);
-                }
-                if (ToolbarButton("Contents", "Every page and lesson of the guide.", contents && !lesson))
-                {
-                    StopLesson();
-                    ShowContents();
-                }
+                bool lesson = Run != null && !aside;
+                if (ToolbarButton("This tab", "The page about the tab shown.", !contents && !lesson && page == null)) ShowPage(null);
+                if (ToolbarButton("Contents", "Every page and lesson of the guide.", contents && !lesson)) ShowContents();
                 GUILayout.FlexibleSpace();
                 LanguageButton("RU", GuideLanguage.Russian);
                 LanguageButton("EN", GuideLanguage.English);
@@ -131,27 +142,37 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The guide in another language, the lesson going on at its step.</summary>
         internal void ChooseLanguage(GuideLanguage language)
         {
-            string lesson = Run?.Lesson.Id;
-            int step = Run?.Index ?? 0;
+            if (Run != null)
+            {
+                pendingLesson = Run.Lesson.Id;
+                pendingStep = Run.Index;
+                pendingAside = aside;
+                Run = null;
+            }
             GuideLibrary.Language = language;
-            Run = null;
-            pendingLesson = lesson;
-            pendingStep = step;
         }
 
         // The lesson to go on with once its book in the new language is read.
         string pendingLesson;
         int pendingStep;
+        bool pendingAside;
 
         /// <summary>A lesson that waited for its book goes on. Called on every layout pass.</summary>
         internal void TakePending()
         {
             if (pendingLesson == null || GuideLibrary.Book == null) return;
             string id = pendingLesson;
+            bool list = contents;
             pendingLesson = null;
             StartLesson(id);
             Run?.Go(pendingStep);
+            if (Run != null && pendingAside)
+            {
+                aside = true;
+                contents = list;
+            }
             pendingStep = 0;
+            pendingAside = false;
         }
 
         /// <summary>Starts a lesson as soon as the guide is read.</summary>
@@ -159,6 +180,7 @@ namespace SashaRX.UnityMeshLab
         {
             pendingLesson = id;
             pendingStep = 0;
+            pendingAside = false;
         }
 
         // ── A page ──
@@ -168,12 +190,21 @@ namespace SashaRX.UnityMeshLab
             var shown = (page != null ? book.Find(page) : book.OfTab(pageTab)) ?? book.Find(WindowPage);
             if (shown == null) { Contents(book); return; }
             BeginScroll();
+            if (page == null && shown.Tab == null) WithoutPage();
             GUILayout.Label(shown.Title, GuidePageView.Title);
             var lesson = shown.Tab == null ? null : book.LessonOfTab(shown.Tab);
             if (lesson != null && LessonButton(lesson)) StartLesson(lesson.Id);
             string link = view.Draw(shown.Blocks, TextWidth(width), Seen());
             EndScroll();
             if (link != null) Follow(link);
+        }
+
+        // The tab shown has no page: what it is for in a line, over the window's page.
+        void WithoutPage()
+        {
+            var info = HubTabGroups.Info(pageTab);
+            if (info == null || pageTab == HubTabGroups.StartId) return;
+            UiStatus.Note(info.About + "\n" + GuideWords.Of("The guide has no page about this tab yet. Below is the page about the window."));
         }
 
         static bool LessonButton(GuidePage lesson)
@@ -266,19 +297,23 @@ namespace SashaRX.UnityMeshLab
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Height(UnderPointerHeight)))
             {
-                GUILayout.Label(under.HasValue ? under.Value.Label : GuideWords.Of("Under the pointer"), EditorStyles.boldLabel);
+                GUILayout.Label(GuideWords.Of("Under the pointer"), EditorStyles.miniLabel);
+                if (under.HasValue) GUILayout.Label(under.Value.Label, EditorStyles.boldLabel);
                 pointerScroll = EditorGUILayout.BeginScrollView(pointerScroll);
-                GUILayout.Label(under.HasValue ? Explain(book, tab, under.Value) : GuideWords.Of("Point at a control of the tab to read what it does."), GuidePageView.Body);
+                GUILayout.Label(under.HasValue ? Explain(book, tab, under.Value) : GuideWords.Of("Point at a control in the window to read what it does."), GuidePageView.Body);
                 EditorGUILayout.EndScrollView();
             }
         }
 
-        /// <summary>What the guide says of a control: the tab's page, the window's, else the control's own tooltip.</summary>
+        /// <summary>
+        /// What the guide says of a control: the window's page of what the window draws, the tab's page of what the tab
+        /// draws, for a button of one name is another thing in each; else the control's own tooltip.
+        /// </summary>
         internal static string Explain(GuideBook book, string tab, UiLandmark control)
         {
-            if (book.OfTab(tab) is GuidePage own && own.Controls.TryGetValue(control.Key, out string said)) return said;
-            if (book.Find(WindowPage) is GuidePage window && window.Controls.TryGetValue(control.Key, out said)) return said;
-            return control.Tooltip ?? "";
+            var page = control.OfWindow ? book.Find(WindowPage) : book.OfTab(tab);
+            if (page != null && page.Controls.TryGetValue(control.Key, out string said)) return said;
+            return string.IsNullOrEmpty(control.Tooltip) ? GuideWords.Of("Nothing is written about it yet.") : control.Tooltip;
         }
 
         // ── Layout ──

@@ -160,6 +160,8 @@ That is all.
         }
 
         [TestCase("Fix 3 meshes", "Fix 12 meshes")]
+        [TestCase("Fix 3 meshes", "Fix N meshes")]
+        [TestCase("NaN / Inf", "nan / inf")]
         [TestCase("Fine-tuning (changed)", "Fine-tuning")]
         [TestCase("Target: UV0", "Target")]
         [TestCase("Save…", "Save")]
@@ -190,6 +192,61 @@ That is all.
             Assert.IsTrue(UiLandmarks.Find(open, new[] { "Fine-tuning", "Radius" }, out found, out reached));
             Assert.IsTrue(reached);
             Assert.AreEqual(40, found.Rect.y, "The one inside the fold, not its namesake over it");
+        }
+
+        [Test]
+        public void ATitleHoldsOnlyWhatStandsInIt()
+        {
+            // Mesh Data is closed: the Check All after it is another part's.
+            var closed = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(2), Mark("LOD Levels", 40), Mark("Check All", 60) };
+            Assert.IsTrue(UiLandmarks.Find(closed, new[] { "Mesh Data", "Check All" }, out var found, out bool reached));
+            Assert.AreEqual("Mesh Data", found.Label);
+            Assert.IsFalse(reached);
+
+            var open = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(3), Mark("Check All", 40), Mark("Check All", 60) };
+            Assert.AreEqual(2, UiLandmarks.Find(open, new[] { "Mesh Data", "Check All" }, out reached));
+            Assert.IsTrue(reached);
+
+            Assert.IsFalse(UiLandmarks.Find(open, new[] { "Materials", "Check All" }, out _, out _), "A part that is not drawn is not one of its buttons");
+        }
+
+        [Test]
+        public void APressIsOfTheControlTheStepIsAbout()
+        {
+            var marks = new[] { Mark("Check All", 0), Mark("Mesh Data", 20).Ending(3), Mark("Check All", 40) };
+            var path = new[] { "Mesh Data", "Check All" };
+            string key = UiLandmarks.Key("Check All");
+            Assert.IsTrue(UiLandmarks.IsPressOf(marks, path, key, new Vector2(10, 50)));
+            Assert.IsFalse(UiLandmarks.IsPressOf(marks, path, key, new Vector2(10, 10)), "Its namesake over it");
+            Assert.IsTrue(UiLandmarks.IsPressOf(marks, path, key, null), "By the keyboard: there is no place to go by");
+            Assert.IsFalse(UiLandmarks.IsPressOf(marks, new[] { "Mesh Data", "Fix All" }, UiLandmarks.Key("Mesh Data"), null), "The title of a control not there");
+        }
+
+        [Test]
+        public void AControlIsExplainedByThePageOfWhoeverDrawsIt()
+        {
+            var book = new GuideBook(new[]
+            {
+                GuidePage.Parse("window", "<!-- page order=2 -->\n# The window\n\nWords.\n\n| Control | What it does |\n|---|---|\n| **Clear** | Lets go of the island. |\n"),
+                GuidePage.Parse("cleanup", "<!-- page tab=cleanup order=20 -->\n# Cleanup: check\n\nWords.\n\n| Control | What it does |\n|---|---|\n| **Check All** | Runs every check. |\n"),
+            });
+            UiLandmark Drawn(string label, bool ofWindow) => new UiLandmark(label, "Its tooltip.", default, true, ofWindow);
+            Assert.AreEqual("Lets go of the island.", GuidePane.Explain(book, "cleanup", Drawn("Clear", true)));
+            Assert.AreEqual("Its tooltip.", GuidePane.Explain(book, "cleanup", Drawn("Clear", false)), "The tab's own Clear is not the window's");
+            Assert.AreEqual("Runs every check.", GuidePane.Explain(book, "cleanup", Drawn("Check All", false)));
+        }
+
+        [Test]
+        public void ATabsPageAndItsLessonHaveOneNameAndTwoIds()
+        {
+            Assert.AreEqual("cleanup", GuideLibrary.IdOf("/package/Guide/en/cleanup.md"));
+            Assert.AreEqual("lessons/cleanup", GuideLibrary.IdOf(@"C:\package\Guide\en\lessons\cleanup.md"));
+            var book = new GuideBook(new[] { GuidePage.Parse("cleanup", Page), GuidePage.Parse("lessons/cleanup", LessonText), GuidePage.Parse("lessons/first-steps", LessonText) });
+            Assert.IsFalse(book.Find("../cleanup.md#controls").IsLesson);
+            Assert.IsTrue(book.Find("lessons/cleanup.md").IsLesson);
+            Assert.IsTrue(book.Find("../lessons/cleanup.md").IsLesson);
+            Assert.AreEqual("lessons/first-steps", book.Find("first-steps.md").Id, "A lesson linked from the lesson beside it");
+            Assert.IsNotNull(book.Find(GuideLibrary.FirstLesson));
         }
 
         [Test]

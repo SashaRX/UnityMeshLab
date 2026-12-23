@@ -67,8 +67,7 @@ namespace SashaRX.UnityMeshLab
             var entries = Context?.MeshEntries;
             if (entries == null || entries.Count == 0)
             {
-                UiEmptyState.Draw(GuideWords.Of("No model is shown"),
-                    GuideWords.Of("Select an object with a mesh or a LODGroup in the Hierarchy. The tabs of Model and Surface work on it."));
+                NoModel(Selection.activeGameObject);
                 return;
             }
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -82,8 +81,30 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Nothing is shown: one mesh or a LODGroup shows itself when it is selected, several meshes without one wait for a word.
+        void NoModel(GameObject selected)
+        {
+            int meshes = StandaloneRendererCount.Of(selected, Repaint);
+            if (meshes < 1)
+            {
+                UiEmptyState.Draw(GuideWords.Of("No model is shown"),
+                    GuideWords.Of("Select an object with a mesh or a LODGroup in the Hierarchy. The tabs of Model and Surface work on it."));
+                return;
+            }
+            if (!UiEmptyState.Draw(GuideWords.Of("'{0}' has no LODGroup", selected.name),
+                    GuideWords.Of("Its meshes can be shown together as they are, as one level."),
+                    GuideWords.Of("Show Its Meshes ({0})", meshes))) return;
+            Later(() =>
+            {
+                if (selected == null) return;
+                Context.RefreshStandaloneHierarchy(selected);
+                Repaint();
+            });
+        }
+
         string ModelName()
         {
+            if (Context.StandaloneRoot != null) return Context.StandaloneRoot.name;
             if (Context.LodGroup != null) return Context.LodGroup.name;
             var renderer = Context.MeshEntries[0].renderer;
             return renderer != null ? renderer.name : "?";

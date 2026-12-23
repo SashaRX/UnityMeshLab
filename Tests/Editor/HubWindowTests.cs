@@ -23,7 +23,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ASaveSaysWhatItWrites()
         {
-            StringAssert.Contains("every change", UvToolHub.SaveNote(new PlainTool()));
+            StringAssert.Contains("already on this model", UvToolHub.SaveNote(new PlainTool()), "Not what another tab still holds");
             StringAssert.Contains("Stub", UvToolHub.SaveNote(new SavingTool()));
             Assert.AreEqual("Writes the hulls.", UvToolHub.SaveNote(new SavingTool { SaveNote = "Writes the hulls." }));
         }
@@ -36,6 +36,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotEmpty(UvToolHub.SaveBlockedBy(new SavingTool(), false));
             Assert.AreEqual("Bake first.", UvToolHub.SaveBlockedBy(new SavingTool { SaveBlockedBy = "Bake first." }, false));
             StringAssert.Contains("in flight", UvToolHub.SaveBlockedBy(new SavingTool { CanExportFbx = true }, true));
+        }
+
+        sealed class TheirTool3D : PlainTool, IUvTool3D
+        {
+            public bool Get3DContent(System.Collections.Generic.List<MeshViewport3D.Item> items) => false;
+            public void OnDraw3D(MeshViewport3D view) { }
+        }
+
+        [Test]
+        public void ATabOpensInTheViewItDrawsIn()
+        {
+            Assert.IsFalse(UvToolHub.OpensIn3D(new PlainTool()), "A project's own tab that draws on the UV canvas only");
+            Assert.IsTrue(UvToolHub.OpensIn3D(new TheirTool3D()));
         }
 
         [Test]

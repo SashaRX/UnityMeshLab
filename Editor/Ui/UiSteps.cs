@@ -163,7 +163,8 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < steps.Count; i++)
                 {
                     DrawProgress(TabRect(row, i, steps.Count), steps[i]);
-                    UiLandmarks.Mark(steps[i].Title, steps[i].Tooltip, TabRect(row, i, steps.Count));
+                    int mark = UiLandmarks.Mark(steps[i].Title, steps[i].Tooltip, TabRect(row, i, steps.Count));
+                    if (i != current) UiLandmarks.Ends(mark);
                 }
             }
             return picked == current ? -1 : picked;
@@ -179,8 +180,10 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < steps.Count; i++)
             {
                 if (steps[i].Apart) GUILayout.Space(UiTheme.StepsApartGap);
-                if (Step(steps[i], i == current, reveal == key)) picked = i;
+                if (Step(steps[i], i == current, reveal == key, out int mark)) picked = i;
                 if (StepAction(steps[i])) acted = i;
+                // What the chosen step holds stands in the pane after the list; the others hold their action only.
+                if (i != current) UiLandmarks.Ends(mark);
                 GUILayout.Space(UiTheme.RowGap);
             }
             EditorGUILayout.EndScrollView();
@@ -189,7 +192,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The step as a button that stays pressed while it is the chosen one. True when it was clicked.
-        static bool Step(UiStep step, bool chosen, bool revealChosen)
+        static bool Step(UiStep step, bool chosen, bool revealChosen, out int mark)
         {
             var text = new GUIContent(StepText(step), step.Tooltip);
             Rect row = GUILayoutUtility.GetRect(text, StepStyle, GUILayout.ExpandWidth(true));
@@ -203,7 +206,7 @@ namespace SashaRX.UnityMeshLab
             if (step.State.HasValue && Event.current.type == EventType.Repaint)
                 UiStatus.Icon(new Rect(row.x + UiTheme.RowGap, row.y, IconRoom, row.height), step.State.Value);
             if (Event.current.type == EventType.Repaint) DrawProgress(row, step);
-            UiLandmarks.Mark(step.Title, step.Tooltip, row);
+            mark = UiLandmarks.Mark(step.Title, step.Tooltip, row);
             return clicked;
         }
 

@@ -31,8 +31,8 @@ A tab whose work goes on in the background shows its progress on its own button.
 |---|---|
 | **LOD0** | Shows that LOD level. There is a button for each level. (S) marks the source: the level the others are made from. |
 | **UV0** | Shows the texture UVs: where the model's textures lie. |
-| **UV1** | Shows the lightmap UVs: where the baked light lies. Scripts call the same set UV2, and so does the tab UV2 Transfer. |
-| **Spot** | Links the UV layout with the model: point at a place in one and see it in the other. A click picks the UV island. |
+| **UV1** | Shows the lightmap UVs: where the baked light lies. Scripts, the import setting Generate Lightmap UVs and the tab UV2 Transfer call the same set UV2; the Inspector of a mesh lists it as UV1. |
+| **Spot** | Lights the UV island under the pointer. A click picks it: it stays lit when you turn between UV and 3D. In UV2 Transfer the Scene view shows the place too. |
 | **Lock** | Keeps the picked island while the pointer moves on. |
 | **Clear** | Lets go of what is picked. |
 | **Zoom** | Zoom of the UV view. The mouse wheel does the same. |
@@ -77,7 +77,7 @@ Mouse and keys:
 | **Export New FBX** | Writes the model with the changes into a new FBX. The old file stays as it is. |
 | **Get Version from main** | Only in a git project: saves the FBX as it is on the branch main beside this one, with _main at the end of its name. |
 
-What a tab makes stands in the open scene first. The line over the buttons says what a save from this tab writes. While the buttons are off, the line under them says what has to be done first.
+What a tab makes stands in the open scene first. The line over the buttons says what a save from this tab writes. With nothing to save, a press writes no file and says so in the Console. While the buttons are off, the line under them says why.
 
 > Keep the project in version control before you overwrite files. No tab can bring back an FBX that was written.
 

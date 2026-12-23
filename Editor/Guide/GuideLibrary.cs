@@ -4,8 +4,9 @@
 //   page     <!-- page tab=cleanup order=20 -->     what a tab does; job=yes: how a whole job is done
 //   lesson   <!-- lesson tab=cleanup order=20 -->   the same, step by step in the window (GuideLesson)
 //
-// A page's id is its file name; the same file in both folders is the same page. The tab's
-// page answers what a control does: every row of its tables names one in bold.
+// A page's id is its file's name, a lesson's the same after "lessons/": cleanup.md and
+// lessons/cleanup.md are a tab's page and its lesson. The same file in both languages'
+// folders is the same page. The tab's page answers what a control does: every row of its tables names one in bold.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -119,12 +120,11 @@ namespace SashaRX.UnityMeshLab
         internal GuidePage Find(string idOrLink)
         {
             if (string.IsNullOrEmpty(idOrLink)) return null;
-            string id = idOrLink;
-            int anchor = id.IndexOf('#');
-            if (anchor >= 0) id = id.Substring(0, anchor);
-            id = id.Substring(id.LastIndexOf('/') + 1);
-            if (id.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) id = id.Substring(0, id.Length - 3);
-            return byId.TryGetValue(id, out var page) ? page : null;
+            int anchor = idOrLink.IndexOf('#');
+            string link = anchor >= 0 ? idOrLink.Substring(0, anchor) : idOrLink;
+            string name = GuideLibrary.IdOf(link);
+            if (byId.TryGetValue(name, out var page)) return page;
+            return byId.TryGetValue(GuideLibrary.LessonFolder + "/" + name, out page) ? page : null;
         }
 
         /// <summary>The page about a tab; null when the guide has none.</summary>
@@ -149,7 +149,8 @@ namespace SashaRX.UnityMeshLab
     internal static class GuideLibrary
     {
         internal const string Folder = "Documentation~/Guide";
-        internal const string FirstLesson = "first-steps";
+        internal const string LessonFolder = "lessons";
+        internal const string FirstLesson = LessonFolder + "/first-steps";
         const string LanguagePref = "MeshLab.Guide.Language";
 
         static readonly Dictionary<GuideLanguage, GuideBook> books = new Dictionary<GuideLanguage, GuideBook>();
@@ -224,11 +225,21 @@ namespace SashaRX.UnityMeshLab
             if (folder != null && Directory.Exists(folder))
                 foreach (string file in Directory.GetFiles(folder, "*.md", SearchOption.AllDirectories))
                 {
-                    string id = Path.GetFileNameWithoutExtension(file);
                     // The folder's own list of its pages, for GitHub: the window has its contents.
-                    if (!string.Equals(id, "README", StringComparison.OrdinalIgnoreCase)) pages.Add(GuidePage.Parse(id, File.ReadAllText(file)));
+                    if (!string.Equals(Path.GetFileName(file), "README.md", StringComparison.OrdinalIgnoreCase))
+                        pages.Add(GuidePage.Parse(IdOf(file), File.ReadAllText(file)));
                 }
             return new GuideBook(pages);
+        }
+
+        /// <summary>A page's id by its file or a link to it: its name, after "lessons/" when it stands in that folder.</summary>
+        internal static string IdOf(string path)
+        {
+            string[] parts = path.Replace('\\', '/').Split('/');
+            string name = parts[parts.Length - 1];
+            if (name.EndsWith(".md", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 3);
+            bool lesson = parts.Length > 1 && string.Equals(parts[parts.Length - 2], LessonFolder, StringComparison.OrdinalIgnoreCase);
+            return lesson ? LessonFolder + "/" + name : name;
         }
     }
 }

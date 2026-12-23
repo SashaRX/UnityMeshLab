@@ -8,7 +8,8 @@ namespace SashaRX.UnityMeshLab.Tests
     // The hub's two rows of tabs: which tab stands in which group, and what a press on a group opens.
     public class HubTabGroupsTests
     {
-        static List<string> DiscoveredIds() => MeshLabModuleRegistry.ToolTypes()
+        // A project's own tabs are discovered too, and stand in the last group.
+        static List<string> DiscoveredIds() => MeshLabModuleRegistry.ToolTypes().Where(type => type.Assembly == typeof(UvToolHub).Assembly)
             .Select(type => MeshLabModuleRegistry.Metadata(type)?.Id).Where(id => id != null).ToList();
 
         [Test]

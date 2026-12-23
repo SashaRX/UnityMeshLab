@@ -45,7 +45,7 @@ def key(label):
         if c in ':(\u25b8\n':
             if out:
                 break
-        elif c in '\u2026*' or (c == '.' and i == len(label) - 1) or (c.isdigit() and not of_a_word(label, i)):
+        elif c in '\u2026*' or (c == '.' and i == len(label) - 1) or (c.isdigit() and not of_a_word(label, i)) or stands_for_a_count(label, i):
             pass
         elif c.isspace():
             space = bool(out)
@@ -56,6 +56,11 @@ def key(label):
             out.append(c.lower())
         i += 1
     return ''.join(out)
+
+
+def stands_for_a_count(label, at):
+    """"Fix N meshes": the N of a page is the number on the button."""
+    return label[at] == 'N' and not label[max(0, at - 1):at].isalnum() and not label[at + 1:at + 2].isalnum()
 
 
 def of_a_word(label, at):
@@ -219,7 +224,7 @@ def check(root):
 
 
 def self_test():
-    for drawn, named in [('Fix 3 meshes', 'Fix 12 meshes'), ('Fine-tuning (changed)', 'Fine-tuning'), ('Target: UV0', 'Target'),
+    for drawn, named in [('Fix 3 meshes', 'Fix 12 meshes'), ('Fix 3 meshes', 'Fix N meshes'), ('NaN / Inf', 'nan / inf'), ('Fine-tuning (changed)', 'Fine-tuning'), ('Target: UV0', 'Target'),
                          ('Save\u2026', 'Save'), ('\u25b8 Source', 'Source'), ('<b>Check All</b>', 'check all')]:
         assert key(drawn) == key(named), (drawn, key(drawn), key(named))
     assert key('UV1') != key('UV2') and key('3D') == '3d'

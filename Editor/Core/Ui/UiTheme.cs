@@ -254,8 +254,8 @@ namespace SashaRX.UnityMeshLab
 
         // ── The guide: its pane beside a tab, and what it points at in the tab ──
         internal const float GuideWidth = 340f, GuideMinWidth = 260f, GuideMaxWidth = 640f;
-        /// <summary>A tab's body keeps this much beside the guide.</summary>
-        internal const float GuideLeaves = 440f;
+        /// <summary>A tab's body keeps this much beside the guide: its settings, the divider and a view wide enough for its UV | 3D switch.</summary>
+        internal const float GuideLeaves = 300f + SplitWidth + 200f;
         internal const float GuidePadding = 8f;
         internal const int GuideTitleFontSize = 15, GuideHeadingFontSize = 12;
         /// <summary>A link's words, readable on both skins.</summary>
