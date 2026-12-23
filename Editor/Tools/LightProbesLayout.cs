@@ -25,7 +25,7 @@ namespace SashaRX.UnityMeshLab
         const string RunningReason = "A calculation is running: Cancel stops it.";
         const string SceneNotChanged = "The scene is not changed.";
 
-        enum OutdoorScope { Streets, OutsideRooms, Selection }
+        internal enum OutdoorScope { Streets, OutsideRooms, Selection }
 
         // The open space's density, from fewer probes to sharper small shadows, in the order of ProbeDensity.Presets.
         static readonly GUIContent[] DensityLabels =
@@ -448,18 +448,32 @@ namespace SashaRX.UnityMeshLab
 
         // ── The open ground ──
 
-        OutdoorScope EffectiveScope()
+        OutdoorScope EffectiveScope() => EffectiveScope(SelectedInScene());
+
+        OutdoorScope EffectiveScope(int selected) => EffectiveScope(state.outdoorScope, AreaScope().HasStreets, selected);
+
+        // The ground a calculation takes for the one chosen (-1: none yet): a choice with nothing to take falls back.
+        internal static OutdoorScope EffectiveScope(int chosen, bool streets, int selected)
         {
-            var scope = (OutdoorScope)Mathf.Clamp(state.outdoorScope, -1, 2);
-            bool streets = AreaScope().HasStreets;
-            if (state.outdoorScope < 0)
+            var scope = (OutdoorScope)Mathf.Clamp(chosen, -1, 2);
+            if (chosen < 0 || scope == OutdoorScope.Selection && selected == 0)
                 return streets ? OutdoorScope.Streets : OutdoorScope.OutsideRooms;
-            if (scope == OutdoorScope.Streets && !streets)
-                return OutdoorScope.OutsideRooms;
-            if (scope == OutdoorScope.Selection && SelectedInScene() == 0)
-                return streets ? OutdoorScope.Streets : OutdoorScope.OutsideRooms;
-            return scope;
+            return scope == OutdoorScope.Streets && !streets ? OutdoorScope.OutsideRooms : scope;
         }
+
+        // What a calculation takes instead of the ground chosen, where the choice has nothing to take; null: what is chosen.
+        internal static string GroundFallback(int chosen, bool streets, int selected)
+        {
+            if (chosen == (int)OutdoorScope.Selection && selected == 0)
+                return "Selection is chosen, but nothing is selected in the Hierarchy: "
+                    + (streets ? "the Street areas of step 1 are" : "the whole open ground outside the rooms is") + " calculated until you select something.";
+            return EffectiveScope(chosen, streets, selected) == OutdoorScope.OutsideRooms && !streets
+                ? "No Street area in step 1: the whole open ground outside the rooms is calculated." : null;
+        }
+
+        // Read on Layout: a click on another ground must not change what is drawn between two events of a frame.
+        string groundFallback;
+        bool groundChosenIsEmpty;
 
         static int SelectedInScene()
         {
@@ -486,6 +500,11 @@ namespace SashaRX.UnityMeshLab
             bool hasStreets = AreaScope().HasStreets;
             int streets = Areas().areas.Count(area => area.enabled && area.kind == ProbeAreaKind.Street);
             int selectedCount = SelectedInScene();
+            if (Event.current.type == EventType.Layout)
+            {
+                groundFallback = GroundFallback(state.outdoorScope, hasStreets, selectedCount);
+                groundChosenIsEmpty = state.outdoorScope == (int)OutdoorScope.Selection && selectedCount == 0;
+            }
             var options = new[]
             {
                 new GUIContent($"Streets ({streets})", "The Street areas of step 1"),
@@ -507,8 +526,10 @@ namespace SashaRX.UnityMeshLab
             }
             if (pressed >= 0)
                 state.outdoorScope = pressed;
-            if (!hasStreets)
-                UiStatus.Note("No Street area in step 1: the whole open ground outside the rooms is calculated.");
+            if (groundChosenIsEmpty)
+                UiStatus.Line(UiState.Warning, groundFallback);
+            else
+                UiStatus.Note(groundFallback);
         }
 
         void DrawDensity()
