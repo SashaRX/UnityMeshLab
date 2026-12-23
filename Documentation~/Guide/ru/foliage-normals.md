@@ -248,7 +248,7 @@ Ctrl+Z вернёт всё как было. Если понравилось, н�
 - «The spheres need too much memory.»: уменьшите **Sphere count** или поставьте **Sphere roundness** на 0.
 - «No closed shape came out.»: поднимите **Sphere size** или измените **Detail**.
 - «Smoothing changed the shape too much.»: опустите **Softness** или **Strength**.
-- «Evening out moved the shape too far.»: опустите **Triangle size** или **Slide** либо выключите этап.
+- В строке **Even Out the Shape** написано «left as smoothed»: выровненная форма слишком отошла от сглаженной, поэтому её не взяли. Нормали сделаны по сглаженной форме, ими можно пользоваться. Почему так вышло, написано внутри этапа. Если выравнивание всё же нужно, опустите там **Triangle size** или **Slide** и снова нажмите **Make Leaf Normals**.
 - Красное сообщение начинается с имени прошлого растения, например «'Oak': No leaves found.»: его расчёт остановился, когда вы уже перешли к этому растению. Выделите прежнее и сделайте то, что сказано в сообщении.
 - «No leaves found.»: отметьте материал листьев. Если включено **Choose objects**, отметьте и объект.
 - «The leaves ticked in 'Oak_LOD0' cannot be found in 'Oak_LOD1'»: листьям нужен свой материал, один и тот же на всех уровнях LOD.

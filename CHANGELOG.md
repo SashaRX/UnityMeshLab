@@ -343,6 +343,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Foliage Normals: after Apply to Scene the leaves can be chosen anew and saved into the FBX, and a new run reads the model's own normals.
 - Foliage Normals: the reason a run failed is shown also when another plant was selected meanwhile, and a material deleted from the project no longer breaks the sidebar.
 - Foliage Normals: a finished stage says what it made and warns when leaves are too far from the shape.
+- Foliage Normals: Make Leaf Normals works on a plant of a few hundred leaf cards with the settings it starts with. Such a run stopped at Even Out the Shape, whose check was stricter than the plant; when that stage does not come out now, the normals are made from the smoothed shape and the stage says so.
 - Light Probes: leaving the tab while Calculate read the areas or looked for rooms ended the calculation without a word.
 - Light Probes: Refine the Draft from the Bake and Add Missing to the Draft put only the missing probes into an empty draft or another group's draft, and a write then replaced the baked group by those few; both are now off with the reason.
 - Light Probes: Selection with nothing selected says what is calculated instead.
