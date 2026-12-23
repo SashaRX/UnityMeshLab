@@ -1,5 +1,10 @@
 # Hierarchical Cascade Projection Plan (v2 — group-then-final-pack)
 
+Status: carried out. Stages A–E2 were in by 2026-06-03 and the metrics (E3) on 2026-06-11; what each of them showed is in
+[the experiment log](../../EXPERIMENTS.md). The code is `Editor/HierarchicalRepack.cs` and `Editor/HierarchicalApply.cs`. The plan below (in Russian)
+is kept for the architecture, the data model and the non-goals; its stage marks are those of its day.
+[How to judge a run](#how-to-judge-a-run) is current.
+
 Architecture (оператор, уточнённая): каскад deeper→finer LOD
 **устанавливает ГРУППЫ (lighting domains)**, НЕ UV-позиции. Во время
 каскада шелы разных LOD'ов группируются по transfer-correspondence.
@@ -196,3 +201,37 @@ Per case: `lod0_shells.png`, `lod1_shells.png`, … `lod{deepest}_shells.png`
 - НЕ ray-cast fallback в проекции — sentinel честный сигнал Poisson-coverage
 - НЕ clamp/scale-to-fit шелов — distortion запрещён
 - xatlas = per-shell параметризация + ФИНАЛЬНЫЙ pack всех групп; промежуточного «pack into free space» НЕТ (растворено)
+
+## How to judge a run
+
+`stage_e_metrics.csv` holds a row per LOD, `stage_d_sweep.csv` the same numbers per cell of a threshold sweep
+(both written by `HierarchicalRepack`). The gates are those of the test plan of 2026-07-22;
+`utilizationPct` assumes the pack efficiency of 0.5.
+
+| Metric | Flat models (WoodenBox, Gazebo) | Curved or dense ones (Carousel, Playground) |
+|---|---|---|
+| `unplacedFaces` | **0** (more is a gap in the placement, stage E1) | **0** |
+| `invertedFaces` | **0** | ≤ 0.5% of the faces |
+| `degenUvFaces` | ≤ 0.1% | ≤ 1% |
+| `oobVerts` | **0** | **0** |
+| `overlapPctOfCovered` | **< 0.5%** | < 3% |
+| `overlapShellPairs` | 0 | few; watch the trend |
+| `tpuSpread` (p99 / p1) | **< 1.3×** | < 2.0× |
+| `xLodContainedPct` | **> 90%** | > 85% |
+| `misalignedGroups` | **0** | ≤ 2 |
+| `utilizationPct` | > 45% | > 45% |
+
+Look at `xLodContainedPct` first: when it is low the model's LODs do not share a UV0 layout, one bake is not valid
+across them and the cascade does not apply. That is the model, not a bug.
+
+What a bad number points to:
+
+- **Overlap is high on a flat model:** shells reuse mirrored UV0. See the red in `lodN_overlap.png`; `overlapShellPairs` names the shells.
+- **Overlap is high only on a curved model** (Carousel's rim): the canonical chart is folded, stage E1; the charts in `domains_atlas.png` look like bow ties.
+- **`xLodContainedPct` is low:** the LODs do not share a UV0 layout (the model), or stage D took a domain apart: see `lodN_groups.png`.
+- **`unplacedFaces` above 0:** stage E1 gave a group no placement; look in the log for the fallback of a degenerate axis.
+- **`tpuSpread` is high:** the texel density is uneven; check `texelsPerUnit` and the scale each shell's UV0 is brought to.
+- **`invertedFaces` above 0:** a winding was turned over in the projection.
+
+To choose the thresholds of stage D, take the cell of `stage_d_sweep.csv` with the fewest `e3OverlapTexels` among those with
+`e3XLodMinPct` close to 100 and `e3UnplacedFaces` at 0.

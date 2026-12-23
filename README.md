@@ -343,7 +343,7 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 
 * [Remesh & Bake](Documentation~/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
 * [Solid voxel recovery](Documentation~/REMESH_SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
-* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/TRANSFER_BENCHMARK.md)
+* [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
 * [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)

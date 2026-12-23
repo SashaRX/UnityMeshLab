@@ -961,6 +961,6 @@ explicitly blocked until runtime/metadata/license integration is implemented.
 Package native binaries and the original project are unchanged.
 
 Further local ISPC, Embree and IPP trials and the oneMKL applicability assessment:
-[INTEL_LIBRARY_BENCHMARKS.md](INTEL_LIBRARY_BENCHMARKS.md). ISPC and IPP do not
+[INTEL_LIBRARY_BENCHMARKS.md](../../INTEL_LIBRARY_BENCHMARKS.md). ISPC and IPP do not
 qualify as packing upgrades; Embree query speed is promising but seam/vertex
 compatibility fails, so no query backend was replaced.

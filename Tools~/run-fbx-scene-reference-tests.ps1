@@ -151,7 +151,7 @@ try {
     $referenceCreatedResults = $true
     # Exporter is the package.json dependency; Autodesk/Timeline are its pinned
     # dependencies in the existing FBX reproduction runner. Burst/Collections
-    # match the 6000.2.6f2 combination in Documentation~/TRANSFER_PERFORMANCE.md.
+    # match the 6000.2.6f2 combination in Documentation~/Dev/Transfer/PERFORMANCE.md.
     $referenceManifest = @{
         dependencies = [ordered]@{
             'com.unity.test-framework' = '1.6.0'

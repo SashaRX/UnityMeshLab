@@ -309,5 +309,5 @@ Splitting point-only junctions into independent patches can introduce additional
 UV discontinuities. Do not apply these buffers directly to a production atlas.
 
 Measured corpus findings and algorithm references are in
-`Documentation~/FURNITURE_TRANSFER_RESEARCH.md`. Private geometry and generated
+`Documentation~/Dev/Transfer/FURNITURE_RESEARCH.md`. Private geometry and generated
 scoreboards stay outside the tracked package.

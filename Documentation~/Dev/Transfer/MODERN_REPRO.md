@@ -52,7 +52,7 @@ of uniform source texel density or a new density normalization pass.
 Remaining: Full Bench LOD1 stays at one degenerate/eight overlaps; Bench LOD2
 still has a worst anisotropy of 148.45 on a small chart. Source defects in Train
 need source preparation work. DressingTable Handle still clamps a target chart
-that extends beyond the source surface. [Joint-layout review](LOD_UV_ALGORITHM_REVIEW.md)
+that extends beyond the source surface. [Joint-layout review](LOD_UV_REVIEW.md)
 explains a separate approach to that footprint problem. Two-repetition timing
 has a grouped median ratio of about 1.001 against baseline, but this is not a
 dedicated performance study.
@@ -87,7 +87,7 @@ not copied, and this does not reproduce the original scene's material metrics
 or UI auto-tune. Use **Capture next run** in the actual project when those
 settings matter; pass its `manifest.json` through `captures` to replay exact
 prepared meshes. Captured output is a comparison baseline, not correspondence
-ground truth. See [TRANSFER_CAPTURE.md](TRANSFER_CAPTURE.md).
+ground truth. See [CAPTURE.md](CAPTURE.md).
 
 ## Measurements on 2026-10-09
 

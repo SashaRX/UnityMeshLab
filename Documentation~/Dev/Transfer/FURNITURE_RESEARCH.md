@@ -12,7 +12,7 @@ The harness uses Unity 6000.2.6f2, 512 resolution, square texture metric, symmet
 off, UV0 welding and triangle pre-optimization. This measures ordinary per-pair
 grouped transfer, not all UI Full Pipeline recovery stages, shared multi-part
 atlases, material texture-aspect detection or Reverse transfer. Reproduction and
-metric definitions: [corpus tools](../Tools~/FurnitureCorpus/README.md).
+metric definitions: [corpus tools](../../../Tools~/FurnitureCorpus/README.md).
 
 ## Baseline defects
 
@@ -289,7 +289,7 @@ standalone controls and measured seam-quality tradeoffs. For furniture, mandator
 cuts and source/target chart correspondence would need explicit preservation.
 No new OptCuts corpus result is claimed here.
 [Official implementation](https://github.com/liminchen/OptCuts),
-[existing repository study](UV_SEAM_PLACEMENT.md).
+[existing repository study](../../UV_SEAM_PLACEMENT.md).
 
 **xatlas pack-only** remains separable from chart generation through AddUvMesh and
 PackCharts. This permits evaluating improved charts before replacing the packer.

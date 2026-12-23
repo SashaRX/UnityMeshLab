@@ -1,7 +1,7 @@
 # Transfer Modes Benchmark — Protocol & Metrics
 
 For autonomous algorithm comparisons, imported FBX preparation and a portable
-capture corpus, use [TRANSFER_COMPARISON.md](TRANSFER_COMPARISON.md). The protocol
+capture corpus, use [COMPARISON.md](COMPARISON.md). The protocol
 below describes the older packing/settings sweep.
 
 > See `EXPERIMENTS.md` for the experiments log (what we tried and why).
@@ -335,7 +335,8 @@ silencer persisted per user in EditorPrefs
 These are rules of thumb. `TestSuiteAsset.expectations` records the intended
 ranges for review, but the current runner does not enforce them automatically.
 
-- **Inverted faces:** 0. Any non-zero = STOP.
+- **Inverted faces:** 0. Any non-zero = STOP and look at the UV2 picture. The count alone does not prove a defect:
+  in the sweep of 2026-04-19 (below) Playground had 5000–8000 of them with no rejected shell and no overlap.
 - **Overlap shell pairs (diff-src):** 0 on source LOD. Up to 2 tolerable on
   target LODs.
 - **Shells rejected:** 0. STOP if non-zero.
@@ -353,6 +354,16 @@ ranges for review, but the current runner does not enforce them automatically.
 - **severeMismatchCount:** 0 on source LOD. Non-zero on target LODs is a
   strong signal that a wedge / sibling got swapped — investigate the
   specific shells (`shellMatchDistSqr` column).
+
+## Sweep of 2026-04-19
+
+60 cells (Playground, Gazebo, Carousel, Wooden_Box_Long; atlas 256 / 512 / 2048; padding 2 / 4 / 6 / 8 / 32; symmetry split
+`LegacyFixed`, repack per mesh), on the matching and packing of that time; its raw data is gone, so only the shape of the result is kept.
+
+- Padding 32 gave the fewest defects (stretched + zero-area + out of bounds, summed over the models) at 256 (864 against 1225 at padding 2)
+  and at 512 (989 against 1240), and next to nothing at 2048 (1209 against 1225), for 8–10 times the repack time (512: 408 ms against 58 ms).
+- Inverted faces: 5000–8000 on Playground, while every cell had no rejected shell, no overlap between shells of different sources and full coverage.
+- Carousel was the hardest: 25–32% of its triangles defective, the topology cap reached on LOD2 and LOD3 in most cells.
 
 ## Known models
 
