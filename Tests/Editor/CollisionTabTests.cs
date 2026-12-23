@@ -367,6 +367,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CollidersTakenBackByAnUndo_AreNotSaidToBeThere()
+        {
+            Model(1);
+            CollisionNode(ctx.LodGroup.transform, "Block0_COL");
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            var words = typeof(CollisionMeshTool).GetField("collidersWords", Private);
+            StringAssert.StartsWith("The collision mesh has its collider", (string)words.GetValue(tool));
+            Undo.PerformUndo();
+            Assert.IsNotNull(tool.MakeCollidersJob(), "it has none again");
+            Assert.IsNull(words.GetValue(tool));
+        }
+
+        [Test]
         public void AMeshTheStepCannotReach_IsNoReasonToCollideWithALevelOfTheModel()
         {
             Model(1);
