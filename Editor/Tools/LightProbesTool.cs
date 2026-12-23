@@ -703,7 +703,10 @@ namespace SashaRX.UnityMeshLab
             if (!statusIsError || status != volumeRefusal)
                 volumeRefusal = null;
             else if (volumeProblem != null)
-                SetStatus(volumeRefusal = volumeProblem, true);
+            {
+                volumeRefusal = volumeProblem;
+                SetStatus(volumeRefusal, true);
+            }
             else
             {
                 volumeRefusal = null;
