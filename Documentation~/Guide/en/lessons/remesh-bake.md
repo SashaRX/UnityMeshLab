@@ -1,0 +1,76 @@
+<!-- lesson tab=remesh_bake order=120 minutes=8 -->
+# Make one light mesh out of a heavy model
+
+You will turn a model of several parts into one mesh with one material and compare it with the original. Take a small prop with textures, made of a few parts and without glass: a crate, a bench, a market stall. Nothing is written to disk until you press **Save as New Model**, and the lesson does not need that.
+
+## Open the tab
+<!-- step tab=remesh_bake done=tab -->
+
+Press **Surface** in the first row of tabs, then **Remesh & Bake** in the second.
+
+On the left are the settings. On the right you will see the result.
+
+## Choose a model
+<!-- step tab=remesh_bake target="Source root" done=next -->
+
+Click the root of the model in the **Hierarchy**: the object all its parts stand under. If the scene has no model, first drag an FBX into it from the **Project** window.
+
+The field **Source root** now shows the model, and the line under it counts what was found: "14 meshes, 120,000 triangles, 8.2 m across." If it counts fewer meshes than the model has, you clicked one of its parts.
+
+## Read how fine it will be
+<!-- step tab=remesh_bake target="Voxel resolution" done=next -->
+
+The new surface is built from small cubes called voxels. The line under the slider says how large one is on your model: "1 voxel = 6.4 cm: smaller details and gaps are lost."
+
+Leave it at 128. If the slider is not there, set **Shape** to **Model surface**. If somebody has changed the settings before you, press **Defaults** at the end of the box.
+
+## Run it
+<!-- step tab=remesh_bake target="Run All Stages" done=finish -->
+
+Press **Run All Stages**. One after another the tab reads the model, builds the new surface, takes away triangles, makes the UVs and paints the textures.
+
+A small prop takes seconds to a few minutes. The strip at the bottom of the window shows how far it is, with **Cancel** beside it. The original is only read.
+
+## Compare it with the original
+<!-- step tab=remesh_bake target="Stages" done=next -->
+
+In the right column click the tile **Source**, then **Result**. The view in the middle shows one, then the other. Turn the model with the left mouse button.
+
+If you see a flat map and no model, press **3D** at the bottom of the view.
+
+Under the tiles stand the numbers: how many triangles each has. Look at the edges and the small details. This is what you check before you save.
+
+## Look at the textures
+<!-- step tab=remesh_bake target="Textures" done=next -->
+
+Press **Textures**. In the list **Texture** you choose the colour, the normals and the others. All materials of the original are now in this one set.
+
+Magenta spots are places where the original was not found. The setting for them is **Search distance** in the stage **4 Bake**. Without such spots all is well.
+
+## Open the first stage
+<!-- step tab=remesh_bake target="Remesh > Skip parts under" done=visible -->
+
+What the big button did in one go lies in four closed folds on the left. Click the title **1 Remesh** to open it.
+
+## See what was left out
+<!-- step tab=remesh_bake target="Remesh > Show left-out parts" done=next -->
+
+Very small parts and thin rods do not go into the new surface. Tick **Show left-out parts** and look at the model: green was kept, orange was too small, red was too thin.
+
+Something you need is orange? Lower **Skip parts under** a little and press **Bake** at the end of the stage **4 Bake**. It runs again whatever the change touched. The tab asks about the old result, which is in no file: **Discard** lets it go.
+
+## Know where it is saved
+<!-- step tab=remesh_bake target="Save as New Model" done=next -->
+
+You do not have to press it now. **Save as New Model** makes a folder `remesh` beside the original, with the FBX, the textures, the material and a prefab. The line under the button names the folder. The original and the scene stay as they are.
+
+Until then the result is only in memory. Play mode or a script change drops it without asking.
+
+## Where to go next
+<!-- step tab=remesh_bake done=next -->
+
+After a save the box **Result** gets the buttons for what is still missing: **LOD Gen** makes lighter levels, **UV2 Transfer** the UVs for baked light, **Collision** the collider.
+
+To leave without saving, click another model and press **Work on** in the line under the tabs.
+
+The page **Remesh & Bake** of this guide tells how to make a rough block for the distance, close holes and keep doors and wheels as separate parts.

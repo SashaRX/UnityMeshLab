@@ -1,0 +1,311 @@
+<!-- page tab=uv2_transfer order=20 -->
+# UV2 Transfer: make lightmap UVs for a model and all its LODs
+
+Takes a model with texture UVs and makes its lightmap UVs: the second UV layout, by which Unity lays baked light on the surface. All LODs of the model get the same layout, so one island lies in one place on each of them.
+
+Why a second layout: in the texture UVs, places often share the same spot, because the texture repeats or both halves of a model use one half of it. In a lightmap every place needs a spot of its own, or two places get one light.
+
+> One name to know: what this tab calls UV2 is the button **UV1** over the canvas, the view in the middle of the window. It is the same set, counted from one or from zero. See [Words](words.md).
+
+New here? The lesson [Make lightmap UVs for a model with LODs](lessons/uv2-transfer.md) goes through it once on your own model.
+
+## When to use it
+
+- The model does not move, takes baked light, and has no lightmap UVs yet. The first line of the tab then says "none".
+- After a bake the model has black spots, light bleeding over edges, or patches of light from another place.
+- The light on the model jumps when its LODs switch: each level was laid out in its own way.
+
+You need something else when:
+
+- the model should have LODs and has none yet: make them first in [LOD Gen](lod-gen.md);
+- many models need lightmap UVs: turn on the step UV2 in [Prepare](prepare.md);
+- the model moves: it takes its light from [light probes](light-probes.md) and needs no lightmap UVs.
+
+For one simple mesh, Generate Lightmap UVs in Unity's import settings is often enough. This tab is for LODs that must fit each other, and for control over gaps and fineness.
+
+## What you need first
+
+1. The model stands in the scene and comes from an FBX of the project. Only a mesh of an FBX can be saved.
+2. Every mesh has texture UVs (UV0). The new layout is built from their islands. A mesh without them has to be unwrapped in the 3D program.
+3. The LODs have their texture UVs cut the same way as LOD0. Levels made in LOD Gen do.
+4. To write into the FBX: the package FBX Exporter (`com.unity.formats.fbx`).
+5. The project is in version control. Undo does not bring an FBX back.
+
+## The short way
+
+1. Select the model in the **Hierarchy** and open **Model > UV2 Transfer**.
+2. Leave **Texels per meter** at 10 for now.
+3. Press **Make Lightmap UVs**. The first time, the model may be reimported: a line under the button says so.
+4. Look at the canvas. Press **LOD0**, **LOD1** over it: an island keeps its place and its colour.
+5. Open **Check & Save** and read the first line of the box **Quality**. You want "Good for baking".
+6. Press **Save UV2 into FBX**, then **Save All** in the question.
+7. In Unity, mark the object as static (Contribute GI) and bake the light again. A lightmap baked before does not fit the new layout.
+
+> Until step 6 the new UVs are only in memory. No file changes but the import settings of step 3, and closing Unity loses the UVs.
+
+## Read the first line
+
+It says where the lightmap UVs of the model are now:
+
+- "none": there are none. Unity cannot bake light onto the model properly.
+- "from the FBX": they are in the model's file, made in the 3D program or written by this tab.
+- "from the mesh": the mesh has them, and it does not come from an FBX.
+- "made by Unity at import": by Generate Lightmap UVs, for each LOD separately.
+- "made here, not saved": this tab made them, and no file has them yet.
+- "saved in X_uv2data.asset": in a small file beside the FBX, the sidecar.
+- "on the model until its next import, in no file": you tried them on the model and have not saved them.
+
+## Choose how fine
+
+**Texels per meter** says how many lightmap pixels the layout is made for on one meter of the surface. The line under it tells what comes out: "12.4 m² of surface, a layout of at least 64 px."
+
+It does not make the bake finer. The bake takes its own number from Unity: Lightmap Resolution in the Lighting window, times Scale In Lightmap on the Mesh Renderer. What this setting decides is the gaps. They are counted in pixels of the layout, so if the bake gives the model fewer pixels than that, the gaps shrink and light bleeds between islands.
+
+So the best value is the one your bake uses, as a rule Lightmap Resolution itself. If you do not know it: 5 to 20 for props, 1 to 5 for walls, ground and buildings.
+
+## A model without a LODGroup
+
+What the tab shows depends on what you selected:
+
+- One mesh: the tab takes it at once. If it is a part of a larger object, a button offers all meshes under that object.
+- A parent with meshes under it: press **New UV2 Without LODGroup**. All its active meshes are taken as one model, collision meshes left out. The scene is not changed.
+- Objects named `_LOD0`, `_LOD1` with nothing that switches them: press **Create LODGroup**. Then all of them get one layout.
+
+## Look at the new layout
+
+The canvas shows the lightmap UVs. **Fill** under it chooses the colours:
+
+- Islands: a colour for each island. It is the same colour on every LOD. Problems that were found are drawn on top.
+- Status: each island by how many of its faces are faulty. Bad means more than a third.
+- Island Match: one colour stands for one island of LOD0, so you see what each island of LOD1 was matched with.
+- Validation: a colour for each kind of problem.
+- None: only the lines.
+
+With **Spot** on, point at an island to see it on the model in the Scene view. A double click brings the Scene view to it. **Scene preview** dresses the model in a checker: its squares should be about the same size everywhere. The other buttons are on the page [Window](window.md).
+
+## Read the check
+
+The box **Quality** on **Check & Save** looks at the LODs after LOD0. It says one of these:
+
+- "Good for baking: …": every island found its place. Save.
+- "Look before you bake: …": it lists what was found. Open the fold of that LOD to see how much of each mesh is touched.
+
+What the bars mean for the bake:
+
+- Not placed: part of the LOD found no island of LOD0. It gets wrong light. Usually its texture UVs are cut differently.
+- Collapsed: a face has only one pixel or none. A dark or flat spot.
+- Outside the square: its light is cut off or comes from elsewhere.
+- Overlapping: two places show each other's light.
+- Stretched: a face is far larger or smaller in the lightmap than its neighbours. Shadows look blurred or blocky there.
+- Other density: a face gets far more or fewer pixels for its size than the rest of the mesh.
+- Mirrored: no harm to a bake.
+
+A model with one level has nothing to check here. Show its layout with **UV1** and choose Validation in **Fill**.
+
+A few small faces on LOD2 are rarely seen. The same fault on a wall of LOD1 is. To find the place, tick the problem under **Show only in the canvas**, turn on **Spot** and point at what is left.
+
+The mark **UV quality** over the canvas rates the layout you look at, LOD0 too, from 0 to 100. Green starts at 80, yellow at 60. Press it to see what took the marks away. It is a hint: a yellow mark for loose packing only costs room in the lightmap, a red one for overlap is a fault. A texture layout is often red, and that is normal: it may overlap.
+
+## A model of many parts
+
+With two meshes or more a list stands at the right of the canvas. As it comes, all meshes share one layout: right for a model that is one object.
+
+- To see one mesh, click its name. Click again for all of them.
+- To give each mesh a layout over the whole square, tick **Atlas per mesh** and make the UVs again. It takes a lightmap for each mesh, and one mesh can be made again without the others. Good for a building of large pieces.
+- To leave a mesh as it is, take its tick off: it keeps the UVs it has. Do this with **Atlas per mesh** on. In a shared layout the ticked meshes would be packed over the one left out.
+
+## Keep the lightmap UVs of LOD0
+
+If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give that layout to the other LODs:
+
+1. Open **Fine-tuning** and switch off **Repack Islands**.
+2. Press **Make Lightmap UVs**. LOD0 stays as it is, the others take its layout.
+
+## Change a setting afterwards
+
+Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings.
+
+A run you cancel leaves no result, not even the one before it. Save first if the one before was good.
+
+## Try a bake before you save
+
+With the default way of saving you can bake once without touching the FBX:
+
+1. Press **Try UV2 on the Model** on **Check & Save**.
+2. Bake the light in Unity and look.
+3. Good: press **Save UV2 into FBX**. Not good: press **Remove Saved UV2**.
+
+The next import of the model takes the tried UVs away. They are only on your computer.
+
+## Go back
+
+- Not saved yet: **Discard New UV2**. If the run turned import settings off, it asks if they should be put back.
+- Saved beside the FBX, or tried on the model: **Remove Saved UV2**. While a file beside the FBX holds the UVs, a button of this name stands over the canvas too.
+- Written into the FBX: take the old file from version control. **Get Version from main** at the bottom of the window puts it beside the new one, to compare.
+
+## Controls
+
+### Top of the tab
+
+| Control | What it does |
+|---|---|
+| **Setup** | The page where you choose the model and the fineness and make the UVs. |
+| **Check & Save** | The page that says if the result is good for a bake, and where you save it, try it or drop it. |
+| **LODGroup** | The model the tab works on. Follows your selection in the Hierarchy. You can also drag a LODGroup here. |
+
+### Without a LODGroup
+
+| Control | What it does |
+|---|---|
+| **New UV2 Without LODGroup** | Takes all active meshes under the selected object as one model. Changes nothing in the scene. |
+| **Repeat the last LOD of parts that have fewer** | For **Create LODGroup** below it, when some parts have fewer levels than others. On: such a part shows its last level where it has no other. Off (default): it stays out of the LODGroup and is always drawn. |
+| **Create LODGroup** | Makes a LODGroup from the names: `_LOD1` goes to level 1, meshes without such an ending to LOD0. LODGroups below it are replaced. Ctrl+Z undoes it. |
+| **LOD objects without a LODGroup** | Box with the objects found by their names and the level each one goes to. |
+| **Without LODGroup** | Box that says how many meshes were taken as one model, or why the selected one cannot take lightmap UVs. |
+
+If you selected one mesh of a larger object, a button All N Meshes Under takes the whole object instead.
+
+### Setup
+
+| Control | What it does |
+|---|---|
+| **Texels per meter** | Lightmap pixels on a meter of surface that the layout is made for. Default 10, set in Project Settings. Set it to what your bake uses. Higher: a larger layout and narrower gaps on the model, slower to make. |
+| **Resolution (px)** | Stands here instead when **Layout size from** in Fine-tuning is "A fixed resolution". The side of the layout, 256 by default. The line under it says how many texels per meter that is. |
+| **Lightmap of each LOD** | Where the LODs after LOD0 take their light from. Belongs to this model only. |
+| **Its own** | Default. Unity bakes every LOD into a place of its own. The safe choice. |
+| **LOD0's** | Only LOD0 is baked, the others show its lightmap. Saves lightmap memory. Needs Bakery or a script that gives LOD0's lightmap to the others: Unity alone does not. |
+| **Make Lightmap UVs** | Makes the layout from LOD0 and lays it on the other LODs, with the settings of Fine-tuning. A number after it, as in "(2 / 5)", says how many meshes are ticked in the list. You can go on using Unity meanwhile. |
+| **Save UV2 into FBX** | Writes the UVs into the model's FBX. Asks first. It is the same save as **Overwrite FBX**, so it also writes what other tabs changed on this model. |
+| **Save UV2 (Sidecar)** | Stands here instead when Sidecar UV2 Mode is on in Project Settings. Keeps the UVs in a file beside the FBX and puts them on the model at each import. The FBX is not changed. |
+| **Fine-tuning** | Fold with the five steps of the run and their settings, closed at first. The next two tables are about it. |
+| **Experimental** | Fold with ways that are still being tried, all off. |
+
+### Fine-tuning
+
+For most models you never open it. The header says "(changed)" when a value inside is not the default.
+
+| Control | What it does |
+|---|---|
+| **Defaults** | Puts every value of Fine-tuning back. The settings above it stay. |
+| **Source LOD** | The level whose islands are used, LOD0 by default. Raise it only if LOD0 is broken or should be left out. |
+| **LODs to work on** | For a model of one mesh: a tick for each level. An unticked level keeps the UVs it has. |
+| **Check Texture UVs (UV0)** | Step 1. Counts the islands and the false seams, places where the UVs are cut in the mesh but lie together. Changes nothing. |
+| **Join False Seams** | Step 2. Joins the UVs there, so an island is not split without need. |
+| **Sort triangles first** | Puts the triangles in an order the graphics card reads faster. The shape stays the same. On by default. |
+| **Separate Mirrored Halves** | Step 3. Halves of a model that lie on each other in the texture UVs become separate islands. Without it both halves would get one light. |
+| **Separate halves by** | How far apart two islands on one spot of the texture UVs must stand on the model to count as two halves. "Best of three" (default) tries three distances and keeps the result with the fewest faults. "Island size" takes the distance from the size of each island: one try, so faster. |
+| **Repack Islands** | Step 4. Packs the islands of LOD0 into the square without overlap. Switch it off to keep the lightmap UVs LOD0 already has. |
+| **Transfer to LODs** | Step 5, and the button in it and on **Check & Save**. Lays the layout of LOD0 on the other LODs again, without making a new one. |
+
+The last line of the fold says where the settings are kept: with this model after a save, or on your computer for models that have none of their own.
+
+### Fine-tuning: Repack Islands
+
+| Control | What it does |
+|---|---|
+| **Layout size from** | "Texels per meter": the tab finds the size by the surface. "A fixed resolution": you give the size. |
+| **Island spacing (px)** | Empty pixels between islands. Default 2. Raise it to 4 if light bleeds. Every pixel more leaves less room for the islands. |
+| **Border spacing (px)** | Empty pixels at the edge of the square. Default 0: Unity adds a gap of its own around each object. Raise it if you put several layouts into one texture yourself. |
+| **Packing** | Fold: how tightly and how long the islands are packed. |
+| **Packing precision** | How much finer than a lightmap pixel the islands are placed. Default 4×. Higher: small islands get as many pixels for their size as large ones. Slower. |
+| **Thorough packing** | Tries every place for every island. Tighter, slower. Works only with a **Packing precision** of 1×. |
+| **Turn islands to fit** | Lets islands turn. Packs tighter. Off: each stands as in the texture UVs. |
+| **Straighten islands** | Turns a slanted island upright before packing. Needs **Turn islands to fit**. Off: islands turn by quarter turns only. |
+| **Largest island (px)** | An island longer than this is made smaller, so one huge island does not blow up the layout. 0 (default): no limit. |
+| **Islands** | Fold: the size and shape of the islands before packing. |
+| **Correct for texture shape** | For textures wider than tall: evens out islands that were drawn for them. Reads the size and tiling of the texture in the material. |
+| **Even density** | Gives each island room by its size on the model, so the light is equally fine everywhere. Off: the islands keep the sizes of the texture UVs. |
+| **Fix stretched islands** | Flattens stretched islands again, and keeps the new shape only where it is better. Needs **Even density**. |
+| **Fix from a stretch of** | From what stretch an island is flattened again. Default 1.5. Lower: more islands, slower. |
+| **Flattening steps** | How long each of them is worked on. Default 50. 100 to 200 for strongly twisted ones, and slower. |
+| **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. |
+| **Filtering & compression** | Fold: room for what the graphics card does with the lightmap. |
+| **Extra pixel for filtering** | A pixel more around each island, so smoothing does not take a neighbour's light. On by default. |
+| **Align to 4×4 blocks** | Puts islands on the blocks of texture compression, so a block never mixes two of them. Costs 3 to 8 % of the room. For BC, DXT and ETC. The block sizes of ASTC are not supported. |
+| **Repack Only** | Packs LOD0 again and does nothing else. The other LODs keep the old layout until you press **Transfer to LODs**. |
+
+### Experimental
+
+All off. Try them one at a time on a model the default way does not handle.
+
+| Control | What it does |
+|---|---|
+| **Cut narrow junctions** | Cuts an island in the shape of a T, an H or a frame at its narrow places, where that saves room. More seams in the light. |
+| **Unfold mirrored halves** | Packs two mirrored halves that meet in one plane, like a table top, as one island. No seam in the middle. |
+| **Sew cut pieces** | Packs a flat surface that was cut into pieces for the texture as one island. No seams at the cuts. |
+| **Reverse UV** | Fold, only with a LODGroup: makes the layout on the simplest LOD and matches the finer ones to it. For models where Transfer to LODs fails. Its report is written to the Console. |
+| **Prepare with Transfer** | On (default): the islands are first made by the five steps of Fine-tuning. Off: the lightmap UVs made last are taken. |
+| **Details may overlap** | A detail may lie over the island under it and take its light, with no room of its own. |
+| **Fill the square** | Tries larger islands with more space between them after packing, and keeps them if they fill the square better. |
+| **Search distance** | How far from a detail its surface on the finer LOD is looked for, in units of the model. Default 0.05. Raise it when the LODs differ much in shape. |
+| **Run Reverse UV** | Starts it. Replaces the lightmap UVs made here. Needs ticked meshes on two LODs. |
+
+### Check & Save
+
+| Control | What it does |
+|---|---|
+| **Quality** | The verdict on the LODs after LOD0, and a fold for each. See "Read the check" above. |
+| **LOD1** | Fold of one level: a bar for each mesh with the share that is placed and each problem found. |
+| **Show only in the canvas** | Fold: tick problems, and the canvas draws only the faces that have them. |
+| **Collapsed** | Shows faces with no size in the lightmap UVs. |
+| **Outside the square** | Shows faces outside the square of the lightmap. |
+| **Overlapping** | Shows faces of islands that lie on each other. |
+| **Stretched** | Shows faces far larger or smaller in the lightmap than their neighbours. |
+| **Other density** | Shows faces with far more or fewer pixels for their size than the rest. |
+| **Mirrored** | Shows faces turned over against the texture UVs. |
+| **Go to Setup** | Stands here while LOD0 has no lightmap UVs. Takes you to the page that makes them. |
+| **Keep it or go back** | Box with the save button of **Setup** and the three buttons below. |
+| **Try UV2 on the Model** | Puts the UVs on the model for one import, without a file. For a test bake. Not there in Sidecar UV2 Mode: a save there does not touch the FBX anyway. |
+| **Discard New UV2** | Drops the UVs that are not saved. The model shows its own again. |
+| **Remove Saved UV2** | Takes the UVs made here out of the file beside the FBX, or off a model you tried them on, and imports the model again. Asks first. Collision and settings kept in that file stay. No Undo. |
+
+### Meshes
+
+The list at the right of the canvas, for a model of two meshes or more. Up and Down move in it, Space ticks.
+
+| Control | What it does |
+|---|---|
+| **Atlas per mesh** | On: each mesh with its LODs gets a layout of its own over the whole square, one lightmap for each. Off (default, set in Project Settings): all share one. |
+| **All** | Ticks every mesh on every LOD. |
+| **None** | Takes every tick off, so you can tick only what you need. |
+| **LOD0** | Ticks or unticks this level of every mesh. A button for each level. |
+| **All meshes** | Shows the whole model again after you looked at one mesh. |
+| **↻** | Makes this mesh again. While all share one layout, it asks: a mesh packed alone would lie over the others. |
+
+A click on a name shows that mesh alone. The arrow before it opens its levels.
+
+With Show Debug UI on in Project Settings > Mesh Lab the tab shows a few more controls, for reporting a fault: UV0 Analysis & Fix, Separate on every LOD and Advanced (debug).
+
+## What is saved and where
+
+- The scene: nothing. **Create LODGroup** is the exception, and you save the scene as usual.
+- The import settings: before the first run Mesh Compression, Optimize Mesh and Weld Vertices are turned off, because they would change the vertices the UVs belong to. They stand in the `.meta` file beside the FBX. Commit it together with the FBX. After a save they stay off.
+- **Save UV2 into FBX**: the FBX itself. Generate Lightmap UVs is turned off, so Unity uses the UVs in the file. Undo does not bring the old file back.
+- **Save UV2 (Sidecar)**: a file with `_uv2data` at the end of its name, beside the FBX. Everybody who works on the project needs the file and Mesh Lab.
+- **Try UV2 on the Model**: no file.
+
+Which of the first two buttons stands there is decided by Sidecar UV2 Mode in Project Settings > Mesh Lab. It is off by default.
+
+UVs that are not saved are lost without a question on Undo or Redo, on entering Play mode, and when Unity compiles changed scripts. Closing Unity loses them too. If you select another model or close the window, you are asked first. Going to another tab does no harm.
+
+## If something is off
+
+- "No mesh is ticked in the list at the right." or "LOD0 is not ticked, and the layout is made from it.": press **All** in the list. For a model of one mesh the ticks are in Fine-tuning, **LODs to work on**.
+- "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
+- "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
+- "Not run. The model must first be reimported …": only some meshes are ticked, and the reimport would drop the UVs of the others. Press **All** and run once.
+- "The new UV2 was dropped before it was saved.": you used Undo, or the model changed. Run again and save.
+- "Not saved: 'X' does not come from a model file.": its mesh was made in Unity. Take its tick off, then save again.
+- "Writing an FBX needs the package FBX Exporter": install it in the Package Manager, or turn on Sidecar UV2 Mode.
+- "saved in X_uv2data.asset, not used while Sidecar UV2 Mode is off": the UVs are there, but Unity does not see them. Turn the mode on, or make the UVs again and save them into the FBX.
+- The light looks wrong right after a save: the lightmap is still the old one. Bake again.
+- The bake is as blurred as before: raise Lightmap Resolution in the Lighting window, or Scale In Lightmap on the object. **Texels per meter** does not do that.
+- Light bleeds over edges: raise **Island spacing (px)** to 4, or set **Texels per meter** to what the bake uses.
+- Unity bakes no light onto the model: it is not marked as static (Contribute GI), or its Mesh Renderer takes light from light probes and not from lightmaps.
+
+## Good to know
+
+- The layout is a square. With **Texels per meter** its side is a power of two from 64 to 4096 pixels.
+- Islands come from the texture UVs. A surface cut into hundreds of small pieces there has as many seams in its light.
+- A save into the FBX changes every scene that uses the model. Bake those scenes again too.
+- The texture on the model does not change: the texture UVs stay as they are.
