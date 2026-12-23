@@ -242,6 +242,8 @@ namespace SashaRX.UnityMeshLab
                 () => RemeshExporter.ExportSteps(pipeline, settings, parent, outputFbxPath, fbxModel: true, words => said = words, sliced: true, path => prefab = path,
                     sourceReplaced: () => replaced = outputFbxPath));
             save.Then((outcome, error) => {
+                // Its folder may stand now, also after a failure: the next save gets a number, so it is asked for again.
+                saveFolderKnown = false;
                 if (error != null || said == null && replaced != null) saveError = SaveErrorWords(replaced, error?.Message ?? "it was cancelled.");
                 else if (said == null) saveNote = "The save was cancelled: nothing is written.";
                 else Saved(prefab, outputFbxPath, said, then);
@@ -262,8 +264,6 @@ namespace SashaRX.UnityMeshLab
             replacedOriginal = replacedFbx != null;
             savedPrefab = prefab;
             savedAs = replacedFbx != null ? $"Replaced {Path.GetFileName(replacedFbx)}. {words}" : words;
-            // A second save would get a number: its folder is asked for again.
-            saveFolderKnown = false;
             placed = null;
             if (then != null) then();
             // The selection made while the result was not saved is taken now.
