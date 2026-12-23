@@ -13,6 +13,8 @@ namespace SashaRX.UnityMeshLab
     {
         internal Action RequestRepaint { private get; set; }
         private void Repaint() => RequestRepaint?.Invoke();
+        // The base name before a model or a typed name gave another one.
+        private const string DefaultName = "Texture";
         private static readonly string[] Suffixes = { "_Albedo", "_Normal", "_MRCA" };
         private static readonly string[] Channels = { "R", "G", "B", "A" };
         private static readonly int[] Sizes = { 64, 128, 256, 512, 1024, 2048, 4096, 8192 };
@@ -24,6 +26,10 @@ namespace SashaRX.UnityMeshLab
             public string path = "";
             public int channel;
             public int constant = 255;
+            // The base name the image was dropped for; empty while none was given yet.
+            public string model = "";
+            // What the channel means in the user's shader: a reminder, no texture is made by it.
+            public string meaning = "";
         }
 
         [Serializable]
@@ -42,12 +48,28 @@ namespace SashaRX.UnityMeshLab
         {
             public TexturePackingImage image;
             public Texture2D thumbnail;
+            // The file as it was when it was read; null for an image that came from no file.
+            public (long length, DateTime written)? stamp;
+        }
+
+        // A file that could not be read: why, and as what it stood then (null where it could not even be opened).
+        private struct Unread
+        {
+            public string why;
+            public (long length, DateTime written)? stamp;
+        }
+
+        // A look at the files on a worker: a slow disk or a network path never holds the window that got the focus back.
+        private sealed class DiskLook
+        {
+            public List<string> changed;
+            public volatile bool done;
         }
 
         [SerializeField] private Output albedo = new Output { suffix = 0 };
         [SerializeField] private Output mrca = new Output { suffix = 2, split = true };
         [SerializeField] private Output normal = new Output { suffix = 1 };
-        [SerializeField] private string textureName = "Texture";
+        [SerializeField] private string textureName = DefaultName;
         [SerializeField] private string outputFolder = "";
         [SerializeField] private bool prefix = true;
         [SerializeField] private bool followFbx = true;
@@ -58,6 +80,14 @@ namespace SashaRX.UnityMeshLab
         private readonly Dictionary<Output, Texture2D> previews = new Dictionary<Output, Texture2D>();
         private readonly HashSet<string> pendingSources = new HashSet<string>();
         private readonly Dictionary<string, TexturePackingLoad> activeLoads = new Dictionary<string, TexturePackingLoad>();
+        private readonly Dictionary<string, Unread> unread = new Dictionary<string, Unread>();
+        private DiskLook diskLook;
+        private bool editorActive = true;
+        // The outputs of a save that waits for files changed on disk to be read again.
+        private List<Output> saveNext;
+        private string changedNote = "";
+        // Why the selected object gave no name.
+        private string followNote = "";
         private Vector2 scroll;
         private Vector2 texturesScroll;
         private string error = "";
@@ -95,6 +125,9 @@ namespace SashaRX.UnityMeshLab
                 try { JsonUtility.FromJsonOverwrite(json, this); }
                 catch (ArgumentException exception) { UvtLog.Warn("Could not restore texture packer settings: " + exception.Message); }
             }
+            // Images kept from before belong to the name kept with them: the selection may bring another one now.
+            foreach (var slot in FilledSlots())
+                if (string.IsNullOrEmpty(slot.model)) slot.model = NameForImages;
             ReloadSources();
             OnSelectionChanged();
             Repaint();
@@ -132,24 +165,113 @@ namespace SashaRX.UnityMeshLab
             {
                 bool back = value && !shown;
                 shown = value;
-                if (back) OnSelectionChanged();
+                if (!back) return;
+                OnSelectionChanged();
+                LookAtDisk();
             }
         }
+
+        private bool Saving => saveTask != null || saveNext != null;
 
         private void OnSelectionChanged()
         {
             if (!followFbx || !shown) return;
-            if (saveTask != null) { selectionPending = true; return; }
+            if (Saving) { selectionPending = true; return; }
+            followNote = "";
+            var selected = Selection.activeGameObject;
             string path = AssetDatabase.GetAssetPath(Selection.activeObject);
-            if (string.IsNullOrEmpty(path) && Selection.activeGameObject != null)
+            if (!IsFbx(path) && selected != null)
             {
-                var source = PrefabUtility.GetCorrespondingObjectFromSource(Selection.activeGameObject);
-                path = AssetDatabase.GetAssetPath(source);
+                path = AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(selected));
+                if (!IsFbx(path)) path = ModelOf(selected, out followNote);
             }
-            if (!string.Equals(Path.GetExtension(path), ".fbx", StringComparison.OrdinalIgnoreCase)) return;
-            textureName = ModelBaseName(path);
-            outputFolder = Path.GetDirectoryName(Path.GetFullPath(path));
+            if (IsFbx(path))
+            {
+                TakeModelName(ModelBaseName(path));
+                outputFolder = Path.GetDirectoryName(Path.GetFullPath(path));
+            }
             Repaint();
+        }
+
+        private static bool IsFbx(string path) =>
+            string.Equals(Path.GetExtension(path), ".fbx", StringComparison.OrdinalIgnoreCase);
+
+        // The one FBX the meshes of a prefab or a scene object come from; null, with the reason, where there is no
+        // such one. An object without a mesh (a light, a camera) is nothing to say a word about.
+        private static string ModelOf(GameObject root, out string note)
+        {
+            note = "";
+            string model = null;
+            var meshes = new HashSet<Mesh>();
+            foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                if (filter.sharedMesh != null) meshes.Add(filter.sharedMesh);
+            foreach (var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                if (skin.sharedMesh != null) meshes.Add(skin.sharedMesh);
+            foreach (var mesh in meshes)
+            {
+                string path = AssetDatabase.GetAssetPath(mesh);
+                if (!IsFbx(path) || path == model) continue;
+                if (model != null)
+                {
+                    note = "Select the FBX: " + root.name + " is made from several models.";
+                    return null;
+                }
+                model = path;
+            }
+            if (model == null && meshes.Count > 0) note = "Select an FBX: " + root.name + " is not made from one.";
+            return model;
+        }
+
+        // Another model's name for the files. Images dropped before there was any name are for this one.
+        private void TakeModelName(string name)
+        {
+            textureName = name;
+            foreach (var slot in FilledSlots())
+                if (string.IsNullOrEmpty(slot.model)) slot.model = name;
+        }
+
+        private string NameForImages => textureName == DefaultName ? "" : textureName;
+
+        // The slots whose image goes into a texture: those hidden by the choice of one image or one a channel do not.
+        private IEnumerable<Slot> FilledSlots()
+        {
+            foreach (var output in Outputs)
+            {
+                if (output != normal)
+                    for (int i = output.split ? 0 : 3; i < 4; i++)
+                        if (!string.IsNullOrEmpty(output.slots[i].path)) yield return output.slots[i];
+                if (!output.split && !string.IsNullOrEmpty(output.rgb.path)) yield return output.rgb;
+            }
+        }
+
+        private Output[] Outputs => new[] { albedo, mrca, normal };
+
+        // Images dropped for one name and about to be saved under another; null when there are none.
+        private string ForeignImages()
+        {
+            var names = new List<string>();
+            foreach (var slot in FilledSlots())
+                if (!string.IsNullOrEmpty(slot.model) && !names.Contains(slot.model) &&
+                    !string.Equals(slot.model, textureName, StringComparison.OrdinalIgnoreCase)) names.Add(slot.model);
+            return names.Count == 0 ? null : "Images are from " + string.Join(", ", names) + ", the name is now " + textureName + ".";
+        }
+
+        private void KeepImages()
+        {
+            foreach (var slot in FilledSlots()) slot.model = textureName;
+        }
+
+        private void ClearSlots()
+        {
+            foreach (var output in Outputs)
+            {
+                output.enabled = false;
+                output.rgb.path = output.rgb.model = "";
+                foreach (var slot in output.slots) slot.path = slot.model = "";
+            }
+            error = status = changedNote = "";
+            ClearPreviews();
+            PruneSources();
         }
 
         private static void SubscribeSelection(Action callback) => Selection.selectionChanged += callback;
@@ -169,14 +291,18 @@ namespace SashaRX.UnityMeshLab
         static readonly string[] RgbInputs = { "Whole RGB image", "Separate R / G / B" };
 
         /// <summary>A load or an export is in flight: the tab keeps the panel while it is, and the hub shows it in its strip.</summary>
-        internal bool Working => saveTask != null || SourcesLoading();
+        internal bool Working => Saving || SourcesLoading();
 
         /// <summary>Where the work is, in a few words.</summary>
         internal string WorkWords
         {
             get
             {
-                if (saveTask == null) return SourcesLoading() ? $"Loading sources: {pendingSources.Count} left" : null;
+                if (saveTask == null)
+                {
+                    if (!SourcesLoading()) return null;
+                    return (saveNext != null ? "Reading changed images again, then saving: " : "Reading images: ") + pendingSources.Count + " left";
+                }
                 if (snapshotPending) return "Checking the files already there";
                 return importTask == null ? "Resizing and encoding" : "Importing the saved textures (too late to cancel)";
             }
@@ -192,59 +318,127 @@ namespace SashaRX.UnityMeshLab
             {
                 if (importTask == null) saveCancellation.Cancel();
             }
-            else CancelLoads();
+            else
+            {
+                CancelLoads();
+                FollowPendingSelection();
+            }
             Repaint();
+        }
+
+        // A model selected while a save was at work gives its name once that save is over.
+        private void FollowPendingSelection()
+        {
+            if (!selectionPending) return;
+            selectionPending = false;
+            OnSelectionChanged();
         }
 
         internal void DrawContent() => UiColumns.Draw(ColumnsKey, ref scroll, DrawSettingsColumn, DrawTextures);
 
-        // The left column: where the textures go and how large, then the one action of the tab.
+        // The left column: the images, where the textures go and how large, then the one action of the tab.
         private void DrawSettingsColumn()
         {
-            UiStatus.Note("Drop PNG, JPG, TGA, PSD or TIFF files into a slot, from the Project window or from Explorer / Finder. " +
-                "Sources stay on disk and are never copied into the project; an image is resized whole, never cropped.");
-            using (new EditorGUI.DisabledScope(saveTask != null))
+            using (new EditorGUI.DisabledScope(Saving))
+            {
+                UiSection.Draw("Images", DrawImages);
+                UiSection.Gap();
                 UiSection.Draw("Output", DrawSettings);
+            }
             UiSection.Gap();
-            if (!string.IsNullOrEmpty(error)) UiStatus.Message(UiState.Error, error.TrimEnd());
+            UiStatus.Message(UiState.Error, error.TrimEnd());
             if (!string.IsNullOrEmpty(status)) UiStatus.Message(cancelled ? UiState.Skipped : UiState.Ok, status);
-            if (UiActions.Primary("Save Enabled Textures", "Writes every enabled texture as a TGA (RLE) file in the output folder.", SaveBlockedBy()))
+            int included = 0;
+            foreach (var output in Outputs)
+                if (output.enabled) included++;
+            if (UiActions.Primary(included == 0 ? "Save Included" : "Save Included (" + included + ")",
+                "Writes every texture marked Included as a TGA file into the output folder. Asks before it replaces a file.", SaveBlockedBy()))
                 SaveEnabled();
         }
 
         // What the user has to do before Save, as the button says under itself; null when it can run.
         private string SaveBlockedBy()
         {
-            if (saveTask != null) return "An export is running: its progress and Cancel are at the bottom of the window.";
-            if (SourcesLoading()) return "The sources are still loading.";
-            return albedo.enabled || mrca.enabled || normal.enabled ? null : "Enable a texture: drop a source into one of its slots.";
+            if (Saving) return "An export is running: its progress and Cancel are at the bottom of the window.";
+            if (SourcesLoading()) return "The images are still being read.";
+            bool any = false;
+            foreach (var output in Outputs)
+            {
+                if (!output.enabled) continue;
+                if (!HasInput(output)) return NoImage(output);
+                any = true;
+            }
+            return any ? null : "Nothing is included: drop an image into a texture's slot.";
+        }
+
+        private string Title(Output output) => output == albedo ? "Albedo" : output == mrca ? "Mask (MRCA)" : "Normal";
+
+        private string NoImage(Output output) => Title(output) + " has no image: drop one or untick Included.";
+
+        private void DrawImages()
+        {
+            UiStatus.Note("Drop PNG, JPG, TGA, PSD or TIFF files on a texture's rows, from the Project window or from a folder. " +
+                "The files stay where they are; an image is resized whole, never cropped.");
+            string foreign = ForeignImages();
+            UiStatus.Message(UiState.Warning, foreign);
+            if (!string.IsNullOrEmpty(changedNote)) UiStatus.Line(UiState.Ok, changedNote);
+            bool any = false;
+            foreach (var output in Outputs) any |= HasInput(output);
+            if (foreign != null && UiActions.Button("Keep the Images", "The images are right for " + textureName + ": they are saved under this name."))
+                KeepImages();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                string empty = any ? null : "All slots are empty.";
+                if (UiActions.Button("Clear All Slots", "Takes every image out of the three textures, to start with the next model. The files on disk stay.",
+                    UiRole.Neutral, empty))
+                    ClearSlots();
+                if (UiActions.Button("Read Files Again", "Reads every image from disk again. A file changed on disk is read again by itself when you come back to Unity and before a save: this is for one that was missed.",
+                    UiRole.Neutral, empty))
+                    ReloadSources();
+            }
         }
 
         private void DrawSettings()
         {
             EditorGUI.BeginChangeCheck();
-            followFbx = UiFields.Check("Follow Selected FBX", "The base name and the folder are taken from the FBX selected in the Project window or the scene.", followFbx);
+            followFbx = UiFields.Check("Follow selected model", "The base name and the folder are taken from the FBX you select, or from the one FBX a selected prefab or scene object is made from. " +
+                "Turns itself off when you type a name or choose a folder.", followFbx);
             if (EditorGUI.EndChangeCheck() && followFbx) OnSelectionChanged();
-            textureName = UiFields.Text("Base Name", "The files are named after it: the prefix, this name, the texture's suffix.", textureName);
-            prefix = UiFields.Check("T_ Prefix", "Puts T_ in front of the base name unless it is there already.", prefix);
-            outputFolder = UiFields.Text("Folder", "Where the TGA files are written. Inside Assets they are imported with their settings.", outputFolder);
+            if (followFbx && !string.IsNullOrEmpty(followNote)) UiStatus.Line(UiState.Warning, followNote);
+            EditorGUI.BeginChangeCheck();
+            string typed = UiFields.Text("Base name", "The files are named after it: the prefix, this name, the texture's suffix.", textureName);
+            if (EditorGUI.EndChangeCheck() && typed != textureName) TypeName(typed);
+            prefix = UiFields.Check("T_ prefix", "Puts T_ in front of the base name unless it is there already.", prefix);
+            EditorGUI.BeginChangeCheck();
+            string folder = UiFields.Text("Folder", "Where the TGA files are written. Inside Assets they are imported with the right settings for their kind.", outputFolder);
+            if (EditorGUI.EndChangeCheck()) ChooseFolder(folder);
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.FlexibleSpace();
                 if (UiActions.Row("Browse…", "Choose the output folder.", UiTheme.RowWideButtonWidth))
-                {
-                    string folder = UiDialogs.OpenFolder("Output folder", outputFolder, "");
-                    if (!string.IsNullOrEmpty(folder)) outputFolder = folder;
-                }
+                    ChooseFolder(UiDialogs.OpenFolder("Output folder", outputFolder, ""));
             }
             EditorGUI.BeginChangeCheck();
-            widthIndex = UiFields.Popup("Width", "The saved textures' width in pixels.", widthIndex, SizeLabels);
+            widthIndex = UiFields.Popup("Width", "The saved textures' width in pixels, for all three. An image of another size is resized to it.", widthIndex, SizeLabels);
             square = UiFields.Check("Square", "The height follows the width.", square);
             if (square) heightIndex = widthIndex;
-            else heightIndex = UiFields.Popup("Height", "The saved textures' height in pixels.", heightIndex, SizeLabels);
+            else heightIndex = UiFields.Popup("Height", "The saved textures' height in pixels, for all three.", heightIndex, SizeLabels);
             if (EditorGUI.EndChangeCheck()) ClearPreviews();
-            if (UiActions.Button("Reload Source Files", "Reads every source again from disk: after a file was repainted outside Unity."))
-                ReloadSources();
+        }
+
+        // A name typed by hand stays until the user takes the selected model's again, and the images are for it.
+        private void TypeName(string name)
+        {
+            textureName = name;
+            followFbx = false;
+            KeepImages();
+        }
+
+        private void ChooseFolder(string folder)
+        {
+            if (string.IsNullOrEmpty(folder) || folder == outputFolder) return;
+            outputFolder = folder;
+            followFbx = false;
         }
 
         // The right pane: the three textures, side by side in as many columns as the pane holds.
@@ -255,47 +449,53 @@ namespace SashaRX.UnityMeshLab
             bool own = !UiColumns.ResultStacked;
             if (own)
                 texturesScroll = EditorGUILayout.BeginScrollView(texturesScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
-            using (new EditorGUI.DisabledScope(saveTask != null))
+            using (new EditorGUI.DisabledScope(Saving))
                 UiFlow.Fields(UiColumns.ResultWidth,
-                    () => DrawOutput(albedo, "Albedo", false),
-                    () => DrawOutput(mrca, "MRCA", false),
-                    () => DrawOutput(normal, "Normal", true));
+                    () => DrawOutput(albedo, false),
+                    () => DrawOutput(mrca, false),
+                    () => DrawOutput(normal, true));
             if (own) EditorGUILayout.EndScrollView();
         }
 
-        private void DrawOutput(Output output, string title, bool isNormal)
+        private void DrawOutput(Output output, bool isNormal)
         {
-            UiSection.Draw(title, () =>
+            UiSection.Draw(Title(output), () =>
             {
-                output.enabled = UiFields.Check("Save", "Save Enabled Textures writes this texture.", output.enabled);
+                output.enabled = UiFields.Check("Included", "Save Included writes this texture with the others. Turns itself on when you drop an image here, and off when the last one is taken out.", output.enabled);
                 output.suffix = UiFields.Popup("Suffix", "What ends the file's name.", output.suffix, Suffixes);
                 UiStatus.Note(FileName(output));
                 EditorGUI.BeginChangeCheck();
                 if (!isNormal)
-                    output.split = UiFields.Popup("RGB Input", "One image for the three colour channels, or a channel of an image for each.",
+                    output.split = UiFields.Popup("RGB input", "One image for the three colour channels, or a channel of an image for each.",
                         output.split ? 1 : 0, RgbInputs) == 1;
                 if (EditorGUI.EndChangeCheck()) ClearPreviews();
+                bool mask = output == mrca;
                 if (isNormal || !output.split)
                 {
-                    DrawSlot(output, output.rgb, "RGB", "The image whose red, green and blue are the texture's.", false);
+                    DrawSlot(output, output.rgb, "RGB", "The image whose red, green and blue are the texture's.", false, false);
                     EditorGUI.BeginChangeCheck();
-                    output.sourceAlpha = UiFields.Check("Alpha From RGB Image", "The RGB image's own alpha is the texture's, unless the A slot overrides it.", output.sourceAlpha);
+                    output.sourceAlpha = UiFields.Check("Alpha from RGB image", isNormal
+                        ? "The RGB image's own alpha is the texture's. Off: the alpha is white."
+                        : "The RGB image's own alpha is the texture's, unless the A slot has an image of its own.", output.sourceAlpha);
                     if (EditorGUI.EndChangeCheck()) ClearPreviews();
                 }
                 else
                 {
-                    DrawSlot(output, output.slots[0], "R", "What the red channel is taken from.", true);
-                    DrawSlot(output, output.slots[1], "G", "What the green channel is taken from.", true);
-                    DrawSlot(output, output.slots[2], "B", "What the blue channel is taken from.", true);
+                    DrawSlot(output, output.slots[0], "R", "What the red channel is taken from.", true, mask);
+                    DrawSlot(output, output.slots[1], "G", "What the green channel is taken from.", true, mask);
+                    DrawSlot(output, output.slots[2], "B", "What the blue channel is taken from.", true, mask);
                 }
-                if (!isNormal) DrawSlot(output, output.slots[3], "A", "What the alpha channel is taken from: it overrides the RGB image's alpha.", true);
-                string loading = SourcesLoading() ? "The sources are still loading." : null;
+                if (!isNormal) DrawSlot(output, output.slots[3], "A", "What the alpha channel is taken from: an image here goes before the RGB image's alpha.", true, mask);
+                if (!isNormal && (output.split || mask))
+                    UiStatus.Note("A channel without an image is its Value everywhere, 255 (white) at first." +
+                        (mask ? " White in a metallic channel makes the whole surface metal." : ""));
+                string loading = SourcesLoading() ? "The images are still being read." : null;
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     if (UiActions.Button("Preview", "Builds this texture small and shows it here.", UiRole.Neutral, loading))
                         RunAction(() => BuildPreview(output));
-                    if (UiActions.Button("Save", "Writes this texture alone as a TGA (RLE) file.", UiRole.Neutral,
-                        loading ?? (HasInput(output) ? null : "Drop a source into one of its slots first.")))
+                    if (UiActions.Button("Save This One", "Writes this texture alone, included or not, as a TGA file.", UiRole.Neutral,
+                        loading ?? (HasInput(output) ? null : "Drop an image into one of its slots first.")))
                         RunAction(() => SaveOutputs(new[] { output }));
                 }
                 if (previews.TryGetValue(output, out var preview))
@@ -307,46 +507,31 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
         }
 
-        // A slot: what it feeds, the source's thumbnail (the drop target), its name and size, and for a single channel
-        // which channel of the source it reads, or the constant it holds without one.
-        private void DrawSlot(Output output, Slot slot, string label, string tooltip, bool scalar)
+        // A slot, its whole row the drop target: what it feeds, the image's thumbnail, its name and size, and for a
+        // single channel which channel of the image it reads, or the value it holds without one. "named": the row also
+        // keeps the user's word for what the channel means.
+        private void DrawSlot(Output output, Slot slot, string label, string tooltip, bool scalar, bool named)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            using (var row = new EditorGUILayout.HorizontalScope())
             {
+                if (GUI.enabled && DragAndDrop.paths.Length > 0 && row.rect.Contains(Event.current.mousePosition))
+                    EditorGUI.DrawRect(row.rect, UiTheme.DropZoneHover);
+                HandleDrop(row.rect, output, slot);
                 UiFields.Label(label, tooltip, UiTheme.SmallLabelWidth);
                 Rect rect = GUILayoutUtility.GetRect(UiTheme.ThumbnailSize, UiTheme.ThumbnailSize,
                     GUILayout.Width(UiTheme.ThumbnailSize), GUILayout.Height(UiTheme.ThumbnailSize));
                 bool has = !string.IsNullOrEmpty(slot.path);
-                bool dragged = GUI.enabled && DragAndDrop.paths.Length > 0 && rect.Contains(Event.current.mousePosition);
-                EditorGUI.DrawRect(rect, dragged ? UiTheme.DropZoneHover : UiTheme.DropZone);
+                EditorGUI.DrawRect(rect, UiTheme.DropZone);
                 if (loaded.TryGetValue(slot.path, out var source))
                     EditorGUI.DrawTextureTransparent(rect, source.thumbnail, ScaleMode.ScaleToFit);
-                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file here."), DropStyle);
-                HandleDrop(rect, output, slot);
+                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file on this row."), DropStyle);
                 using (new EditorGUILayout.VerticalScope())
                 {
                     EditorGUILayout.LabelField(new GUIContent(has ? Path.GetFileName(slot.path) : "Drop a texture here", slot.path));
-                    if (source != null) UiStatus.Note(source.image.Width + " × " + source.image.Height);
-                    else if (pendingSources.Contains(slot.path)) UiStatus.Note("Loading…");
-                    if (scalar)
-                    {
-                        EditorGUI.BeginChangeCheck();
-                        using (new EditorGUILayout.HorizontalScope())
-                        {
-                            if (has)
-                            {
-                                UiFields.Label("Reads", "The channel of the source this slot reads.", UiTheme.SmallLabelWidth);
-                                slot.channel = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(UiTheme.SmallLabelWidth));
-                                GUILayout.FlexibleSpace();
-                            }
-                            else
-                            {
-                                UiFields.Label("Value", "Without a source the channel is this value everywhere, 0 to 255.", UiTheme.SmallLabelWidth);
-                                slot.constant = EditorGUILayout.IntSlider(slot.constant, 0, 255);
-                            }
-                        }
-                        if (EditorGUI.EndChangeCheck()) ClearPreviews();
-                    }
+                    if (pendingSources.Contains(slot.path)) UiStatus.Note(source != null ? "Changed on disk: reading it again…" : "Reading…");
+                    else if (source != null) UiStatus.Note(source.image.Width + " × " + source.image.Height);
+                    else if (unread.TryGetValue(slot.path, out var failure)) UiStatus.Line(UiState.Error, "Could not be read", failure.why);
+                    if (scalar) DrawChannel(output, slot, has, named);
                 }
                 if (UiActions.Row("…", "Choose a source file (PNG / JPG / TGA / PSD / TIFF).", UiTheme.RowIconButtonWidth))
                 {
@@ -354,12 +539,49 @@ namespace SashaRX.UnityMeshLab
                     if (!string.IsNullOrEmpty(path)) Assign(output, slot, path);
                 }
                 if (UiActions.Row("×", "Empty the slot.", UiTheme.RowIconButtonWidth, UiRole.Neutral, has ? null : "The slot is empty."))
+                    EmptySlot(output, slot);
+            }
+        }
+
+        private void DrawChannel(Output output, Slot slot, bool has, bool named)
+        {
+            EditorGUI.BeginChangeCheck();
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (has)
                 {
-                    slot.path = "";
-                    ClearPreviews();
-                    PruneSources();
+                    UiFields.Label("Reads", "The channel of the image this slot reads.", UiTheme.SmallLabelWidth);
+                    slot.channel = EditorGUILayout.Popup(slot.channel, Channels, GUILayout.Width(UiTheme.SmallLabelWidth));
+                    GUILayout.FlexibleSpace();
+                }
+                else if (AlphaFromRgb(output, slot)) UiStatus.Note("From the RGB image");
+                else
+                {
+                    UiFields.Label("Value", "Without an image the channel is this value everywhere: 0 is black, 255 white.", UiTheme.SmallLabelWidth);
+                    slot.constant = EditorGUILayout.IntSlider(slot.constant, 0, 255);
                 }
             }
+            if (EditorGUI.EndChangeCheck()) ClearPreviews();
+            if (!named) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiFields.Label("Holds", "What this channel means in your shader, such as Metallic or Roughness. A reminder for you, kept with the tab's settings: it changes no texture.",
+                    UiTheme.SmallLabelWidth);
+                slot.meaning = EditorGUILayout.TextField(slot.meaning);
+            }
+        }
+
+        // The alpha slot is empty and the RGB image gives the alpha: a value set here would change nothing.
+        private static bool AlphaFromRgb(Output output, Slot slot) =>
+            slot == output.slots[3] && string.IsNullOrEmpty(slot.path) &&
+            !output.split && output.sourceAlpha && !string.IsNullOrEmpty(output.rgb.path);
+
+        private void EmptySlot(Output output, Slot slot)
+        {
+            slot.path = slot.model = "";
+            if (!HasInput(output)) output.enabled = false;
+            ClearPreviews();
+            PruneSources();
         }
 
         private void HandleDrop(Rect rect, Output output, Slot slot)
@@ -388,6 +610,7 @@ namespace SashaRX.UnityMeshLab
                 string fullPath = Path.GetFullPath(path);
                 LoadSource(fullPath);
                 slot.path = fullPath;
+                slot.model = NameForImages;
                 output.enabled = true;
                 ClearPreviews();
                 PruneSources();
@@ -404,7 +627,17 @@ namespace SashaRX.UnityMeshLab
 
         private void TickLoads()
         {
-            if (pendingSources.Count == 0) return;
+            // Back in Unity, most often from the program the images are painted in.
+            bool active = UnityEditorInternal.InternalEditorUtility.isApplicationActive;
+            if (active && !editorActive) LookAtDisk();
+            editorActive = active;
+            EndDiskLook();
+            if (pendingSources.Count != 0) ReadPending();
+            if (saveNext != null && pendingSources.Count == 0) SaveAfterReading();
+        }
+
+        private void ReadPending()
+        {
             var completed = new List<string>();
             var failures = new System.Text.StringBuilder(error);
             // Bound concurrent decoders; assigning the same image to several slots schedules it once.
@@ -415,7 +648,7 @@ namespace SashaRX.UnityMeshLab
                 try { activeLoads.Add(path, new TexturePackingLoad(path)); }
                 catch (Exception exception)
                 {
-                    failures.Append(path).Append(": ").AppendLine(exception.Message);
+                    failures.AppendLine(CouldNotRead(path, exception, null));
                     completed.Add(path);
                 }
             }
@@ -425,11 +658,12 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!entry.Value.TryComplete(out var image)) continue;
                     AddSource(entry.Key, image);
+                    loaded[entry.Key].stamp = entry.Value.Stamp;
                     completed.Add(entry.Key);
                 }
                 catch (Exception exception)
                 {
-                    failures.Append(entry.Key).Append(": ").AppendLine(exception.Message);
+                    failures.AppendLine(CouldNotRead(entry.Key, exception, entry.Value.Stamp));
                     completed.Add(entry.Key);
                 }
             }
@@ -443,11 +677,118 @@ namespace SashaRX.UnityMeshLab
             if (completed.Count > 0) Repaint();
         }
 
+        // A file that is not read holds no picture: one read before it changed would be saved for the new one.
+        private string CouldNotRead(string path, Exception exception, (long length, DateTime written)? stamp)
+        {
+            unread[path] = new Unread { why = exception.Message, stamp = stamp };
+            DropSource(path);
+            changedNote = "";
+            return path + ": " + exception.Message;
+        }
+
+        private void DropSource(string path)
+        {
+            if (!loaded.TryGetValue(path, out var source)) return;
+            DestroyImmediate(source.thumbnail);
+            loaded.Remove(path);
+        }
+
+        private void LookAtDisk()
+        {
+            if (!shown || Saving || diskLook != null) return;
+            var files = FilesAsRead(true);
+            if (files.Count == 0) return;
+            var look = diskLook = new DiskLook();
+            Task.Run(() =>
+            {
+                try { look.changed = ChangedOnDisk(files); }
+                finally { look.done = true; }
+            });
+        }
+
+        private void EndDiskLook()
+        {
+            if (diskLook == null || !diskLook.done) return;
+            var changed = diskLook.changed;
+            diskLook = null;
+            if (changed == null || Saving) return;
+            // A slot emptied or filled anew meanwhile wants its file no more, or reads it already.
+            changed.RemoveAll(path => pendingSources.Contains(path) || (!loaded.ContainsKey(path) && !unread.ContainsKey(path)));
+            if (changed.Count == 0) return;
+            ReadAgain(changed);
+            Repaint();
+        }
+
+        // Every image's file as it was when it was read, and with "failed" those that could not be read.
+        private Dictionary<string, (long length, DateTime written)?> FilesAsRead(bool failed)
+        {
+            var files = new Dictionary<string, (long length, DateTime written)?>();
+            foreach (var entry in loaded)
+                if (entry.Value.stamp != null) files.Add(entry.Key, entry.Value.stamp);
+            if (failed)
+                foreach (var entry in unread) files[entry.Key] = entry.Value.stamp;
+            return files;
+        }
+
+        // Touches no Unity object: a look at the files may run on a worker. A file that is gone keeps what was read of
+        // it: a program that saves by a swap has none for a moment.
+        private static List<string> ChangedOnDisk(Dictionary<string, (long length, DateTime written)?> files)
+        {
+            var changed = new List<string>();
+            foreach (var file in files)
+            {
+                try
+                {
+                    var now = TexturePackingLoad.StampOf(file.Key);
+                    if (now != null && now != file.Value) changed.Add(file.Key);
+                }
+                // A file that cannot be looked at now is not known to be another one.
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return changed;
+        }
+
+        private void ReadAgain(List<string> paths)
+        {
+            foreach (string path in paths)
+            {
+                unread.Remove(path);
+                pendingSources.Add(path);
+            }
+            var left = new System.Text.StringBuilder();
+            foreach (var entry in unread) left.AppendLine(entry.Key + ": " + entry.Value.why);
+            error = left.ToString();
+            status = "";
+            ClearPreviews();
+            changedNote = FileNames(paths) + " changed on disk: read again.";
+        }
+
+        private static string FileNames(List<string> paths)
+        {
+            var names = new List<string>();
+            foreach (string path in paths) names.Add(Path.GetFileName(path));
+            return string.Join(", ", names);
+        }
+
+        private void SaveAfterReading()
+        {
+            var outputs = saveNext;
+            string note = changedNote;
+            RunAction(() => SaveOutputs(outputs));
+            saveNext = null;
+            changedNote = note;
+            // Refused: with no export under way nothing else would take up a selection that waited for it.
+            if (saveTask == null) FollowPendingSelection();
+            Repaint();
+        }
+
         private void CancelLoads()
         {
             foreach (var load in activeLoads.Values) load.Dispose();
             activeLoads.Clear();
             pendingSources.Clear();
+            saveNext = null;
         }
 
         private void AddSource(string path, TexturePackingImage image)
@@ -458,6 +799,8 @@ namespace SashaRX.UnityMeshLab
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++) pixels[y * w + x] = image.Sample(x, y, w, h);
             var thumbnail = MakeTexture(new TexturePackingImage(w, h, pixels));
+            DropSource(path);
+            unread.Remove(path);
             loaded.Add(path, new LoadedSource { image = image, thumbnail = thumbnail });
         }
 
@@ -465,11 +808,13 @@ namespace SashaRX.UnityMeshLab
         {
             error = "";
             status = "";
+            changedNote = "";
             CancelLoads();
             ClearPreviews();
             foreach (var source in loaded.Values) DestroyImmediate(source.thumbnail);
             loaded.Clear();
-            foreach (var output in new[] { albedo, mrca, normal })
+            unread.Clear();
+            foreach (var output in Outputs)
             {
                 if (!string.IsNullOrEmpty(output.rgb.path)) LoadSource(output.rgb.path);
                 foreach (var slot in output.slots)
@@ -480,7 +825,7 @@ namespace SashaRX.UnityMeshLab
         private void PruneSources()
         {
             var used = new HashSet<string>();
-            foreach (var output in new[] { albedo, mrca, normal })
+            foreach (var output in Outputs)
             {
                 used.Add(output.rgb.path);
                 foreach (var slot in output.slots) used.Add(slot.path);
@@ -489,6 +834,10 @@ namespace SashaRX.UnityMeshLab
             foreach (var entry in loaded)
                 if (!used.Contains(entry.Key)) { DestroyImmediate(entry.Value.thumbnail); remove.Add(entry.Key); }
             foreach (string path in remove) loaded.Remove(path);
+            remove.Clear();
+            foreach (string path in unread.Keys)
+                if (!used.Contains(path)) remove.Add(path);
+            foreach (string path in remove) unread.Remove(path);
             pendingSources.RemoveWhere(path => !used.Contains(path));
             remove.Clear();
             foreach (var entry in activeLoads)
@@ -508,7 +857,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(slot.path)) return null;
             if (!loaded.TryGetValue(slot.path, out var value))
-                throw new InvalidOperationException("Source unavailable; reload or replace it: " + slot.path);
+                throw new InvalidOperationException(Path.GetFileName(slot.path) + " could not be read: put it back, or drop another image. " +
+                    (unread.TryGetValue(slot.path, out var failure) ? failure.why : slot.path));
             return value.image;
         }
 
@@ -573,7 +923,7 @@ namespace SashaRX.UnityMeshLab
         private void SaveEnabled()
         {
             var outputs = new List<Output>();
-            foreach (var output in new[] { albedo, mrca, normal })
+            foreach (var output in Outputs)
                 if (output.enabled) outputs.Add(output);
             RunAction(() => SaveOutputs(outputs));
         }
@@ -581,11 +931,21 @@ namespace SashaRX.UnityMeshLab
         private void SaveOutputs(IList<Output> outputs)
         {
             if (saveTask != null) throw new InvalidOperationException("An export is already running.");
-            if (SourcesLoading()) throw new InvalidOperationException("Wait for source loading to finish.");
+            if (SourcesLoading()) throw new InvalidOperationException("The images are still being read: save once they are.");
             if (string.IsNullOrWhiteSpace(textureName) || textureName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
                 textureName.Trim() == "." || textureName.Trim() == "..")
-                throw new InvalidOperationException("Enter a valid texture base name without a path.");
-            if (!Directory.Exists(outputFolder)) throw new DirectoryNotFoundException("Choose an existing output folder.");
+                throw new InvalidOperationException("Enter a base name that can be a file's name, without a folder.");
+            if (!Directory.Exists(outputFolder)) throw new DirectoryNotFoundException("The output folder is not there: choose another one. " + outputFolder);
+            // An image painted over since it was read is read again first, and the save goes on from there.
+            var changed = ChangedOnDisk(FilesAsRead(saveNext == null));
+            if (changed.Count > 0)
+            {
+                if (saveNext != null)
+                    throw new IOException(FileNames(changed) + " changed again while it was read: save once the program that writes it is done.");
+                ReadAgain(changed);
+                saveNext = new List<Output>(outputs);
+                return;
+            }
             string resolvedFolder = TexturePackingFiles.ResolveDirectory(outputFolder);
             var comparison = TexturePackingFiles.ComparisonForDirectory(resolvedFolder);
             var comparer = comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
@@ -595,11 +955,12 @@ namespace SashaRX.UnityMeshLab
             var requests = new List<SaveRequest>();
             foreach (var output in outputs)
             {
-                if (!HasInput(output)) throw new InvalidOperationException("An enabled texture has no source images.");
+                if (!HasInput(output)) throw new InvalidOperationException(NoImage(output));
                 string path = Path.Combine(resolvedFolder, FileName(output));
-                if (!paths.Add(path)) throw new InvalidOperationException("Choose distinct suffixes for each output.");
+                if (!paths.Add(path))
+                    throw new InvalidOperationException(Title(output) + " would be saved as " + FileName(output) + " like another texture: choose another suffix.");
                 if (sourcePaths.Contains(TexturePackingFiles.ResolveExistingFile(path)))
-                    throw new InvalidOperationException("An output would overwrite a source texture: " + path);
+                    throw new InvalidOperationException(Title(output) + " would replace one of its own images: choose another name or folder. " + path);
                 // Validate every referenced source before writing any output.
                 if (!output.split) Source(output.rgb);
                 for (int i = output.split ? 0 : 3; i < 4; i++)
@@ -682,7 +1043,8 @@ namespace SashaRX.UnityMeshLab
                         var overwrite = new List<string>();
                         foreach (var request in requests)
                             if (request.existed) overwrite.Add(Path.GetFileName(request.path));
-                        if (overwrite.Count > 0 && !UiDialogs.Ask("Overwrite textures?",
+                        if (overwrite.Count > 0 && !UiDialogs.Ask("Overwrite Textures",
+                            "These files are already in " + Path.GetDirectoryName(requests[0].path) + " and are replaced. Undo does not bring them back.\n\n" +
                             string.Join("\n", overwrite), "Overwrite", "Cancel"))
                             throw new OperationCanceledException();
                         snapshotPending = false;
@@ -703,9 +1065,10 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
                 importTask.GetAwaiter().GetResult();
-                status = "Saved " + committedRequests.Count + " texture(s) to " + Path.GetDirectoryName(committedRequests[0].path);
+                status = "Saved " + (committedRequests.Count == 1 ? "1 texture" : committedRequests.Count + " textures") +
+                    " to " + Path.GetDirectoryName(committedRequests[0].path);
             }
-            catch (OperationCanceledException) { status = "Export cancelled; outputs were not changed."; cancelled = true; }
+            catch (OperationCanceledException) { status = "Cancelled: no file was changed."; cancelled = true; }
             catch (Exception exception)
             {
                 error = exception.Message;
@@ -722,7 +1085,7 @@ namespace SashaRX.UnityMeshLab
                     UnsubscribeSave(TickSave);
                     saveCancellation.Dispose();
                     saveCancellation = null;
-                    if (selectionPending) { selectionPending = false; OnSelectionChanged(); }
+                    FollowPendingSelection();
                     Repaint();
                 }
             }
@@ -868,6 +1231,7 @@ namespace SashaRX.UnityMeshLab
         {
             error = "";
             status = "";
+            changedNote = "";
             cancelled = false;
             try { action(); }
             catch (Exception exception)

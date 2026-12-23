@@ -24,6 +24,17 @@ namespace SashaRX.UnityMeshLab
         private Color32[] pixels;
         private int offset;
         private bool disposed;
+        private (long length, DateTime written)? streamStamp;
+
+        /// <summary>The file as it was when it was opened, by its length and time; null until then. Read it once the load is over.</summary>
+        internal (long length, DateTime written)? Stamp => lease?.Stamp ?? streamStamp;
+
+        /// <summary>A file's length and the time it was written, to tell a changed one without reading it; null where there is none.</summary>
+        internal static (long length, DateTime written)? StampOf(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? (file.Length, file.LastWriteTimeUtc) : ((long, DateTime)?)null;
+        }
 
         public TexturePackingLoad(string path)
         {
@@ -48,10 +59,11 @@ namespace SashaRX.UnityMeshLab
             catch { Dispose(); throw; }
         }
 
-        private static TexturePackingImage ReadStreamImage(string path, CancellationToken token)
+        private TexturePackingImage ReadStreamImage(string path, CancellationToken token)
         {
             using (var source = new SourceLease(path, token))
             {
+                streamStamp = source.Stamp;
                 var image = TexturePackingImage.DecodeStream(path, source.Input, token);
                 source.Validate(token);
                 return image;
@@ -68,6 +80,8 @@ namespace SashaRX.UnityMeshLab
             private readonly DateTime created;
             private readonly TexturePackingFiles.FileIdentity identity;
             private readonly byte[] contentHash;
+
+            public (long length, DateTime written) Stamp => (length, written);
 
             public SourceLease(string path, CancellationToken token)
             {
