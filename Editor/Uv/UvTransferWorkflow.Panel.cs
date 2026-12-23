@@ -156,11 +156,15 @@ namespace SashaRX.UnityMeshLab
                     UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
                 return;
             }
-            string blocked = RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
-                ? "No mesh is ticked in the list at the right. Tick the meshes to work on, or All." : null)
-                ?? NoSourceTicked(tickedOnly) ?? NothingToMake;
+            string blocked = RunPipelineBlockedBy(tickedOnly);
             if (UiActions.Primary(label, tooltip, blocked)) FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
         }
+
+        // Why Make Lightmap UVs cannot run over the meshes ticked now, tickedOnly (null: every mesh), or null.
+        string RunPipelineBlockedBy(List<string> tickedOnly) =>
+            RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
+                ? "No mesh is ticked in the list at the right. Tick the meshes to work on, or All." : null)
+            ?? NoSourceTicked(tickedOnly) ?? NothingToMake;
 
         static string Names(List<string> keys) => string.Join(", ", keys.Take(5)) + (keys.Count > 5 ? ", …" : "");
 

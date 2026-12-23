@@ -72,7 +72,10 @@ namespace SashaRX.UnityMeshLab
         readonly List<LevelRow> levelRows = new List<LevelRow>();
         /// <summary>The first level the run makes: <see cref="baselineFreeLod"/>, or an earlier one the user starts at.</summary>
         int baselineSourceTris, baselineStartLod;
-        /// <summary>The first level after those the model holds: free, or made by this tab and replaced by the next run.</summary>
+        /// <summary>
+        /// The furthest level the run can start at: the first after those the model holds, or where the last run started
+        /// when a run before it made the levels between.
+        /// </summary>
         int baselineFreeLod;
         float baselineLastRatio = 1;
         bool groupStale = true;
@@ -80,11 +83,31 @@ namespace SashaRX.UnityMeshLab
         /// Where the runs of a LODGroup start, by its object: what the user chose, or where the last run started. After a
         /// save the generated levels belong to the model, and the button still makes the same levels again.
         /// </summary>
-        readonly Dictionary<int, int> startByGroup = new Dictionary<int, int>();
+        readonly Dictionary<int, KeptStart> startByGroup = new Dictionary<int, KeptStart>();
+        /// <summary>A start, and the renderers that stood at other levels then: one of them at the start now, and the number means another level.</summary>
+        sealed class KeptStart
+        {
+            internal int lod;
+            internal HashSet<int> elsewhere;
+        }
         /// <summary>The group's switching heights as they are, and as they are after the run (read on a layout event).</summary>
         float[] groupHeights, plannedHeights;
         /// <summary>The group holds levels this tab made; it stands in a prefab, whose save would lose their meshes; its source level is a reduced one.</summary>
         bool holdsGenerated, inPrefab, sourceReduced;
+        /// <summary>One Generate: the settings its levels were made with (<see cref="AddSettings"/>).</summary>
+        sealed class MadeRun { internal float[] settings; }
+        /// <summary>
+        /// The run that made each level in the scene, by the level's object: an Undo or another model shown in between
+        /// neither loses nor mixes them.
+        /// </summary>
+        readonly Dictionary<int, MadeRun> runOf = new Dictionary<int, MadeRun>();
+        /// <summary>The run in flight, and the last one whose levels the group holds (null: none).</summary>
+        MadeRun running, lastRun;
+        /// <summary>
+        /// The last run's first level as it stands now, and the first level after what stands before it. They differ where
+        /// a level in between was deleted: the next run fills that place, it does not leave it empty.
+        /// </summary>
+        int lastRunStart, lastRunAfter;
         /// <summary>What making the LODGroup left out, for the group it was made on.</summary>
         string createdWords;
         LODGroup createdGroup;
@@ -103,6 +126,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             groupStale = selectionStale = true;
+            ValidateGeneratedObjects();
             SelectionChanges(MarkSelectionStale, true);
             EditorApplication.hierarchyChanged += MarkAllStale;
         }
@@ -161,6 +185,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Context == null) return;
             generatedObjects.RemoveAll(go => go == null);
+            TakeBackRestored();
             if (generatedObjects.Count == 0) lastResults.Clear();
         }
 
@@ -298,6 +323,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (groupStale) ReadGroup();
             if (plannedHeights == null || Event.current.type == EventType.Layout) ReadHeights();
+            if (Event.current.type == EventType.Layout) ReadMadeWithOthers();
 
             UiSection.Gap();
             DrawLevels();
@@ -337,8 +363,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (Context?.LodGroup == null) return null;
                 string reduced = sourceReduced ? $" LOD{Context.SourceLodIndex}'s full mesh in the file is replaced by the reduced one." : "";
+                string others = MadeWithOthers ? " The levels were made with other settings than the tab has now." : "";
                 return holdsGenerated
-                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + reduced
+                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + others + reduced
                     : "Saves what is on this model's meshes into its FBX. " + HeldElsewhere +
                       " The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
             }
@@ -502,7 +529,7 @@ namespace SashaRX.UnityMeshLab
             levelRows.Clear();
             for (int li = 0; li < ctx.LodCount; li++)
             {
-                var entries = ctx.ForLod(li);
+                var entries = LevelEntries(li);
                 if (entries.Count == 0) continue;
                 var row = new LevelRow { lod = li, source = li == ctx.SourceLodIndex };
                 foreach (var e in entries)
@@ -534,21 +561,50 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         void ReadStart()
         {
-            GetGenerationBaseline(out baselineSourceTris, out baselineFreeLod, out baselineLastRatio);
-            baselineStartLod = baselineFreeLod;
-            var ctx = Context;
-            if (startByGroup.TryGetValue(ctx.LodGroup.gameObject.GetInstanceID(), out int chosen) && chosen > ctx.SourceLodIndex && chosen < baselineFreeLod)
-            {
-                baselineStartLod = chosen;
-                baselineLastRatio = LastRatioBefore(chosen);
-            }
+            GetGenerationBaseline(out baselineSourceTris, out int free, out baselineLastRatio);
+            baselineFreeLod = baselineStartLod = FurthestStart(free);
+            int chosen = StartKept();
+            if (chosen > Context.SourceLodIndex && chosen < baselineFreeLod) baselineStartLod = chosen;
+            if (baselineStartLod != free) baselineLastRatio = LastRatioBefore(baselineStartLod);
             plannedHeights = null;
+        }
+
+        // Levels made one run after another: the last run starts again where it did, and what the runs before it made stays.
+        int FurthestStart(int free)
+        {
+            ReadLastRun();
+            return Mathf.Max(free, lastRunAfter);
         }
 
         internal void StartAt(int lod)
         {
-            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = lod;
+            KeepStart(lod);
             ReadStart();
+        }
+
+        void KeepStart(int lod)
+        {
+            var here = new HashSet<int>();
+            var elsewhere = new HashSet<int>();
+            var lods = Context.LodGroup.GetLODs();
+            for (int li = 0; li < lods.Length; li++)
+                foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
+                    if (renderer) (li == lod ? here : elsewhere).Add(renderer.GetInstanceID());
+            // A part can stand at two levels.
+            elsewhere.ExceptWith(here);
+            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = new KeptStart { lod = lod, elsewhere = elsewhere };
+        }
+
+        // The start kept for the group; -1 for none, or when an Undo, a deleted or a removed level put another level of the
+        // model at that number.
+        int StartKept()
+        {
+            if (!startByGroup.TryGetValue(Context.LodGroup.gameObject.GetInstanceID(), out var kept)) return -1;
+            var lods = Context.LodGroup.GetLODs();
+            if (kept.lod < lods.Length && lods[kept.lod].renderers != null)
+                foreach (var renderer in lods[kept.lod].renderers)
+                    if (renderer && kept.elsewhere.Contains(renderer.GetInstanceID())) return -1;
+            return kept.lod;
         }
 
         internal int StartLod => baselineStartLod;
@@ -577,6 +633,14 @@ namespace SashaRX.UnityMeshLab
             return lastRatio;
         }
 
+        // A level's meshes: the ticked ones, else all of them. A level left out of UV2 Transfer is there all the same; only
+        // the source level is what is ticked of it, as the run reads it.
+        List<MeshEntry> LevelEntries(int lod)
+        {
+            var ticked = Context.ForLod(lod);
+            return ticked.Count > 0 || lod == Context.SourceLodIndex ? ticked : Context.MeshEntries.FindAll(e => e.lodIndex == lod);
+        }
+
         // The baseline of a run whose first level is before the level `before`: the levels from there on do not count.
         void BaselineBefore(int before, bool countMade, out int sourceTris, out int startLod, out float lastRatio)
         {
@@ -588,7 +652,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int tris = 0;
                 bool hasExistingMesh = false;
-                foreach (var e in ctx.ForLod(li))
+                foreach (var e in LevelEntries(li))
                 {
                     if (!countMade && e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
@@ -839,6 +903,10 @@ namespace SashaRX.UnityMeshLab
 
         void DrawResult() => UiSection.Draw("Result", () =>
         {
+            if (MadeWithOthers)
+                UiStatus.Line(UiState.Warning, "Levels here were made with other settings. Press Generate to make them again.",
+                    "The settings were changed after Generate. The scene holds, and a save writes, the levels made before."
+                    + (livePreview && previewStoppedKey == null ? " The preview in the 3D view shows the new ones." : ""));
             foreach (var r in lastResults) DrawCoreResult(r);
             DrawHeavyLevels();
             if (lastRenamed != null)
@@ -933,11 +1001,117 @@ namespace SashaRX.UnityMeshLab
             if (generatedObjects.Count > 0)
             {
                 GetGenerationBaseline(out _, out int free, out _);
-                startLod = Mathf.Min(startLod, free);
+                startLod = Mathf.Min(startLod, FurthestStart(free));
             }
-            var job = LodPipelineOps.Job(ctx, startLod, BuildGenerationOptions(startLod), replaceGenerated: true, Finish, out string error);
+            var options = BuildGenerationOptions(startLod);
+            NoteRunning(startLod);
+            var job = LodPipelineOps.Job(ctx, startLod, options, replaceGenerated: true, Finish, out string error);
             if (job == null) Report(UiState.Error, error);
             return job;
+        }
+
+        // ── What the levels in the scene were made with ──
+
+        /// <summary>
+        /// The next Generate would make the last run's levels again with other settings: one was changed since. A run that
+        /// starts elsewhere makes other levels, and nothing is said of these. Read on a layout event.
+        /// </summary>
+        internal bool MadeWithOthers { get; private set; }
+
+        internal void ReadMadeWithOthers()
+        {
+            MadeWithOthers = holdsGenerated && lastRun != null && baselineStartLod >= lastRunAfter && baselineStartLod <= lastRunStart
+                && !Same(SettingsNow(baselineStartLod), lastRun.settings);
+        }
+
+        // Read on every layout event: no enumerator, nothing allocated. By their bits: a setting is the one it was or it is not.
+        static bool Same(List<float> now, float[] then)
+        {
+            if (now.Count != then.Length) return false;
+            for (int i = 0; i < then.Length; i++)
+                if (BitConverter.SingleToInt32Bits(now[i]) != BitConverter.SingleToInt32Bits(then[i])) return false;
+            return true;
+        }
+
+        // The last run whose levels the group still holds, and where it stands now: a slot emptied before its levels, or a
+        // level taken out, moves them up.
+        void ReadLastRun()
+        {
+            lastRun = null;
+            lastRunStart = lastRunAfter = 0;
+            if (Context?.LodGroup == null || runOf.Count == 0) return;
+            var made = new HashSet<GameObject>(generatedObjects);
+            var lods = Context.LodGroup.GetLODs();
+            for (int li = lods.Length - 1; li > Context.SourceLodIndex; li--)
+            {
+                MadeRun run = null;
+                foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
+                    if (renderer && made.Contains(renderer.gameObject) && runOf.TryGetValue(renderer.gameObject.GetInstanceID(), out run)) break;
+                if (run == null) continue;
+                if (lastRun != null && run != lastRun) break;
+                lastRun = run;
+                lastRunStart = li;
+            }
+            if (lastRun != null) BaselineBefore(lastRunStart, countMade: true, out _, out lastRunAfter, out _);
+        }
+
+        // Levels an Undo put back into the group are made here again: in no file, and replaced by the next run.
+        void TakeBackRestored()
+        {
+            if (Context?.LodGroup == null || runOf.Count == 0) return;
+            var held = new HashSet<GameObject>(generatedObjects);
+            foreach (var lod in Context.LodGroup.GetLODs())
+                foreach (var renderer in lod.renderers ?? Array.Empty<Renderer>())
+                {
+                    if (!renderer || !runOf.ContainsKey(renderer.gameObject.GetInstanceID()) || !held.Add(renderer.gameObject)) continue;
+                    var filter = renderer.GetComponent<MeshFilter>();
+                    var mesh = filter ? filter.sharedMesh : null;
+                    if (!mesh || EditorUtility.IsPersistent(mesh)) continue;
+                    generatedObjects.Add(renderer.gameObject);
+                    Context.GeneratedLodMeshes[renderer.gameObject] = mesh;
+                }
+        }
+
+        // The run's settings as they are when it starts: they can be changed while it goes on.
+        void NoteRunning(int startLod) => running = new MadeRun { settings = SettingsNow(startLod).ToArray() };
+
+        void NoteMade(LodPipelineOps.Result result)
+        {
+            foreach (var go in result.generatedObjects)
+                if (go) runOf[go.GetInstanceID()] = running;
+        }
+
+        // The settings of the levels a run from there makes, as the tab shows them: the limits as shares of the level the run
+        // starts after, so an edit of the model's own meshes changes nothing here. One list, filled anew by each call.
+        List<float> SettingsNow(int startLod)
+        {
+            settingsNow.Clear();
+            AddSettings(settingsNow, RunOptions(startLod, generateLodRatios));
+            return settingsNow;
+        }
+        readonly List<float> settingsNow = new List<float>();
+
+        /// <summary>What a run's levels are made with, as numbers: two runs with equal ones make the same levels of the same source.</summary>
+        static void AddSettings(List<float> to, LodPipelineOps.Options options)
+        {
+            to.Add(options.count);
+            for (int i = 0; i < options.count && i < options.ratios.Length; i++)
+            {
+                to.Add(options.ratios[i]);
+                to.Add(options.pixelErrors != null && i < options.pixelErrors.Length ? options.pixelErrors[i] : options.core.pixelError);
+            }
+            var c = options.core;
+            to.Add(c.shapeAngle);
+            to.Add(c.screenHeight);
+            to.Add(c.diagonalError);
+            to.Add(c.allowance);
+            to.Add((int)c.uv2Seams);
+            to.Add(c.freeShapeEdgesFrom);
+            to.Add(c.reachRatio ? 1 : 0);
+            to.Add(options.reduceSource ? 1 : 0);
+            if (!options.reduceSource) return;
+            to.Add(options.sourceRatio);
+            to.Add(options.sourcePixelError);
         }
 
         void Finish(UiJobOutcome outcome, LodPipelineOps.Result result, Exception failed)
@@ -946,6 +1120,7 @@ namespace SashaRX.UnityMeshLab
             MarkPreviewStale();
             if (outcome == UiJobOutcome.Done && result != null && result.ok)
             {
+                NoteMade(result);
                 // The levels before the start stayed, and so does what their own run said of them.
                 int first = result.perLod.Min(info => info.lodLevel);
                 lastResults.RemoveAll(r => r.lodLevel >= first || Context == null || first <= Context.SourceLodIndex + 1);
@@ -964,11 +1139,10 @@ namespace SashaRX.UnityMeshLab
                     });
                 lastRenamed = Renamed(result.renamed);
                 createdGroup = null;
-                // After a save the levels belong to the model: the next run still starts where this one did (a reduced
-                // source level is in the report too, and is no start).
-                if (Context?.LodGroup != null && result.perLod.Any(info => info.lodLevel > Context.SourceLodIndex))
-                    startByGroup[Context.LodGroup.gameObject.GetInstanceID()] =
-                        result.perLod.Where(info => info.lodLevel > Context.SourceLodIndex).Min(info => info.lodLevel);
+                // After a save the levels belong to the model: the next run still starts where these stand. Not where the run
+                // was told to start: an empty level before them is closed up.
+                ReadLastRun();
+                if (lastRun != null && lastRun == running) KeepStart(lastRunStart);
             }
             else if (outcome == UiJobOutcome.Cancelled || result != null && result.cancelled)
                 Report(UiState.Warning, "Cancelled: the LODGroup is as it was.");
@@ -995,9 +1169,12 @@ namespace SashaRX.UnityMeshLab
             else UvtLog.Warn($"[GenerateLOD] {error}");
         }
 
-        LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
+        LodPipelineOps.Options BuildGenerationOptions(int startLod) =>
+            RunOptions(startLod, LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1));
+
+        LodPipelineOps.Options RunOptions(int startLod, float[] ratios) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), core = core,
+            count = generateLodCount, ratios = ratios, core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };

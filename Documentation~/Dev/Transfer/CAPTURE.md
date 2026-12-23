@@ -13,7 +13,8 @@ It does not save mesh assets, sidecars or FBX files.
    **Show Debug UI** on (Project Settings > Mesh Lab, part Debug).
 3. Press **Make Lightmap UVs** in UV2 Transfer. Alternatively, **Run UV2 Transfer and
    Capture It** in the Diagnostics tab (**Run Captured Full Pipeline** in the menu) opens
-   UV2 Transfer and runs it with the settings of its tab. To isolate matching against an
+   UV2 Transfer and does what that button does, over the ticked meshes only and with the
+   settings of its tab. To isolate matching against an
    already packed source, arm the capture and press **Transfer to LODs** (Fine-tuning,
    stage 5).
 4. The tab says how the capture ended, with **Show File**; the Console prints the

@@ -198,6 +198,225 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(second[2], Is.InRange(1, 120));
         }
 
+        static bool MadeWithOthers(LodGenerationTool tool)
+        {
+            tool.ReadGroup();
+            tool.ReadMadeWithOthers();
+            const string Said = "made with other settings";
+            if (tool.MadeWithOthers) StringAssert.Contains(Said, tool.SaveNote);
+            else StringAssert.DoesNotContain(Said, tool.SaveNote);
+            return tool.MadeWithOthers;
+        }
+
+        [Test]
+        public void SettingsChangedAfterGenerateAreSaidUntilTheNextOne()
+        {
+            var (tool, context) = CreateToolWithSource();
+            SetField(tool, "generateLodCount", 1);
+            Assert.IsFalse(MadeWithOthers(tool), "nothing made yet");
+            Generate(tool, 1);
+            Assert.IsFalse(MadeWithOthers(tool));
+
+            SetField(tool, "generateLodRatios", new[] { 1f / 3, .2f, .1f, .05f });
+            Assert.IsFalse(MadeWithOthers(tool), "the limit of a level that is not made");
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+            // An Undo of anything in the scene, or another model shown in between: the levels are the same ones.
+            context.Refresh(context.LodGroup);
+            tool.OnRefresh();
+            Assert.IsTrue(MadeWithOthers(tool));
+
+            Generate(tool, 1);
+            Assert.IsFalse(MadeWithOthers(tool), "made again with them");
+            SetField(tool, "generateLodCount", 2);
+            Assert.IsTrue(MadeWithOthers(tool), "one more level is asked for");
+            SetField(tool, "generateLodCount", 1);
+            Assert.IsFalse(MadeWithOthers(tool), "and not any more");
+        }
+
+        [Test]
+        public void ALevelBeforeTheStartIsNotSaidToBeMadeAgain()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            tool.ReadGroup();
+            tool.StartAt(2);
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsFalse(MadeWithOthers(tool), "LOD1 stays, whatever it was made with");
+            tool.StartAt(1);
+            Assert.IsTrue(MadeWithOthers(tool), "the next run would make it again, lighter");
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+        }
+
+        [Test]
+        public void TheLastLevelsMadeOneRunAfterAnotherAreMadeAgainFromWhereTheLastRunStarted()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(3);
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            tool.ReadGroup();
+            tool.StartAt(2);
+            Generate(tool, 2);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            var first = context.LodGroup.GetLODs()[1].renderers[0];
+
+            Assert.IsFalse(MadeWithOthers(tool), "nothing was changed");
+            Assert.That(tool.StartLod, Is.EqualTo(2), "no level is the model's any more, and LOD1 still stays");
+            tool.StartAt(1);
+            Assert.That(tool.StartLod, Is.EqualTo(1), "it can be made again when asked");
+            Assert.IsFalse(MadeWithOthers(tool), "another run than the last one");
+            tool.StartAt(2);
+            Assert.That(tool.StartLod, Is.EqualTo(2));
+
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+            Generate(tool, tool.StartLod);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            var lods = context.LodGroup.GetLODs();
+            Assert.That(lods, Has.Length.EqualTo(3), "LOD2 is replaced, not taken out");
+            Assert.That(lods[1].renderers[0], Is.SameAs(first));
+            Assert.IsFalse(MadeWithOthers(tool));
+        }
+
+        [Test]
+        public void LevelsMovedUpOverAnEmptyOneAreKnownByTheirRun()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(3);
+            var lods = context.LodGroup.GetLODs();
+            Object.DestroyImmediate(lods[1].renderers[0].gameObject);
+            lods[1].renderers = new Renderer[0];
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            SetField(tool, "generateLodCount", 2);
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(3));
+
+            Generate(tool, 3);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+
+            Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(4), "no empty level is left");
+            Assert.IsFalse(MadeWithOthers(tool), "nothing was changed");
+            Assert.That(tool.StartLod, Is.EqualTo(2));
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool));
+
+            Undo.PerformUndo();
+            context.Refresh(root.GetComponent<LODGroup>());
+            tool.OnRefresh();
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(3), "LOD2 is the model's own again");
+        }
+
+        [Test]
+        public void ALevelDeletedBeforeTheLastRunsIsMadeAgainAndItsPlaceIsNotLeftEmpty()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(2);
+            SetField(tool, "generateLodCount", 1);
+            Generate(tool, tool.StartLod);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+            Object.DestroyImmediate(context.LodGroup.GetLODs()[1].renderers[0].gameObject);
+            context.Refresh(context.LodGroup);
+            tool.OnRefresh();
+
+            Assert.IsFalse(MadeWithOthers(tool), "nothing was changed");
+            Assert.That(tool.StartLod, Is.EqualTo(1), "LOD0 is all the model holds before the level made here");
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Assert.IsTrue(MadeWithOthers(tool), "the next run replaces the level that is left");
+        }
+
+        [Test]
+        public void ARunThatClosedAnEmptyLevelUpStartsAgainAtItsOwnLevels()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            var lods = context.LodGroup.GetLODs();
+            var last = lods[3].renderers[0];
+            Object.DestroyImmediate(lods[1].renderers[0].gameObject);
+            lods[1].renderers = new Renderer[0];
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            SetField(tool, "generateLodCount", 1);
+            tool.ReadGroup();
+            tool.StartAt(2);
+
+            for (int run = 0; run < 2; run++)
+            {
+                Generate(tool, tool.StartLod);
+                foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+                tool.ReadGroup();
+                Assert.That(tool.StartLod, Is.EqualTo(1), "run " + run);
+                Assert.That(last != null, Is.True, "the model's last level is there after run " + run);
+                Assert.That(context.LodGroup.GetLODs()[2].renderers, Is.EqualTo(new[] { last }));
+            }
+        }
+
+        [Test]
+        public void DeletedLevelsLeaveNoStartAtALevelOfTheModel()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithAuthoredLevels(4);
+            SetField(tool, "generateLodCount", 1);
+            tool.StartAt(1);
+            Generate(tool, 1);
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+
+            Undo.IncrementCurrentGroup();
+            tool.ClearGeneratedLods();
+
+            tool.ReadGroup();
+            Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(3));
+            Assert.That(tool.StartLod, Is.EqualTo(3), "after the levels the model has left");
+
+            Undo.PerformUndo();
+            context.Refresh(root.GetComponent<LODGroup>());
+            tool.OnRefresh();
+            tool.ReadGroup();
+            Assert.That(tool.StartLod, Is.EqualTo(1), "the level made here is back, and so is its start");
+            foreach (var made in context.GeneratedLodObjects) meshes.Add(made.GetComponent<MeshFilter>().sharedMesh);
+        }
+
+        [Test]
+        public void LevelsAnUndoBringsBackAreTheTabsAgain()
+        {
+            if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
+            var (tool, context) = CreateToolWithSource();
+            SetField(tool, "generateLodCount", 1);
+            Generate(tool, 1);
+            var first = context.GeneratedLodObjects[0];
+            SetField(tool, "generateLodRatios", new[] { .2f, .1f, .05f, .02f });
+            Generate(tool, 1);
+            Assert.That(first == null, Is.True, "replaced");
+
+            Undo.PerformUndo();
+            context.Refresh(root.GetComponent<LODGroup>());
+            tool.OnRefresh();
+
+            Assert.That(context.GeneratedLodObjects, Has.Count.EqualTo(1));
+            var back = context.GeneratedLodObjects[0];
+            Assert.That(back == first, Is.True);
+            Assert.That(context.GeneratedLodMeshes[back], Is.SameAs(back.GetComponent<MeshFilter>().sharedMesh));
+            meshes.Add(context.GeneratedLodMeshes[back]);
+            Assert.IsTrue(MadeWithOthers(tool), "it was made with the settings before");
+        }
+
+        [Test]
+        public void ALevelLeftOutOfUv2TransferIsStillTheModels()
+        {
+            var (tool, context) = CreateToolWithAuthoredLevels(2);
+            foreach (var entry in context.ForLod(1)) entry.include = false;
+
+            tool.ReadGroup();
+
+            Assert.That(tool.StartLod, Is.EqualTo(2), "it is not made again unasked");
+        }
+
         [Test]
         public void Regenerate_KeepsEditedWorkingSourceAndItsBindings()
         {

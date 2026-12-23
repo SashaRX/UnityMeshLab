@@ -168,6 +168,7 @@
 - «LOD1's object 'Crate_LOD1' cannot be replaced»: на этом объекте или под ним есть то, что пропало бы вместе с ним, например коллайдер, источник света или скрипт. Что именно, сказано в строке. Уберите это или вынесите, либо начните с уровня дальше. «'Crate_LOD1', made here before, cannot be replaced» говорит то же об уровне, сделанном здесь.
 - «Lightmap UVs changed: run UV2 Transfer for LOD2 before baking.»: уровень отпустил швы лайтмапа. Без этого шага запечённый свет ляжет на него неправильно.
 - «Mesh Lab's library for this system is missing or does not fit this version of the package.»: обновите пакет Mesh Lab и перезапустите Unity.
+- «Levels here were made with other settings.»: после **Generate** вы поменяли настройку. В сцене стоят прежние уровни, и сохранение записало бы их, даже если предпросмотр в режиме 3D уже показывает новые. Нажмите **Generate** ещё раз.
 - В режиме 3D уровни хорошие, а в сцене их нет: это был только предпросмотр. Нажмите **Generate**.
 - **Generate** предлагает LOD3 и LOD4, а вы хотите переделать LOD1 и LOD2: эти два у модели уже есть. Поставьте в **Start at** LOD1.
 - Часть модели видна с любого расстояния: уровней у неё меньше, чем у остальных, и в LODGroup она не попала. Отмените создание, включите **Repeat the last LOD of parts that have fewer** и создайте LODGroup снова.

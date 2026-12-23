@@ -1,4 +1,4 @@
-// Developer harness: Vertex AO baked whole (A) against baked in parts (B, PR 624), on synthetic scenes and,
+// Developer harness: Vertex AO baked whole (A) against baked in parts (B, as the tab does), on synthetic scenes and,
 // when given, on a COPY of a real scene (Level_Plan). Writes one JSON report.
 //
 // Setup: copy this file into Assets/Editor of a scratch Unity 6000.2.6f2 project that references the package
@@ -76,12 +76,12 @@ public static class VertexAOPartsBenchmark
         AccessT = Need(() => asm.GetType("SashaRX.UnityMeshLab.MeshAccess"), "MeshAccess");
         CpuT = Need(() => typeof(VertexAOBaker).GetNestedType("CpuBake", All), "VertexAOBaker.CpuBake");
         JobT = Need(() => typeof(VertexAOBaker).GetNestedType("GpuAOBakeJob", All), "VertexAOBaker.GpuAOBakeJob");
-        fGroundBaseY = Need(() => typeof(VertexAOSettings).GetField("groundBaseY", All), "VertexAOSettings.groundBaseY (PR 624)");
+        fGroundBaseY = Need(() => typeof(VertexAOSettings).GetField("groundBaseY", All), "VertexAOSettings.groundBaseY");
         if (ToolT != null)
         {
             BatchT = Need(() => ToolT.GetNestedType("LodBakeBatch", All), "LodBakeBatch");
             mBuild = Need(() => ToolT.GetMethod("BuildLodBatches", All), "BuildLodBatches");
-            mSettingsFor = Need(() => ToolT.GetMethod("SettingsFor", All), "SettingsFor (PR 624)");
+            mSettingsFor = Need(() => ToolT.GetMethod("SettingsFor", All), "SettingsFor");
             mValidate = Need(() => ToolT.GetMethod("TryValidateBakeWorkload", All), "TryValidateBakeWorkload");
             mDispose = Need(() => ToolT.GetMethod("DisposeBatchTemporaryMeshes", All), "DisposeBatchTemporaryMeshes");
         }
@@ -214,7 +214,7 @@ public static class VertexAOPartsBenchmark
     static IEnumerator Main()
     {
         var missing = Resolve();
-        if (missing.Count > 0) throw new InvalidOperationException("Package members not found (is PR 624 in the package?): " + string.Join("; ", missing));
+        if (missing.Count > 0) throw new InvalidOperationException("Package members not found (does this script belong to the package's version?): " + string.Join("; ", missing));
         report["gpuAvailable"] = SystemInfo.supportsComputeShaders && options.gpu;
         report["limits"] = new Dictionary<string, object>
         {
@@ -437,7 +437,7 @@ public static class VertexAOPartsBenchmark
         yield return null;
         if (partsOk && parts.Count > 1)
         {
-            // Each part on its own targets' ground, as before PR 624's one ground per LOD.
+            // Each part on its own targets' ground, as before all parts of a LOD shared one ground.
             var keep = parts.Select(p => p.GroundBaseY).ToList();
             foreach (var p in parts) p.Set("groundBaseY", float.NaN);
             runs["B_localGround"] = CpuRun("B_localGround", parts, settings);

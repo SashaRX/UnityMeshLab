@@ -168,6 +168,7 @@ A level over its limit is not a fault. The text under it says "Held by" and name
 - "LOD1's object 'Crate_LOD1' cannot be replaced": something on this object or below it would be lost, for example a collider, a light or a script. The line names it. Remove it or move it out first, or start at a later level. "'Crate_LOD1', made here before, cannot be replaced" says the same of a level made here.
 - "Lightmap UVs changed: run UV2 Transfer for LOD2 before baking.": the level gave up its lightmap seams. Without that step the baked light on it is wrong.
 - "Mesh Lab's library for this system is missing or does not fit this version of the package.": update the Mesh Lab package, then restart Unity.
+- "Levels here were made with other settings.": you changed a setting after **Generate**. The scene still holds the levels made before, and a save would write those, even when the preview in the 3D view shows new ones. Press **Generate** again.
 - The levels in the 3D view are fine, but the scene shows none: the preview is not in the scene. Press **Generate**.
 - **Generate** offers LOD3 and LOD4, and you want LOD1 and LOD2 made again: the model already has those two. Set **Start at** to LOD1.
 - A part of the model is drawn at any distance: it had fewer levels than the rest and was left out of the LODGroup. Undo, tick **Repeat the last LOD of parts that have fewer** and create the LODGroup again.
