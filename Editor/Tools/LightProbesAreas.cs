@@ -435,7 +435,8 @@ namespace SashaRX.UnityMeshLab
                 + "Scene view. Optional: without areas the whole scene is taken. The scene is not changed.");
             UiStatus.Note("Saved on this computer only (Library folder): teammates do not get them, and deleting Library deletes them.");
             if (string.IsNullOrEmpty(set.scenePath))
-                UiStatus.Line(UiState.Warning, "The scene is not saved: its areas are kept only until it is closed.");
+                UiStatus.Line(UiState.Warning, "This scene was never saved, so its areas are only in memory. Save the scene to keep them.",
+                    "Until the scene is saved they go when another scene is opened, the window closes, Play starts or scripts compile.");
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
             if (set.areas.Count > 0)
                 DrawAreasOf(set);
