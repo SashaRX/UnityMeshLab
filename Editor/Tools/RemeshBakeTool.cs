@@ -623,8 +623,9 @@ namespace SashaRX.UnityMeshLab
             previewData.spaceToWorld = pipeline.PreviewSpaceToWorld;
             previewData.closureSpace = pipeline.ClosureSpaceToWorld;
             // Live from the current settings so the cage preview reflects projection
-            // distance changes before a re-bake; zero until a source snapshot exists.
-            previewData.cageDistance = pipeline.SourceDiagonal * settings.projectionDistance;
+            // distance changes before a re-bake; zero until a source snapshot exists, and for
+            // a box or a hull, whose bake looks straight in by the search depth and has no cage.
+            previewData.cageDistance = settings.sourceShape == RemeshShape.LOD0 ? pipeline.SourceDiagonal * settings.projectionDistance : 0;
             previewData.cageSmoothing = settings.cageSmoothing;
             previewData.cageFit = settings.cageFit && settings.sourceShape == RemeshShape.LOD0;
             previewData.sourceBackfaces = settings.sourceBackfaces;

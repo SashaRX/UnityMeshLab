@@ -384,8 +384,10 @@ own, or the temporary ones of the remesh.
    traversal per empty texel. Texels that find no geometry within reach (the
    empty corners of a box around an L-shaped building) are written
    with **alpha 0** in the color map and filled from the nearest hit texel, and
-   the stage status counts them — a shader that clips on alpha turns the proxy
-   into a silhouette-correct impostor. **Tint by vertex colour** multiplies
+   the Bake stage and the box Result say what share of the texture they are, with
+   *Search depth* as the setting for a smeared side — a shader that clips on alpha
+   turns the proxy into a silhouette-correct impostor. **Show search distance** is
+   not offered for these shapes: there is no cage to draw. **Tint by vertex colour** multiplies
    the baked albedo by the source's interpolated vertex color (RGB, read as
    linear, the way vertex-tinting shaders do), independently of the vertex color
    transfer toggles. It is on by default and does nothing on meshes without

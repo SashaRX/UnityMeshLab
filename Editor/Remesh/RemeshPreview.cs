@@ -215,7 +215,9 @@ namespace SashaRX.UnityMeshLab
                 trimMaskView = UiFields.Check("Show trimmed faces", "Paints what Trim to original did with each face of the remesh: green stays; red is the back of an open sheet and orange its rim, both removed.", trimMaskView);
             if (stage == Stage.Simplified && data.syntheticMask)
                 syntheticMaskView = UiFields.Check("Show lids", "Paints the faces that close a hole: purple is a lid, orange is part lid and part original surface, yellow is picked. Lids nobody sees, such as the bottom of a house, can be removed here.", syntheticMaskView);
-            if (result && data.geometry != null)
+            // A box and a hull are baked straight in, by their search depth: they have no such distance to draw.
+            bool cage = result && data.geometry != null && data.cageDistance > 0;
+            if (cage)
                 cageView = UiFields.Check("Show search distance", "Draws how far the bake looks for the original from each point: orange is where it starts, blue where it stops. The original has to lie between the two; what lies outside is missed.", cageView);
             if (cageView && result && cageWork.IsPending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];

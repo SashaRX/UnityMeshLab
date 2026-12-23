@@ -140,12 +140,54 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             s.bakeMode = RemeshBakeMode.Beauty; Assert.AreEqual("lit look", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Bake, s));
         }
 
-        [Test]
-        public void MissedTextureNamesTheSliderOfTheShape()
+        // A box has no search distance to draw: its bake looks straight in, by the search depth.
+        [UnityTest]
+        public IEnumerator TheSearchDistanceIsShownOnlyWhereTheBakeUsesIt()
         {
-            StringAssert.StartsWith("0.4% of the texture found no original (magenta).", RemeshBakeTool.MissedWords(.004, RemeshShape.LOD0));
-            StringAssert.Contains("'Search distance'", RemeshBakeTool.MissedWords(.004, RemeshShape.LOD0));
-            StringAssert.Contains("'Search depth'", RemeshBakeTool.MissedWords(.004, RemeshShape.Hull));
+            var house = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var tool = new RemeshBakeTool(); var pipeline = Field<RemeshPipeline>(tool, "pipeline"); var settings = Field<RemeshSettings>(tool, "settings");
+            string saved = JsonUtility.ToJson(settings);
+            try
+            {
+                Quick(settings);
+                tool.SetSource(house);
+                var run = pipeline.Run(house, settings, RemeshPipeline.Stage.Prepare, RemeshPipeline.Stage.Bake);
+                while (!run.IsCompleted) yield return null;
+                Assert.IsTrue(run.Result, pipeline.Status);
+                float Shown()
+                {
+                    tool.GetUvContent(new System.Collections.Generic.List<MeshEntry>());
+                    return Field<RemeshPreview.Data>(tool, "previewData").cageDistance;
+                }
+                Assert.AreEqual(0, Shown());
+                settings.sourceShape = RemeshShape.LOD0;
+                Assert.Greater(Shown(), 0);
+            }
+            finally
+            {
+                JsonUtility.FromJsonOverwrite(saved, settings);
+                tool.OnWindowClosing();
+                Object.DestroyImmediate(house);
+            }
+        }
+
+        [Test]
+        public void TextureWithoutAnOriginalNamesTheSliderThatHelps()
+        {
+            Assert.IsNull(RemeshBakeTool.MissedWords(0)); Assert.IsNull(RemeshBakeTool.EmptyWords(0));
+            StringAssert.StartsWith("0.4% of the texture found no original (magenta).", RemeshBakeTool.MissedWords(.004));
+            StringAssert.Contains("'Search distance'", RemeshBakeTool.MissedWords(.004));
+            StringAssert.StartsWith("12% of the texture has nothing of the original behind it", RemeshBakeTool.EmptyWords(.12));
+            StringAssert.Contains("'Search depth'", RemeshBakeTool.EmptyWords(.12));
+        }
+
+        [Test]
+        public void TheStatusOfABakeSaysHowMuchFoundTheOriginal()
+        {
+            Assert.AreEqual("The whole texture found its original.", RemeshPipeline.FoundWords(1000, 0, 0, 0));
+            Assert.AreEqual("The whole texture found its original. 5 pixels at edges found it in part.", RemeshPipeline.FoundWords(1000, 0, 5, 0));
+            Assert.AreEqual("0.4% of the texture found no original (magenta).", RemeshPipeline.FoundWords(1000, 4, 0, 0));
+            Assert.AreEqual("12% of the texture has nothing of the original behind it and takes the colour beside it.", RemeshPipeline.FoundWords(1000, 0, 0, 120));
         }
 
         [TestCase(12.34f, "12.3 m")] [TestCase(1.25f, "1.25 m")] [TestCase(.078f, "7.8 cm")] [TestCase(.003f, "3 mm")]

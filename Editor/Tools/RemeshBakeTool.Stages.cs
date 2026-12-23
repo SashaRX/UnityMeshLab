@@ -580,15 +580,20 @@ namespace SashaRX.UnityMeshLab
 
         const string SearchDistance = "Search distance", SearchDepth = "Search depth";
 
-        // The texels that found no original, with the one slider that helps for this shape.
+        // The part of the texture that found no original, with the one slider that helps: on the model's surface it is a
+        // fault, painted magenta; a face of a box or a hull often has nothing behind it, and is filled.
         void DrawMissed()
         {
-            if (!pipeline.IsRunning && pipeline.Has(RemeshPipeline.Stage.Bake) && pipeline.MissedShare > 0)
-                UiStatus.Message(UiState.Warning, MissedWords(pipeline.MissedShare, settings.sourceShape));
+            if (pipeline.IsRunning || !pipeline.Has(RemeshPipeline.Stage.Bake)) return;
+            UiStatus.Message(UiState.Warning, MissedWords(pipeline.MissedShare));
+            UiStatus.Note(EmptyWords(pipeline.EmptyShare));
         }
 
-        internal static string MissedWords(double share, RemeshShape shape) =>
-            RemeshPipeline.Percent(share) + $" of the texture found no original (magenta). Raise '{(shape == RemeshShape.LOD0 ? SearchDistance : SearchDepth)}' in Bake and press Bake.";
+        internal static string MissedWords(double share) => share <= 0 ? null :
+            RemeshPipeline.Percent(share) + $" of the texture found no original (magenta). Raise '{SearchDistance}' in Bake and press Bake.";
+
+        internal static string EmptyWords(double share) => share <= 0 ? null :
+            RemeshPipeline.Percent(share) + $" of the texture has nothing of the original behind it and takes the colour beside it. That is usual for a box or a hull. If a side looks smeared, raise '{SearchDepth}' in Bake and press Bake.";
 
         internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing == Default.cageSmoothing && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
             s.dilationRadius == Default.dilationRadius && s.gpuProjection == Default.gpuProjection && s.vertexColorTint == Default.vertexColorTint;
