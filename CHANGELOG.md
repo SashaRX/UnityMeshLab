@@ -95,7 +95,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Export New FBX proposes a name for what the save found: _lods for new levels, _new for other changes, no longer always _uv.
 - Add LODGroup in LOD Setup and Cleanup sorts the meshes into levels by their `_LOD{N}` names, as LOD Gen does, and leaves out collision meshes and other LODGroups' meshes. LODs that are switched off go in too and are switched on. A single level is hidden only below 1 % of the screen, before below half of it.
 - New LOD distances are the same everywhere: each half of the one before. Normalize spread them evenly from 100 % to 1 %.
-- 3D view: a click on a pivot point or an element in reStruct goes to the tab also while Pick or Holes of the bar is on.
+- 3D view: a click on a pivot point or a piece in reStruct goes to the tab also while Pick or Holes of the bar is on.
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
 - UV2 Transfer: Setup shows the model, how fine its lightmap UVs are, whose lightmap the LODs use and one button, Make Lightmap UVs (was Run Full Pipeline); the five stages and their settings stand under Fine-tuning, Reverse UV and the other trials under Experimental.
 - UV2 Transfer: Apply UV2 to FBX, which never wrote the FBX, is now Try UV2 on the Model where no sidecar keeps it: for one import, to bake a test.
@@ -126,6 +126,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Unity's own move handle stays in the Scene view until a new pivot is being placed.
 - reStruct: messages stand under the box they belong to, and Show Backup stays until the next write.
 - reStruct: Pick is now Place by, New pivot (m) is Move by (m), and the button Centre is Box Centre.
+- reStruct and Baking: a part of a mesh that touches no other is called a piece, as in Collision. Split Elements is Split into Pieces, Take elements out is Take pieces out, Show Elements is Show Pieces, and Element in the palettes and fields of Baking's colours is Piece.
+- reStruct: the tooltip of Merge Meshes says that only a node that goes into another may have no children, and the one of Split into Pieces that a mesh of more than 64 pieces is refused.
 - Collision: the tab starts with What Is It?, the kinds of object with Automatic first; the three ways to make collision stand in the fold How to Make It as Per Part, One Surface and Cut into Convex Pieces.
 - Collision: Body is The Object (Stands Still, Moves), Keep Hand-made is Keep Existing, and what is inside a part is called a piece everywhere.
 - Collision: the settings of convex pieces have labels and stand together above Generate, with the chosen preset pressed.
@@ -134,6 +136,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Make Colliders gives every collision mesh of the model in the scene its collider itself, with or without a Prepare recipe; Open Prepare… beside it opens the whole chain and says what its Apply does.
 - Collision: the 3D view keeps the model under its collision after Generate.
 - Collision: the kind of object Surface is called Ground / Shell; saved settings and recipes are read as before.
+- Collision: One Surface and Cut into Convex Pieces say that they stay on for the next model too; the other kinds of object are kept with the model.
+- Collision: the Method list of a piece explains only the methods it offers, and Cuts in a Row says that it stands at its maximum.
 - Collision: what Generate makes is called collision meshes, not colliders, and the One Surface estimate says how far off it is in mm, cm or m.
 - Prepare: a line per step instead of a box with a paragraph; Preview and Apply always stay in view under the column.
 - Prepare: Apply says which files it writes, goes by the preview on screen while it still holds, and asks once before it replaces FBX files.
@@ -230,6 +234,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: a change refused because Mesh Lab keeps UV2 or collision beside the FBX says how to end it. It asked for Overwrite FBX and came back after it.
 - reStruct: Rename and Create Empty open the tree and scroll to the row, so the name can be typed also with the box Model closed or the row out of view. Apply Names & Hierarchy takes a name still being typed.
 - reStruct: moving the model's pivot also names the closed scenes that add an object, a collider or a LODGroup to the model inside another prefab, and says when closed scenes are not looked for because the project does not save them as text.
+- reStruct: Undo Edit still takes back the edits of a tree after another model was shown or the scripts were recompiled.
 - reStruct: deleting a new empty node together with nodes of the model says what leaves the FBX and what only went back up.
 - Collision: collision that Mesh Lab saved itself is no longer taken for one made by hand in a project without sidecars, so Auto makes it again.
 - Collision: an older result can no longer be saved after a setting or the model changed; the save buttons say why they are off.
@@ -237,6 +242,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: One Surface and Cut into Convex Pieces no longer leave a second collision mesh beside the one already in the FBX.
 - Collision: how a save ended, and why one was refused, is said in the tab and not only in the Console.
 - Collision: Made From can no longer be changed while UV2 Transfer or a save is running, which could give the LODs different lightmap layouts.
+- Collision: Remove from FBX… also drops collision that is kept only beside the FBX, when the FBX has none. The button was off then, while reStruct sent the user to it.
 - Collision: Remove from FBX no longer reports a failure when the collision was taken out but an import setting could not be set; Prepare's Collision step no longer reports such a file as not written.
 - Collision: a collision mesh made by hand whose parts have the method None is said to leave the FBX with nothing in its place, instead of being replaced.
 - Prepare: Apply no longer rewrites the FBX when Validate has an error that no step can cure; an Apply that stops later says what was changed and what was not.
