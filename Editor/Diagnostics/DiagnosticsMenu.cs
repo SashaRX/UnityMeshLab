@@ -1,7 +1,7 @@
 // DiagnosticsMenu.cs — Tools ▸ Mesh Lab ▸ Diagnostics: the order of its items and the one rule for all of them.
 //
 // The items are for who develops Mesh Lab: some run the whole UV2 pipeline on the shown model, others copy models
-// into the project. They work only with Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI on. Unity greys an
+// into the project. They work only with Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI on. Unity greys an
 // item, it does not hide one, so the submenu stands last.
 using UnityEditor;
 

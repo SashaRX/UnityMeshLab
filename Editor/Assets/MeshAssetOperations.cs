@@ -1599,9 +1599,7 @@ namespace SashaRX.UnityMeshLab
         // are the LOD-rebuild pipeline: mesh replacement by name, new LOD children, stale-
         // child pruning, hierarchy normalisation, collision injection from the sidecar.
         // The mechanics live in FbxExport; the policy — dialogs, backups, importer lock,
-        // sidecar storage, relink, what to refresh — stays here. Migrating the wide path
-        // to the atomic write is a follow-up; it keeps the direct overwrite that existing
-        // tooling's sequencing depends on.
+        // sidecar storage, relink, what to refresh — stays here.
         bool ExportFbx(bool overwriteSource, FbxExportIntent intent, IDisposable scope = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER

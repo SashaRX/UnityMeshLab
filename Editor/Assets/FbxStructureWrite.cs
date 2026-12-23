@@ -13,8 +13,9 @@
 //   • a renderer whose materials changed gets them in its node's slots (an FBX material
 //     named after each Unity material, mapped to it on the importer).
 //
-// A node is removed only when a new one takes its name or a merge took it in; nothing is renamed, moved or
-// normalised (that stays the explicit LOD Setup action). Unity-space geometry goes
+// A node is removed only when a new one takes its name, a merge took it in or saved collision leaves it no place;
+// a source node is renamed only to its LOD0 name beside new levels, and moved only where the save sets its pivot.
+// Unity-space geometry goes
 // back into control-point space through the map fitted to the source mesh's tagged import
 // (FbxSpaceFit), so it lands exactly where Unity shows it, whatever the import settings.
 // What cannot be placed that way is refused with the reason, and the file is not written.

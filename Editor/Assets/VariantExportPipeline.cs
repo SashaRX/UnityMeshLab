@@ -1,4 +1,4 @@
-// VariantExportPipeline.cs — bake → FBX export → Prefab Variant for solid color variants.
+// VariantExportPipeline.cs — bake → FBX export → Prefab Variant, for the Baking tab's colour variants.
 // Used by VertexColorBakingTool to produce {baseName}_{suffix}.fbx + matching prefab.
 
 using System;
@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         {
             public Color  color;
             public string suffix;
-            // The variant's vertex colours as a layer stack (the Vertex Color tab's Layers); null paints color
+            // The variant's vertex colours as a layer stack (the Baking tab's Colours); null paints color
             // over the whole model, as a stack of one solid layer would.
             public VertexColorStack stack;
         }
