@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var asks = items.Where(i => i.item.validate && i.item.menuItem == path).ToList();
                 Assert.AreEqual(1, asks.Count, path + " has one answer to whether it works now (DiagnosticsMenu.Shown, or its own)");
-                Assert.AreEqual(false, asks[0].method.Invoke(null, null), path + " is off with Show Debug UI off");
+                Assert.IsFalse((bool)asks[0].method.Invoke(null, null), path + " is off with Show Debug UI off");
             }
         }
 

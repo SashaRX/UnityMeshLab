@@ -65,8 +65,9 @@ namespace SashaRX.UnityMeshLab
 
         void DrawHeaderSwitches()
         {
-            if (UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp) | UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp))
-                SceneView.RepaintAll();
+            bool switched = UiActions.Chip(ref state.showInScene, "Show in Scene", ShowInSceneHelp);
+            switched |= UiActions.Chip(ref state.showOverlay, "Scene Panel", ScenePanelHelp);
+            if (switched) SceneView.RepaintAll();
             if (UiActions.Row("Scene Rules", SceneRulesHelp, UiTheme.RowLabelWidth))
                 OpenSceneRules();
         }
@@ -103,7 +104,8 @@ namespace SashaRX.UnityMeshLab
 
         // The last result or error in words.
         // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
-        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes).
+        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes), but only after the
+        // calculation's own line: after "Report saved" it would read as if the report were not kept.
         internal string StatusText
         {
             get
@@ -112,7 +114,7 @@ namespace SashaRX.UnityMeshLab
                     return status;
                 if (result != null && sceneChanged)
                     return status + " The scene changed. Calculate again before taking the result into the draft.";
-                return CanTakeResult && draft.takenResultId != result.Id
+                return statusIsOfResult && CanTakeResult && draft.takenResultId != result.Id
                     ? status + " Not kept yet: Take Result puts it into the draft."
                     : status;
             }

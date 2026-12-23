@@ -36,6 +36,7 @@ namespace SashaRX.UnityMeshLab
 
         const string Fold = "RemeshBake.Stage.";
         const string RunningBlock = "Remesh & Bake is running: wait, or press Cancel in the strip at the bottom.";
+        const string OtherWorkBlock = "Another operation is running.";
         const string SelectFirst = "Select a model in the Hierarchy first.";
 
         static readonly RemeshSettings Default = new RemeshSettings();
@@ -129,13 +130,14 @@ namespace SashaRX.UnityMeshLab
         string StageBlockedBy(RemeshPipeline.Stage stage)
         {
             if (pipeline.IsRunning) return RunningBlock;
-            if (UvProgress.IsActive) return UiJob.BusyReason ?? "Another operation is running.";
+            if (UvProgress.IsActive) return UiJob.BusyReason ?? OtherWorkBlock;
+            if (RemeshExporter.RenderPipelineProblem() is string problem) return problem;
             if (!source && (!pipeline.Has(RemeshPipeline.Stage.Prepare) || stage == RemeshPipeline.Stage.Prepare)) return SelectFirst;
             return null;
         }
 
-        string RunAllBlockedBy() => pipeline.IsRunning ? RunningBlock :
-            UvProgress.IsActive ? UiJob.BusyReason ?? "Another operation is running." : source ? null : SelectFirst;
+        // A run of everything reads the model first.
+        string RunAllBlockedBy() => StageBlockedBy(RemeshPipeline.Stage.Prepare);
 
         // ── The column ──
 
@@ -186,6 +188,8 @@ namespace SashaRX.UnityMeshLab
             }, "The model the new mesh is made from, and its size. Check here that the whole model is taken, not one part of it.");
         }
 
+        const string ResetAll = "Reset All Settings";
+
         void DrawMainSettings()
         {
             settings.sourceShape = (RemeshShape)UiFields.Popup("Shape",
@@ -222,8 +226,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Note("The same settings serve every model.");
-                if (UiActions.Row("Defaults", "Puts every setting of this tab back to its default, the stages' too.", UiTheme.DefaultsWidth)
-                    && UiDialogs.Ask("Defaults", "Every setting of Remesh & Bake goes back to its default, in the four stages too.", "Reset All", "Cancel")) ResetSettings();
+                // Not "Defaults", as the button of each Fine-tuning is called: that one puts back its own fold, and asks nothing.
+                if (UiActions.Row(ResetAll, "Puts every setting of this tab back to its default, those of the four stages too. It asks first.", 2f * UiTheme.RowWideButtonWidth)
+                    && UiDialogs.Ask(ResetAll, "Every setting of Remesh & Bake goes back to its default, in the four stages too.", "Reset All", "Cancel")) ResetSettings();
             }
         }
 
@@ -360,7 +365,7 @@ namespace SashaRX.UnityMeshLab
             settings.planarCap = UiFields.Check("Close holes",
                 "Puts lids on the open edges, so the model becomes solid. Use it when walls have no thickness or the bottom is open and the remesh comes out torn or hollow. " +
                 "Every hole then has to be closed: one that cannot be stops the whole run. Before a long run press Read Model, which only reads the model and puts the lids on, and look at Holes on the right.\n\n" +
-                "The lids take their colour from the original next to them.", settings.planarCap);
+                "The lids take their colour from the original next to them. Where nothing of it is within the search distance they come out magenta.", settings.planarCap);
             if (!settings.planarCap) return;
             int method = Math.Max(0, Array.IndexOf(ClosureModes, settings.closureMode));
             settings.closureMode = ClosureModes[UiFields.Popup("Method",
@@ -379,7 +384,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool RemeshTuningIsDefault(RemeshSettings s) => s.solve == Default.solve && s.shell == Default.shell && s.trimToSource == Default.trimToSource &&
             s.sourceBackfaces == Default.sourceBackfaces && s.bridgeCapFallback == Default.bridgeCapFallback && s.planarCapLocalPlanes == Default.planarCapLocalPlanes &&
-            s.capPlaneTolerance == Default.capPlaneTolerance;
+            Mathf.Approximately(s.capPlaneTolerance, Default.capPlaneTolerance);
 
         void ResetRemeshTuning()
         {
@@ -493,10 +498,10 @@ namespace SashaRX.UnityMeshLab
             DrawFailure(RemeshPipeline.Stage.Unwrap);
         }
 
-        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && s.normalSmoothing == Default.normalSmoothing &&
-            s.chartMaxCost == Default.chartMaxCost && s.chartNormalDeviation == Default.chartNormalDeviation && s.chartNormalSeam == Default.chartNormalSeam &&
-            s.chartStraightness == Default.chartStraightness && s.chartRoundness == Default.chartRoundness && s.chartIterations == Default.chartIterations &&
-            s.maxChartArea == Default.maxChartArea && s.maxChartBoundary == Default.maxChartBoundary &&
+        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && Mathf.Approximately(s.normalSmoothing, Default.normalSmoothing) &&
+            (s.chartMaxCost, s.chartNormalDeviation, s.chartNormalSeam, s.chartStraightness, s.chartRoundness, s.maxChartArea, s.maxChartBoundary).Equals(
+                (Default.chartMaxCost, Default.chartNormalDeviation, Default.chartNormalSeam, Default.chartStraightness, Default.chartRoundness, Default.maxChartArea, Default.maxChartBoundary)) &&
+            s.chartIterations == Default.chartIterations &&
             s.packRotate == Default.packRotate && s.packBlockAlign == Default.packBlockAlign && s.packBruteForce == Default.packBruteForce;
 
         void ResetUnwrapTuning()
@@ -608,7 +613,7 @@ namespace SashaRX.UnityMeshLab
         internal static string EmptyWords(double share) => share <= 0 ? null :
             RemeshPipeline.Percent(share) + $" of the texture has nothing of the original behind it and takes the colour beside it. That is usual for a box or a hull. If a side looks smeared, raise '{SearchDepth}' in Bake and press Bake.";
 
-        internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing == Default.cageSmoothing && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
+        internal static bool BakeTuningIsDefault(RemeshSettings s) => Mathf.Approximately(s.cageSmoothing, Default.cageSmoothing) && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
             s.dilationRadius == Default.dilationRadius && s.gpuProjection == Default.gpuProjection && s.vertexColorTint == Default.vertexColorTint;
 
         void ResetBakeTuning()
@@ -667,12 +672,16 @@ namespace SashaRX.UnityMeshLab
         {
             bool ok;
             try { ok = await run; }
-            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); Repaint(); return; }
+            catch (Exception e) { UvtLog.Error("[Remesh] Stage failed: " + e); OwnWorkCutShort(); Repaint(); return; }
             if (ok)
                 previews.Show(target == RemeshPipeline.Stage.Prepare ? RemeshPreview.Stage.Closure : target == RemeshPipeline.Stage.Remesh ? RemeshPreview.Stage.Remesh :
                     target == RemeshPipeline.Stage.Simplify ? RemeshPreview.Stage.Simplified : RemeshPreview.Stage.Result);
-            else if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
-                previews.Show(RemeshPreview.Stage.Closure);
+            else
+            {
+                OwnWorkCutShort();
+                if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
+                    previews.Show(RemeshPreview.Stage.Closure);
+            }
             Repaint();
         }
     }

@@ -88,7 +88,10 @@ namespace SashaRX.UnityMeshLab
             return changed;
         }
 
-        /// <summary>A level added after the last, at half its transition; false when the group holds the most levels already.</summary>
+        /// <summary>
+        /// An empty level added after the last; the model is never hidden sooner than before
+        /// (<see cref="LodGroupUtility.WithAddedLevel"/>). False when the group holds the most levels already.
+        /// </summary>
         internal static bool AddLevel(LODGroup lodGroup)
         {
             if (lodGroup == null) return false;
@@ -99,18 +102,15 @@ namespace SashaRX.UnityMeshLab
                             "and _LOD suffixes past that are not recognised.");
                 return false;
             }
-            var newLods = new LOD[lods.Length + 1];
-            Array.Copy(lods, newLods, lods.Length);
-            float lastTrans = lods.Length > 0 ? lods[lods.Length - 1].screenRelativeTransitionHeight : 0.5f;
-            newLods[lods.Length] = new LOD(lastTrans * 0.5f, Array.Empty<Renderer>());
+            var newLods = LodGroupUtility.WithAddedLevel(lods);
             LodGroupUtility.ApplyLods(lodGroup, newLods);
-            UvtLog.Info($"Added LOD{lods.Length} (transition: {lastTrans * 0.5f:F3})");
+            UvtLog.Info($"Added LOD{lods.Length}, hidden below {newLods[lods.Length].screenRelativeTransitionHeight:P1} of the screen.");
             return true;
         }
 
         /// <summary>
         /// Level <paramref name="index"/> removed, its renderers put into the level before it (LOD0's into the next): in no
-        /// level they would be drawn at every distance over the others. <paramref name="shownCount"/> is how many levels the tab showed: a level
+        /// level they would be drawn at every distance over the others. The model is hidden where it was before. <paramref name="shownCount"/> is how many levels the tab showed: a level
         /// written to with another count (the instance overrides its levels) is left, since its index names another level.
         /// </summary>
         internal static bool RemoveLevel(LODGroup lodGroup, int index, int shownCount)
@@ -126,8 +126,7 @@ namespace SashaRX.UnityMeshLab
             var moved = (lods[index].renderers ?? Array.Empty<Renderer>()).Where(r => r != null).ToArray();
             int to = index > 0 ? index - 1 : 1;
             lods[to].renderers = (lods[to].renderers ?? Array.Empty<Renderer>()).Union(moved).ToArray();
-            var newLods = lods.Where((_, i) => i != index).ToArray();
-            LodGroupUtility.ApplyLods(lodGroup, newLods);
+            LodGroupUtility.ApplyLods(lodGroup, LodGroupUtility.WithoutLevel(lods, index));
             lodGroup.RecalculateBounds();
             // The levels after a removed LOD0 move up by one.
             int now = index > 0 ? index - 1 : 0;

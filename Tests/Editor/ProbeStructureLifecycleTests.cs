@@ -155,11 +155,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var read = fixture.StartRead();
             read.Advance();
             Assert.IsTrue(read.IsRunning);
+            var draft = ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft");
             fixture.Tool.OnDeactivate();
             ProbeStructureIntegrationFixture.CompleteRead(read);
 
             Assert.IsNotNull(fixture.Running, "The calculation goes on when the tab is left, as every tab's work does.");
-            Assert.IsNull(ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft"), "The draft read for the start is let go again.");
+            Assert.AreSame(draft, ProbeStructureIntegrationFixture.Get<ProbeDraft>(fixture.Tool, "draft"), "The draft is held behind another tab: its Undo steps are of it.");
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.FinishRun(), room.name);
             CollectionAssert.Contains(fixture.Selected, room.name);
             Assert.IsFalse(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending);
@@ -214,6 +215,90 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return null;
             }
             ProbeStructureIntegrationFixture.AssertCalculated(fixture.Result, room.name);
+        }
+
+        // The tab opened again between the parts of a calculation forgets what it read of the scene: the next part reads it in
+        // steps, as the first one did, also when another tab's job holds the strip, and never in one call on the main thread.
+        [Test]
+        public void ReturningBetweenTheCalculationsPartsReadsTheRoomsAgainInSteps()
+        {
+            var room = fixture.CreateRoom("Workshop_Return", Vector3.zero);
+            fixture.Seen.Add(room.name);
+            fixture.SetState("roomsFromGeometry", true);
+            ProbeStructureIntegrationFixture.CompleteRead(fixture.StartRead());
+            fixture.Tool.OnDeactivate();
+            fixture.Tool.OnActivate(null, null);
+            fixture.FinishRun(requireResult: false);
+            Assert.IsNotNull(ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "spaceRead"),
+                ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+            Assert.IsNull(fixture.Scope, "The end of the read of where the player can be reads no areas.");
+
+            UiLater.Tick();
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            var blocker = new UiJob("Another tab's work").InSlices("Holding the strip", OneStep);
+            Assert.IsTrue(blocker.Start(pump: false));
+            try
+            {
+                UiLater.Tick();
+                Assert.IsNull(fixture.Running, "The rooms are not read: nothing starts with them yet.");
+                Assert.IsNull(fixture.Scope, "Nor are they read in one call.");
+                Assert.IsTrue(((IUvToolOwnWork)fixture.Tool).OwnWorkInFlight, "It waits for the other job.");
+            }
+            finally
+            {
+                blocker.Cancel();
+                ProbeStructureIntegrationFixture.CompleteRead(blocker);
+            }
+            UiLater.Tick();
+            Assert.IsNull(fixture.Running);
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            ProbeStructureIntegrationFixture.AssertCalculated(fixture.FinishRun(), room.name);
+        }
+
+        // Look for Rooms has the same two parts: the read of where the player can be is not thrown away because another tab's job
+        // holds the strip at its end.
+        [UnityTest]
+        public IEnumerator LookingForRoomsWaitsForAnotherTabsJob()
+        {
+            fixture.CreateRoom("Workshop_Found", Vector3.zero);
+            // The setup's own hierarchy changes are delivered before the read begins: a scene edited during it is rejected.
+            yield return null;
+            yield return null;
+            Physics.SyncTransforms();
+            ProbeStructureIntegrationFixture.Invoke(fixture.Tool, "FindRoomsAutomatically");
+            ProbeStructureIntegrationFixture.CompleteRead(UiJob.Current);
+            Assert.IsNotNull(fixture.Running, "The read of where the player can be is going on.");
+            var work = (IUvToolOwnWork)fixture.Tool;
+            var blocker = new UiJob("Another tab's work").InSlices("Holding the strip", OneStep);
+            Assert.IsTrue(blocker.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (fixture.Running != null)
+                {
+                    Assert.Less(clock.Elapsed.TotalSeconds, 180, "The read of where the player can be did not end.");
+                    yield return null;
+                }
+                for (int i = 0; i < 5; i++)
+                    yield return null;
+                Assert.IsTrue(work.OwnWorkInFlight, "It waits, and the strip shows that it does: "
+                    + ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+                Assert.AreSame(blocker, UiJob.Current);
+            }
+            finally
+            {
+                blocker.Cancel();
+                ProbeStructureIntegrationFixture.CompleteRead(blocker);
+            }
+            while (work.OwnWorkInFlight || fixture.Tool.Busy)
+            {
+                Assert.Less(clock.Elapsed.TotalSeconds, 180, "The rooms were not looked for after the other job.");
+                yield return null;
+            }
+            var read = ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "spaceRead");
+            Assert.IsNotNull(read, ProbeStructureIntegrationFixture.Get<string>(fixture.Tool, "status"));
+            Assert.AreSame(read, ProbeStructureIntegrationFixture.Get<ProbeRunResult>(fixture.Tool, "foundRoomsOf"), "The rooms were looked for in that read.");
+            Assert.IsNull(fixture.Result, "Nothing is calculated after it.");
         }
 
         [Test]

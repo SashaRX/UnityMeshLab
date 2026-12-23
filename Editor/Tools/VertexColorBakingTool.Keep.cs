@@ -187,6 +187,10 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 if (OnTextures) return "A baked texture is a file of its own: nothing goes into the FBX here.";
+                string variant = VariantOpen;
+                if (bakeKind == BakeKind.Layers && variant != null)
+                    return $"The variant \"{variant}\" is open: a save puts its colours, not those of the model's own stack, into the model's FBX. Close it under Variants to save the model's own stack; "
+                        + "Export Variants writes the variant into a file of its own.";
                 if (bakeKind == BakeKind.Layers) return "Saves the colours of the stack, as the preview shows them, into the vertex colours of the model's FBX.";
                 return $"Saves the baked values, as the preview shows them, into {TargetChannelName} of the model's FBX. The rest of the file stays.";
             }
@@ -365,9 +369,9 @@ namespace SashaRX.UnityMeshLab
 
         // ── Fine-tuning ──
 
-        bool BakeTuningIsDefault => bakeMode == Defaults.device && intensity == Defaults.darkness && groundOffset == Defaults.groundOffset
+        bool BakeTuningIsDefault => bakeMode == Defaults.device && Mathf.Approximately(intensity, Defaults.darkness) && Mathf.Approximately(groundOffset, Defaults.groundOffset)
             && backfaceCulling == Defaults.skipBacks && cosineWeighted == Defaults.byAngle && binaryHit == Defaults.anyHit
-            && occluderModeIndex == Defaults.occluders && occluderRadiusMultiplier == Defaults.occluderRadius
+            && occluderModeIndex == Defaults.occluders && Mathf.Approximately(occluderRadiusMultiplier, Defaults.occluderRadius)
             && includeCollisionOccluders == Defaults.collisionOccludes;
 
         void ResetBakeTuning()
@@ -383,10 +387,10 @@ namespace SashaRX.UnityMeshLab
             includeCollisionOccluders = Defaults.collisionOccludes;
         }
 
-        bool AdjustIsDefault => faceAreaStrength == Defaults.faceArea && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
-            && topoBlurStr == Defaults.surfaceStrength && spatialBlurStr == Defaults.spaceStrength && spatialBlurRadius == Defaults.spaceRadius
+        bool AdjustIsDefault => Mathf.Approximately(faceAreaStrength, Defaults.faceArea) && topoBlurIter == Defaults.surfacePasses && spatialBlurIter == Defaults.spacePasses
+            && Mathf.Approximately(topoBlurStr, Defaults.surfaceStrength) && Mathf.Approximately(spatialBlurStr, Defaults.spaceStrength) && Mathf.Approximately(spatialBlurRadius, Defaults.spaceRadius)
             && topoCrossHardEdges == Defaults.crossHardEdges && topoCrossUvSeams == Defaults.crossUvSeams
-            && ppBrightness == Defaults.brightness && ppContrast == Defaults.contrast && matchLods == Defaults.matchLods;
+            && Mathf.Approximately(ppBrightness, Defaults.brightness) && Mathf.Approximately(ppContrast, Defaults.contrast) && matchLods == Defaults.matchLods;
 
         void ResetAdjust()
         {

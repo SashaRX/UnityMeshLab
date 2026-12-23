@@ -125,6 +125,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 string collision = SidecarStore.KeptFor(data);
                 StringAssert.Contains("collision of 'Door'", collision);
                 StringAssert.DoesNotContain("UV2", collision);
+                StringAssert.DoesNotContain("Overwrite FBX", collision, "the button takes out what is kept only here too: no save has to come before it");
             }
             finally { Object.DestroyImmediate(data); }
         }

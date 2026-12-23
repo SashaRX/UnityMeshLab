@@ -79,9 +79,10 @@ namespace SashaRX.UnityMeshLab
             return paths.ToArray();
         }
 
-        /// <summary>The words the tab gives a result: Never seen, Under the ground, Mostly hidden, Visible.</summary>
+        /// <summary>The words the tab gives a result: Never seen, Under the ground, Too far, Mostly hidden, Visible.</summary>
         internal static string Class(VisibilityResult result) => result.state switch
         {
+            VisibilityState.Hidden when result.tooFar => "Too far",
             VisibilityState.Hidden => result.underGround ? "Under the ground" : "Never seen",
             VisibilityState.MostlyHidden => "Mostly hidden",
             _ => "Visible",

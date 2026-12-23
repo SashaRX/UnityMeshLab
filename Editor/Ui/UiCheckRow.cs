@@ -39,12 +39,19 @@ namespace SashaRX.UnityMeshLab
         public UiState Level;
         /// <summary>What the run found, in words ("3 meshes, 120 faces"); null for "OK" or the count.</summary>
         public string Status;
+        /// <summary>
+        /// Why the run read nothing at all ("nothing read: skinned meshes"), said instead of OK, which would promise a check
+        /// that did not take place; null where it read something.
+        /// </summary>
+        public string NothingRead;
         /// <summary>The status's tooltip; null for the check's.</summary>
         public string StatusTooltip;
         /// <summary>The problems have a place on the model that Show draws.</summary>
         public bool Shows;
         /// <summary>Show is on.</summary>
         public bool Shown;
+        /// <summary>What Show does besides, a sentence more in its tooltip; null for nothing.</summary>
+        public string ShowNote;
         /// <summary>A fix exists for what the run found: the button is Fix.</summary>
         public bool Fixable;
         public string FixTooltip;
@@ -62,6 +69,7 @@ namespace SashaRX.UnityMeshLab
     {
         internal const string NotCheckedWords = "not checked";
         internal const string OkWords = "OK";
+        internal const string NothingReadWords = "nothing read";
         internal const string StaleWords = " (out of date)";
         internal const string FixWords = "Fix";
         const string CheckWords = "Check";
@@ -71,19 +79,20 @@ namespace SashaRX.UnityMeshLab
 
         static GUIStyle statusStyle;
 
-        /// <summary>The row's icon: not checked, out of date, its level with problems, OK without.</summary>
+        /// <summary>The row's icon: not checked, out of date, its level with problems, OK without, left out when nothing was read.</summary>
         internal static UiState State(UiCheck check) => check.Run switch
         {
             UiCheckRun.NotChecked => UiState.NotRun,
             UiCheckRun.Stale => UiState.Stale,
-            _ => check.Found > 0 ? check.Level : UiState.Ok,
+            _ when check.Found > 0 => check.Level,
+            _ => check.NothingRead != null ? UiState.Skipped : UiState.Ok,
         };
 
         /// <summary>The row's status words.</summary>
         internal static string StatusText(UiCheck check)
         {
             if (check.Run == UiCheckRun.NotChecked) return NotCheckedWords;
-            string text = check.Found == 0 ? OkWords : check.Status ?? check.Found.ToString("N0");
+            string text = check.Found == 0 ? check.NothingRead ?? OkWords : check.Status ?? check.Found.ToString("N0");
             return check.Run == UiCheckRun.Stale ? text + StaleWords : text;
         }
 
@@ -121,7 +130,7 @@ namespace SashaRX.UnityMeshLab
             if (check.Shows && check.Run != UiCheckRun.NotChecked && check.Found > 0)
             {
                 bool show = check.Shown;
-                if (UiActions.Chip(ref show, "Show", ShowTooltip))
+                if (UiActions.Chip(ref show, "Show", ShowTooltip + check.ShowNote))
                     press = show ? UiCheckPress.Show : UiCheckPress.Hide;
             }
 
@@ -141,21 +150,23 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// A group's summary for its closed header: "not checked" before any row ran, else the rows with
-        /// problems by level ("1 error, 2 observations") or "OK".
+        /// problems by level ("1 error, 2 observations"), "OK", or "nothing read" when no row that ran read anything.
         /// </summary>
         internal static string Summary(params UiCheck[] checks)
         {
             int errors = 0, observations = 0;
-            bool any = false;
+            bool any = false, read = false;
             foreach (var check in checks)
             {
                 if (check.Run == UiCheckRun.NotChecked) continue;
                 any = true;
+                read |= check.Found > 0 || check.NothingRead == null;
                 if (check.Found == 0) continue;
                 if (check.Level == UiState.Error) errors++;
                 else observations++;
             }
-            return any ? Counted(errors, observations) : NotCheckedWords;
+            if (!any) return NotCheckedWords;
+            return read ? Counted(errors, observations) : NothingReadWords;
         }
 
         /// <summary>"2 errors, 1 observation", "OK" when there is neither.</summary>

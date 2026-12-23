@@ -8,6 +8,7 @@
 // page), in the language the guide is read in; without a guide, HubTabGroups' own.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -145,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Gap();
             GUILayout.Label(new GUIContent(group.Title, group.Tooltip), EditorStyles.boldLabel);
-            Cards(group.Tabs.Length, width, (i, each) => TabCard(group.Tabs[i], book, each));
+            Cards(group.Tabs.Length, width, i => TabCard(group.Tabs[i], book));
         }
 
         void Jobs(GuideBook book, float width)
@@ -154,55 +155,85 @@ namespace SashaRX.UnityMeshLab
             if (jobs == null || jobs.Count == 0) return;
             UiSection.Gap();
             GUILayout.Label(GuideWords.Of("Whole jobs"), EditorStyles.boldLabel);
-            Cards(jobs.Count, width, (i, each) => JobCard(jobs[i], each));
+            Cards(jobs.Count, width, i => JobCard(jobs[i]));
         }
 
         /// <summary>How many cards stand side by side in this width.</summary>
         internal static int CardColumns(float width) => Mathf.Clamp(Mathf.FloorToInt(width / UiTheme.CardMinWidth), 1, 4);
 
-        static void Cards(int count, float width, Action<int, float> card)
+        // A card before it is drawn: its colour, its words and what stands under them.
+        struct CardFace
+        {
+            internal Color Accent;
+            internal string Title, Text;
+            internal Action Buttons;
+
+            internal float WordsHeight(float width)
+            {
+                float room = Mathf.Max(1f, width - EditorStyles.helpBox.padding.horizontal - CardTextStyle.margin.horizontal);
+                return CardTitleStyle.CalcHeight(new GUIContent(Title), room) + CardTextStyle.CalcHeight(new GUIContent(Text), room);
+            }
+        }
+
+        // The cards of a row are as tall as its tallest, their buttons on one line.
+        static void Cards(int count, float width, Func<int, CardFace> face)
         {
             int columns = CardColumns(width);
             float each = Mathf.Floor(width / columns);
             for (int first = 0; first < count; first += columns)
+            {
+                var row = Enumerable.Range(first, Mathf.Min(columns, count - first)).Select(face).ToList();
+                float tallest = row.Max(card => card.WordsHeight(each));
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    for (int i = first; i < Mathf.Min(count, first + columns); i++) card(i, each);
+                    foreach (var card in row) Card(card, each, tallest);
                     GUILayout.FlexibleSpace();
                 }
+            }
         }
 
-        void TabCard(HubTabInfo tab, GuideBook book, float width)
+        CardFace TabCard(HubTabInfo tab, GuideBook book)
         {
             string id = tab.ToolId;
             unavailable.TryGetValue(id, out string blockedBy);
             var lesson = book?.LessonOfTab(id);
-            Card(width, UiTheme.TabAccent(id), book?.JobOfTab(id) ?? tab.Job, book?.OfTab(id)?.Summary ?? tab.About, () =>
+            return new CardFace
             {
-                if (UiActions.Button(GuideWords.Of("Open"), tab.About, UiRole.Neutral, blockedBy))
-                    Later(() => UvToolHub.OpenWithTool(id));
-                if (lesson != null && UiActions.Button(GuideWords.Of("Lesson"), lesson.Title, UiRole.Neutral, blockedBy))
-                    Later(() => UvToolHub.OpenWithTool(id).OpenLesson(lesson.Id));
-            });
+                Accent = UiTheme.TabAccent(id),
+                Title = book?.JobOfTab(id) ?? tab.Job,
+                Text = book?.OfTab(id)?.Summary ?? tab.About,
+                Buttons = () =>
+                {
+                    if (UiActions.Button(GuideWords.Of("Open"), tab.About, UiRole.Neutral, blockedBy))
+                        Later(() => UvToolHub.OpenWithTool(id));
+                    if (lesson != null && UiActions.Button(GuideWords.Of("Lesson"), lesson.Title, UiRole.Neutral, blockedBy))
+                        Later(() => UvToolHub.OpenWithTool(id).OpenLesson(lesson.Id));
+                },
+            };
         }
 
-        void JobCard(GuidePage job, float width) =>
-            Card(width, UiTheme.TabAccent(ToolId), job.Title, job.Summary, () =>
+        CardFace JobCard(GuidePage job) => new CardFace
+        {
+            Accent = UiTheme.TabAccent(ToolId),
+            Title = job.Title,
+            Text = job.Summary,
+            Buttons = () =>
             {
                 if (UiActions.Button(GuideWords.Of("Read"), job.Title)) Later(() => Hub().OpenGuide(job.Id));
-            });
+            },
+        };
 
-        static void Card(float width, Color accent, string title, string text, Action buttons)
+        static void Card(CardFace card, float width, float words)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(width), GUILayout.ExpandHeight(true)))
             {
                 Rect bar = GUILayoutUtility.GetRect(0f, UiTheme.CardBarHeight, GUILayout.ExpandWidth(true));
-                if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(bar, accent);
-                GUILayout.Label(title, CardTitleStyle);
+                if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(bar, card.Accent);
+                GUILayout.Label(card.Title, CardTitleStyle);
                 // No minimum height: Unity then shrinks wrapped text to it, its last line cut, with room left under it.
-                GUILayout.Label(text, CardTextStyle);
-                GUILayout.FlexibleSpace();
-                using (new EditorGUILayout.HorizontalScope()) buttons();
+                GUILayout.Label(card.Text, CardTextStyle);
+                GUILayout.Space(Mathf.Max(0f, words - card.WordsHeight(width)));
+                using (new EditorGUILayout.HorizontalScope()) card.Buttons();
             }
         }
     }

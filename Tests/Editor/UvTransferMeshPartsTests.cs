@@ -86,6 +86,21 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunOverOneMeshLeavesOutALodThatHoldsANewUv2()
+        {
+            MeshEntry near = Entry("Door", 0), far = Entry("Door", 1, include: false);
+            var door = new[] { near, far };
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(door), "nothing to keep: the full run");
+            far.transferredMesh = Quad("Transferred");
+            CollectionAssert.AreEqual(new[] { "Door" }, UvTransferWorkflow.OneMeshKeepingLods(door));
+            CollectionAssert.AreEquivalent(new[] { near }, UvTransferWorkflow.MeshPartScope(door, "Door", null));
+            far.include = true;
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(door), "ticked, it is made again");
+            far.include = false;
+            Assert.IsNull(UvTransferWorkflow.OneMeshKeepingLods(new[] { near, far, Entry("Wall", 0) }), "several meshes: their list decides");
+        }
+
+        [Test]
         public void TickedOnlyNamesTheMeshesWithATickedLod()
         {
             var keys = UvTransferWorkflow.TickedOnlyKeys(new[]

@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(2, issues.Count);
             Assert.IsTrue(issues.All(i => i.kind == CleanupMaterials.Issue.Kind.DuplicateSlot && i.repair != null));
             var left = issues[1];
-            left.leftOut = true;
+            left.LeftOut = true;
             issues[1] = left;
 
             CleanupMaterials.Fix(CleanupFindings.Taken(issues));

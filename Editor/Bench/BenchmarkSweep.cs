@@ -1,6 +1,6 @@
 // BenchmarkSweep.cs — Post-sweep aggregator for the UV2 transfer pipeline.
 // Given a list of per-cell CSVs (produced by BenchmarkRecorder during a
-// LightmapTransferTool.ExecSweep run) and the matching CellConfig snapshots,
+// SweepRunner run) and the matching CellConfig snapshots,
 // reads each CSV, scores the cell, and writes a summary.csv + winner.json
 // into a sweep_<timestamp>/ subdirectory of BenchmarkReports/.
 // See Documentation~/Dev/Transfer/BENCHMARK.md for the metric definitions.

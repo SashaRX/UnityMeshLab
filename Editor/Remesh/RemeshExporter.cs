@@ -22,6 +22,8 @@ namespace SashaRX.UnityMeshLab
     {
         static readonly string[] MapNames = { "BaseColor", "Normal", "MetallicSmoothness", "Occlusion", "Emission" };
         const int EmissionMap = 4;
+        // What the file of a result without a name is called.
+        const string NoName = "Remesh";
 
         /// <summary>
         /// "<source asset folder>/remesh" when the source root resolves to an imported
@@ -71,7 +73,7 @@ namespace SashaRX.UnityMeshLab
         {
             string dir = FolderBeside(fbxPath ?? AssetPathOf(source));
             if (dir == null) return null;
-            string path = dir + "/remesh/" + SafeName(resultName, "Remesh") + "_Remesh";
+            string path = dir + "/remesh/" + SafeName(resultName, NoName) + "_Remesh";
             return AssetDatabase.IsValidFolder(path) ? AssetDatabase.GenerateUniqueAssetPath(path) : path;
         }
 
@@ -121,7 +123,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (pipeline.Nodes.Count == 0 || !pipeline.Has(RemeshPipeline.Stage.Bake)) throw new InvalidOperationException("There is no result to save: press Run All Stages first.");
             var run = new ExportRun {
-                clean = SafeName(pipeline.ResultName, "Remesh"),
+                clean = SafeName(pipeline.ResultName, NoName),
                 sourceOverwrite = !string.IsNullOrEmpty(outputFbxPath) && System.IO.File.Exists(outputFbxPath),
                 sourceReplaced = sourceReplaced,
             };
@@ -286,7 +288,7 @@ namespace SashaRX.UnityMeshLab
         // Starts the model: its root; the nodes are added by CreateNodeAssets one at a time.
         static void BeginResultModel(SavedModel model, RemeshPipeline pipeline, string[] names, bool sourceOverwrite, List<Object> temporary)
         {
-            string clean = SafeName(pipeline.ResultName, "Remesh");
+            string clean = SafeName(pipeline.ResultName, NoName);
             model.root = new GameObject(sourceOverwrite && !model.hierarchy ? names[0] : clean + "_LOD0");
             temporary.Add(model.root);
             // The steps yield while the model stands: it waits in a preview scene of its own, never in the user's
@@ -424,12 +426,28 @@ namespace SashaRX.UnityMeshLab
 
         // ── pieces ──
 
-        internal static Shader ResolveShader(bool unlit, out bool urp)
+        /// <summary>
+        /// Why this project's render pipeline takes no result, or null: said before a run, since a run of minutes could
+        /// only end in a save that fails.
+        /// </summary>
+        internal static string RenderPipelineProblem()
         {
             var pipeline = GraphicsSettings.currentRenderPipeline;
-            urp = pipeline != null;
-            if (urp && !pipeline.GetType().Name.Contains("Universal"))
-                throw new InvalidOperationException("Result materials support Built-in and URP; HDRP export is not implemented.");
+            return pipeline ? RenderPipelineProblem(pipeline.GetType().Name) : null;
+        }
+
+        /// <summary>The same for a render pipeline asset of this type.</summary>
+        internal static string RenderPipelineProblem(string assetType)
+        {
+            if (assetType.Contains("Universal")) return null;
+            string used = assetType.Contains("HDRenderPipeline") ? "HDRP" : assetType;
+            return $"Remesh & Bake makes materials for the Built-in Render Pipeline and URP only. This project uses {used}, so a result could not be saved.";
+        }
+
+        internal static Shader ResolveShader(bool unlit, out bool urp)
+        {
+            urp = GraphicsSettings.currentRenderPipeline != null;
+            if (RenderPipelineProblem() is string problem) throw new InvalidOperationException(problem);
             string shaderName = unlit ? (urp ? "Universal Render Pipeline/Unlit" : "Unlit/Texture")
                 : urp ? "Universal Render Pipeline/Lit" : "Standard";
             var shader = Shader.Find(shaderName);
@@ -444,7 +462,7 @@ namespace SashaRX.UnityMeshLab
             var names = new string[nodes.Count];
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < nodes.Count; ++i) {
-                string clean = SafeName(nodes[i].name, hierarchy ? "Node" : "Remesh");
+                string clean = SafeName(nodes[i].name, hierarchy ? "Node" : NoName);
                 string unique = clean;
                 int suffix = 2;
                 while (!used.Add(unique)) unique = clean + "_" + suffix++;

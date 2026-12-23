@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
         const float VersionFromWidth = 1000f;
 
         static readonly GUIContent SettingsLabel = new GUIContent("Settings",
-            "Open Project Settings > Mesh Lab: which tabs are shown, how a save writes FBX files, the project's naming and prefab rules.");
+            "Open Project Settings > Mesh Lab: which tabs are shown, how files are saved, the values new work starts with, how a level is read, the recipes of Prepare.");
         static readonly GUIContent LogLabel = new GUIContent("Log",
             "How much Mesh Lab writes to the Console. Verbose is for a report to its author.");
         static readonly GUIContent GroupMenuLabel = new GUIContent("", "The tabs of this group: the window is too narrow to show every one in the row.");

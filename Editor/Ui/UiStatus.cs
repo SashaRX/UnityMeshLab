@@ -1,6 +1,6 @@
 // UiStatus.cs — a state shown the same way in every tab: an icon in the state's
-// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, a message that asks for action, or
-// the bar of work in flight with Cancel beside it.
+// colour (✓ ! ✗ · ↻ … ⏭), a line of text after it, or a message that asks for action.
+// Work in flight stands in the strip at the bottom of the window (UvToolHub), never in a tab.
 using UnityEditor;
 using UnityEngine;
 
@@ -92,6 +92,8 @@ namespace SashaRX.UnityMeshLab
         internal static void Swatch(Color colour, string text, string tooltip = null, bool small = false)
         {
             float side = UiTheme.SwatchSize;
+            // Not at the pane's very edge, where the first of a row would touch it.
+            GUILayout.Space(UiTheme.RowGap);
             Rect cell = GUILayoutUtility.GetRect(side, EditorGUIUtility.singleLineHeight, GUILayout.Width(side));
             if (Event.current.type == EventType.Repaint)
                 EditorGUI.DrawRect(new Rect(cell.x, cell.y + (cell.height - side) * .5f, side, side), colour);

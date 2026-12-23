@@ -154,7 +154,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Work of the tab that is no <see cref="UiJob"/> is in flight: a run the tab advances itself from the editor
-        /// update. Like a job it goes on when the tab is left, and the hub shows it on the tab.
+        /// update. Like a job it goes on when the tab is left, and the hub shows it on the tab. One that ends cancelled or
+        /// in an error is told by <see cref="OwnWorkCutShort"/>.
         /// </summary>
         protected virtual bool OwnWork => false;
 
@@ -169,6 +170,12 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The strip's Cancel for <see cref="OwnWork"/>: asks the run to stop.</summary>
         protected virtual void CancelOwnWork() { }
+
+        /// <summary>
+        /// <see cref="OwnWork"/> ended without its result, cancelled or stopped by an error: a lesson's step that waits for
+        /// it is not done. A job says this of itself.
+        /// </summary>
+        protected static void OwnWorkCutShort() => UvProgress.NoteCutShort();
 
         bool IUvToolOwnWork.OwnWorkInFlight => OwnWork;
         float IUvToolOwnWork.OwnWorkFraction => OwnWorkProgress;

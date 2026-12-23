@@ -194,9 +194,9 @@ namespace SashaRX.UnityMeshLab
             string group = null;
             foreach (var row in ModelRequirements.Rows)
             {
-                if (row.Group != group)
+                if (row.Heading != group)
                 {
-                    group = row.Group;
+                    group = row.Heading;
                     EditorGUILayout.LabelField(group, EditorStyles.boldLabel);
                 }
                 DrawRequirement(requirements, row);

@@ -204,10 +204,10 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup == null) return false;
             // Under the preview's lines stands the source LOD, before the first Generate too: the result's surfaces
             // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
-            bool preview = PreviewShown;
-            if (generatedMeshes.Count == 0 && !preview) return false;
+            bool previewed = PreviewShown;
+            if (generatedMeshes.Count == 0 && !previewed) return false;
             EnsurePreviewMeshes();
-            if (previewSource || preview)
+            if (previewSource || previewed)
             {
                 // The level the hub's LOD row shows (the source LOD by default), so the row switches this view too.
                 foreach (var entry in ctx.MeshEntries)
@@ -267,9 +267,9 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout) toolbarIn3D = drawnIn3D;
             else if (Event.current.type == EventType.Repaint) drawnIn3D = false;
             if (!toolbarIn3D || ctx?.LodGroup == null) return;
-            bool preview = PreviewShown;
-            string blocked = preview ? "The preview is drawn on the model" : generatedMeshes.Count == 0 ? "Nothing is made yet: press Generate" : null;
-            bool model = preview || previewSource;
+            bool previewed = PreviewShown;
+            string blocked = previewed ? "The preview is drawn on the model" : generatedMeshes.Count == 0 ? "Nothing is made yet: press Generate" : null;
+            bool model = previewed || previewSource;
             using (new EditorGUI.DisabledScope(blocked != null))
             {
                 if (UiToolbar.Pick(model, "Model + Collision",

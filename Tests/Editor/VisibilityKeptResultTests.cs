@@ -20,7 +20,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Put(VisibilityKeptResult.WatchedKey, watched);
             Put(VisibilityKeptResult.ChangeKey, change);
-            VisibilityKeptResult.TabWatches = tabWatches;
+            VisibilityKeptResult.WatchedByTab(tabWatches);
         }
 
         static void Put(string key, string value)

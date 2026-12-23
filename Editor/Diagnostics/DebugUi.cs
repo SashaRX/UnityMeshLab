@@ -1,5 +1,5 @@
 // DebugUi.cs — the one gate and the shared pieces of the package's diagnostic
-// surfaces: Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI decides whether a
+// surfaces: Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI decides whether a
 // debug-only tab or section shows and whether a menu item of Diagnostics works (DiagnosticsMenu);
 // the banner marks such a section; the log-filter block edits UvtLog's level and categories. Tabs opt in with
 // IUvToolDebugOnly and the hub hides them while the setting is off.
@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
 
     internal static class DebugUi
     {
-        /// <summary>Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI.</summary>
+        /// <summary>Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI.</summary>
         internal static bool Enabled => MeshLabProjectSettings.Instance.showDebugUI;
 
         /// <summary>
@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab
         };
 
         /// <summary>The orange DEBUG strip that tells a diagnostic block apart from the production UI around it.</summary>
-        internal static void Banner(string text = "DEBUG  ·  hide via Project Settings ▸ Mesh Lab ▸ Show Debug UI")
+        internal static void Banner(string text = "DEBUG  ·  hide via Project Settings ▸ Mesh Lab ▸ Debug ▸ Show Debug UI")
         {
             var rect = GUILayoutUtility.GetRect(0, 20f, GUILayout.ExpandWidth(true));
             EditorGUI.DrawRect(rect, new Color(0.55f, 0.35f, 0.10f, 0.30f));

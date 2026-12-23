@@ -119,5 +119,17 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally { if (patches) UnityEngine.Object.DestroyImmediate(patches); UnityEngine.Object.DestroyImmediate(source); }
         }
+
+        // The arrows of the hole list: -1 is "all of them", from which the way back leads to the last hole.
+        [TestCase(-1, 4, 3, 0)]
+        [TestCase(0, 4, 3, 1)]
+        [TestCase(2, 4, 1, 3)]
+        [TestCase(3, 4, 2, 0)]
+        [TestCase(-1, 1, 0, 0)]
+        public void TheArrowsGoRoundTheHoles(int hole, int count, int before, int after)
+        {
+            Assert.AreEqual(before, MeshTopologyPreview.HoleBefore(hole, count));
+            Assert.AreEqual(after, MeshTopologyPreview.HoleAfter(hole, count));
+        }
     }
 }

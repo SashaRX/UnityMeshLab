@@ -380,19 +380,7 @@ namespace SashaRX.UnityMeshLab
         // Both engines' detail settings under one fold: the rooms' sections, then the open ground's.
         void DrawTuning()
         {
-            var fresh = new State();
-            bool isDefault = Mathf.Approximately(state.cellSize, fresh.cellSize) && Mathf.Approximately(state.margin, fresh.margin)
-                && Mathf.Approximately(state.proxyMaxSize, fresh.proxyMaxSize) && Mathf.Approximately(state.minSpacing, fresh.minSpacing)
-                && Mathf.Approximately(state.redundancyError, fresh.redundancyError)
-                && Mathf.Approximately(state.fillSpacing, fresh.fillSpacing) && state.lightSources == fresh.lightSources
-                && state.roomStructure == fresh.roomStructure
-                && Mathf.Approximately(state.outdoorSpacing, fresh.outdoorSpacing) && Mathf.Approximately(state.outdoorTarget, fresh.outdoorTarget)
-                && state.outdoorBudget == fresh.outdoorBudget && state.outdoorRefine == fresh.outdoorRefine && state.OutdoorIsDefault();
-            if (!UiSection.Tuning(ref state.showRoomTuning, isDefault, () =>
-                {
-                    state.ResetRoomTuning();
-                    state.ResetOutdoorTuning();
-                }))
+            if (!UiSection.Tuning(ref state.showRoomTuning, state.TuningIsDefault(), state.ResetTuning))
                 return;
             DrawRoomTuning();
             DrawOutdoorTuning();
@@ -424,7 +412,7 @@ namespace SashaRX.UnityMeshLab
                     state.bakeryLights = UiSetting.Check(BakeryKey, "Bakery lights", "The same for Bakery's lamps, and the sun taken from Bakery.",
                         "Where the scene has Bakery's components: a probe at each active Bakery Point and Light Mesh as at a Unity lamp (by its cutoff "
                         + "and emitting axis, even with Unity lamps off), and Bakery's strongest directional light as the open ground's sun (else "
-                        + "the Unity sun). A scene without them is not changed by it. Defaults leave it unchanged. No Bakery installation required.",
+                        + "the Unity sun). A scene without them is not changed by it. No Bakery installation required.",
                         state.bakeryLights);
                     if (PlacementShown(state.roomStructure))
                         state.roomStructure = UiSetting.Segments(RoomWayKey, "Placement", "Where the probes come from. The old way is kept to compare with.",
@@ -434,7 +422,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     state.minSpacing = UiSetting.Slider(SpacingKey, "Min probe distance, m", "Two probes closer than this and in sight of each other: one goes.",
                         "Of two probes of one room in line of sight and closer than this one is unneeded", state.minSpacing, SpacingRange);
-                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Unneeded: off by less", "Higher: more probes are taken out. 0: none is.",
+                    state.redundancyError = UiSetting.Slider(ToleranceKey, "Openness off by less", "A probe goes when the others tell how open its place is to within this. Higher: more go. 0: none does.",
                         "A probe is unneeded when the others tell how open its place is to within this, no place of the player gets outside the probes without it and none "
                         + "gets more light from behind a wall. 0: none goes",
                         state.redundancyError, ToleranceRange);

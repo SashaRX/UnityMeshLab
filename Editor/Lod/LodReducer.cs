@@ -90,9 +90,9 @@ namespace SashaRX.UnityMeshLab
             int version;
             try { version = MeshoptNative.meshoptConstraintVersion(); }
             catch (EntryPointNotFoundException) { version = 0; }
-            catch (DllNotFoundException) { reason = "The xatlas-unity native plugin is not loaded."; return false; }
+            catch (DllNotFoundException) { reason = NativeLibraryWords.Missing; return false; }
             if (version >= RequiredNativeVersion) { reason = null; return true; }
-            reason = $"The xatlas-unity native plugin is too old for the LOD generator (version {version}, needs {RequiredNativeVersion}). Rebuild it from Native~ (build-native workflow).";
+            reason = NativeLibraryWords.OtherVersion("LOD generator", version, RequiredNativeVersion);
             return false;
         }
 

@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-Run real Rooms by structure OFF/ON captures on physical copies of Level_Plan.
+Run real Rooms from the hierarchy OFF/ON captures on physical copies of Level_Plan.
 .DESCRIPTION
 Both modes use the current package sources and the actual LightProbesTool.Calculate lifecycle. The control consumes
 the default without a structure area; the after mode starts with fresh areas. Independent geometry room discovery is

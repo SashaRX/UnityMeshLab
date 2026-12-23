@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -9,13 +10,14 @@ namespace SashaRX.UnityMeshLab.Tests
     public sealed class BuildValidatorTests
     {
         GameObject model;
-        Mesh mesh;
+        Mesh mesh, packed;
 
         [TearDown]
         public void Cleanup()
         {
             if (model) Object.DestroyImmediate(model);
             if (mesh) Object.DestroyImmediate(mesh);
+            if (packed) Object.DestroyImmediate(packed);
         }
 
         // One face, one face without area, one vertex no face uses; no lightmap UVs and an empty material slot.
@@ -76,6 +78,22 @@ namespace SashaRX.UnityMeshLab.Tests
             var issues = BuildValidator.Run(Context());
             Assert.IsTrue(issues.Any(i => BuildValidator.IsBlocker(i.group)), "what stops a save is found");
             CollectionAssert.IsEmpty(issues.Where(i => i.group == BuildValidator.IssueGroup.Topology), "mesh faults stop none: Check All reads them");
+        }
+
+        [Test]
+        public void AMeshNotTickedIsCheckedWhenASaveTakesItsNewUv2()
+        {
+            var context = Context();
+            var entry = context.MeshEntries[0];
+            var tool = new PrefabBuilderTool();
+            typeof(PrefabBuilderTool).GetField("ctx", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(tool, context);
+            entry.include = false;
+            CollectionAssert.IsEmpty(BuildValidator.Run(context), "the save leaves it out");
+            Assert.IsFalse(tool.CanExportFbx);
+
+            entry.repackedMesh = packed = Object.Instantiate(mesh);
+            Assert.IsTrue(BuildValidator.Run(context).Any(i => i.group == BuildValidator.IssueGroup.Materials), "its empty material slot stops the save");
+            Assert.IsTrue(tool.CanExportFbx);
         }
 
         [Test]

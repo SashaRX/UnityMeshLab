@@ -249,13 +249,17 @@ namespace SashaRX.UnityMeshLab.Tests
             System.Type Kind(string path) => path.Contains("Terrain") ? typeof(TerrainData) : path.Contains("Mesh") ? typeof(Mesh) : typeof(ScriptableObject);
             string Imported(params string[] paths) => VisibilitySceneChanges.Imported(paths, none, Kind);
 
-            Assert.AreEqual("'Wall.fbx' was imported", Imported("Assets/Textures/Wall.png", "Assets/Scripts/A.cs", "Assets/Models/Wall.fbx"));
+            string wall = Imported("Assets/Textures/Wall.png", "Assets/Scripts/A.cs", "Assets/Models/Wall.fbx");
+            StringAssert.StartsWith("'Wall.fbx' was imported", wall);
+            StringAssert.StartsWith("A file changed since this result: 'Wall.fbx' was imported (whether this level uses it was not checked)",
+                VisibilityTool.ChangeWords(wall), "Not said of the scene: whether it uses the file is not known");
+            Assert.AreEqual("The scene changed since this result: the mesh 'Wall' changed.", VisibilityTool.ChangeWords("the mesh 'Wall' changed"));
             Assert.IsNotNull(Imported("Assets/Props/Crate.prefab"));
             Assert.IsNotNull(Imported("Assets/Terrain_1.asset"));
             Assert.IsNotNull(Imported("Assets/Mesh_1.asset"));
             Assert.IsNull(Imported("Assets/Textures/Wall.png", "Assets/Scripts/A.cs", "Assets/Settings.asset", "Assets/Levels/A.unity", "Assets/Wall.mat"));
 
-            Assert.AreEqual("'Wall.fbx' was deleted", VisibilitySceneChanges.Imported(none, new[] { "Assets/Models/Wall.fbx" }, Kind));
+            StringAssert.StartsWith("'Wall.fbx' was deleted", VisibilitySceneChanges.Imported(none, new[] { "Assets/Models/Wall.fbx" }, Kind));
             Assert.IsNull(VisibilitySceneChanges.Imported(none, new[] { "Assets/Levels/A/LightingData.asset", "Assets/Textures/Wall.png" }, Kind));
         }
 

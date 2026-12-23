@@ -57,7 +57,9 @@ namespace SashaRX.UnityMeshLab.Tests
             lamp = new GameObject("Lamp");
             owned.Add(lamp);
             hub = ScriptableObject.CreateInstance<UvToolHub>();
+            // One tab for every test: what the test before left on it is not this one's.
             holder.Unsaved = null;
+            holder.Busy = false;
             ((List<IUvTool>)Field("tools")).Add(holder);
             ctx = (UvToolContext)Field("ctx");
             Select(crate);
@@ -246,6 +248,26 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(ctx.UnsavedWork());
         }
 
+        [Test]
+        public void WorkThatStaysWithoutTheModelIsNeitherNamedNorDroppedWithIt()
+        {
+            var worker = new RootHolder { Unsaved = "a model", WorkRoot = crate, OutlivesRoot = true };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+            holder.Unsaved = "a bake";
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork());
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedWork(barrel));
+            Assert.AreEqual("a bake (Holder)", ctx.UnsavedIn(new[] { "Assets/Crate.fbx" }), "Remove Saved UV2 asks so");
+            ctx.DropUnsavedWork(barrel);
+            Assert.IsNull(holder.Unsaved);
+            Assert.AreEqual("a model", worker.Unsaved, "a remeshed model needs its original no more");
+
+            worker.OutlivesRoot = false;
+            worker.WorkRoot = lamp;
+            Assert.IsNull(ctx.UnsavedWork(), "work on another object");
+            ctx.DropUnsavedWork(barrel);
+            Assert.AreEqual("a model", worker.Unsaved);
+        }
+
         // A tab whose settings go back with Undo.
         sealed class Undoer : MeshLabTab, IUvToolUndo
         {
@@ -296,6 +318,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(UvToolHub.HeldWords(new IUvTool[] { new Holder() }));
             Assert.AreEqual("a bake (Holder), the hulls (Holder)",
                 UvToolHub.HeldWords(new IUvTool[] { new Holder { Unsaved = "a bake" }, new Holder(), new Holder { Unsaved = "the hulls" } }));
+        }
+
+        // Another instance of the model whose files are imported again.
+        [Test]
+        public void AnImportNamesTheWorkOnEveryObjectOfItsFiles()
+        {
+            var yard = new RootHolder { Unsaved = "the baked occlusion", WorkRoot = lamp };
+            var tools = new IUvTool[] { yard };
+            Assert.AreEqual("the baked occlusion (Root Holder)", UvToolHub.HeldOnImport(tools, crate, root => root == lamp));
+            Assert.IsNull(UvToolHub.HeldOnImport(tools, crate, root => root == barrel), "made of other files");
+            yard.OutlivesRoot = true;
+            Assert.IsNull(UvToolHub.HeldOnImport(tools, crate, root => root == lamp), "a remeshed model needs its original no more");
+            yard.WorkRoot = null;
+            yard.OutlivesRoot = false;
+            Assert.AreEqual("the baked occlusion (Root Holder)", UvToolHub.HeldOnImport(tools, crate, root => false), "on the shown model itself");
         }
 
         // Add LODGroup is off only for work that reading the model again would lose.

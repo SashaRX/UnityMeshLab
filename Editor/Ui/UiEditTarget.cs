@@ -59,7 +59,8 @@ namespace SashaRX.UnityMeshLab
             var options = new string[choices.Count];
             for (int i = 0; i < choices.Count; i++) options[i] = Describe(choices[i]);
             int current = choices.IndexOf(target);
-            int picked = UiFields.Popup(operation.Name + " to", tooltip, current, options);
+            // The guide names the popup by the operation: the whole label stands in no string of the code.
+            int picked = UiFields.Popup(operation.Name + " to", tooltip, current, options, operation.Name);
             if (picked != current && picked >= 0 && picked < choices.Count)
             {
                 EditTargetChoice.Keep(operation, EditTargetChoice.PickOf(choices, choices[picked]));

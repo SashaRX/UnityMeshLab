@@ -478,7 +478,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 droppedSmall += filtered.small; droppedThin += filtered.thin;
             }
-            if (captures.Count == 0) throw new InvalidOperationException("Every part is under the size limits, so nothing is left to remesh. Lower 'Skip parts under' and 'Skip rods under' in Remesh.");
+            if (captures.Count == 0) throw new InvalidOperationException("Every part is under the size limits, so nothing is left to remesh. Lower 'Skip parts under' and 'Skip rods under (voxels)' in Remesh.");
             // Build every selected closure before publishing this immutable working snapshot.
             // Remaining unselected boundaries are allowed here; solid Remesh checks them later.
             IProgress<string> progress = new Progress<string>(message => {
@@ -587,7 +587,7 @@ namespace SashaRX.UnityMeshLab
                     var supportIndices = node.support?.indices ?? captured.indices;
                     if (shape == RemeshShape.Hull) return Hull(captured, node.support, options, token, node.name);
                     var voxel = RemeshNative.VoxelizeCaptured(supportPositions, supportIndices, options, token, node.name,
-                        captured.positions, captured.indices, node.support);
+                        captured.positions, captured.indices, node.support, ResolutionField(options));
                     if (!options.trimToSource || voxel == null) {
                         if (voxel != null) RemeshGeometryDiagnostics.Capture(captured, voxel, voxel, options);
                         return voxel;
@@ -603,7 +603,7 @@ namespace SashaRX.UnityMeshLab
                     RemeshGeometryDiagnostics.Capture(captured, voxel, trim.mesh, options);
                     return trim.mesh;
                 }, token);
-                if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException("The remesh came out empty. Raise 'Voxel resolution', or lower the size limits in Remesh.");
+                if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException($"The remesh came out empty. Raise {ResolutionField(options)}, or lower the size limits in Remesh.");
                 node.voxelSyntheticFaces = await Task.Run(() => RemeshSyntheticFaces.Classify(node.voxel.positions,node.voxel.indices,node.support,token),token);
                 if (trim != null) {
                     if (trim.gaveUp) UvtLog.Warn(LogPrefix + (hierarchy ? node.name + ": " : "") + "Trim to original kept under a tenth of the remesh " +
@@ -664,7 +664,7 @@ namespace SashaRX.UnityMeshLab
             if (IsRunning || !hierarchy || node == null || node == previous || !nodes.Contains(node)) return;
             if (unfilteredRoot != null && node.unfilteredSource == null) {
                 var whole = unfilteredRoot; var toNode = node.LocalToRoot.inverse; float size = node.source.diagonal;
-                var donor = await Task.Run(() => whole.InSpace(toNode, size));
+                var donor = await Task.Run(() => whole.InSpace(toNode, size), CancellationToken.None);
                 // A run started or the capture was dropped meanwhile: the part is no longer there to look at.
                 if (IsRunning || !nodes.Contains(node)) return;
                 node.unfilteredSource = donor;
@@ -809,11 +809,14 @@ namespace SashaRX.UnityMeshLab
             var coarse = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(options));
             coarse.voxelResolution = options.hullResolution; coarse.solve = false; coarse.shell = false;
             var voxel = RemeshNative.VoxelizeCaptured(support?.positions ?? captured.positions, support?.indices ?? captured.indices,
-                coarse, token, node, captured.positions, captured.indices, support);
+                coarse, token, node, captured.positions, captured.indices, support, ResolutionField(options));
             coarse.targetTriangles = options.hullTriangles; coarse.maximumError = 0.5f;
             coarse.regularize = RemeshRegularize.Strong; coarse.preserveFolds = false; coarse.pruneSmallParts = true;
             return RemeshNative.Simplify(voxel, coarse, token, out _);
         }
+
+        // The field that sets how fine the new surface is, by its name on the screen.
+        internal static string ResolutionField(RemeshSettings options) => options.sourceShape == RemeshShape.Hull ? "'Hull resolution'" : "'Voxel resolution'";
 
         async Task RunSimplify(RemeshSettings options, CancellationToken token)
         {
@@ -851,9 +854,9 @@ namespace SashaRX.UnityMeshLab
                     node.simplified.indices,node.voxel.positions,node.voxel.indices,node.voxelSyntheticFaces,token),token);
                 node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.simplified.TriangleCount] : null;
                 node.completeSyntheticFaces = node.syntheticFaces;
-                node.syntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot),token) : null;
+                node.syntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld),token) : null;
                 if (node.syntheticRegions != null) UvtLog.Info(UvtLog.Category.RemeshDiag,
-                    $"[{node.name}] Closure mask projected from remesh: {node.syntheticRegions.faces.Count} connected regions; areas measured in model-space square units. Mixed regions require manual inspection.");
+                    $"[{node.name}] Closure mask projected from remesh: {node.syntheticRegions.faces.Count} connected regions; areas measured in square metres of the scene. Mixed regions require manual inspection.");
                 node.syntheticPickBvh = node.syntheticFaces != null ? await Task.Run(() => new TriangleBvh(node.simplified.positions, node.simplified.indices), token) : null;
                 before += node.voxel.TriangleCount; after += node.simplified.TriangleCount;
                 BuildSimplifiedPreview(node);
@@ -898,7 +901,7 @@ namespace SashaRX.UnityMeshLab
                 for (int f = 0; f < node.syntheticFaces.Length; ++f) if (!node.selectedSyntheticFaces[f]) kept.Add(node.syntheticFaces[f]);
                 node.syntheticFaces = kept.ToArray(); node.selectedSyntheticFaces = new bool[kept.Count];
                 node.syntheticPickBvh = null;
-                node.syntheticRegions = RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot);
+                node.syntheticRegions = RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld);
             }
             Status = "The picked lids are removed. Run Unwrap and Bake again. They can be put back until Simplify runs again.";
             RebuildSimplifiedPreview();
@@ -913,7 +916,7 @@ namespace SashaRX.UnityMeshLab
                 node.syntheticFaces = node.completeSyntheticFaces;
                 node.syntheticPickBvh = null;
                 node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.syntheticFaces.Length] : null;
-                node.syntheticRegions = node.syntheticFaces != null ? RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.LocalToRoot) : null;
+                node.syntheticRegions = node.syntheticFaces != null ? RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld) : null;
             }
             Status = "The lids are back. Run Unwrap and Bake again."; RebuildSimplifiedPreview();
         }
@@ -1077,7 +1080,7 @@ namespace SashaRX.UnityMeshLab
             if (anyTangent) mesh.tangents = unwrapped.tangents;
             else {
                 mesh.RecalculateTangents();
-                UvtLog.Warn("[Remesh] Native tangents missing; fell back to Unity's recalculation. Rebuild the native plugins for this commit.");
+                UvtLog.Warn("[Remesh] Native tangents missing; fell back to Unity's recalculation. " + NativeLibraryWords.Update);
             }
             tangents = mesh.tangents;
             return mesh;

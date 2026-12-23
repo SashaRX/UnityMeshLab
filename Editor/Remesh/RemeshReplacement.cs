@@ -37,7 +37,10 @@ namespace SashaRX.UnityMeshLab
                 var filter = node.GetComponent<MeshFilter>(); var skin = node.GetComponent<SkinnedMeshRenderer>();
                 var mesh = filter ? filter.sharedMesh : skin ? skin.sharedMesh : null;
                 // The root stands for the file itself.
-                if (!mesh) { if (node != model) ++found.otherObjects; continue; }
+                if (!mesh) {
+                    if (node != model) ++found.otherObjects;
+                    continue;
+                }
                 if (MeshNaming.IsCollision(node.name) || MeshNaming.IsCollision(mesh.name)) { ++found.collisionMeshes; continue; }
                 int level = Mathf.Max(MeshNaming.LodIndex(node.name), MeshNaming.LodIndex(mesh.name));
                 if (level > 0) levels.Add(level); else ++found.meshes;

@@ -44,6 +44,13 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Running, $"Counting the meshes under '{selected.name}'…");
                 return;
             }
+            if (meshes == 0 && StandaloneRendererCount.SkinnedOf(selected) > 0)
+            {
+                UiEmptyState.Draw($"'{selected.name}' has only skinned meshes",
+                    "They move with bones: Add LODGroup in this tab takes meshes without bones. Create LODGroup in LOD Gen takes skinned ones too. " +
+                    "Collision meshes and the meshes of a LODGroup below it do not count here.");
+                return;
+            }
             if (meshes == 0)
             {
                 UiEmptyState.Draw($"No meshes under '{selected.name}'",
@@ -52,7 +59,8 @@ namespace SashaRX.UnityMeshLab
             }
             if (UiEmptyState.Draw($"'{selected.name}' has no LODGroup",
                     "This tab arranges the levels of a LODGroup. Add one: " +
-                    (meshes == 1 ? "its mesh becomes LOD0. " : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N; without such names all go to LOD0. ") +
+                    (meshes == 1 ? "its mesh becomes LOD0, and LODs of it that are switched off go to their levels. "
+                        : $"of its {meshes:N0} meshes those named _LOD{{N}} go to LOD N, their switched-off LODs with them; without such names all go to LOD0. ") +
                     "Then add levels here, or make lighter meshes for them in LOD Gen.",
                     $"Add LODGroup to '{selected.name}'", AddLodGroupOptions.AddTooltip, ctx.ModelKeptBy))
                 AfterThisEvent(() => AddLodGroup(selected));
