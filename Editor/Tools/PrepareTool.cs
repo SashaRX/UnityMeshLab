@@ -232,6 +232,8 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
                 UiStatus.Line(chain.Recipe != null ? UiState.Ok : UiState.Skipped, chain.Recipe != null ? chain.Recipe.name : "no recipe", chain.Match);
             }
+            // For the guide under the box's name, never under the model's: a model may be called what a control is.
+            UiLandmarks.MarkLast("Selected", $"{target.Display}. Click the name to find it. {chain.Match}.");
         }
 
         static string KindCount(PrepareTargetKind kind, int count)
@@ -277,9 +279,9 @@ namespace SashaRX.UnityMeshLab
             {
                 using (new EditorGUI.DisabledScope(!offered))
                 {
-                    bool now = EditorGUILayout.ToggleLeft(new GUIContent($"{index + 1}  {step.name}", step.purpose + "\n\n"
+                    bool now = UiFields.Tick($"{index + 1}  {step.name}", step.purpose + "\n\n"
                         + (offered ? "Untick to leave it out of Preview and of the next Apply; it is ticked again after that. The recipe stays as it is."
-                            : withRecipe == 0 ? "It runs once a recipe takes the selection." : "It is off in the recipe.")), ticked, GUILayout.Width(UiTheme.CheckNameWidth));
+                            : withRecipe == 0 ? "It runs once a recipe takes the selection." : "It is off in the recipe."), ticked, UiTheme.CheckNameWidth);
                     if (now != ticked)
                     {
                         if (now) leftOut.Remove(step.name);
