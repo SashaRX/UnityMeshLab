@@ -284,11 +284,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>The search box of a list: one width in every tab, narrower only where the row has no room.</summary>
-        internal static string Search(string text)
+        internal static string Search(string text, string tooltip = "Shows only the rows whose name holds these words. Empty: all of them.")
         {
             text = EditorGUILayout.TextField(text ?? "", EditorStyles.toolbarSearchField,
                 GUILayout.MinWidth(UiTheme.SearchMinWidth), GUILayout.MaxWidth(UiTheme.SearchWidth));
-            UiLandmarks.MarkLast("Search", "Shows only the rows whose name holds these words. Empty: all of them.");
+            UiLandmarks.MarkLast("Search", tooltip);
             return text;
         }
 

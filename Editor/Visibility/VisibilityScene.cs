@@ -509,7 +509,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (unreadable.Count > 0)
                 scene.warnings.Add($"{unreadable.Count} object(s) left out, their meshes cannot be read: they are not listed and do not block the view: " +
-                    string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : ""));
+                    string.Join(", ", unreadable.GetRange(0, Math.Min(5, unreadable.Count))) + (unreadable.Count > 5 ? ", …" : "") +
+                    ". Turn on Read/Write in the import settings of their models.");
             if (reader.doors.Count > 0)
                 scene.notes.Add($"{reader.doors.Count} door(s) taken as open, they do not block the view: " + Sample(reader.doors));
             if (reader.glass.Count > 0)

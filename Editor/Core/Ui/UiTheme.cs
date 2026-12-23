@@ -278,7 +278,6 @@ namespace SashaRX.UnityMeshLab
 
         // ── Cards of the Start tab ──
         internal const float CardMinWidth = 250f;
-        internal const float CardTextHeight = 48f;
         internal const float CardBarHeight = 3f;
 
         /// <summary>A button's background tint, or null when the role has none.</summary>

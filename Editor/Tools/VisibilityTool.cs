@@ -663,7 +663,7 @@ namespace SashaRX.UnityMeshLab
                 "Every floor within the reach below, with no wall in the way, is tried too, and again from each floor so reached. " +
                 "Off: only what can be walked to.", s.parkour);
             if (s.parkour)
-                UiFields.NumberRow("Parkour reach, m", "Climb: the highest floor the player gets up onto from where it stands. " +
+                UiFields.NumberRow("Reach, m", "Climb: the highest floor the player gets up onto from where it stands. " +
                     "Jump: the widest gap between two floors' edges the player jumps across. Drop: the deepest the player drops down " +
                     "onto a floor. 0 turns that move off (with Jump 0, a climb or a drop still takes the player from one floor's edge onto the next).", () =>
                 {
@@ -805,14 +805,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The blockers' fold header: what is on, so the fold can stay shut.
-        static string BlockersSummary(VisibilitySettings s)
+        internal static string BlockersSummary(VisibilitySettings s)
         {
-            var on = new List<string>();
-            if (s.cutoutOccludes) on.Add("foliage and fences block");
-            if (s.terrainOccludes) on.Add("terrain blocks");
-            if (s.glassClear) on.Add("glass clear");
-            if (s.doorsOpen) on.Add("doors open");
-            return on.Count == 0 ? "everything blocks" : string.Join(", ", on);
+            var not = new List<string> { s.glassClear ? "glass" : "transparent materials" };
+            if (s.doorsOpen) not.Add("doors");
+            if (!s.cutoutOccludes) not.Add("foliage and fences");
+            if (!s.terrainOccludes) not.Add("terrain");
+            return "all but " + string.Join(", ", not);
         }
 
         void DrawBlockers(VisibilitySettings s)
@@ -929,7 +928,7 @@ namespace SashaRX.UnityMeshLab
             }
             void Search()
             {
-                string filter = UiFields.Search(state.filter);
+                string filter = UiFields.Search(state.filter, "Shows only the objects whose name, or a parent's, holds this text. Empty: all of them.");
                 if (filter != state.filter) { state.filter = filter; changed = true; }
             }
             UiFlow.Toolbars(UiColumns.ResultWidth, States, Search, tooFarCount > 0 ? UiTheme.ToolbarJoinWidth : UiTheme.ResultMinWidth);
@@ -939,6 +938,7 @@ namespace SashaRX.UnityMeshLab
 
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawSceneLayers, DrawListActions);
             DrawNeverSeen();
+            DrawNothingListed();
             DrawList();
             if (state.showSeenFrom) DrawSeenFromLine();
         }
@@ -998,7 +998,11 @@ namespace SashaRX.UnityMeshLab
                     "Only never seen objects sunk under the ground: the player walks over them and there is no lower storey they could stand in.", state.underGroundOnly),
                 () => clear = UiActions.Row("Clear", "Every object of the listed states passes again.", UiTheme.DefaultsWidth, UiRole.Neutral,
                     set == null ? "No filter is set." : null));
-            if (!clear) return;
+            if (clear) ClearFilter();
+        }
+
+        void ClearFilter()
+        {
             state.minSeen = 0f;
             state.maxSeen = 100f;
             state.minSize = 0f;
@@ -1020,6 +1024,26 @@ namespace SashaRX.UnityMeshLab
             if (state.maxNearest > 0f) parts.Add($"seen from within {state.maxNearest:0.##} m");
             if (state.underGroundOnly) parts.Add("under the ground only");
             return parts.Count == 0 ? null : string.Join(", ", parts);
+        }
+
+        // Read on the layout pass: the event after it lays out the same.
+        bool nothingListed;
+
+        // An empty list with a search or a filter set looks like a result without such objects.
+        void DrawNothingListed()
+        {
+            if (Event.current.type == EventType.Layout)
+                nothingListed = listed.Count == 0 && (!string.IsNullOrWhiteSpace(state.filter) || FilterSummary() != null);
+            if (!nothingListed) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Line(UiState.NotRun, "No object of the chosen states passes the search and the filter.");
+                if (!UiActions.Row("Clear Both", "Empties the search and the filter: every object of the chosen states is listed again.", UiTheme.RowWideButtonWidth)) return;
+                state.filter = "";
+                ClearFilter();
+                listDirty = true;
+                Repaint();
+            }
         }
 
         bool Passes(VisibilityResult r)

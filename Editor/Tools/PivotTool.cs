@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
 
         static readonly GUIContent[] BoxOptions =
         {
-            new GUIContent("Along Its Axes", "The box along the node's own axes."),
+            new GUIContent("Own Axes", "The box along the node's own axes."),
             new GUIContent("Smallest", "The smallest box around the node's meshes at any angle: a part that leans gets a box that leans with it. Finds it first; nothing is written."),
         };
 

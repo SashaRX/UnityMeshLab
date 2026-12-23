@@ -741,6 +741,7 @@ namespace SashaRX.UnityMeshLab
         //  button flush with the right edge.
         // ════════════════════════════════════════════════════════════
         const float kProgressStripHeight = 22f;
+        const float SeenSeconds = .5f;
 
         // Every work in flight has its row in this one place, with its Cancel in the same spot: the job's strip, and
         // over it a row for each tab's own run (IUvToolOwnWork) that goes on beside it. Read on the layout event, so
@@ -807,8 +808,9 @@ namespace SashaRX.UnityMeshLab
             if (!snap.active)
             {
                 // Idle — show last operation outcome if we have one.
+                // One done before it could be seen (a tab reading what it shows) is no news.
                 var last = UvProgress.Last;
-                if (!last.valid) return;
+                if (!last.valid || last.status == UnityEditor.Progress.Status.Succeeded && last.duration < SeenSeconds) return;
                 string symbol;
                 Color symbolColor;
                 switch (last.status)
