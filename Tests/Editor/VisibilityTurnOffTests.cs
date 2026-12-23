@@ -18,10 +18,12 @@ namespace SashaRX.UnityMeshLab.Tests
         GameObject root;
         Renderer[] renderers;
         BoxCollider collider;
+        VisibilityKeptWatch keptWatch;
 
         [SetUp]
         public void CreateTemporaryObjects()
         {
+            keptWatch = new VisibilityKeptWatch();
             // In the test runner's own (untitled) scene: the editor holds one untitled scene at a time, so an additive new
             // scene cannot be made beside it. The fixture's objects are destroyed after each test.
             root = new GameObject("Visibility turn-off fixture");
@@ -46,6 +48,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void DestroyTemporaryObjects()
         {
+            keptWatch.Dispose();
             // Clear only this fixture's undo records, not the user's editor history.
             if (renderers != null)
                 foreach (var renderer in renderers)
@@ -54,6 +57,8 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         void Set(string name, object value) => typeof(VisibilityTool).GetField(name, Private).SetValue(tool, value);
+
+        T Get<T>(string name) => (T)typeof(VisibilityTool).GetField(name, Private).GetValue(tool);
 
         void KeepShadows(bool keep)
         {
@@ -132,6 +137,42 @@ namespace SashaRX.UnityMeshLab.Tests
             Set("useStale", true);
             Toggle(false);
             AssertEnabled(false);
+        }
+
+        [Test]
+        public void AChangeAfterTheUserTookAResultAsItIsAsksAgain()
+        {
+            void OutOfDate(string what) => typeof(VisibilityTool).GetMethod("OutOfDate", Private).Invoke(tool, new object[] { what });
+            Set("results", new List<VisibilityResult> { result });
+            OutOfDate("'Crate' moved");
+            Assert.IsTrue(Get<bool>("stale"));
+            Set("useStale", true);
+
+            OutOfDate("'Wall' was turned off");
+
+            Assert.IsFalse(Get<bool>("useStale"), "What was taken as it is was a moved crate.");
+            Assert.AreEqual("'Wall' was turned off", Get<string>("staleWhy"));
+            Toggle(false);
+            AssertEnabled(true);
+
+            OutOfDate("'Lamp' moved");
+            Assert.AreEqual("'Wall' was turned off", Get<string>("staleWhy"), "Until it is taken as it is, the first change stays named.");
+        }
+
+        [Test]
+        public void AResultWhoseObjectsAreGoneIsNotWrittenOverTheKeptOne()
+        {
+            const string scenes = "Assets/__MeshLabNoSuchLevel.unity";
+            var kept = new VisibilityKeptResult.Kept { scenes = scenes, when = "2026-12-08T10:00:00.0000000Z", settings = new VisibilitySettings() };
+            result.target.gameObject = null;
+
+            var steps = (IEnumerator<float>)typeof(VisibilityTool).GetMethod("Keeping", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { kept, new List<VisibilityResult> { result } });
+            // Its work on a worker, were there any, would yield a value below 0: this ends before it.
+            using (steps)
+                while (steps.MoveNext()) Assert.GreaterOrEqual(steps.Current, 0f, "Nothing is written.");
+
+            Assert.IsFalse(VisibilityKeptResult.Exists(VisibilityKeptResult.Folder, scenes));
         }
 
         [Test]

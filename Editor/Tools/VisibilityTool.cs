@@ -154,7 +154,9 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             SceneChanges(OnSceneChanged, true);
-            VisibilityKeptResult.TabWatches = true;
+            Imports(OnGeometryImported, true);
+            watching = true;
+            VisibilityKeptResult.TabWatches = results != null;
             SelectionChanges(OnSelectionChanged, true);
             // The tab's own renderer switches are no change to the scenes the kept places were read from.
             VisibilityWalkingCache.OwnToggles = ownToggles;
@@ -189,10 +191,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (Running) Cancel();
             SceneChanges(OnSceneChanged, false);
+            Imports(OnGeometryImported, false);
+            watching = scenesWaiting = false;
             VisibilityKeptResult.TabWatches = false;
             TurnedOffEvents(false);
-            StopKeeping();
+            // A result being written is written to its end, and lets the reload go there (StopKeeping).
+            if (!keepingWrites) StopKeeping();
         }
+
+        // Between the first showing of the tab and the window's closing: the scenes are watched, shown or not.
+        bool watching;
 
         // The calculation is the tab's own work (the read before it is its job): both show on the tab while another is shown.
         protected override bool OwnWork => task != null;
@@ -216,6 +224,8 @@ namespace SashaRX.UnityMeshLab
             runSettings = state.settings.Clone();
             // The editor is live while the scenes are read: a change from here on makes the run's result stale.
             runStaleWhy = null;
+            runLoaded = VisibilityKeptResult.Loaded();
+            VisibilitySceneChanges.ForgetMade();
             needsRules = false;
             ownToggles.Clear();
             // Places read under player rules since changed in Project Settings are read again.
@@ -340,7 +350,9 @@ namespace SashaRX.UnityMeshLab
 
         void OnSceneChanged(ref ObjectChangeEventStream stream)
         {
-            bool watched = Running || (results != null && !stale) || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
+            // A result out of date is watched on while the user takes it as it is: what changes next was not part of that.
+            bool result = Running || results != null && (!stale || useStale);
+            bool watched = result || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched) return;
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
             // light); a read under way has no region yet to tell by, and a failed one is tried again.
@@ -350,9 +362,16 @@ namespace SashaRX.UnityMeshLab
                 preview.SceneChanged();
                 Repaint();
             }
-            string what = Running || (results != null && !stale) ? VisibilitySceneChanges.First(ref stream, ReadOf()) : null;
-            if (what == null) return;
-            // The result shown goes out of date either way; a run in flight gives one that is, too.
+            string what = result ? VisibilitySceneChanges.First(ref stream, ReadOf()) : null;
+            if (what != null) OutOfDate(what);
+        }
+
+        // A model or a prefab imported again gives the scenes other walls, and Unity tells of it as of no change in them.
+        void OnGeometryImported(string what) => OutOfDate(what);
+
+        // The result shown goes out of date; a run in flight gives one that is, too.
+        void OutOfDate(string what)
+        {
             if (results != null) MarkStale(what);
             if (Running) runStaleWhy ??= what;
             Repaint();
@@ -371,11 +390,13 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
-        // The first change is the one named: the result was good until it.
+        // The first change is the one named: the result was good until it. One the user took all the same (useStale) was taken
+        // as it was then: the next change is named, and asked about again.
         void MarkStale(string what)
         {
-            if (stale) return;
+            if (stale && !useStale) return;
             stale = true;
+            useStale = false;
             staleWhy = what;
             if (!EditorApplication.isPlaying) VisibilityKeptResult.Changed(what);
         }
@@ -384,6 +405,12 @@ namespace SashaRX.UnityMeshLab
         {
             ObjectChangeEvents.changesPublished -= handler;
             if (on) ObjectChangeEvents.changesPublished += handler;
+        }
+
+        static void Imports(Action<string> handler, bool on)
+        {
+            VisibilityKeptResult.GeometryImported -= handler;
+            if (on) VisibilityKeptResult.GeometryImported += handler;
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -403,6 +430,15 @@ namespace SashaRX.UnityMeshLab
                 if (now - lastRepaint > .2) { lastRepaint = now; Repaint(); }
                 return;
             }
+            // The run held the scripts' reload off; it is not let go before the result is being kept (Keep holds it from then).
+            EditorApplication.LockReloadAssemblies();
+            try { Finish(); }
+            finally { EditorApplication.UnlockReloadAssemblies(); }
+        }
+
+        // The calculation is over: its result is shown and kept.
+        void Finish()
+        {
             var finished = task;
             var scene = running;
             long rays = progress.rays;
@@ -420,7 +456,18 @@ namespace SashaRX.UnityMeshLab
             }
             scene.ReleaseGeometry();
             Take(finished.Result, scene, runSettings);
+            resultLoaded = runLoaded;
+            resultTime = DateTime.Now;
+            if (Gone())
+            {
+                Drop();
+                SetStatus("The scenes this was calculated in were closed before it was over: no result. Press Calculate for those open now.", true);
+                // The result kept for the scenes open now, when there is one.
+                Later(ScenesChanged);
+                return;
+            }
             if (runStaleWhy != null) MarkStale(runStaleWhy);
+            MarkOtherScenes();
             int verified = byRender - trustedHidden;
             string rendered = (verified > 0 ? $", {verified:N0} shown in no rendered view, verified from all eyes in reach" : "")
                 + (trustedHidden > 0 ? $", {trustedHidden:N0} shown in no rendered view, taken as hidden from their nearest eyes" : "");
@@ -428,7 +475,8 @@ namespace SashaRX.UnityMeshLab
             string message = ResultWords();
             UvtLog.Info($"[Visibility] {message} {runDetails} {rays:N0} rays{rendered}. {timing}");
             SetStatus(message, false);
-            Keep(DateTime.Now);
+            // Kept for the scenes open now, which are to be the ones it is of: their own kept result stands.
+            if (VisibilityKeptResult.Loaded() == resultLoaded) Keep(resultTime);
         }
 
         // A result to show, from a run or as kept on disk.
@@ -440,6 +488,10 @@ namespace SashaRX.UnityMeshLab
             resultSettings = settings;
             stale = useStale = false;
             staleWhy = null;
+            resultScenes = resultLoaded = toldLoaded = null;
+            resultKept = false;
+            // With none to watch for here, the one kept on disk is watched without the tab (VisibilityKeptResult).
+            VisibilityKeptResult.TabWatches = watching && found != null;
             // What the player partly sees is asked for anew with each result.
             alsoMostly = false;
             eyeLines = null;
@@ -487,6 +539,7 @@ namespace SashaRX.UnityMeshLab
             task = null;
             running = null;
             clock.Stop();
+            ScenesSettled();
             Repaint();
         }
 
