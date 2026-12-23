@@ -75,6 +75,12 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 |---|---|---|
 | [COLLISION](Collision/COLLISION.md) | How the Collision tab makes a collider and why, what each method measures on 23 real models, what a save does to collision already in the file, which ways were turned down | Reference; its measurements are of December 2026 |
 
+## Prepare: from a model to a prefab
+
+| Document | What it answers | Kind |
+|---|---|---|
+| [SURFACE_BINDING](Prepare/SURFACE_BINDING.md) | How the Colliders step puts a game's surface component on a collider, how it finds the surface and the asset, what to look at before a batch | Reference |
+
 ## Surface: colours, normals, textures
 
 | Document | What it answers | Kind |

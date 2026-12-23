@@ -35,7 +35,7 @@ The tests are EditMode tests, in **Window > General > Test Runner**. A clone in 
 "testables": ["com.sasharx.unitymeshlab"]
 ```
 
-`Tools~/run-editmode-tests.ps1` runs them from the command line; how CI does it is in [EDITMODE_CI](Tests/EDITMODE_CI.md).
+`Tools~/run-editmode-tests.ps1` runs them from the command line. It needs `-Root`, `-TemplateProject`, `-UnityPath` and `-Output`: the whole command is in [EDITMODE_CI, By hand on Windows](Tests/EDITMODE_CI.md#by-hand-on-windows), with how CI does it.
 
 To take real models through the whole chain (Prepare, UV2, LODs, the save into the FBX, collision), use **Tools ▸ Mesh Lab ▸ Diagnostics ▸ Smoke Run**: **Run Selected Models** takes what is selected in the Project window, **Run the List** the models named in `ProjectSettings/MeshLabSmokeModels.txt`. It works on copies under `Assets/MeshLabSmoke` and writes, per model and stage, the time, the holds of the main thread, the errors and the quality of the UV2 into `Library/MeshLab/Smoke/`. The items of that menu need Project Settings ▸ Mesh Lab ▸ Debug ▸ **Show Debug UI**; the batch command is at the head of `Editor/Diagnostics/SmokeRun.cs`.
 
@@ -63,7 +63,7 @@ ctest --test-dir build -C Release
 
 The build copies its libraries over those in `Plugins/`; `-DMESHLAB_COPY_PLUGINS=OFF` keeps it from that. Close Unity first: on Windows it holds a library it has loaded.
 
-It needs Git, CMake 3.20 (3.24 on Linux with Embree) and a compiler with C++20. On Linux use GCC 13, as CI does: GCC 15 fails to link Embree. xatlas and V-HACD are in `Native~/third_party/`; meshoptimizer, CoACD and Embree are downloaded at pinned commits. `-DMESHLAB_RAYS=OFF` leaves out Embree and `meshlab-rays`, which is so on macOS by default.
+It needs Git, CMake 3.20 (3.24 on Linux with Embree) and a compiler with C++20. On Linux use GCC 13, as CI does: GCC 15 fails to link Embree. xatlas and V-HACD are in `Native~/third_party/`; meshoptimizer, CoACD and Embree are downloaded at pinned commits. One file of meshoptimizer, `remesher.cpp`, is a changed copy in `Native~/third_party/meshoptimizer/` that takes the place of the downloaded one: carry the change over when the commit is moved. `-DMESHLAB_RAYS=OFF` leaves out Embree and `meshlab-rays`, which is so on macOS by default.
 
 The Rust library, `meshlab_foil`, is separate and needs Rust 1.80 or newer. Its build copies nothing: put the library from `target/release/` into `Plugins/x86_64/` or `Plugins/macOS/` to try it.
 

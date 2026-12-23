@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                 new HubTabInfo("lod_generation", "Make LOD levels",
                     "Makes simpler copies of a mesh for the distance and puts them in a LODGroup."),
                 new HubTabInfo("uv2_transfer", "Give every LOD the same lightmap UVs",
-                    "Packs the lightmap UVs (UV2) of LOD0 and lays the same layout on the other levels, so one bake fits them all.", worksInUv: true),
+                    "Packs the lightmap UVs (UV2) of LOD0 and lays the same layout on the other levels, so that the baked light does not jump when the levels switch.", worksInUv: true),
                 new HubTabInfo("collision_mesh", "Make colliders",
                     "Makes simple collision shapes for a model, a part at a time, and saves them in its FBX."),
                 new HubTabInfo("prefab_builder", "Arrange a model's LOD levels",

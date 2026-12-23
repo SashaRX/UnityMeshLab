@@ -26,8 +26,8 @@ The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the na
 - Internals are opened to the assemblies that use them and to the tests: `CoreAssemblyInfo.cs`, `ProbesAssemblyInfo.cs`
   and `VisibilityAssemblyInfo.cs`, and for the main assembly `Editor/Remesh/RemeshAssemblyInfo.cs`.
 - Tests: `Tests/Editor/` (EditMode) and `Tests.Fixtures`, the components the tests need.
-- `python3 Tools~/compile_check.py` builds each asmdef as its own project, so a reach across a boundary fails there as it
-  fails in Unity.
+- `python3 Tools~/compile_check.py` builds each asmdef but Burst's as its own project, so a reach across a boundary fails
+  there as it fails in Unity. The Burst assembly is compiled only by Unity.
 
 ## Folders under Editor/
 
@@ -51,7 +51,7 @@ The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the na
 | `Foliage/` | Foliage Normals: pipeline, LOD selection, preview ([FOLIAGE_NORMALS](Surface/FOLIAGE_NORMALS.md)) |
 | `Textures/` | The channel packer ([TEXTURE_PACKER](Surface/TEXTURE_PACKER.md)) |
 | `Cleanup/` | The checks and fixes of the Cleanup tab |
-| `Prepare/` | The chain from a model to a prefab: requirements, steps, recipes, batch run |
+| `Prepare/` | The chain from a model to a prefab: requirements, steps, recipes, batch run; a game's surface component on the colliders ([SURFACE_BINDING](Prepare/SURFACE_BINDING.md)) |
 | `Probes/`, `Visibility/` | The calculations behind the Light Probes and Visibility tabs ([LIGHT_PROBES](Probes/LIGHT_PROBES.md), [VISIBILITY](Visibility/VISIBILITY.md)) |
 | `Diagnostics/`, `Bench/` | Debug reports, captures and replays, the smoke run, the sweep and the benchmark; the order of **Tools ▸ Mesh Lab ▸ Diagnostics** (`DiagnosticsMenu`), whose items need Show Debug UI |
 | `Burst/` | The Burst kernels behind the hooks |
@@ -139,7 +139,8 @@ may hold a native library's state.
 A background preview is no job. It is stepped from the editor's update with a worker for the calculation, and a newer
 change drops the older run. LOD Gen's goes through `PreviewWork`; Collision (`PreviewStep`) and Visibility's places
 (`VisibilityPlacePreview.Step`) have a stepper of their own. LOD Gen's and Collision's show in the strip as the tab's own
-work (`IUvToolOwnWork`), Visibility's places do not. The reads for a tab's picture in the 3D view (Remesh & Bake, Foliage
+work (`IUvToolOwnWork`). Visibility reads where the player walks as a `UiJob`, in the strip like any other; laying the
+places out after it is the background step, and it does not show there. The reads for a tab's picture in the 3D view (Remesh & Bake, Foliage
 Normals, Baking) share one small budget per frame through `UiPreviewScheduler`.
 
 `Tools~/check_main_thread.py` (CI) refuses calls that hold the editor. `Tools~/main_thread_holds.txt` lists the places that
@@ -151,7 +152,7 @@ may, each with its reason; the list only shrinks. Work put off past the current 
 1. **Selection.** The hub follows the Hierarchy's selection until a tab holds work that is in no file yet (`IUvToolUnsaved`).
    Then the model stays, a line under the tabs offers to go back to it or to drop the work, and Unity asks before the window
    closes (`UvToolHub.Model.cs`). A button that would read the model again takes `UvToolContext.ModelKeptBy` as its reason to
-   be off. The hub gives a LODGroup, or a renderer without one, to `UvToolContext.Refresh`. It makes one `MeshEntry` per
+   be off. The hub gives a LODGroup to `UvToolContext.Refresh` and a renderer without one to `RefreshStandalone`. They make one `MeshEntry` per
    renderer. `fbxMesh` is the imported mesh and is never changed. `originalMesh` is the working copy. `sceneEditMesh` is an
    edit made with Undo (Cleanup's, a reduced LOD0), and `Baseline` is that edit or else the import. `repackedMesh` and
    `transferredMesh` are the results of UV2 Transfer.
@@ -201,7 +202,7 @@ its result into `Plugins/` unless `MESHLAB_COPY_PLUGINS` is off.
 
 What is left open of the December 2026 audit of the code, checked again on 23 December 2026:
 
-- **Transfer core.** 43 files, about 30,700 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files
+- **Transfer core.** 44 files, about 30,700 lines, stand in the root of `Editor/`. Moving them needs their `.meta` files
   moved along, and no other change in the same pull request.
 - **Mesh work inside tabs.** `NormalizeHierarchy`, `GroupMeshChildrenByMaterial` and `NormalizeChildScales` are methods of
   `PrefabBuilderTool` (LOD Setup); hull reports and convex or simplified colliders are made in `CollisionMeshTool`. They

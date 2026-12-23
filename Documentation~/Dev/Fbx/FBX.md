@@ -263,13 +263,18 @@ it refuses, so that nobody "fixes" one of these into a silent guess:
 
 - Channels: a corner with no vertex or with two; a new UV set with a corner unmatched; a gap in the UV sets, unless the
   user agrees to save the rest without that channel; one mesh instanced and edited in two ways; meshes that import under
-  one name.
+  one name; normals changed or removed while the tangents are not handled with them.
 - Structure: a source with a skin, blend shapes or an animated transform; a source that is the file's only top node
   (Unity takes it for the model's root) unless Preserve Hierarchy is on; geometry that leaves the plane of a flat mesh,
   where the plane does not tell the map; a generated LOD whose source cannot be told; a new node that would not stand
-  where its source does; a node that would go with foreign children under it.
+  where its source does; a node that would go with foreign children under it; an import that is no affine image of the
+  file's control points; a mesh written whole that lacks a UV set before one it has, which would renumber them; an LOD
+  whose name would not group with its source's.
 - Materials: one that is no asset or has no slot in the file; two renderers of one node with different materials; a file
-  written outside the project, which has no importer to remap them.
+  written outside the project, which has no importer to remap them; a renderer with fewer materials than the import gives
+  it; the file's own material put back in one slot while the importer remaps its name.
+
+Every such case is an `FbxStructureRefusalException` or a refused channel; the code is the full list.
 
 **Tests** (all in `Tests/Editor/`): `FbxChannelWriteTests`, `FbxStructureWriteTests`, `FbxKeepTopologyTests`,
 `FbxPolygonSplitFileTests`, `FbxWriteSettingsTests` (format, media), `FbxExportTests` (atomic write, normalised files),

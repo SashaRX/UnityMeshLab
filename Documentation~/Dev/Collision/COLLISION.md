@@ -460,6 +460,19 @@ down all the same: cutting is the family of V-HACD and CoACD, an automatic decom
 kept whole. A staircase came to 43 shapes, rubble and cloth ran into the shape limit, and it was four times slower than
 the proxy. Do not bring it back for its numbers.
 
+With the settings of the presets the tab had then, mean over the models of the first table (distances as a percentage of
+the model's size, p95 of 4000 points):
+
+| Preset | Tolerance | Max Shapes | Triangles | Miss p95 | Air p95 | Air max |
+|---|---:|---:|---:|---:|---:|---:|
+| Static | 1.5% | 32 | 389 | 0.69 | 1.02 | 1.75 |
+| Static Rough | 3% | 12 | 161 | 1.46 | 2.00 | 3.23 |
+| Dynamic | 2% | 8 | 172 | 1.64 | 2.22 | 4.00 |
+| Dynamic Light | 3% | 4 | 95 | 2.50 | 3.42 | 6.37 |
+| Convex Decomposition before it, 8 hulls | | | 258 | 5.00 | 5.17 | 7.46 |
+
+The table of each model is in the history: `git show fa3b76c4:Documentation~/COLLISION_SHAPES.md`.
+
 What it left is in use: `Absorb`, `Join`, `Box`, `Hull` and `Sheet` of `CollisionShapes` are the joins, boxes and hulls
 of the proxy, the compound and the single shape. `Build` itself is called only by its tests and the bench, to compare
 with.
