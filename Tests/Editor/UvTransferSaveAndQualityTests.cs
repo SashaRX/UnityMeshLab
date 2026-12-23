@@ -421,6 +421,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(None(), "a level without a tick is there all the same");
         }
 
+        [Test]
+        public void AResultWithoutOtherLodsIsNotSentBackToSetupForAMeshThatGotNone()
+        {
+            var context = new UvToolContext();
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0, originalMesh = NewMesh("Crate"), repackedMesh = NewMesh("Crate_repack") });
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0, originalMesh = NewMesh("Lid without a texture UV") });
+            var workflow = Workflow(context);
+            bool Missing() => (bool)typeof(UvTransferWorkflow).GetProperty("SourceMissing", Private).GetValue(workflow);
+            Assert.IsTrue(Missing(), "no result: the page says where one is made");
+
+            context.HasRepack = true;
+            Assert.IsFalse(Missing(), "a result to save is not called missing");
+
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 1, originalMesh = NewMesh("Crate_LOD1") });
+            Assert.IsTrue(Missing(), "another LOD takes the layout of every mesh of the source LOD");
+        }
+
         static MeshEntry Checked(TransferValidator.ValidationReport report, int vertices = 100, int placed = 100) => new MeshEntry
         {
             shellTransferResult = new GroupedShellTransfer.TransferResult { verticesTotal = vertices, verticesTransferred = placed },

@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -67,9 +68,37 @@ namespace SashaRX.UnityMeshLab.Tests
             var input = FoliagePrimitiveBuilder.Build(smallFirst ? new[] { small, large } : new[] { large, small }, 1, CancellationToken.None);
             var positions = (Vector3[])input.positions.Clone(); var indices = (int[])input.indices.Clone();
             var settings = new FoliageNormalsSettings { remeshEdgeLength = 2, remeshRelaxation = 0 };
-            var error = Assert.Throws<InvalidOperationException>(() => new FoliageProxyRemesher().Remesh(input, settings, CancellationToken.None));
+            var error = Assert.Throws<FoliageRemeshRefusedException>(() => new FoliageProxyRemesher().Remesh(input, settings, CancellationToken.None));
             StringAssert.Contains("component volume", error.Message);
             CollectionAssert.AreEqual(positions, input.positions); CollectionAssert.AreEqual(indices, input.indices);
+        }
+
+        // Leaf cards all over a ball, far enough apart for the shape to have a tip at each of them.
+        static (Vector3[] positions, int[] indices) LeafCards(int count)
+        {
+            var random = new System.Random(5); var positions = new List<Vector3>(); var indices = new List<int>();
+            Vector3 Direction() { var d = new Vector3((float)random.NextDouble() - .5f, (float)random.NextDouble() - .5f, (float)random.NextDouble() - .5f); return d / d.magnitude; }
+            for (int i = 0; i < count; i++)
+            {
+                var middle = Direction() * (.3f + 1.2f * (float)random.NextDouble()); var right = Direction(); var up = Vector3.Cross(right, Direction()); up *= .05f / up.magnitude; right *= .05f;
+                int at = positions.Count; positions.AddRange(new[] { middle - right - up, middle + right - up, middle - right + up, middle + right + up });
+                indices.AddRange(new[] { at, at + 2, at + 1, at + 1, at + 2, at + 3 });
+            }
+            return (positions.ToArray(), indices.ToArray());
+        }
+
+        [Test]
+        public void ACrownOfLooseLeafCardsIsEvenedOutWithTheSettingsATabStartsWith()
+        {
+            var s = new FoliageNormalsSettings { voxelResolution = 24 }; var (positions, indices) = LeafCards(60);
+            var samples = FoliageSurfaceSampler.Sample(positions, indices, s, CancellationToken.None);
+            var spheres = FoliagePrimitiveBuilder.FromSamples(samples.samples, samples.spacing * s.radiusMultiplier, s.sampleRadiusVariation, s.deterministicSeed, CancellationToken.None);
+            var shape = new MeshoptVoxelProxyBuilder().Build(FoliagePrimitiveBuilder.Build(spheres, s.primitiveSubdivision, CancellationToken.None), s.voxelResolution, CancellationToken.None);
+            var d = new FoliageProxyRemesher().Remesh(FoliageProxySmoother.Smooth(shape, s, CancellationToken.None, out _), s, CancellationToken.None).diagnostics;
+            TestContext.WriteLine(d.ToString());
+            Assert.Greater(d.maxReverseDistance, d.targetEdgeLength * .5f, "the tips are cut by more than half an edge, or this says nothing");
+            Assert.Less(d.volumeChange, .02);
+            Assert.Less(d.after.edgeVariation, d.before.edgeVariation * .8);
         }
 
         [TestCase(false)] [TestCase(true)]
@@ -209,6 +238,27 @@ namespace SashaRX.UnityMeshLab.Tests
             task = pipeline.Run(fixture.root,s,FoliageNormalsPipeline.Stage.Transfer); yield return FoliageNormalsToolTests.Await(task);
             Assert.IsTrue(task.Result,pipeline.Status); Assert.AreSame(smoothed,pipeline.SmoothedMesh); Assert.IsTrue(pipeline.CanApply);
             Assert.AreSame(fixture.mesh,fixture.root.GetComponent<MeshFilter>().sharedMesh);
+        }
+
+        sealed class RefusingRemesher : IFoliageProxyRemesher
+        {
+            public FoliageProxyRemesher.Result Remesh(RemeshNative.IndexedMesh input, FoliageNormalsSettings settings, CancellationToken token) =>
+                throw new FoliageRemeshRefusedException("Proxy remesh deviates too far from the smoothed surface.");
+        }
+
+        [UnityTest]
+        public IEnumerator AShapeThatIsNotEvenedOutLeavesTheLeavesTheSmoothedOne()
+        {
+            using var fixture = new FoliageNormalTransferTests.Fixture(); using var pipeline = new FoliageNormalsPipeline(new SphereBuilder(), new RefusingRemesher());
+            var s = FoliageSurfaceSamplerTests.Settings();
+            var task = pipeline.Run(fixture.root, s, FoliageNormalsPipeline.Stage.Transfer); yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(task.Result, pipeline.Status); Assert.IsTrue(pipeline.CanApply); Assert.IsNull(pipeline.Failure);
+            Assert.AreSame(pipeline.Smoothed, pipeline.Remeshed); Assert.IsNull(pipeline.RemeshDiagnostics);
+            StringAssert.Contains("deviates", pipeline.RemeshRefused);
+            string words = FoliageNormalsWords.NotEvened(pipeline.RemeshRefused);
+            StringAssert.StartsWith("Evening out moved the shape too far.", words); StringAssert.EndsWith("from the smoothed shape.", words);
+            s.remeshProxy = false; task = pipeline.Run(fixture.root, s, FoliageNormalsPipeline.Stage.Transfer); yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(task.Result, pipeline.Status); Assert.IsNull(pipeline.RemeshRefused, "Turned off, nothing was refused.");
         }
 
         [UnityTest]

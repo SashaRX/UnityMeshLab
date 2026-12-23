@@ -255,12 +255,15 @@ namespace SashaRX.UnityMeshLab
             return words + " One result; Take Result brings all of it into the draft. " + SceneNotChanged;
         }
 
+        // The button's words at first, and the name the guide knows it by whatever its words are: its row on the tab's page.
+        internal const string CalculateFound = "Calculate Rooms Found + Open Ground";
+
         // The words on the button: a calculation that finds rooms by itself is never named by the open ground alone.
         internal static string CalculateLabel(int ticked, bool finds)
         {
             if (ticked > 0)
                 return $"Calculate {MeshValidation.Plural(ticked, "Room", "Rooms")} + Open Ground";
-            return finds ? "Calculate Rooms Found + Open Ground" : "Calculate Open Ground";
+            return finds ? CalculateFound : "Calculate Open Ground";
         }
 
         // ── Calculate ──
@@ -285,7 +288,7 @@ namespace SashaRX.UnityMeshLab
                     + "Those in the rooms left unticked stay, and so does a pinned probe.");
             int ticked = TickedRooms();
             if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), running ? RunningReason : null,
-                    landmark: "Calculate Rooms and Open Ground"))
+                    landmark: CalculateFound))
                 Later(StartCalculation);
             UiSection.Gap();
             DrawTuning();

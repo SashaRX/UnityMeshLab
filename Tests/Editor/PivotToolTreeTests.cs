@@ -109,6 +109,13 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, Get<UiState>(tool, "resultState"));
             Call(tool, "PressPlace", new Vector3(0, 2, 0));
             Assert.IsNull(Get<string>(tool, "resultLine"), "a pivot that moved needs no word: the mark shows it");
+
+            Call(tool, "PressPlace", Vector3.zero);
+            Call(tool, "UseBox");
+            Assert.IsNull(Get<string>(tool, "resultLine"), "it was said of the box before");
+            Call(tool, "PressPlace", Vector3.zero);
+            Call(tool, "ShowPart", PivotTool.Part.Tree);
+            Assert.IsNull(Get<string>(tool, "resultLine"), "it is not carried into another part");
         }
 
         [Test]
@@ -184,24 +191,61 @@ namespace SashaRX.UnityMeshLab.Tests
                 };
                 window.wantsMouseMove = true;
                 window.ShowUtility();
-                void Send(EventType type)
-                {
-                    window.SendEvent(new Event { type = type, mousePosition = new Vector2(100, 160), button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
-                    Assert.IsNull(window.Failure);
-                }
 
                 // The field comes into a window that was drawn without it, as Rename and Create Empty open it.
-                Send(EventType.MouseMove);
+                Send(window, EventType.MouseMove);
                 Call(tool, "StartRenaming", 3);
                 Set(tool, "renameText", "Crate");
-                Send(EventType.MouseMove);
-                Send(EventType.MouseDown);
+                Send(window, EventType.MouseMove);
+                Send(window, EventType.MouseDown);
                 Assert.AreEqual(3, Get<int>(tool, "renaming"), "the field stands while the button is held: without it the controls after it are numbered anew");
                 UiLater.Tick();
                 Assert.AreEqual("Crate", Draft(tool).Items[3].name, "the name is taken before the button does its work");
-                Send(EventType.MouseUp);
+                Send(window, EventType.MouseUp);
                 Assert.AreEqual(1, pressed);
                 Assert.AreEqual(-1, Get<int>(tool, "renaming"), "and goes once it is up");
+            }
+            finally
+            {
+                window.Close();
+                UiFolds.Set(fold, open);
+            }
+        }
+
+        static void Send(TexturePackingDropTestWindow window, EventType type)
+        {
+            window.SendEvent(new Event { type = type, mousePosition = new Vector2(100, 160), button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
+            Assert.IsNull(window.Failure);
+        }
+
+        [Test]
+        public void ARenameScrolledOutOfViewWhileTheButtonIsHeldIsLetGo()
+        {
+            const string fold = "reStruct.Model";
+            bool open = UiFolds.Get(fold, true), inView = true;
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            try
+            {
+                var tool = new PivotTool();
+                Show(tool, Model(ModelA));
+                window.HandleEvent = () =>
+                {
+                    Set(tool, "renameDrawn", false);
+                    if (inView && Get<int>(tool, "renaming") == 3) Call(tool, "DrawRenameField", new Rect(0, 0, 300, 20));
+                    Call(tool, "PressedAnywhere");
+                };
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                Call(tool, "StartRenaming", 3);
+                Set(tool, "renameText", "Crate");
+                Send(window, EventType.MouseMove);
+                Send(window, EventType.MouseDown);
+                Assert.AreEqual(3, Get<int>(tool, "renaming"));
+                inView = false;
+                Send(window, EventType.MouseUp);
+                Assert.AreEqual(-1, Get<int>(tool, "renaming"), "the tree hears no key while a rename is open");
+                UiLater.Tick();
+                Assert.AreEqual("Crate", Draft(tool).Items[3].name);
             }
             finally
             {

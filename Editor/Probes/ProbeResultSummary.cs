@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab
         public const string CalculatedSet = "The calculation's own set, measured the same way";
 
         // Only what was found is said: a row of zeros hides the one number that is not. A set with nothing found says what it was
-        // measured against.
+        // measured against, also where probes put so on purpose are named after it.
         public static string Quality(ProbeQualityReport quality, string subject = WholeSet)
         {
             string players = Counted(quality.Players, "place of the player", "places of the player");
@@ -140,8 +140,8 @@ namespace SashaRX.UnityMeshLab
                 found.Add($"{Counted(quality.ProbesInColliders, "probe", "probes")} in colliders{moving}");
             if (quality.ClosePairs > 0 || openings.Length > 0)
                 found.Add($"{Counted(quality.ClosePairs, "pair", "pairs")} of probes closer than {UiNumber.Of(ProbeQualityReport.PairDistance, "0.#")} m{openings}");
-            if (found.Count == 0)
-                found.Add($"nothing to mend at {players} and {objects}");
+            if (QualityClean(quality) && quality.ClosePairs == 0)
+                found.Insert(0, $"nothing to mend at {players} and {objects}");
             return $"{subject}, {Counted(quality.Probes, "probe", "probes")}: {string.Join("; ", found)}.";
         }
 

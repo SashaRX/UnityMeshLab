@@ -401,6 +401,10 @@ namespace SashaRX.UnityMeshLab
                 case Stage.Remesh when pipeline.RemeshDiagnostics != null:
                     row.Summary = $"{UiNumber.Count(pipeline.Remeshed.TriangleCount)} triangles";
                     break;
+                case Stage.Remesh when pipeline.RemeshRefused != null:
+                    row.Summary = "left as smoothed";
+                    row.State = UiState.Warning;
+                    break;
                 case Stage.Transfer when pipeline.TransferDiagnostics != null:
                     var normals = pipeline.TransferDiagnostics;
                     row.Summary = $"{UiNumber.Count(normals.transferred)} vertices" + (normals.misses > 0 ? $", {UiNumber.Count(normals.misses)} too far" : "");
@@ -546,6 +550,7 @@ namespace SashaRX.UnityMeshLab
             settings.remeshEdgeLength = UiFields.Float(Words.TriangleSize, "The length of an edge, in the plant's units. 0: as long as the shape's edges are on average.", settings.remeshEdgeLength);
             settings.remeshIterations = UiFields.IntSlider("Passes", "How many times the triangles are evened out.", settings.remeshIterations, 1, 20);
             settings.remeshRelaxation = UiFields.Slider(Words.Slide, "How far vertices slide along the surface in a pass to even the triangles out.", settings.remeshRelaxation, 0, 1);
+            if (stage.State == UiState.Warning) UiStatus.Message(UiState.Warning, Words.NotEvened(pipeline.RemeshRefused));
             if (UiStageRow.Action("Even Out Shape", "Even out the shape and show it. Drops the new normals.", stage, busy ?? NothingTicked)) RunFrom(Stage.Remesh);
         }
 

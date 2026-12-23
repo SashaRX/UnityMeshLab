@@ -667,7 +667,10 @@ namespace SashaRX.UnityMeshLab
         // its row scrolled away or the tree's box closed, is ended here as the field itself would end it.
         void PressedAnywhere()
         {
-            if (Event.current.rawType != EventType.MouseDown) return;
+            var type = Event.current.rawType;
+            // The field that waited for the mouse button was scrolled out of view meanwhile (the tree's scrollbar was dragged).
+            if (renameTaken && !renameDrawn && (type == EventType.MouseUp || type == EventType.MouseMove)) EndRenaming(true);
+            if (type != EventType.MouseDown) return;
             nameRefused = false;
             if (renaming >= 0 && !renameDrawn) EndRenaming(true);
         }
@@ -692,7 +695,11 @@ namespace SashaRX.UnityMeshLab
                         CreateEmpty(item.id);
                     if (UiActions.Button("Rename", "Renames the picked node (F2). Its mesh takes the name too where it is the node's own and named after it.",
                         UiRole.Neutral, item.id == 0 ? "The model's root takes the file's name: rename the file instead" : null))
-                        StartRenaming(item.id);
+                    {
+                        // After a name the same click ended (TakeName), as Undo Edit and Revert below: each works on the tree with it.
+                        int id = item.id;
+                        Later(() => StartRenaming(id));
+                    }
                     int several = TopPicked().Count;
                     if (UiActions.Button(several > 1 ? $"Delete ({several})" : "Delete", DeleteTooltip, UiRole.Danger, several == 0 ? "The model's root stands for the file" : null))
                         DeletePicked(false);
@@ -703,10 +710,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (UiActions.Button("Undo Edit", "Takes back the last edit of the tree. (Ctrl+Z is Unity's own Undo: it takes back changes of the scene, not these.)",
                         UiRole.Neutral, UndoEditBlockedBy))
-                        UndoEdit();
+                        Later(UndoEdit);
                     if (UiActions.Button("Revert", "Drops every edit of the tree not yet written: it is as the FBX has it again.", UiRole.Danger,
                         draft.Changed ? WritingTreeBlock : "Nothing edited"))
-                        Revert();
+                        Later(Revert);
                     GUILayout.FlexibleSpace();
                 }
                 UiStatus.Note(draft.Changed ? "The edits are kept while you select other objects, until Unity is closed." : "No edit waits.");

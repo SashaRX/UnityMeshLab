@@ -150,6 +150,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ASceneMarkedByAWrittenGroupDoesNot()
         {
             var written = Child("Written probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
             var wall = Child("Wall", typeof(BoxCollider));
             var scene = written.scene;
             int holder = written.GetInstanceID(), group = written.GetComponent<LightProbeGroup>().GetInstanceID();
@@ -173,6 +174,42 @@ namespace SashaRX.UnityMeshLab.Tests
                 Properties(ref batch, group, scene);
                 Properties(ref batch, wall.transform.GetInstanceID(), scene);
             }), "A wall moved in the same batch");
+        }
+
+        // A tool that builds a level with its probes marks the scene for the walls and tells of its group alone.
+        [Test]
+        public void ASceneMarkedBesideAGroupTheTabDidNotWriteMatters()
+        {
+            var other = Child("Other probes", typeof(LightProbeGroup));
+            var scene = other.scene;
+            int holder = other.GetInstanceID(), group = other.GetComponent<LightProbeGroup>().GetInstanceID();
+            Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Create(ref batch, holder, scene);
+                Properties(ref batch, group, scene);
+                Mark(ref batch, scene);
+            }));
+        }
+
+        // A group beside a wall on one object: a write to it marks the scene as any other does, and the wall still counts.
+        [Test]
+        public void ASceneMarkedByAWriteToAGroupBesideAWallDoesNot()
+        {
+            var room = Child("Room", typeof(LightProbeGroup), typeof(BoxCollider));
+            ProbeSceneChanges.Remember(room.GetComponent<LightProbeGroup>());
+            var scene = room.scene;
+            int group = room.GetComponent<LightProbeGroup>().GetInstanceID(), wall = room.GetComponent<BoxCollider>().GetInstanceID();
+            Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Mark(ref batch, scene);
+                Properties(ref batch, group, scene);
+            }));
+            Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Mark(ref batch, scene);
+                Properties(ref batch, group, scene);
+                Properties(ref batch, wall, scene);
+            }));
         }
 
         // The Undo of such a write tells of a group that is gone.

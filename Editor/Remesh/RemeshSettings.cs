@@ -243,7 +243,8 @@ namespace SashaRX.UnityMeshLab
         public bool normalizeSize = true;
 
         /// <summary>Every value is the one the tab starts with.</summary>
-        internal bool IsDefault => UnityEngine.JsonUtility.ToJson(this) == (defaultJson ??= UnityEngine.JsonUtility.ToJson(new RemeshSettings()));
+        internal bool IsDefault => UnityEngine.JsonUtility.ToJson(this) == DefaultJson;
+        static string DefaultJson => defaultJson ??= UnityEngine.JsonUtility.ToJson(new RemeshSettings());
         static string defaultJson;
 
         /// <summary>Apply the measured xatlas preset without resetting the mesh,

@@ -16,6 +16,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed partial class LightProbesTool
     {
+        const string LightFormat = "0.000";
         const int GapsShown = 15;
         // The most metres from a gap's middle down to a floor: a player's height and a little.
         const float GapReach = 2.6f;
@@ -154,8 +155,8 @@ namespace SashaRX.UnityMeshLab
             {
                 string room = gapRoom == null ? probe.room.label + ", " : "";
                 EditorGUILayout.LabelField(new GUIContent($"{room}probe #{probe.index}: value {UiNumber.Of(probe.Value, "0.00")}",
-                    $"Light the others miss {UiNumber.Of(probe.error, "0.000")} (of {UiNumber.Of(ProbeBakedPrediction.UndersampledError, "0.##")}), probe occlusion {UiNumber.Of(probe.occlusionError, "0.00")} "
-                    + $"(of {UiNumber.Of(ProbeBakedPrediction.UndersampledOcclusion, "0.##")}), colour {UiNumber.Of(probe.colourError, "0.000")} (of {UiNumber.Of(ProbeBakedPrediction.ColourLimit, "0.##")})."),
+                    $"Light the others miss {UiNumber.Of(probe.error, LightFormat)} (of {UiNumber.Of(ProbeBakedPrediction.UndersampledError, "0.##")}), probe occlusion {UiNumber.Of(probe.occlusionError, "0.00")} "
+                    + $"(of {UiNumber.Of(ProbeBakedPrediction.UndersampledOcclusion, "0.##")}), colour {UiNumber.Of(probe.colourError, LightFormat)} (of {UiNumber.Of(ProbeBakedPrediction.ColourLimit, "0.##")})."),
                     EditorStyles.miniLabel);
                 if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
                     Frame(probe.position);
@@ -349,8 +350,8 @@ namespace SashaRX.UnityMeshLab
             predictionUndersampled = Count(ProbeBakedPrediction.Verdict.Undersampled);
             predictionRedundant = Count(ProbeBakedPrediction.Verdict.Redundant);
             predictionErrors = $"How far the light without a probe is off, {MeshValidation.Plural(prediction.probes.Count, Probe, Probes)}: half under "
-                + $"{UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .5f), "0.000")}, 90% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .9f), "0.000")}, "
-                + $"99% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .99f), "0.000")}.";
+                + $"{UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .5f), LightFormat)}, 90% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .9f), LightFormat)}, "
+                + $"99% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .99f), LightFormat)}.";
             predictionValues = $"Value of the probes (what each holds that the others do not give, 0 to 1): half under "
                 + $"{UiNumber.Of(ProbeBakedPrediction.ValuePercentile(prediction, .5f), "0.00")}, 90% under {UiNumber.Of(ProbeBakedPrediction.ValuePercentile(prediction, .9f), "0.00")}.";
             valueList = null;

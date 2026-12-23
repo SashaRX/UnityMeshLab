@@ -205,6 +205,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Menu: every item of Tools ▸ Mesh Lab ▸ Diagnostics works only with **Show Debug UI** on, and the submenu stands last. A script that starts one by its path needs the setting on.
 - Menu: Validators ▸ Check Imported MeshLab Artifacts is **Check Meshes Edited Outside Unity**, and answers in a dialog. Assets ▸ Create ▸ Mesh Lab ▸ UV2 Data is gone.
 - For scripts that call Mesh Lab: `MeshAssetOperations.ExportFbxPublic`, `ExportIsolatedChannelsToFbx` and `ExportToolEntries` with an `FbxExportIntent` write UV sets, vertex colours, normals and tangents; an intent with `Materials` or `Collision` added, which used to export the whole file again from Unity's meshes, is refused and the Console says why. `ExportIsolatedChannelsToFbx` and `ExportToolEntries` refuse `Hierarchy`, `LodGroup` and `All` the same way; `ExportFbxPublic` still takes them, and without an intent it writes everything, as before.
+- The Guide: every lesson was walked step by step with the mouse in the window, and what stood in the way is changed: a step's callout stands beside its control and not over it, a step that is done lets go of the control, a step can wait for Next so that its last words can be read, and the pane says when what a step is about is not in the window or is off.
+- The window: an empty canvas says that no model is shown, or that the model has no meshes at the chosen LOD.
+- The window: UV quality is off with its reason while there is nothing to rate; the canvas bars go on in a second row where the window is narrow, and the right column gives way before the canvas does.
+- The window: numbers are written one way, with a point, whatever the system's language is.
+- The window: a click on the words of a tick box turns it.
+- The window: Zoom is a bar with its name, like Fill.
+- Cleanup: the findings of Mesh Data say what they count, '712 open' and not a bare number.
+- reStruct: Bottom Centre and Box Centre say when the pivot stands there already; messages about parts that would move are written in plain words.
+- reStruct: the Pivot part draws the point of a new pivot only while there is one.
+- Collision: Fine-tuning is compared with the chosen kind of object, and Defaults gives back the values of that kind.
+- Collision: the collision's edges are seen through the model too, fainter; a note says when the largest distance of a Proxy or Wrap can lie inside the model.
+- LOD Gen: a level is said to be held by its edges or its seams only where they are what holds it.
+- LOD Setup: Edges on Model draws the level chosen over the canvas and not all of them on top of each other; a group without lightmap UVs has a button to UV2 Transfer.
+- UV2 Transfer: the line over the save says that it asks first; a model with one LOD says so under Quality and has no Transfer to LODs button.
+- Prepare: a finding stands with its details, its meaning and its buttons close under it, and what is the same for several findings is written once; the line over Apply names the import settings last.
+- Prepare: with nothing selected the steps show what a new project's recipe turns on.
+- Foliage Normals: Crown shape 'Around the Leaves' names the choice that fits a shell around the leaves.
+- Remesh & Bake: Reset All Settings is off while every setting is at its default, and a line says when settings differ.
+- Texture Packer: Folder shows the path from Assets; a new preview is scrolled into view.
+- Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane.
+- Visibility: a missing AI module is said with where to turn it on.
 
 ### Deprecated
 - For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go in a later version. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
@@ -320,6 +341,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Foliage Normals: after Apply to Scene the leaves can be chosen anew and saved into the FBX, and a new run reads the model's own normals.
 - Foliage Normals: the reason a run failed is shown also when another plant was selected meanwhile, and a material deleted from the project no longer breaks the sidebar.
 - Foliage Normals: a finished stage says what it made and warns when leaves are too far from the shape.
+- Foliage Normals: Make Leaf Normals works on a plant of a few hundred leaf cards with the settings it starts with. Such a run stopped at Even Out the Shape, whose check was stricter than the plant; when that stage does not come out now, the normals are made from the smoothed shape and the stage says so.
 - Light Probes: leaving the tab while Calculate read the areas or looked for rooms ended the calculation without a word.
 - Light Probes: Refine the Draft from the Bake and Add Missing to the Draft put only the missing probes into an empty draft or another group's draft, and a write then replaced the baked group by those few; both are now off with the reason.
 - Light Probes: Selection with nothing selected says what is calculated instead.
@@ -1092,6 +1114,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 - The **UV1 Hierarchy** tab, and with it the public type `SashaRX.UnityMeshLab.UvPackHierarchyTool`, without a deprecation period: a tab class is not an API (the hub finds tabs by `[MeshLabTool]`, and a setting that still names `uv1_hierarchy` is ignored). The UV2 Transfer pipeline now handles models without a LODGroup (**New UV2 without LODGroup** in Setup), which was that tab's reason to exist; its pack also waited on the native pack on the main thread.
+- reStruct: with the field of a name open, a click on Revert, Undo Edit or Apply Names & Hierarchy only closed the field; it now does what the button says too.
+- Light Probes: writing the probes into a Light Probe Group, or taking an old group off, no longer marks the result out of date.
+- The canvas showed Baking's grey preview in place of the model's own surface under Shaded.
+- The window: the triangle count over the canvas counts the meshes that are shown.
+- The version in the window's title no longer repeats itself in brackets.
 
 ## [1.2.0] - 2026-10-14
 

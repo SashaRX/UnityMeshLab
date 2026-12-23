@@ -118,7 +118,9 @@ namespace SashaRX.UnityMeshLab
         void BeginRow()
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-            from = EditorStyles.toolbar.padding.left;
+            // A part that begins a further row is measured from the row's edge and a px more, so that it never reads narrower
+            // there than behind the part before it: it would go up a row and down again at every repaint.
+            from = part == 0 ? EditorStyles.toolbar.padding.left : -1f;
         }
 
         void EndRow()

@@ -19,7 +19,7 @@ If **2 Calculate** is not open, click it. Leave **1 Areas** alone, a first run d
 The tab puts probes where the player can be. In **Lowest player pose** choose the lowest pose of your game. Lying finds the space under tables too, but makes more probes and takes longer. Take Standing if the player never crouches.
 
 ## Calculate
-<!-- step tab=light_probes target="2 Calculate > Calculate Rooms and Open Ground" done=press -->
+<!-- step tab=light_probes target="2 Calculate > Calculate Rooms Found + Open Ground" done=press -->
 
 Press the large button. What it says depends on the rooms the tab knows already.
 

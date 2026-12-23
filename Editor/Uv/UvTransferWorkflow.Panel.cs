@@ -440,7 +440,7 @@ namespace SashaRX.UnityMeshLab
             }
             DrawRunResult();
             UiSection.Gap();
-            if (!HasTransferSource())
+            if (SourceMissing)
             {
                 if (UiEmptyState.Draw("LOD" + ctx.SourceLodIndex + " has no lightmap UV yet",
                         "Make it on the Setup page first" + (NoOtherLods ? "." : "; the other LODs take it from there."),
@@ -471,12 +471,18 @@ namespace SashaRX.UnityMeshLab
         // No level takes the source LOD's layout: a model without LODs, or a LODGroup of one level.
         bool NoOtherLods => WithoutLodGroup || ctx.MeshEntries.All(e => e == null || e.lodIndex == ctx.SourceLodIndex);
 
+        // Whether the page sends to Setup for the source LOD's layout first. With no other LODs a result held is all there is
+        // to make, also where a mesh got none: the line over this names it and says why.
+        bool SourceMissing => !HasTransferSource() && !(NoOtherLods && HoldsResult);
+
         void DrawQuality()
         {
             if (NoOtherLods)
             {
                 UiStatus.Line(UiState.Skipped, "No other LODs to check",
                     "To check the layout itself, show UV1 in the canvas and choose Validation as its fill.");
+                // It hides faces of that fill, and what was ticked on the last model is ticked on this one.
+                DrawProblemFilter();
                 return;
             }
             var targets = ctx.MeshEntries.Where(e => e != null && e.include && e.lodIndex != ctx.SourceLodIndex).ToList();

@@ -143,6 +143,7 @@ namespace SashaRX.UnityMeshLab
                 key = entry?.meshGroupKey ?? mesh.name, sourceKey = entry?.fbxMesh ? entry.fbxMesh.name : mesh.name, provenance = provenance };
         }
 
+        const string QualityName = "UV quality";
         internal const string QualityNoModel = "No model is shown.";
         internal const string QualityNoUv = "What is shown has no UVs to rate.";
 
@@ -168,7 +169,7 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The words on the button: the mark once there is one, dots only while one is on its way.</summary>
         internal static string QualityLabel(string blockedBy, int? score, bool failed) =>
-            blockedBy != null || failed ? "UV quality" : score.HasValue ? $"UV quality {score.Value}/100" : "UV quality …";
+            blockedBy != null || failed ? QualityName : score.HasValue ? $"{QualityName} {score.Value}/100" : QualityName + " …";
 
         void DrawUvQualityButton()
         {
@@ -181,8 +182,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUI.DisabledScope(qualityBlockedBy != null)) {
                 if (report != null) GUI.backgroundColor = UiTheme.StateColor(QualityState(report.score));
                 bool open = GUILayout.Toggle(uvQualityExpanded, new GUIContent(label, UiActions.Tooltip(tooltip, qualityBlockedBy)), EditorStyles.toolbarButton, GUILayout.Width(125));
-                UiLandmarks.MarkLast("UV quality", tooltip);
-                if (open != uvQualityExpanded) UiLandmarks.Pressed("UV quality");
+                UiLandmarks.MarkLast(QualityName, tooltip);
+                if (open != uvQualityExpanded) UiLandmarks.Pressed(QualityName);
                 uvQualityExpanded = open;
             }
             GUI.backgroundColor = color;
