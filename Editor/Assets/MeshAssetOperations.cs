@@ -609,6 +609,12 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<string> written = new List<string>();
             internal readonly List<string> unfinished = new List<string>();
             internal readonly List<string> upToDate = new List<string>();
+            /// <summary>
+            /// The models' own files whose result is in the file it was saved into, whichever of the three ways it got
+            /// there: what a tab counts as saved.
+            /// </summary>
+            internal readonly List<string> saved = new List<string>();
+            internal int Reached => written.Count + unfinished.Count + upToDate.Count;
         }
 
         /// <summary>The last tab save's end; read it where the save says it is over.</summary>
@@ -723,12 +729,14 @@ namespace SashaRX.UnityMeshLab
                 RestoreAllPreviews();
                 handedOff = RunSaves(SaveFbxTitle, chosen.Select(c => c.source).ToList(), i =>
                 {
+                    int reachedBefore = end.Reached;
                     bool ok = SaveToolFile(chosen[i]);
                     if (ok)
                     {
                         written.Add(chosen[i].source);
                         end.written.Add(string.IsNullOrEmpty(chosen[i].output) ? chosen[i].source : chosen[i].output);
                     }
+                    if (end.Reached > reachedBefore) end.saved.Add(chosen[i].source);
                     return ok;
                 }, (okCount, reached) =>
                 {
@@ -1253,6 +1261,8 @@ namespace SashaRX.UnityMeshLab
             bool collisionWrittenOnly = false, channelsWrittenOnly = false;
             // The file already holds the collision asked for: nothing is written, and its sidecar follows it all the same.
             bool collisionAlreadyThere = false;
+            // The model's own file already holds the channels asked for: nothing is written, and the result is saved.
+            bool channelsAlreadyThere = false;
             try
             {
                 if (collisionData != null)
@@ -1282,6 +1292,7 @@ namespace SashaRX.UnityMeshLab
                     // save) is the variant asked for: its prefab is made over it as over a file just written.
                     exported = outcome == FbxWriteOutcome.Written || (isVariantExport && outcome == FbxWriteOutcome.Unchanged);
                     channelsWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
+                    channelsAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
                 }
             }
             catch (FbxExport.PostCommitException ex)
@@ -1314,7 +1325,13 @@ namespace SashaRX.UnityMeshLab
                 }
                 // As after a failure past the replacement: the sidecar takes the written UVs, so a later
                 // import does not replay the old ones over the file.
-                if (channelsWrittenOnly) { ApplySidecarSync(sidecar); RelinkStandalone(); }
+                if (channelsWrittenOnly)
+                {
+                    ApplySidecarSync(sidecar);
+                    RelinkStandalone();
+                    LastToolSave.unfinished.Add(collisionTarget);
+                }
+                if (channelsAlreadyThere) LastToolSave.upToDate.Add(sourceFbxPath);
                 standaloneRelinks.Clear();
                 return false;
             }

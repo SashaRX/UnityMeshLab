@@ -552,7 +552,8 @@ namespace SashaRX.UnityMeshLab
             if (meshesWritten == 0 && structural == 0 && joinedPoints == 0 && shadingSelection == null && !isVariant)
             {
                 UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
-                run.outcome = FbxWriteOutcome.Unchanged;
+                // A mesh skipped above is not in the file: what it carries was not saved, and a caller must not take it so.
+                run.outcome = donorsMissing > 0 ? FbxWriteOutcome.NotWritten : FbxWriteOutcome.Unchanged;
                 run.over = true;
                 yield break;
             }
