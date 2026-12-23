@@ -90,6 +90,24 @@ namespace SashaRX.UnityMeshLab.Tests
                     yield return Wait(3);
                     yield return Shot("22-lesson-" + step);
                 }
+                // For the README in English: the same in the guide's other language.
+                Try("English", () => languageField?.SetValue(null, Enum.Parse(Nullable.GetUnderlyingType(languageField.FieldType) ?? languageField.FieldType, "English")));
+                Try("the lesson again", () => Call(hub, "OpenLesson", "lessons/lod-gen"));
+                yield return Wait(3);
+                Try("step 5", () => { object run = LessonRun(); run.GetType().GetMethod("Go", Any).Invoke(run, new object[] { 5 }); });
+                yield return Wait(3);
+                yield return Shot("40-lesson-en");
+                Try("Start", () => { Call(hub, "SelectToolById", "start"); });
+                yield return Wait(3);
+                yield return Shot("41-start-en");
+                Try("Check Model", () =>
+                {
+                    Call(hub, "SelectToolById", "cleanup");
+                    object tool = Property(hub, "ActiveTool");
+                    tool.GetType().GetMethod("StartCheckModel", Any).Invoke(tool, null);
+                });
+                yield return Wait(8);
+                yield return Shot("42-check-model");
             }
             Finish();
             Assert.That(Directory.GetFiles(output, "*.png").Length, Is.GreaterThan(3), string.Join("\n", log));
