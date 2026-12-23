@@ -204,8 +204,6 @@ namespace SashaRX.UnityMeshLab
                     settings.sidecarMode);
                 if (!settings.sidecarMode)
                     UiStatus.Note("Off: only what is saved into the FBX stays. Prepare's step 6 UV2 does not write the FBX, so what it makes lasts one import.");
-                settings.savePath = UiFields.Text("Default Save Path",
-                    "The folder new meshes and textures are saved to when a tab asks for no other (Assets/…). It is made when it is missing.", settings.savePath);
             });
         }
 
@@ -318,8 +316,9 @@ namespace SashaRX.UnityMeshLab
             {
                 EditorGUI.BeginChangeCheck();
                 settings.showDebugUI = UiFields.Check("Show Debug UI",
-                    "Shows what is made for the work on Mesh Lab itself: the Diagnostics tab (sweeps, benchmarks, log filters, FBX metrics) and the Debug folds of the other tabs, "
-                    + "with their menu items under Tools ▸ Mesh Lab ▸ Diagnostics and Assets ▸ Create ▸ Mesh Lab.", settings.showDebugUI);
+                    "Shows what is made for the work on Mesh Lab itself: the Diagnostics tab (sweeps, benchmarks, log filters, FBX metrics) and the Debug folds of the other tabs. "
+                    + "It also turns on a few menu items: Export FBX Metrics, Hierarchical Containment Probe and Hierarchical UV2 to Selected LODGroup under Tools ▸ Mesh Lab ▸ Diagnostics, "
+                    + "and Sweep Test Suite under Assets ▸ Create ▸ Mesh Lab. The other items there need no setting.", settings.showDebugUI);
                 if (EditorGUI.EndChangeCheck()) MeshLabProjectSettings.SaveAndTell();
 
                 UvtLog.Current = UiFields.Choice("Log Level",

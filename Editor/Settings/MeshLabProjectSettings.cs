@@ -21,6 +21,8 @@ namespace SashaRX.UnityMeshLab
         public bool repackPerMesh;
 
         // ── Output ──
+        // Set nowhere and read by no tab: it only travels with the pipeline's settings into a model's sidecar. Kept so
+        // that files saved with it read as they are.
         public string savePath = "Assets/UnityMeshLab/Output";
         public MeshLabFbxFormat fbxFormat = MeshLabFbxFormat.Binary;
 
