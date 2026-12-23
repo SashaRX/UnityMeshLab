@@ -129,7 +129,9 @@ namespace SashaRX.UnityMeshLab
                 try
                 {
                     // One step: the FBX written whole and imported, which Unity does not split.
-                    result.written = context.Assets.ExportCollisionEntries(context.MeshEntries, staged, true, insideJob: true).Count > 0;
+                    context.Assets.ExportCollisionEntries(context.MeshEntries, staged, true, insideJob: true);
+                    // Also a file written without an import setting it needs holds the collision: the Console names the setting.
+                    result.written = Done(context.Assets.LastToolSave).Count > 0;
                 }
                 finally { DestroyAll(staged.Values); }
                 if (!result.written) result.refusal = "the FBX was not written (see the Console)";
