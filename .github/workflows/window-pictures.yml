@@ -17,7 +17,7 @@ jobs:
   pictures:
     name: Pictures (${{ matrix.version }})
     runs-on: ${{ vars.UNITY_TESTS_RUNNER || 'meshlab-unity' }}
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -29,7 +29,7 @@ jobs:
       UNITY_PATH: ${{ vars.UNITY_COVERAGE_EDITOR_PATH }}
       TEMPLATE_PROJECT: ${{ vars.UNITY_COVERAGE_TEMPLATE_PROJECT }}
       POWERSHELL: ${{ vars.UNITY_COVERAGE_POWERSHELL || 'pwsh.exe' }}
-      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.WindowPictures\.'
+      TEST_FILTER: '^SashaRX\.UnityMeshLab\.Tests\.LessonWalk\.'
       MSYS2_ARG_CONV_EXCL: '*'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -65,7 +65,7 @@ jobs:
           "$POWERSHELL" -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$GITHUB_WORKSPACE/Tools~/run-editmode-tests.ps1")" \
             -Root "$(winpath "$GITHUB_WORKSPACE")" \
             -Output "$(winpath "$RUNNER_TEMP/window-pictures")" \
-            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" -TimeoutSeconds 2400 "${WORK_ROOT_ARGS[@]}" \
+            -UnityPath "$UNITY_PATH" -TemplateProject "$TEMPLATE_PROJECT" -TimeoutSeconds 3300 "${WORK_ROOT_ARGS[@]}" \
             -TestFilter "$TEST_FILTER"
 
       - name: What was taken
@@ -82,7 +82,8 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP/window-pictures/pictures" || exit 0
-          for picture in *.png; do
+          for picture in *.png *.jpg; do
+            [ -e "$picture" ] || continue
             echo "PICTURE-BEGIN $picture"
             base64 -w 8000 "$picture"
             echo "PICTURE-END $picture"

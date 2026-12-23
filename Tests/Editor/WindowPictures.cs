@@ -218,7 +218,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
-        static Texture2D Read(RenderTexture from)
+        internal static Texture2D Read(RenderTexture from)
         {
             var before = RenderTexture.active;
             var picture = new Texture2D(from.width, from.height, TextureFormat.RGB24, false, true);
@@ -264,7 +264,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // ── The model: a barrel in three levels, saved as an FBX where the exporter is there ──
 
-        static GameObject Model()
+        internal static GameObject Model()
         {
             if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "MeshLabPictures");
             var shader = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
@@ -305,7 +305,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return instance;
         }
 
-        static Mesh Barrel(string name, int sides, int rows)
+        internal static Mesh Barrel(string name, int sides, int rows)
         {
             var points = new List<Vector3>();
             var uv = new List<Vector2>();
