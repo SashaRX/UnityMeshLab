@@ -703,7 +703,7 @@ namespace SashaRX.UnityMeshLab
         // enclosed air, before the player's reach is known; where both sides hold such air (the wall's far side stands over the
         // same zone's floor) that was the side the cells' principal axis happened to point to: of the lights of one window some
         // looked into the room and some out of it, their room probes outside and no outer ones. With the reach known, an
-        // opening whose side the player does not get to, while getting to the other, is turned round. Glass is left: a pane
+        // opening on whose side the player does not stand, while standing on the other, is turned round. Glass is left: a pane
         // with a room on both sides is no opening (ClassifyOpening).
         private void FaceOpeningsToThePlayer(CancellationToken cancel)
         {
@@ -731,27 +731,30 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // Whether the player gets to the air in front of the opening on that side: within the reach of ClassifyOpening's own
-        // look, at the opening's middle height or under it down to the floor (a transom light stands over the player's head).
+        // Whether the player stands in front of the opening on that side: within the reach of ClassifyOpening's own look, a
+        // place the player gets to under the opening's middle, no lower than a sill's height under its bottom and with nothing
+        // between. Not the air the player's reach is carried up through: over an open gallery that air stands in front of
+        // every storey's windows up to the sky.
         private bool Reached(ProbeSpaceLeak leak, Vector3 side)
         {
             var grid = Grid;
+            float depth = leak.center.y - leak.bottom + SillBelow;
             for (int k = 2; k <= 12; k++)
             {
                 var point = leak.center + side * (k * grid.CellSize);
-                for (float down = 0f; down <= ReachBelow; down += grid.CellSize)
+                for (float down = 0f; down <= depth; down += grid.CellSize)
                 {
                     if (!grid.TryCell(point + Vector3.down * down, out int cell) || Blocked(cell))
                         break;
-                    if (Has(cell, ProbeCellStates.Reachable))
+                    if (Has(cell, ProbeCellStates.ReachableStanding))
                         return true;
                 }
             }
             return false;
         }
 
-        // How far under an opening's middle the player's air is looked for: a light over a tall window.
-        private const float ReachBelow = 2.5f;
+        // How far under an opening's bottom the floor the player stands on is looked for: a high sill.
+        private const float SillBelow = 1.5f;
 
         private bool RoomAlong(Vector3 center, Vector3 direction)
         {
