@@ -28,6 +28,8 @@ stays as it is; new interface code is written through the layer from the start.
 | `UiStatus` | A state as an icon (`Icon`), an icon and a line (`Line`), words in the state's colour (`Text`, a list's State column), a message that asks for action (`Message`), a few words that explain (`Note`), the key to a Scene view colour that is no state (`Swatch`, the colour from the tab's palette; `small` in a Scene view panel) |
 | `UiEmptyState` | What a tab shows with nothing to work on: what is missing, how to get it, a button when one click can |
 | `UiJob` | A long operation that never holds the editor: stages `InSlices` (main thread, a few steps a frame), `OnWorker` (a worker thread), `AtOnce` (one main-thread call), progress and Cancel in the strip |
+| `UiToolbar` | The controls of a toolbar over or under a view (the hub's canvas bars): `Button`, `Toggle`, `Pick` (one of several), `Popup`, `Bar` (a value dragged along a bar); each takes its tooltip and is found by the guide |
+| `UiLandmarks` | Where each control stands in the window now, by the words on it: what the guide points at and explains. The helpers of the layer mark what they draw; a tab calls `Mark` / `MarkLast` only for a control it draws by hand |
 | `UiLater` | Work put off until the current event is over, run at the editor's next update (`Run`, `RunOnce`, `Cancel`). Never `EditorApplication.delayCall` for work a user waits for: Unity holds it back while its window is not in focus |
 | `MeshLabTab` (`Editor/Framework/`) | The base of a tab: `IUvTool` with nothing to implement but the identity, the context, `Repaint`, `Later`, the window preferences, `Run(job)` and the busy gate the hub reads |
 
@@ -165,7 +167,10 @@ tab adds its id there; a test fails until it does.
 ## Words
 
 - Every field has a tooltip: what the setting does and what a larger or smaller value
-  costs. The explanation of a setting is never a box under it.
+  costs. The explanation of a setting is never a box under it. So does every button of a
+  toolbar: one word there is never enough.
+- Words are the reader's, not the code's: a UV island, never a shell or a chart; a stage
+  is named by what it makes, never by its algorithm.
 - A message box is for what the user has to act on: an error, a warning, a result
   out of date.
 - A button that cannot be pressed says why (`blockedBy`): "Tick a room first", not a
@@ -187,6 +192,18 @@ tab adds its id there; a test fails until it does.
   that order. What a list is ordered by is kept with the tab's preferences, under
   the column's title. A column of buttons has no title and does not order.
 - One primary action per screen, in the same place in every tab.
+- A tab stands in a group of the hub's first row (`HubTabGroups`: Model, Surface, Level),
+  in the order of the work, with its job in the reader's words ("Make LOD levels"): the
+  same words are its tooltip and its card on the Start tab. A new tab is added there.
+- The save buttons under the sidebar are the same on every tab and what they save is not:
+  a tab with a result of its own says what a save writes and what has to be done before
+  there is something to save (`IUvToolSave`).
+- Each tab has a page in the guide (`Documentation~/Guide/en` and `/ru`, one file name in
+  both), shown beside it: what it is for, the whole job in steps, a table of its controls
+  whose first column is the label in bold. A lesson (`lessons/`) walks through the job and
+  points at the controls. A label renamed, added or removed in code is changed on the page
+  in both languages in the same pull request; `Tools~/check_guide.py` (CI) holds the
+  labels, the links and the two languages together.
 - Steps that follow each other show their state (`UiState`) and what the next one is
   (`UiSteps`: ✓ done, ! with places to look at, ↻ made before the scene changed,
   … going on, · not made, ⏭ optional and left out).
