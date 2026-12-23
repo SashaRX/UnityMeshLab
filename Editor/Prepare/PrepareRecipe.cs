@@ -335,7 +335,8 @@ namespace SashaRX.UnityMeshLab
             return subjects.Any(s => s.Folder == folder && recipe.Matches(s.Name, s.Folder)) ? folder : null;
         }
 
-        internal const string SeveralFolders = "The selected models lie in several folders, and a recipe of their own is for one folder. Select the models of one folder.";
+        internal const string SeveralFolders = "The selected models lie in several folders, and none of these folders holds all the others (Assets itself does not count). "
+            + "A recipe of their own is for one folder and the folders inside it: select the models of one such folder.";
         internal const string SeveralRecipes = "The selected models take different recipes, and a recipe of their own is a copy of one. Select models that take one recipe.";
 
         /// <summary>

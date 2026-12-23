@@ -403,6 +403,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
         }
 
+        [Test]
+        public void WhenTheRootsColliderIsTakenForTheMesh_TheConsoleSaysWhyNoneWasMade()
+        {
+            Model(1);
+            var node = CollisionNode(ctx.LodGroup.transform, "Block0_COL");
+            var other = Object.Instantiate(node.GetComponent<MeshFilter>().sharedMesh);
+            other.name = "Block0_COL";
+            owned.Add(other);
+            ctx.LodGroup.gameObject.AddComponent<MeshCollider>().sharedMesh = other;
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("'Block0_COL' .* no collider made: the root's MeshCollider"));
+            CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());
+            Assert.AreEqual("No colliders were made. The Console says why", Words("collidersWords"));
+        }
+
         string Words(string field) => (string)typeof(CollisionMeshTool).GetField(field, Private).GetValue(tool);
 
         [Test]
@@ -414,6 +429,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollisionNode(rock, "Cube.001");
             Assert.IsNull(tool.MakeCollidersJob(), "there is nothing the button could do");
             StringAssert.StartsWith("2 meshes under Rock_COL are not named as collision", Words("unnamedWords"));
+            StringAssert.Contains("Give their objects, not only the meshes, names that end in _COL", Words("unnamedWords"), "the object's name is what is read");
 
             CollisionNode(ctx.LodGroup.transform, "Stone_COL");
             CollisionGenerateJobTests.RunToEnd(tool.MakeCollidersJob());

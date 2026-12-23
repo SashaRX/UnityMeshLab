@@ -29,7 +29,7 @@ The tab works on meshes that do not bend. A character with bones cannot be reduc
 What the tab says while there is no LODGroup:
 
 - "No LODGroup": the object has meshes. **Create LODGroup** puts the component on the object you selected. If no name has a level in it, all meshes become LOD0. If some have one, meshes named `_LOD1`, `_LOD2` go to their level, and a mesh of the same name without an ending to LOD0. Meshes that are switched off go in too and are switched on. A part with fewer levels than the others goes where the switch below the button says.
-- "LODs without a LODGroup": the objects right under the selected one, or the object and those of its name beside it, are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level. Switch on every one of these objects first: at the level of one that is off nothing is drawn.
+- "LODs without a LODGroup": the objects right under the selected one, or the object and those of its name beside it, are already named as levels. **Create LODGroup** puts the component on their parent, each object at its level. Meshes that are switched off go in too and are switched on.
 - "Several models with LODs": levels of more than one model stand below the object. Select an object of one of them, or make one LODGroup for all.
 - "No model selected": nothing with a mesh is selected.
 

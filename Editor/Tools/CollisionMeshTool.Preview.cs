@@ -343,7 +343,7 @@ namespace SashaRX.UnityMeshLab
             previewFailure = error.Message;
             // Not again for the same plan: the failure would only repeat.
             previewStoppedKey = PreviewKey();
-            UvtLog.Warn("[Collision] The preview of the parts failed: " + error.Message);
+            UvtLog.Warn("[Collision] The preview of the parts failed: " + error.Message + (error.InnerException != null ? " " + error.InnerException.Message : ""));
         }
 
         /// <summary>The run under way stops: its worker at its next look at the cancel. What is shown stays.</summary>

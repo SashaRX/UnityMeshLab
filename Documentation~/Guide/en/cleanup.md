@@ -65,7 +65,8 @@ The fold **Hierarchy** has two rows. **Scene** looks at the LODGroup and the nam
 
 Lines of **Scene** you will meet most often:
 
-- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it.": the object is left over. How to keep it is written below. When the LODGroup has no mesh for that LOD of the part yet, the line starts without its tick: leave it so, and the fix of the line about the LODGroup's levels puts the object into its own. A line with no place for a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
+- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it.": the object is left over. How to keep it is written below. A line with no place for a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
+- "Fix puts it into its level with the LODGroup's own line, and deletes it only with a tick here.": the LODGroup has no mesh for this LOD of the part yet. The line starts without its tick: leave it so. The LODGroup's own line is the next one of this list, and it keeps its tick.
 - "the LODGroup's levels are not what the _LOD names say": the fix sorts the objects by their names. "the distances stay" while the number of levels does, else the fix "sets new distances": 50, 25, 12.5 % and so on, and the model is hidden only below 1 % of the screen.
 - "the object with the LODGroup draws a mesh itself, which no level hides": the fix moves that mesh into a new object with `_LOD0` in its name, shows it at LOD0 alone and fills the levels by the names. The other objects keep their names. Take the tick off if this mesh is to be seen at every distance.
 - "has a collision mesh and no collider": the fix adds a MeshCollider.

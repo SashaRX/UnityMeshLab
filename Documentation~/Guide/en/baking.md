@@ -59,7 +59,7 @@ Judge it in Unity's Scene view: the preview stands there, not in the view inside
 - The shading is spotty: take more **Rays**, or raise **Smooth Along Surface**.
 - The bottom is dark, but the object hangs or stands on a wall: turn **Ground Plane** off.
 - Whole faces are black beside open ones: raise **Fix Black Faces**.
-- To see the other levels, press **LOD1** and so on over the view: the Scene view follows.
+- To see the other levels, press **LOD1** and so on over the canvas: the Scene view follows.
 
 When you change a setting of the box Bake, the result says "The settings changed since this bake: bake again to use them." The settings under Adjust work at once.
 

@@ -209,7 +209,7 @@ The colours on the model, named under the settings too:
 | **Rename** | Renames the picked node. A mesh that has the name of its node is renamed with it. Off for the top row. |
 | **Delete** | Takes the picked nodes out of the tree with all that is below them. A new empty node gives back the nodes you dragged into it. Off for the top row. |
 | **Restore** | Beside a deleted node: puts it back where it stood. |
-| **Undo Edit** | Takes back the last edit of the tree, up to 100 of them. It still can after you showed another model, closed the window or scripts compiled, until Unity is closed. In a model of more than 200 nodes fewer steps are left after that: 40 with 500 nodes, 10 with 2,000. Older edits are taken back only by **Revert**, all at once. |
+| **Undo Edit** | Takes back the last edit of the tree, up to 100 of them. It still can after you showed another model, closed the window or scripts compiled, until Unity is closed. In a model of more than 200 nodes fewer steps are left after that: 40 with 500 nodes, 10 with 2,000, none with more than 20,000. Older edits are taken back only by **Revert**, all at once. |
 | **Revert** | Drops all edits that are not written. Undo Edit brings them back. |
 | **Apply Names & Hierarchy** | Writes all edits into the FBX and changes the scenes and prefabs that use the model to fit. It does not ask first, and it saves the open scenes that hold the model. |
 

@@ -74,7 +74,7 @@ A file that was written is not brought back by Ctrl+Z:
 
 ## "Mesh Lab's library for this system is missing …"
 
-Some work is done by libraries that come with the package, in its folder `Plugins`. The message comes when one of them is not there or belongs to another version of the package. [Collision](collision.md) says it as "Collision native plugin unavailable".
+Some work is done by libraries that come with the package, in its folder `Plugins`. The message comes when one of them is not there or belongs to another version of the package.
 
 - Update Mesh Lab in the Package Manager, then restart Unity: a library that is loaded cannot be replaced.
 - Still the same: remove the package in the Package Manager and add it again.

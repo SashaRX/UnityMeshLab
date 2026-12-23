@@ -337,6 +337,7 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.EndsWith("; by voxels: 2 groups, of more separate pieces than Max Hulls", CollisionReport.Engines(node));
             node.coacdUnavailable = true;
             StringAssert.Contains("every group of pieces was cut by voxels", CollisionReport.Engines(node));
+            StringAssert.EndsWith(NativeLibraryWords.Update, CollisionReport.Engines(node), "what to do about it");
         }
 
         [Test]

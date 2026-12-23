@@ -310,6 +310,7 @@ When the model is exported again from Blender, Maya or 3ds Max, the new file has
 - **"Auto gives it no collider: it is 3% of the model's size, and parts under 4% are skipped."** Lower **Skip Parts (% of model)**, or name a method for the part.
 - **Grey shapes cover the model in the scene after the save.** They are the collision meshes. **Make Colliders** stops them from being drawn.
 - **"1 mesh under Rock_COL is not named as collision, so it gets no collider…"** Make Colliders goes by the names of the objects. In Blender, Maya or 3ds Max give the object with this mesh a name that ends in _COL, and export the model again.
+- **"No colliders were made. The Console says why".** The Console names the collision mesh and the reason. Most often the model's root already has a Mesh Collider with another mesh of the same name, for example from an older file. It counts as the collider of this mesh, so none is made. Delete that Mesh Collider in the Inspector and press **Make Colliders** again.
 - **The save buttons are off.** The line under them says why: "Nothing to save yet: press Generate", or "The settings changed: press Generate first".
 - **"Changed since Generate. Press Generate to keep this version for the save."** What you see is newer than what would be saved.
 - **"'X' comes from no FBX file: its collision can be made and looked at here, but not saved."** The mesh was made in Unity or came from a file of another kind. The save buttons are off for it. Export it as FBX first.

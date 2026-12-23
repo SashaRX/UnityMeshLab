@@ -93,7 +93,7 @@ The recipe a project starts with is for things that stand still: it marks the pr
 2. Under **9 Prefab** turn off **Static**. A prefab that is Static already stays so: clear the mark in its Inspector.
 3. For models without collision turn on **7 Collision** and set **Kind of Object** to Dynamic Prop (several lumps: a chair, a cart) or Dynamic Simple (one lump: a crate, a can). Both make convex shapes.
 
-The button is there when every selected model has a recipe and that recipe goes by the name alone. It is off when the models lie in several folders or take different recipes, and its tooltip says which: select the models of one folder that take one recipe. A folder that holds one of the models counts together with the folders inside it. Models that lie straight in `Assets` need a folder first. If their recipe names a folder itself, do it by hand: **Edit Recipes…**, **Add Recipe**, write the folder of the moving models into **Folder**, and put the recipe above the general one with **↑**, or the general one takes the models first.
+The button is there when every selected model has a recipe and at least one of these recipes goes by the name alone. It is off when the models lie in several folders or take different recipes, and its tooltip says which: select the models of one folder that take one recipe. A folder that holds one of the models counts together with the folders inside it. Models that lie straight in `Assets` need a folder first. If their recipe names a folder itself, do it by hand: **Edit Recipes…**, **Add Recipe**, write the folder of the moving models into **Folder**, and put the recipe above the general one with **↑**, or the general one takes the models first.
 
 A model that brings its own `_COL` mesh keeps it. Make a convex one in [Collision](collision.md).
 
@@ -161,7 +161,7 @@ The box stands here only after a new export took LODs or collision away.
 |---|---|
 | **Selected** | The models, prefabs and scene objects the buttons work on, each with its recipe on the right. Six are listed, the rest counted. Click a name to find it. The pointer on the recipe tells why it was chosen. |
 | **Add a Recipe for This Folder…** | Adds a recipe for every model in the folder and below it, and opens it in Project Settings. Changes no model. Shown when a model takes no recipe. |
-| **A Recipe of Their Own for This Folder…** | For models that need other steps than the rest, such as things that move. Copies their recipe for the folder and below it, puts the copy above the old one and opens it in Project Settings. Changes no model. Shown when every selected model has a recipe and that recipe names no folder. Off when the models lie in several folders or take different recipes. |
+| **A Recipe of Their Own for This Folder…** | For models that need other steps than the rest, such as things that move. Copies their recipe for the folder and below it, puts the copy above the old one and opens it in Project Settings. Changes no model. Shown when every selected model has a recipe and at least one of these recipes names no folder. Off when the models take different recipes, or lie in several folders none of which holds all the others. |
 
 ### Steps
 

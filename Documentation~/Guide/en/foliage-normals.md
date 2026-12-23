@@ -211,7 +211,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 
 | Control | What it does |
 |---|---|
-| **3D View** | What the view in the middle shows. Nothing here changes the result. |
+| **3D View** | What the canvas in the middle shows. Nothing here changes the result. |
 | **Show stage** | The model, its painted leaves, or what a stage made. |
 | **LOD** | The level shown. The new normals go to every level. |
 | **Normal directions** | A line along some of the normals: cyan the old ones, yellow the new ones. |
@@ -240,7 +240,7 @@ Select another plant while a result is not saved, and the tab stays on the first
 - "Oak.fbx takes no normals from the file (Normals = Calculate), so new ones saved there would not be seen.": select the FBX in the Project window, set Normals to Import in the Inspector, and apply.
 - "Oak.fbx is imported without tangents (Tangents = None).": turn **Recalculate tangents** off, or choose another Tangents setting for the file.
 - "'Oak' is a copy in this scene, not the mesh of a model, so its normals cannot be saved into an FBX.": work on the plant as it comes from its file. **Apply to Scene** works without it. If it goes on "An earlier Apply to Scene made it", the scene was saved with the new normals on it: put the model's own mesh back into the Mesh Filter in the Inspector.
-- "Oak.fbx could not be written or imported (the Console says why), so nothing is saved: every file is as it was before.": fix what the Console names and save again. If **Overwrite FBX** is off, press **Make Leaf Normals** first. If the message says that the save could not be taken back from a file, that file holds the new normals: reimport it once the cause is fixed.
+- "Oak.fbx could not be written or imported (the Console says why), so nothing is saved: every file is as it was before.": fix what the Console names and save again. If the message goes on "The result was dropped", press **Make Leaf Normals** again before that. If the message says that the save could not be taken back from a file, that file holds the new normals: reimport it once the cause is fixed.
 - "Settings changed since these normals were made: press Make Leaf Normals again.": or set the value back, and the result counts again.
 - "The plant changed, so its new normals no longer fit it and were dropped.": it was moved or edited. Make them again, and save before you move it.
 - "… more are too far from the shape and keep their normals": raise **Farthest distance**, or set it to 0.

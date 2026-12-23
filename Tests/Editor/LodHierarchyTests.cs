@@ -827,6 +827,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void CreateFromSiblingsSwitchesOnTheLodsThatAreOff()
+        {
+            var parent = Node("Desk", null);
+            var near = Node("Desk_LOD0", parent.transform, Tris(3));
+            var far = Node("Desk_LOD1", parent.transform);
+            var farTop = Node("Top", far.transform, Tris(2)).GetComponent<Renderer>();
+            var farLeg = Node("Leg", far.transform, Tris(1)).GetComponent<Renderer>();
+            farLeg.enabled = false;
+            var hull = Node("Desk_COL", far.transform, Tris(1));
+            hull.SetActive(false);
+            far.SetActive(false);
+
+            var lods = LodHierarchy.CreateFromSiblings(LodGroupUtility.FindLodSiblings(parent)).GetLODs();
+
+            CollectionAssert.AreEqual(new[] { near.GetComponent<Renderer>() }, lods[0].renderers);
+            CollectionAssert.AreEquivalent(new[] { farTop, farLeg }, lods[1].renderers, "no empty level, and no collision mesh in it");
+            Assert.IsTrue(far.activeSelf && farLeg.enabled, "what goes in is drawn");
+            Assert.IsFalse(hull.activeSelf, "a collision mesh stays as it is");
+        }
+
+        [Test]
         public void CompactDropsNullRenderersAndOptionallyEmptySlots()
         {
             var root = Node("Chair", null);

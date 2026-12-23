@@ -7,7 +7,7 @@ Open it with **Tools > Mesh Lab > Open Mesh Lab**. If you have never used it, ta
 
 ## What the window works on
 
-Most tabs work on the object selected in the **Hierarchy**: a mesh, or a LODGroup with its meshes. The window shows that model until you select another one. A click on something without a mesh (a light, a camera) changes nothing.
+Most tabs work on the object selected in the **Hierarchy**: a mesh, or a LODGroup with its meshes. The window shows that model until you select another one. A click on something without a mesh (a light, a camera) changes nothing. A character whose meshes all move with bones takes the place of the old model too, but most tabs do not work on it, and some say so: "… has only skinned meshes".
 
 An object with several meshes under it and no LODGroup is not shown at once. The tab says what it needs, often as a button that takes all the meshes, like **Check These N Meshes** in Cleanup.
 

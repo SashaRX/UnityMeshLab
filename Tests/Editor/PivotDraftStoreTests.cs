@@ -94,5 +94,19 @@ namespace SashaRX.UnityMeshLab.Tests
             PivotDraftStore.Keep(Door, Tree(Nodes), 0, Edited(), steps);
             CollectionAssert.AreEqual(new[] { "Step3", "Step4" }, PivotDraftStore.Before(Door).Select(s => s.names[0]), "the newest, in their order");
         }
+
+        [Test]
+        public void OfATreeTooLargeForOneStepNoneIsKept_AndUndoEditSaysSo()
+        {
+            const int nodes = PivotDraftStore.KeptNodes + 1;
+            var step = new PivotHierarchyDraft.Saved();
+            step.names.AddRange(Enumerable.Repeat("Node", nodes));
+            PivotDraftStore.Keep(Door, Tree(Nodes), 0, Edited(), new[] { step });
+            Assert.IsEmpty(PivotDraftStore.Before(Door));
+
+            StringAssert.StartsWith("A model of more than 20,000 nodes keeps no steps", PivotTool.NoStepLeft(true, nodes));
+            StringAssert.StartsWith("The edits left are too far back", PivotTool.NoStepLeft(true, PivotDraftStore.KeptNodes));
+            Assert.AreEqual("No edit to take back", PivotTool.NoStepLeft(false, nodes));
+        }
     }
 }

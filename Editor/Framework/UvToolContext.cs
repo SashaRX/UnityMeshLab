@@ -670,7 +670,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A collision object by its own name or by a collision node it hangs under ("Door_COL/Hull1").
-        static bool UnderCollisionNode(Transform node, Transform root)
+        internal static bool UnderCollisionNode(Transform node, Transform root)
         {
             for (var t = node; t; t = t.parent)
             {

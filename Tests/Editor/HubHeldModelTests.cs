@@ -139,6 +139,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(Field("heldWords"));
         }
 
+        // Only meshes that move with bones and no LODGroup: the tabs say so of it, where the old model stayed without a word.
+        [Test]
+        public void ACharacterIsAnotherModel()
+        {
+            var hero = new GameObject("Hero");
+            owned.Add(hero);
+            var body = new GameObject("Body");
+            body.transform.SetParent(hero.transform);
+            body.AddComponent<SkinnedMeshRenderer>();
+
+            holder.Unsaved = "a bake";
+            Select(hero);
+            Assert.AreSame(crate, Shown);
+            Assert.AreEqual("a bake (Holder)", Field("heldWords"), "Unsaved work holds it back as any other model");
+
+            holder.Unsaved = null;
+            Call("FollowHeldModel");
+            Assert.IsEmpty(ctx.MeshEntries, "The old model is gone");
+            Assert.IsNull(Field("onlyMeshesBelow"), "No click on one of its meshes brings the save buttons");
+            Select(crate);
+            Assert.AreSame(crate, Shown);
+        }
+
         [Test]
         public void SavedWorkLetsTheWindowGoOn()
         {

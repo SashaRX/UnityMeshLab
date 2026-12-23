@@ -27,7 +27,7 @@ The two rows under it get a mark: ✓ nothing is wrong, **!** worth a look, ✗ 
 ## Read a line before you fix it
 <!-- step tab=cleanup target="Hierarchy > Scene" done=next -->
 
-Each line says two things: what is wrong, and what **Fix** will do. For example: "Crate_LOD2: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
+Each line says two things: what is wrong, and what **Fix** will do. For example, of a second object named `Crate_LOD1`: "Crate_LOD1: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
 
 The tick before a line means that **Fix** will take it. If you want to keep that object, take the tick off. A line that starts without its tick is about a LOD the LODGroup has no mesh for yet: leave it so. A line with no place for a tick has no repair here.
 
