@@ -293,7 +293,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (dark.Count == 0)
             {
-                UiStatus.Line(UiState.Ok, $"No dark probes among {measured.Count}: none is black, none is more than {state.darkTimes:0.#} times darker than its "
+                UiStatus.Line(UiState.Ok, $"No dark probes among {measured.Count}: none is black, none is more than {UiNumber.Of(state.darkTimes, "0.#")} times darker than its "
                     + "neighbours.");
                 return;
             }
@@ -375,9 +375,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 string owner = finding.group == null ? "no group of the scene has this probe (removed after the bake?)"
-                    : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {finding.shift * 1000f:0} mm since the bake" : "");
+                    : $"{finding.group.name} #{finding.groupIndex}" + (finding.shift > .001f ? $", moved {UiNumber.Of(finding.shift * 1000f, "0")} mm since the bake" : "");
                 string room = darkRoom == null ? finding.room.label + ", " : "";
-                EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {finding.luminance:0.0000}, median of the neighbours {finding.neighbours:0.0000}"),
+                EditorGUILayout.LabelField(new GUIContent($"{room}{finding.reason}: {owner}", $"Luminance {UiNumber.Of(finding.luminance, "0.0000")}, median of the neighbours {UiNumber.Of(finding.neighbours, "0.0000")}"),
                     EditorStyles.miniLabel);
                 if (UiActions.Row("Show", "Frame the probe in the Scene view: its mark is drawn over the model it is in. A probe the draft holds is selected in it.",
                         UiTheme.RowButtonWidth))

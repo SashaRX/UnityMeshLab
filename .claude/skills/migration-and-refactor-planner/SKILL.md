@@ -58,6 +58,8 @@ The sidecar `_uv2data.asset` and the project settings outlive every version. Rul
 
 The C++ or Rust signature, its `DllImport` and the struct layouts change in one pull request. The binaries are built after the push, so between the two the managed side meets a library without the new export: it has to fall back, not fail. That is the state of a platform with no binary anyway.
 
+An export whose signature or structs change takes a new name, or a version export asked before the first call (`meshLabRemeshVersion` in `Editor/Remesh/RemeshNative.cs`). Under its old name the old library still answers, reads the arguments wrongly and can take Unity down: nothing falls back.
+
 ## Further reading
 
 - `unity-package-architect/SKILL.md`

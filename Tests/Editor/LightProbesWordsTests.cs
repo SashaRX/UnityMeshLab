@@ -3,6 +3,7 @@
 // pipeline's Light Probe System.
 
 using System;
+using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -52,6 +53,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ARunSaysItsStageAsASentence()
+        {
+            const string rest = ". The editor is not blocked; Cancel stops it.";
+            Assert.AreEqual("Reading the triangles" + rest, LightProbesTool.StageWords(null, ProbeRun.TrianglesStage));
+            Assert.AreEqual("Preparing" + rest, LightProbesTool.StageWords("", null));
+            Assert.AreEqual("Room 3 of 12 (hall_01): placing probes" + rest, LightProbesTool.StageWords("room 3 of 12 (hall_01)", "placing probes"),
+                "the room's own name stays as it is");
+        }
+
+        [Test]
+        public void ADraftsFaultIsCountedInWords()
+        {
+            Assert.AreEqual("1 duplicate", LightProbesTool.IssueWords(ProbeDraftIssueKind.Duplicate, 1));
+            Assert.AreEqual("3 duplicates", LightProbesTool.IssueWords(ProbeDraftIssueKind.Duplicate, 3));
+            Assert.AreEqual("1 where the player cannot be", LightProbesTool.IssueWords(ProbeDraftIssueKind.Unreachable, 1));
+        }
+
+        [Test]
         public void CalculateNamesTheRoomsItFindsByItself()
         {
             Assert.AreEqual("Calculate 3 Rooms + Open Ground", LightProbesTool.CalculateLabel(3, true));
@@ -68,6 +87,16 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Calculates the 2 ticked rooms and the rooms found that the list does not have", ticked);
             StringAssert.DoesNotContain("turn off", ticked);
             StringAssert.StartsWith("Calculates the 2 ticked rooms, then the open ground", LightProbesTool.CalculateWords(2, false, false, ground));
+        }
+
+        // The guide knows the button by one name whatever its words are: the tab's page tells about it under that name.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheGuidesPageTellsAboutTheCalculateButton(bool russian)
+        {
+            string package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(LightProbesTool).Assembly).resolvedPath;
+            var book = GuideLibrary.Read(Path.Combine(package, GuideLibrary.Folder), russian ? GuideLanguage.Russian : GuideLanguage.English);
+            CollectionAssert.Contains(book.OfTab("light_probes").Controls.Keys, UiLandmarks.Key(LightProbesTool.CalculateFound));
         }
 
         [Test]

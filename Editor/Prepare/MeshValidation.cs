@@ -449,7 +449,7 @@ namespace SashaRX.UnityMeshLab
         }
 
 
-        internal static string Plural(int count, string one, string many) => $"{count} {(count == 1 ? one : many)}";
+        internal static string Plural(int count, string one, string many) => $"{UiNumber.Count(count)} {(count == 1 ? one : many)}";
 
         // A report reads the same on every machine: a decimal point whatever the system's culture
         // (a decimal comma next to the commas of a list reads as more values).

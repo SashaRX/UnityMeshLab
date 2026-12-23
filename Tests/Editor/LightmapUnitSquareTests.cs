@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var outside = new[] {new Vector2(0f, 0f), new Vector2(1.1f, .2f), new Vector2(.5f, -.3f)};
             var refusal = Assert.Throws<InvalidOperationException>(() => UvTransferWorkflow.RequireOwnUv2InsideUnit(outside, "'Seat' LOD0", 256));
             StringAssert.Contains("'Seat' LOD0", refusal.Message);
-            StringAssert.Contains($"U {0f:F3}..{1.1f:F3}, V {-.3f:F3}..{.2f:F3}; 2 vertices, up to {76.8f:F1} px at 256 px", refusal.Message);
+            StringAssert.Contains("U 0.000..1.100, V -0.300..0.200; 2 vertices, up to 76.8 px at 256 px", refusal.Message);
             StringAssert.Contains("Switch Repack Islands on", refusal.Message);
             CollectionAssert.AreEqual(new[] {new Vector2(0f, 0f), new Vector2(1.1f, .2f), new Vector2(.5f, -.3f)}, outside, "the check reads only");
         }

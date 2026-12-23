@@ -90,7 +90,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Line(UiState.Ok, "No rooms: no covered place with walls outside the rooms of the list.");
                 return;
             }
-            UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {rooms.Sum(room => room.Area):0} m² in all.", FoundRoomsSceneHelp);
+            UiStatus.Line(UiState.Ok, $"{MeshValidation.Plural(rooms.Count, "room", "rooms")}, {UiNumber.Of(rooms.Sum(room => room.Area), "0")} m² in all.", FoundRoomsSceneHelp);
             DrawZoneSummary(rooms);
             if (foundRoomPicked >= rooms.Count)
                 foundRoomPicked = -1;
@@ -102,7 +102,7 @@ namespace SashaRX.UnityMeshLab
                 using (UiList.Row(i == foundRoomPicked, focused))
                 {
                     UiStatus.Swatch(ProbePalette.FoundRoom(i), "", "The outline of the room's floor in the Scene view is in this colour");
-                    var words = new GUIContent($"{FoundRoomTitle(i)}: {room.Area:0} m², floor at {room.Box.min.y + new ProbeRoomFinderSettings().WallMargin:0.0} m",
+                    var words = new GUIContent($"{FoundRoomTitle(i)}: {UiNumber.Of(room.Area, "0")} m², floor at {UiNumber.Of(room.Box.min.y + new ProbeRoomFinderSettings().WallMargin, "0.0")} m",
                         "Pick the room: it is drawn over the others in the Scene view, the rest faint");
                     if (GUILayout.Button(words, EditorStyles.label, GUILayout.ExpandWidth(true)))
                     {
@@ -221,7 +221,7 @@ namespace SashaRX.UnityMeshLab
                 + (over > 0 ? $", {over} of them over several." : "."),
                 "Found over several named rooms: no wall stands between those (an open doorway, a stair between floors), or one's box reaches over another's");
             if (fresh > 0)
-                UiStatus.Line(UiState.Warning, $"New rooms, in no named room: {fresh}, {rooms.Where((room, i) => foundRoomZones[i].zone == null).Sum(room => room.Area):0} m².",
+                UiStatus.Line(UiState.Warning, $"New rooms, in no named room: {fresh}, {UiNumber.Of(rooms.Where((room, i) => foundRoomZones[i].zone == null).Sum(room => room.Area), "0")} m².",
                     "Covered places with walls no named room holds: a room without a name yet, or a stall, a truck, a deep arcade");
             if (zoneGroups != null && zoneGroups.Count > 0)
                 UiStatus.Note($"Taken as groups, not rooms (their box holds other named rooms): {string.Join(", ", zoneGroups)}.");
@@ -281,14 +281,14 @@ namespace SashaRX.UnityMeshLab
                 spaceReadScene = scene;
                 if (calculate)
                 {
-                    SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
+                    SetStatus($"Where the player can be: read in {UiNumber.Of(seconds, "0.0")} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
                     var calculated = calculatedRooms;
                     calculateWaits = true;
                     Later(() => FindRoomsThenCalculate(calculated));
                 }
                 else
                 {
-                    SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms are looked for in it. No probe was placed.", false);
+                    SetStatus($"Where the player can be: read in {UiNumber.Of(seconds, "0.0")} s. Now the rooms are looked for in it. No probe was placed.", false);
                     state.step = (int)Step.Areas;
                     calculateWaits = true;
                     Later(() => FindRoomsThenCalculate(null));
@@ -592,7 +592,7 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
                 var at = new Vector3(labelled.center.x, labelled.center.y - labelled.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
-                Handles.Label(at, $"{FoundRoomTitle(i)} · {room.Area:0} m²", FoundRoomLabel);
+                Handles.Label(at, $"{FoundRoomTitle(i)} · {UiNumber.Of(room.Area, "0")} m²", FoundRoomLabel);
             }
         }
     }

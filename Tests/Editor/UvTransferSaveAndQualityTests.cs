@@ -70,6 +70,9 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Crate.fbx", UvTransferWorkflow.SaveWords(false, "Crate.fbx"));
             StringAssert.Contains("The FBX is not changed", UvTransferWorkflow.SaveWords(true, "Crate_uv2data.asset"));
             StringAssert.Contains("no FBX", UvTransferWorkflow.SaveWords(false, null));
+            foreach (bool sidecar in new[] { false, true })
+                StringAssert.StartsWith("Goes into Crate", UvTransferWorkflow.SaveWords(sidecar, sidecar ? "Crate_uv2data.asset" : "Crate.fbx"),
+                    "it stands there before the save too: never a report that the file was written");
 
             var at = new DateTime(2026, 1, 2, 14, 32, 0);
             Assert.AreEqual("UV2 written into Crate.fbx, 14:32.", UvTransferWorkflow.SavedWords(false, false, "Crate.fbx", at));
@@ -404,6 +407,36 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // ── Whether it is good for a bake ──
+
+        [Test]
+        public void AModelOfOneLevelHasNoOtherLodsToCheck()
+        {
+            var context = new UvToolContext();
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0, originalMesh = NewMesh("Crate_LOD0") });
+            var workflow = Workflow(context);
+            bool None() => (bool)typeof(UvTransferWorkflow).GetProperty("NoOtherLods", Private).GetValue(workflow);
+            Assert.IsTrue(None(), "a LODGroup of one level: nothing will ever be laid on another");
+
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 1, originalMesh = NewMesh("Crate_LOD1"), include = false });
+            Assert.IsFalse(None(), "a level without a tick is there all the same");
+        }
+
+        [Test]
+        public void AResultWithoutOtherLodsIsNotSentBackToSetupForAMeshThatGotNone()
+        {
+            var context = new UvToolContext();
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0, originalMesh = NewMesh("Crate"), repackedMesh = NewMesh("Crate_repack") });
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0, originalMesh = NewMesh("Lid without a texture UV") });
+            var workflow = Workflow(context);
+            bool Missing() => (bool)typeof(UvTransferWorkflow).GetProperty("SourceMissing", Private).GetValue(workflow);
+            Assert.IsTrue(Missing(), "no result: the page says where one is made");
+
+            context.HasRepack = true;
+            Assert.IsFalse(Missing(), "a result to save is not called missing");
+
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 1, originalMesh = NewMesh("Crate_LOD1") });
+            Assert.IsTrue(Missing(), "another LOD takes the layout of every mesh of the source LOD");
+        }
 
         static MeshEntry Checked(TransferValidator.ValidationReport report, int vertices = 100, int placed = 100) => new MeshEntry
         {

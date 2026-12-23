@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -20,6 +21,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(ProbeClass.Fill, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.Coverage));
             Assert.AreEqual(ProbeClass.Manual, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.Manual));
             Assert.AreEqual(ProbeClass.Moving, ProbeResultSummary.ClassOf(ProbeCandidatePurpose.MovingCentre));
+        }
+
+        // The line on the whole set names what was found and nothing else: a row of zeros reads as a list of faults.
+        [Test]
+        public void TheLineOnTheWholeSetNamesOnlyWhatWasFound()
+        {
+            var report = new ProbeQualityReport { Probes = 2480, Players = 698, PlayersOutside = 9, Objects = 40, ClosePairs = 1 };
+            Assert.AreEqual("The whole set as Unity will blend it, 2,480 probes: of 698 places of the player 9 outside the probes; "
+                + "1 pair of probes closer than 0.6 m.", ProbeResultSummary.Quality(report));
+
+            report = new ProbeQualityReport { Probes = 8, Players = 698, PlayersOutside = 9, PlayersLeaking = 2, Objects = 40, ObjectsLeaking = 1, ProbesInColliders = 1 };
+            Assert.AreEqual("The whole set as Unity will blend it, 8 probes: of 698 places of the player 9 outside the probes and 2 with light from "
+                + "behind a wall; of 40 objects lit by the probes 1 with light from behind a wall; 1 probe in colliders.", ProbeResultSummary.Quality(report));
+
+            Assert.AreEqual("The draft as Unity will blend it, 8 probes: nothing to mend at 698 places of the player and 40 objects lit by the probes.",
+                ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, Players = 698, Objects = 40 }, ProbeResultSummary.DraftSet));
+
+            // Pairs put so on purpose are no fault: nearly every level with a door has them.
+            StringAssert.Contains(": nothing to mend at 698 places of the player and 40 objects lit by the probes; 0 pairs",
+                ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, Players = 698, Objects = 40, OpeningPairs = 3 }));
+            StringAssert.DoesNotContain("nothing to mend", ProbeResultSummary.Quality(new ProbeQualityReport { Probes = 8, ClosePairs = 1, OpeningPairs = 3 }));
         }
 
         // The mark beside a change of a set: the same number of receivers with a problem is not the same problems.
@@ -146,6 +168,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(new[] { "Area_B", "Area_C" }, notes.Select(note => note.room).ToArray());
             StringAssert.Contains("nowhere to stand", notes[0].note);
             StringAssert.Contains("fewer than four", notes[1].note);
+            Assert.IsTrue(notes.All(note => note.at == null), "a run room by room keeps no room's box");
+        }
+
+        // A closed-off room is found by the tab itself, so the remark says what it is about and where it is.
+        [Test]
+        public void ARoomWithNowhereToStandSaysWhatToDoAndWhereItIs()
+        {
+            ProbeSpaceZone Zone(string name, float x, bool stands, bool floor = true) => new ProbeSpaceZone
+                { name = name, selected = true, bounds = new Bounds(new Vector3(x, 1f, 0f), Vector3.one * 2f), hasFreeSeed = floor, hasReachSeed = stands };
+            var scene = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var result = new ProbeRunResult { Analysis = space };
+            space.Exits.Clear();
+            space.Zones.Clear();
+            space.Zones.AddRange(new[] { Zone("Area_A", 0f, false), Zone("Area_B", 5f, true), Zone("Area_C", 10f, false), Zone("Area_D", 15f, false, false) });
+            result.Candidates.Add(Probe(ProbeCandidatePurpose.Corner, zone: "Area_C"));
+
+            var notes = ProbeResultSummary.RoomNotes(result);
+
+            Assert.AreEqual(new[] { "Area_A", "Area_B", "Area_C", "Area_D" }, notes.Select(note => note.room).ToArray());
+            StringAssert.StartsWith("no probes: no place for the player to stand", notes[0].note);
+            StringAssert.Contains("needs a collider", notes[0].note);
+            StringAssert.StartsWith("fewer than four probes", notes[1].note);
+            StringAssert.StartsWith("1 probe: no place", notes[2].note);
+            StringAssert.StartsWith("no probes: no drawn floor", notes[3].note);
+            StringAssert.DoesNotContain("collider", notes[3].note, "a collider does not bring back a floor that is not there");
+            Assert.AreEqual(new Vector3(0f, 1f, 0f), notes[0].at);
+            Assert.AreEqual(new Vector3(10f, 1f, 0f), notes[2].at);
         }
 
         private static ProbeCandidate Probe(ProbeCandidatePurpose purpose, ProbeCandidateStatus status = ProbeCandidateStatus.Accepted, string zone = "Area_A") =>

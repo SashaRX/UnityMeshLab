@@ -80,7 +80,7 @@ The tree **Parts** lists the objects of the model that have a mesh. A row does a
 
 1. Click the part in the Scene view, or its row. Its collider keeps its colour, the others fade.
 2. Choose a **Method** in the box under the tree.
-3. Watch the lines, and the words after the name in the row: "Proxy: proxy, 312 tris".
+3. Watch the lines, and the words after the name in the row: "Proxy: 312 tris".
 4. Press **Generate** and save again.
 
 Ctrl+Z takes a change back. **Reset to As Above** drops everything the row sets.
@@ -177,8 +177,8 @@ What Mesh Lab made itself needs no care: the next save puts the new collision in
 | Control | What it does |
 |---|---|
 | **Parts** | The objects of the model that have a mesh, the model itself first. After a name: its method and what that came to. A bold name has settings of its own. The eye hides an object in the Scene view. A long tree has a search field over it. |
-| **Fine-tuning** | Settings that rarely change. "(changed)" after the title means that a value is not the default. Several parts of the tab have such a fold. |
-| **Defaults** | Puts the settings of this Fine-tuning back to their defaults. |
+| **Fine-tuning** | Settings that rarely change. "(changed)" after the title means that a value is not the default, or not the one your kind of object sets. Several parts of the tab have such a fold. |
+| **Defaults** | Puts the settings of this Fine-tuning back to their defaults. For the whole model these are the values of the kind of object you chose. |
 | **Model Max Triangles** | The most triangles of all colliders together; 0 (default) is no limit. Over it the parts made as a Proxy are made looser, up to 1.75 times their tolerance. Other methods count as they are. If the model cannot meet the limit, the result says so. |
 
 Once you have clicked a row, the arrow keys, Page Up, Page Down, Home and End work as in the Hierarchy, and F shows the object in the Scene view. A click on the eye hides the object with all below it. With Alt it hides the object alone.
@@ -264,7 +264,7 @@ The settings of Cut into Convex Pieces. The first three buttons set all the othe
 
 | Control | What it does |
 |---|---|
-| **Result** | What Generate made, a line for each part: its kind, its triangles before and after, and under it how far it stands from the model ("Fit: at most 2.1 cm"). |
+| **Result** | What Generate made, a line for each part: its kind, its triangles before and after, and under it how far it stands from the model ("Fit: at most 2.1 cm (1.4% of the size), 4 mm on average"). Go by the average and by the lines on the model: the largest distance can lie inside the model, where nothing touches the collider. |
 | **Shape analysis** | After Cut into Convex Pieces: which groups became boxes or outlines and how closely they fit. |
 | **Copy Report** | Copies the lines of the result as text, for a message or a task. |
 | **Clear Result** | Drops the meshes Generate made. The scene and the FBX are not touched. |

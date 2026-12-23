@@ -16,6 +16,22 @@ namespace SashaRX.UnityMeshLab
         static readonly Dictionary<object, Action<Renderer, List<PreviewSafetyGuard.MaterialLayer>>> materialLayers =
             new Dictionary<object, Action<Renderer, List<PreviewSafetyGuard.MaterialLayer>>>();
 
+        /// <summary>
+        /// The mesh a preview put into the entry's MeshFilter over <paramref name="own"/>, the mesh the window shows for it:
+        /// the same surface with the preview's colours (Baking's result). Null while no preview stands there, or for a mesh
+        /// whose submeshes are others: its materials would fall on the wrong ones.
+        /// </summary>
+        internal static Mesh Worn(MeshEntry entry, Mesh own)
+        {
+            if (restores.Count == 0 || !own || entry == null || !entry.meshFilter) return null;
+            var worn = entry.meshFilter.sharedMesh;
+            // A preview's copy is saved nowhere; a tool's working mesh is the entry's own and stands in one of its fields.
+            if (!worn || worn == own || (worn.hideFlags & HideFlags.HideAndDontSave) != HideFlags.HideAndDontSave) return null;
+            if (worn == entry.originalMesh || worn == entry.repackedMesh || worn == entry.transferredMesh
+                || worn == entry.fbxMesh || worn == entry.sceneEditMesh) return null;
+            return worn.subMeshCount == own.subMeshCount ? worn : null;
+        }
+
         /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back,
         /// and its argument says whether the owner may show its preview again once the caller is done.</summary>
         internal static void Register(object owner, Action<bool> restore,

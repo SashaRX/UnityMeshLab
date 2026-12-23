@@ -180,7 +180,7 @@ namespace SashaRX.UnityMeshLab
                 int n = MeshDefects.CountTrue(mask);
                 if (n == 0) continue;
                 if (ch == 1) lightmapFaces = n;
-                parts.Add($"UV{ch} {n:N0}");
+                parts.Add($"UV{ch} {UiNumber.Count(n)}");
                 for (int f = 0; f < all.Length; f++) all[f] |= mask[f];
             }
             perChannel = string.Join(", ", parts);
@@ -217,7 +217,7 @@ namespace SashaRX.UnityMeshLab
             MeshCheck.EmptySubmeshes => "Submeshes without a single index: their material slot draws nothing and costs a draw call.",
             MeshCheck.BoneWeights => "Vertices whose bone weights do not add up to 1, or with more than 4 influences (Unity's default skin quality drops the rest). "
                 + "Skinned meshes are not read in this tab: found only where a Mesh Renderer draws a mesh that has bone weights.",
-            _ => $"Objects with a mirrored scale (normals and the bake turn inside out) or a size over {MeshDefects.LargestSize:N0} m or under 1 mm (most often the wrong units on import).",
+            _ => $"Objects with a mirrored scale (normals and the bake turn inside out) or a size over {UiNumber.Of(MeshDefects.LargestSize, "N0")} m or under 1 mm (most often the wrong units on import).",
         };
 
         static string DefectFixTooltip(MeshCheck check) => check switch
@@ -230,43 +230,42 @@ namespace SashaRX.UnityMeshLab
         string DefectStatus(MeshCheck check)
         {
             var list = Defects(check);
-            string where = " in " + Meshes(list.Count);
             int count = list.Sum(d => d.count), extra = list.Sum(d => d.extra);
             switch (check)
             {
                 case MeshCheck.NonFinite:
-                    return $"{count:N0} verts ({Streams(list)}){where}";
+                    return $"{Counted(count, "vertex", "vertices")} ({Streams(list)})";
                 case MeshCheck.Normals:
-                    return $"{count:N0} verts{where}";
+                    return Counted(count, "vertex", "vertices");
                 case MeshCheck.Edges:
                 {
                     var parts = new List<string>();
-                    if (count > 0) parts.Add($"{count:N0} non-manifold");
-                    if (extra > 0) parts.Add($"{extra:N0} open");
-                    return string.Join(", ", parts) + where;
+                    if (count > 0) parts.Add($"{UiNumber.Count(count)} non-manifold");
+                    if (extra > 0) parts.Add($"{UiNumber.Count(extra)} open");
+                    return string.Join(", ", parts);
                 }
                 case MeshCheck.Winding:
-                    return $"{count:N0} faces{where}";
+                    return Counted(count, "face", "faces");
                 case MeshCheck.UvArea:
                 {
                     var parts = new List<string>();
-                    if (count > 0) parts.Add($"{count:N0} faces in the lightmap UV");
-                    if (extra > 0) parts.Add($"{extra:N0} in UV0 alone (texture mapping)");
-                    return string.Join(", ", parts) + where;
+                    if (count > 0) parts.Add(Counted(count, "face", "faces") + " in the lightmap UV");
+                    if (extra > 0) parts.Add($"{UiNumber.Count(extra)} in UV0 alone");
+                    return string.Join(", ", parts);
                 }
                 case MeshCheck.EmptySubmeshes:
-                    return $"{count:N0}{where}";
+                    return $"{UiNumber.Count(count)} in {Meshes(list.Count)}";
                 case MeshCheck.BoneWeights:
                 {
                     var parts = new List<string>();
-                    if (count > 0) parts.Add($"{count:N0} not summing to 1");
-                    if (extra > 0) parts.Add($"{extra:N0} over 4");
+                    if (count > 0) parts.Add($"{UiNumber.Count(count)} not summing to 1");
+                    if (extra > 0) parts.Add($"{UiNumber.Count(extra)} over 4");
                     int unread = list.Count(d => d.detail == NotRead);
                     if (unread > 0) parts.Add($"{unread} not read (Read/Write off)");
-                    return string.Join(", ", parts) + where;
+                    return string.Join(", ", parts);
                 }
                 default:
-                    return list.Count == 1 ? "1 object" : $"{list.Count} objects";
+                    return Counted(list.Count, "object", "objects");
             }
         }
 
@@ -281,7 +280,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int zero = Defects(MeshCheck.Normals).Sum(d => d.extra);
                 if (zero > 0)
-                    UiStatus.Message(UiState.Warning, $"{zero:N0} zero tangent(s) stay: a tangent comes from the UVs the normal map was baked on. "
+                    UiStatus.Message(UiState.Warning, $"{UiNumber.Count(zero)} zero tangent(s) stay: a tangent comes from the UVs the normal map was baked on. "
                         + "Press Recalculate Tangents under Recalculate / Optimize below, or export the model again with tangents.");
             }
         }

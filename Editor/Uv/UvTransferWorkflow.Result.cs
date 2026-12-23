@@ -372,7 +372,8 @@ namespace SashaRX.UnityMeshLab
         internal static string SaveWords(bool sidecar, string file)
         {
             if (file == null) return "This model has no FBX file to save into.";
-            return sidecar ? "Kept in " + file + " beside the FBX. The FBX is not changed." : "Written into " + file + ". Asks first.";
+            // Of what a press would do: nothing is written while this stands here.
+            return sidecar ? "Goes into " + file + " beside the FBX. The FBX is not changed." : "Goes into " + file + ". Asks first.";
         }
 
         string SavedFileName(bool sidecar)

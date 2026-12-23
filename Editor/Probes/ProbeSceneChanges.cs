@@ -14,11 +14,18 @@ namespace SashaRX.UnityMeshLab
         // the group: deleted (an Undo of the write among it), an object cannot be asked any more what it was. The IDs stay after
         // their object: a Redo gives the object back under them, and it can go again.
         static readonly Dictionary<int, int> WrittenGroups = new Dictionary<int, int>();
+        // The probe groups the tab wrote and their objects, by instance ID, also with geometry beside the group (TellsOfAWrite).
+        static readonly HashSet<int> OwnWrites = new HashSet<int>();
 
-        // A draft was written to this group: its deletion changes nothing a calculation read.
+        // The tab wrote this group: its deletion changes nothing a calculation read, nor does the mark the write leaves on its
+        // scene. Called in the event of the write, before the editor tells of it.
         public static void Remember(LightProbeGroup written)
         {
-            if (written == null || Matters(written.gameObject))
+            if (written == null)
+                return;
+            OwnWrites.Add(written.GetInstanceID());
+            OwnWrites.Add(written.gameObject.GetInstanceID());
+            if (Matters(written.gameObject))
                 return;
             if (WrittenGroups.Count == 0)
             {
@@ -52,6 +59,37 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Whether the batch tells of a probe group of this scene that the tab wrote: made, written or deleted. A write that marks
+        // its group with EditorUtility.SetDirty marks the group's whole scene as changed too, and the editor tells of that mark
+        // (ChangeScene) beside the group's own change, with no word of what changed: it is the write's then, not a wall's. Beside
+        // any other group the mark counts: a tool that builds a level with its probes marks the scene for the walls too.
+        public static bool TellsOfAWrite(ref ObjectChangeEventStream stream, Scene scene)
+        {
+            for (int i = 0; i < stream.length; i++)
+            {
+                switch (stream.GetEventType(i))
+                {
+                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
+                        stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
+                        if (properties.scene == scene && OwnWrites.Contains(properties.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.ChangeGameObjectStructure:
+                        stream.GetChangeGameObjectStructureEvent(i, out var structure);
+                        if (structure.scene == scene && OwnWrites.Contains(structure.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                        stream.GetCreateGameObjectHierarchyEvent(i, out var created);
+                        if (created.scene == scene && OwnWrites.Contains(created.instanceId)) return true;
+                        break;
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                        stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
+                        if (destroyed.scene == scene && OwnWrites.Contains(destroyed.instanceId)) return true;
+                        break;
+                }
+            }
+            return false;
+        }
+
         // One batch of changes, as ObjectChangeEvents.changesPublished gives it. Changes to assets are not looked at.
         public static bool Affects(ref ObjectChangeEventStream stream, Scene scene)
         {
@@ -61,7 +99,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     case ObjectChangeKind.ChangeScene:
                         stream.GetChangeSceneEvent(i, out var whole);
-                        if (whole.scene == scene) return true;
+                        if (whole.scene == scene && !TellsOfAWrite(ref stream, scene)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);

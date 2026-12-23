@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -60,6 +61,53 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("'Barrel'", message);
             StringAssert.Contains("the baked occlusion (Baking)", message);
             StringAssert.Contains("Save keeps the window open", message, "Unity's Save cannot write the file: it says what it does");
+        }
+
+        [Test]
+        public void AFolderNamedAfterTheVersionIsNotSaidTwice()
+        {
+            Assert.IsTrue(UvToolHub.IsVersion("1.8", "1.8.2"));
+            Assert.IsTrue(UvToolHub.IsVersion("1.8.2", "1.8.2"));
+            Assert.IsFalse(UvToolHub.IsVersion("guide", "1.8.2"));
+        }
+
+        [Test]
+        public void AnEmptyCanvasSaysWhetherThereIsAModelAtAll()
+        {
+            var context = new UvToolContext();
+            Assert.AreEqual("No model is shown. Select one in the Hierarchy.", UvCanvasView.EmptyWords(context));
+            context.MeshEntries.Add(new MeshEntry { lodIndex = 0 });
+            Assert.AreEqual("No meshes for this LOD.", UvCanvasView.EmptyWords(context));
+        }
+
+        [Test]
+        public void TheUvsAreRatedOnlyWhereThereAreSome()
+        {
+            Vector3[] corners = { Vector3.zero, Vector3.right, Vector3.up };
+            var bare = new Mesh { vertices = corners, triangles = new[] { 0, 1, 2 } };
+            var unwrapped = new Mesh { vertices = corners, uv2 = new[] { Vector2.zero, Vector2.right, Vector2.up }, triangles = new[] { 0, 1, 2 } };
+            try
+            {
+                MeshViewport3D.Item[] Shown(params Mesh[] meshes) => System.Array.ConvertAll(meshes, mesh => new MeshViewport3D.Item(mesh, Matrix4x4.identity));
+                Assert.AreEqual(UvToolHub.QualityNoModel, UvToolHub.QualityBlockedBy(Shown(), 1));
+                Assert.AreEqual(UvToolHub.QualityNoUv, UvToolHub.QualityBlockedBy(Shown(bare), 1), "a collision mesh shown alone");
+                Assert.AreEqual(UvToolHub.QualityNoUv, UvToolHub.QualityBlockedBy(Shown(unwrapped), 0), "another channel than the one it has");
+                Assert.IsNull(UvToolHub.QualityBlockedBy(Shown(bare, unwrapped), 1));
+            }
+            finally
+            {
+                Object.DestroyImmediate(bare);
+                Object.DestroyImmediate(unwrapped);
+            }
+        }
+
+        [Test]
+        public void TheUvQualityButtonWaitsOnlyForAMarkThatComes()
+        {
+            Assert.AreEqual("UV quality", UvToolHub.QualityLabel(UvToolHub.QualityNoModel, null, false));
+            Assert.AreEqual("UV quality …", UvToolHub.QualityLabel(null, null, false));
+            Assert.AreEqual("UV quality 82/100", UvToolHub.QualityLabel(null, 82, false));
+            Assert.AreEqual("UV quality", UvToolHub.QualityLabel(null, null, true), "the panel says what went wrong");
         }
 
         [Test]

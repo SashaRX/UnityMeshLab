@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
@@ -78,6 +79,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AModelOfOneMeshIsNotAskedAboutPartsWithFewerLods()
+        {
+            CreateChild("Body").AddComponent<MeshRenderer>();
+            CreateChild("Body_COL").AddComponent<MeshRenderer>();
+            Assert.AreEqual(1, LodGenerationTool.MeshesTaken(root), "a collision mesh is no part of the LODGroup");
+            StringAssert.Contains("has one mesh", LodGenerationTool.NoGroupHint("Barrel", 1));
+
+            CreateChild("Lid").AddComponent<MeshRenderer>();
+            Assert.AreEqual(2, LodGenerationTool.MeshesTaken(root));
+            StringAssert.Contains("without such names all go to LOD0", LodGenerationTool.NoGroupHint("Barrel", 2));
+        }
+
+        [Test]
+        public void ASizeOnScreenIsWrittenToATenthAndTheSameOnEveryComputer()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");   // a decimal comma
+                Assert.AreEqual("50 %", LodGenerationTool.Percent(.5f));
+                Assert.AreEqual("12.5 %", LodGenerationTool.Percent(.125f));
+                Assert.AreEqual("0.25 %", LodGenerationTool.Percent(.0025f));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
+        }
+
+        [Test]
         public void TheTwoLodGroupButtonsSayWhatBecomesOfLodGroupsFurtherDown()
         {
             StringAssert.Contains("stays with its meshes", AddLodGroupOptions.AddTooltip);
@@ -95,6 +123,28 @@ namespace SashaRX.UnityMeshLab.Tests
             NormalizeSingleLodTransitionForGeneration(lods, 1);
 
             Assert.AreEqual(0.5f, lods[0].screenRelativeTransitionHeight);
+        }
+
+        [Test]
+        public void ALevelThatIsNotLighterThanTheOneBeforeItSaysSo()
+        {
+            Assert.IsNull(LodGenerationTool.NotLighter(400, 0, 1000));
+            Assert.AreEqual("not lighter than LOD1 (1,000 tris)", LodGenerationTool.NotLighter(1000, 1, 1000));
+            Assert.AreEqual("not lighter than LOD0 (900 tris)", LodGenerationTool.NotLighter(1000, 0, 900));
+            Assert.IsNull(LodGenerationTool.NotLighter(1000, 0, 0), "a level before it that is not made yet says nothing");
+        }
+
+        [Test]
+        public void TheFirstLevelMadeIsHeldToTheSourceAndALaterStartToTheLevelBeforeIt()
+        {
+            var rows = new List<LodGenerationTool.LevelRow>
+            {
+                new LodGenerationTool.LevelRow { lod = 0, triangles = 1104, source = true },
+                new LodGenerationTool.LevelRow { lod = 1, triangles = 400 },
+            };
+            Assert.AreEqual(1104, LodGenerationTool.LevelBefore(rows, 1).triangles);
+            Assert.AreEqual(400, LodGenerationTool.LevelBefore(rows, 2).triangles);
+            Assert.AreEqual(0, LodGenerationTool.LevelBefore(rows, 0).triangles);
         }
 
         [Test]

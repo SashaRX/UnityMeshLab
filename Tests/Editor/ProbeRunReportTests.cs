@@ -59,6 +59,41 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { "Door_A", "Gate" }, both.Layout.DoorLeaves);
         }
 
+        // The rooms are measured before the open space's probes stand beside them: a doorway's place outside the rooms' probes alone
+        // is inside the whole set, and the joined result goes by the whole set's measure.
+        [Test]
+        public void ThePlacesOfTheRoomsAreAsTheWholeSetFoundThem()
+        {
+            ProbeUsePoint Place(float x, bool inside, float leak = 0f, string name = null) =>
+                new ProbeUsePoint { position = new Vector3(x, 0f, 0f), zone = "Area_A", inside = inside, leak = leak, name = name };
+            var rooms = Result(out _);
+            rooms.Layout = new ProbeLayoutReport { Points = { Place(1f, false), Place(2f, false), Place(3f, true, .4f), Place(4f, true), Place(5f, false, name: "Barrel") } };
+            var open = Result(out _);
+            open.Layout = new ProbeLayoutReport { Points = { new ProbeUsePoint { position = new Vector3(9f, 0f, 0f), zone = "Open space", inside = true } } };
+            open.Quality = new ProbeQualityReport();
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(2f, 0f, 0f), zone = "Area_A" }, false, 0f, -1));
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(4f, 0f, 0f), zone = "Area_A" }, true, .3f, -1));
+            // A room beside it has a place at the same point: its fault does not stand in for this room's.
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(2f, 0f, 0f), zone = "Area_B" }, true, .2f, -1));
+            // The same place of another zone, and an object's: neither is the room's place.
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(1f, 0f, 0f), zone = "Open space" }, false, 0f, -1));
+            open.Quality.Problems.Add((new ProbeReceiver { position = new Vector3(3f, 0f, 0f), zone = "Area_A", name = "Barrel" }, false, 0f, -1));
+
+            var both = rooms.WithOpenSpace(open);
+
+            CollectionAssert.AreEqual(new[] { true, false, true, true, false, true }, both.Layout.Points.Select(point => point.inside));
+            CollectionAssert.AreEqual(new[] { 0f, 0f, 0f, .3f, 0f, 0f }, both.Layout.Points.Select(point => point.leak));
+            Assert.AreEqual(2, both.Layout.Outside, "the place outside the whole set and the object's own");
+            Assert.AreEqual(1, both.Layout.Leaking);
+            Assert.AreEqual(.3f, both.Layout.MaxLeak);
+            Assert.AreEqual(.05f, both.Layout.MeanLeak, 1e-5f);
+            Assert.IsFalse(rooms.Layout.Points[0].inside, "the rooms' own half keeps its measure");
+
+            // Nothing measured the whole set: the rooms' places stay as they came out.
+            open.Quality = null;
+            CollectionAssert.AreEqual(rooms.Layout.Points.Concat(open.Layout.Points), rooms.WithOpenSpace(open).Layout.Points);
+        }
+
         // The rooms' capture is not the geometry around the open space's probes (Codex, PR 880): a click or an Inspect on a result of
         // both goes by the scene, as it does for rooms calculated one at a time.
         [Test]

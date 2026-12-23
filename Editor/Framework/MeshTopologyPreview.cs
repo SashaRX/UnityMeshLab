@@ -51,21 +51,27 @@ namespace SashaRX.UnityMeshLab
         internal MeshTopologyPreview() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
         internal bool Active => Mode != Element.Off || ShowHoles;
 
-        internal void Toolbar(IReadOnlyList<MeshViewport3D.Item> items, MeshViewport3D viewport)
+        readonly UiToolbarRows rows = new UiToolbarRows();
+
+        /// <summary>What to point at, and how the surface is seen through; <paramref name="width"/> is the canvas's (0: one row).</summary>
+        internal void Toolbar(IReadOnlyList<MeshViewport3D.Item> items, MeshViewport3D viewport, float width = 0f)
         {
-            EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            rows.Begin(width);
             GUILayout.Label(new GUIContent("Pick", "Inspect geometry without changing the mesh. Border means a geometry boundary; UV seams are separate."), EditorStyles.miniLabel, GUILayout.Width(25));
             var next = (Element)EditorGUILayout.EnumPopup(Mode, EditorStyles.toolbarPopup, GUILayout.Width(85));
             UiLandmarks.MarkLast("Pick", "Choose polygons, edges or vertices to point at in the canvas: what is under the pointer is lit and its numbers are told.");
             if (next != Mode) { Mode = next; hover = selected = default; }
+            rows.Next();
             ShowHoles = UiToolbar.Toggle(ShowHoles, "Holes", "Outline the holes: open borders of the surface. UV seams are not counted.", 48f);
             viewport.XRay = UiToolbar.Toggle(viewport.XRay, "X-ray", "Show highlighted polygons, edges and vertices through the model.", 48f);
+            rows.Next();
             GUILayout.Label(new GUIContent("Opacity", "Make the surface see-through, to look at what is inside or behind."), EditorStyles.miniLabel, GUILayout.Width(44));
             UiLandmarks.MarkLast("Opacity", "Make the surface see-through, to look at what is inside or behind.", 74f);
             viewport.SurfaceOpacity = GUILayout.HorizontalSlider(viewport.SurfaceOpacity, .05f, 1f, GUILayout.Width(70));
+            rows.Next();
             if (UiToolbar.Button("Solid", "Make the surface opaque again.", 40f)) viewport.SurfaceOpacity = 1;
             if (UiToolbar.Button("Clear", "Let go of what is picked.", 40f)) { selected = hover = default; selectedRim = -1; }
-            GUILayout.FlexibleSpace(); EditorGUILayout.EndHorizontal();
+            if (rows.End()) Repaint?.Invoke();
             Prepare(items);
             if (ShowHoles) HoleToolbar(items, viewport);
         }
@@ -160,7 +166,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndHorizontal();
             if (selectedRim >= 0) {
                 var choice = shownRims[selectedRim]; var rim = caches[choice.mesh].data.rims[choice.rim];
-                EditorGUILayout.LabelField($"Perimeter {rim.length:G4} · {rim.Reason}", EditorStyles.miniLabel);
+                EditorGUILayout.LabelField($"Perimeter {UiNumber.Of(rim.length, "G4")} · {rim.Reason}", EditorStyles.miniLabel);
             }
             if (defects > 0) EditorGUILayout.LabelField($"{defects} non-manifold edges (red). They are separate from hole loops.", EditorStyles.miniLabel);
         }

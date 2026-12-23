@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -247,6 +248,90 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LodReport.Note(levels[1]), Does.Contain("texture (UV0) seams"));
         }
 
+        [Test]
+        public void EdgesThatTakeNextToNothingAwayAreNotWhatHoldsALevel()
+        {
+            Assert.That(LodChain.Holds(2006, 1958, 1000), Is.False, "48 of 2,006 triangles");
+            Assert.That(LodChain.Holds(2600, 1400, 1300), Is.True);
+            Assert.That(LodChain.Holds(1050, 1000, 1000), Is.True, "without them the level reaches its limit");
+            Assert.That(LodChain.Holds(12, 12, 4), Is.False);
+
+            // All its edges and seams let go take 2 of the cylinder's 124 triangles: its round side holds it.
+            var surface = LodTestShapes.Cylinder();
+            var settings = LodChainSettings.Default(2);
+            settings.ratios[0] = 1f / 4;
+            settings.ratios[1] = 1f / 16;
+            var held = LodChain.Run(surface, settings)[1];
+            Assert.That(held.triangles, Is.GreaterThan(held.ceiling));
+            Assert.That(held.limit, Is.EqualTo(LodLimit.Tolerance));
+            Assert.That(held.trianglesWithoutHold, Is.EqualTo(0));
+            Assert.That(LodReport.Short(held), Does.StartWith("Held by the surface"));
+
+            settings.pixelError = 2;
+            Assert.That(LodChain.Run(surface, settings)[1].triangles, Is.LessThan(held.triangles), "a larger pixel error lets it go lighter, as the tab says");
+        }
+
+        // The barrel's far level at two pixels: a try let its texture seams go for the ceiling and came out no lighter within the
+        // error, so to name those seams would send the user to the texture islands. A larger pixel error is what helps.
+        [Test]
+        public void SeamsALevelWasTriedWithoutInVainAreNotWhatHoldsIt()
+        {
+            var surface = LodTestShapes.HoopedBarrel();
+            foreach (float pixels in new[] { 1f, 2f })
+            {
+                var settings = LodChainSettings.Default(4);
+                for (int i = 0; i < settings.ratios.Length; i++) settings.ratios[i] = Mathf.Pow(.3f, i + 1);
+                settings.pixelError = pixels;
+                foreach (var level in LodChain.Run(surface, settings))
+                {
+                    if (level.trianglesWithoutHold == 0) continue;
+                    var named = Hold(level.limit);
+                    foreach (var other in level.alsoHeldBy ?? new LodLimit[0]) named |= Hold(other);
+                    Assert.That(named & ~level.refused, Is.Not.EqualTo(LodFeatures.Holds.None), $"LOD{level.lod} at {pixels} px names {named}, let go in vain");
+                }
+            }
+        }
+
+        // A plain box has no triangle to lose, with its texture seams or without them: they were let go in vain here too.
+        [TestCase(1)]
+        [TestCase(2)]
+        public void SeamsWithNothingBehindThemAreNotWhatHoldsABox(int cells)
+        {
+            bool tried = false;
+            foreach (var level in LodChain.Run(LodTestShapes.Box(cells), LodChainSettings.Default(3)))
+            {
+                if (level.refused == LodFeatures.Holds.None || level.trianglesWithoutHold > 0) continue;
+                tried = true;
+                Assert.AreEqual(LodLimit.Tolerance, level.limit, "LOD" + level.lod);
+                Assert.IsNull(level.alsoHeldBy);
+            }
+            Assert.IsTrue(tried, "no level let its seams go in vain, or the test says nothing");
+        }
+
+        static LodFeatures.Holds Hold(LodLimit limit) => limit switch
+        {
+            LodLimit.ShapeEdge => LodFeatures.Holds.ShapeEdge,
+            LodLimit.Uv0Seam => LodFeatures.Holds.Uv0Seam,
+            LodLimit.Uv2Seam => LodFeatures.Holds.Uv2Seam,
+            LodLimit.ColorSeam => LodFeatures.Holds.ColorSeam,
+            LodLimit.MaterialBorder => LodFeatures.Holds.MaterialBorder,
+            _ => LodFeatures.Holds.None,
+        };
+
+        [Test]
+        public void ALevelThatStandsInSaysOnlyWhatHeldTheTry()
+        {
+            var before = new LodLevel { triangles = 2000, ceiling = 1000, limit = LodLimit.Uv0Seam, alsoHeldBy = new[] { LodLimit.Uv2Seam }, trianglesWithoutHold = 1400 };
+            var surface = LodChain.Repeat(before, 500, new LodLevel { triangles = 2100, limit = LodLimit.Tolerance });
+            Assert.That(surface.triangles, Is.EqualTo(2000));
+            Assert.That(LodReport.Short(surface), Is.EqualTo("Held by the surface: fewer triangles would move it past the error."), "no seams of the level before");
+
+            var seams = new LodLevel { triangles = 2100, limit = LodLimit.ColorSeam, trianglesWithoutHold = 900 };
+            Assert.That(LodReport.Short(LodChain.Repeat(before, 500, seams)), Is.EqualTo("Held by vertex colour seams (without them about 900)."));
+            seams.trianglesWithoutHold = 2050;
+            Assert.That(LodReport.Short(LodChain.Repeat(before, 500, seams)), Is.EqualTo("Held by vertex colour seams."), "more than it has is no gain");
+        }
+
         /// <summary>LOD1 of the sphere with small loose pieces at a ratio of 1/30: the pieces hold it far above until pruned.</summary>
         static LodLevel SmallPiecesLod1(bool reach)
         {
@@ -283,6 +368,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(note, Does.StartWith("4"));
             Assert.That(note, Does.Contain("its limit of"));
             Assert.That(note, Does.Not.Contain(" of 263 tris"));
+        }
+
+        [Test]
+        public void ReportWritesItsNumbersTheSameOnEveryComputer()
+        {
+            var level = new LodLevel
+            {
+                triangles = 4362, ceiling = 263, error = .00858f, tolerance = .0194f, pixel = .00374f,
+                limit = LodLimit.ShapeEdge, trianglesWithoutHold = 1400
+            };
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");   // a decimal comma, and a space between the thousands
+                Assert.That(LodReport.Note(level), Does.StartWith("4,362 tris, 16.6× its limit of 263, error 8.58 mm (2.29 px, allowed 5.19 px)."));
+                Assert.That(LodReport.Short(level), Does.EndWith("(without them about 1,400)."));
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

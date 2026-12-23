@@ -18,6 +18,7 @@
 // wrapped. A tab whose settings are long hands its main action as the column's footer:
 // it stands under the scrolling part and is never scrolled out of view.
 using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -116,19 +117,34 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Space(UiTheme.PaneTopGap);
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
+                using (var column = new EditorGUILayout.VerticalScope(GUILayout.Width(width)))
                 {
-                    scroll = BeginColumn(scroll);
-                    Settings(settings, width);
-                    EditorGUILayout.EndScrollView();
-                    if (footer != null) Settings(footer, width);
+                    Feet.TryGetValue(key, out float foot);
+                    using (UiLandmarks.ColumnOf(OverFoot(column.rect, footer == null ? 0f : foot)))
+                    {
+                        scroll = BeginColumn(scroll);
+                        Settings(settings, width);
+                        EditorGUILayout.EndScrollView();
+                    }
+                    if (Event.current.type == EventType.Repaint) Feet[key] = column.rect.yMax - GUILayoutUtility.GetLastRect().yMax;
+                    if (footer != null)
+                        using (UiLandmarks.ColumnOf(column.rect)) Settings(footer, width);
                 }
                 bool changed = UiSplit.Vertical(ref width, UiTheme.SettingsWidth, out bool released);
                 if (changed || released) UiSizes.Set(key, SettingsWidthFor(width, window), released);
-                using (new EditorGUILayout.VerticalScope())
+                using (var pane = new EditorGUILayout.VerticalScope())
+                using (UiLandmarks.ColumnOf(pane.rect))
                     Result(result, ResultWidthFor(window, width), false);
             }
         }
+
+        // How tall the foot under each settings column stood at the last repaint: its height is known only once it is
+        // drawn, and what is scrolled behind it is not on the screen for the guide.
+        static readonly Dictionary<string, float> Feet = new Dictionary<string, float>();
+
+        /// <summary>The part of a settings column that scrolls: all of it but the foot.</summary>
+        internal static Rect OverFoot(Rect column, float foot) =>
+            new Rect(column.x, column.y, column.width, Mathf.Max(0f, column.height - Mathf.Max(0f, foot)));
 
         static void Result(Action result, float width, bool stacked)
         {

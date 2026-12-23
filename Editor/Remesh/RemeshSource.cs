@@ -92,8 +92,8 @@ namespace SashaRX.UnityMeshLab
             if (count == 0) return null;
             var names = new List<string>(named);
             for (int i = 0; i < count && i < named; ++i) names.Add(leftOut[i].name + " (" + leftOut[i].reason + ")");
-            return $"{count:N0} of {meshes:N0} {(meshes == 1 ? "mesh" : "meshes")} {(count == 1 ? "was" : "were")} left out: " + string.Join(", ", names) +
-                (count > named ? $" and {count - named:N0} more." : ".");
+            return $"{UiNumber.Count(count)} of {UiNumber.Count(meshes)} {(meshes == 1 ? "mesh" : "meshes")} {(count == 1 ? "was" : "were")} left out: " + string.Join(", ", names) +
+                (count > named ? $" and {UiNumber.Count(count - named)} more." : ".");
         }
         // Which captured renderer each vertex came from, and that renderer's local →
         // capture-space matrix: the oriented-box shape measures every renderer's

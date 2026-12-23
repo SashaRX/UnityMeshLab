@@ -334,7 +334,7 @@ namespace SashaRX.UnityMeshLab
             var on = groups.Where(info => info.active).ToList();
             int probes = on.Sum(info => info.Count);
             int shared = on.Sum(info => info.sharedWithOthers);
-            string sharedText = shared > 0 ? $"; {shared} of them stand on top of another group's probe (closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m)" : "";
+            string sharedText = shared > 0 ? $"; {shared} of them stand on top of another group's probe (closer than {UiNumber.Of(ProbeGroupsOverview.DuplicateDistance, "0.##")} m)" : "";
             return $"{MeshValidation.Plural(groups.Count, "group", "groups")}, on {on.Count}: {MeshValidation.Plural(probes, Probe, Probes)}{sharedText}.";
         }
 
@@ -348,7 +348,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Line(UiState.Warning, $"Duplicates: {MeshValidation.Plural(count, Probe, Probes)} stand on an earlier probe closer than "
-                    + $"{ProbeGroupsOverview.DuplicateDistance:0.##} m ({string.Join(", ", groupCopies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
+                    + $"{UiNumber.Of(ProbeGroupsOverview.DuplicateDistance, "0.##")} m ({string.Join(", ", groupCopies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
                     + $"{(groupCopies.Count > 5 ? ", …" : "")}). They add nothing to the bake.");
                 if (UiActions.Button("Remove Duplicates", "Take the copies out of their groups; Undo puts them back", UiRole.Danger,
                         running ? RunningReason : null, GUILayout.ExpandWidth(false)))
@@ -363,8 +363,12 @@ namespace SashaRX.UnityMeshLab
                     + $"{inGroups} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
                 return;
             // Read afresh: the cached list may be a second and a half old (a group just switched off).
-            int removed = ProbeGroupsOverview.RemoveDuplicates(ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
-                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList()));
+            var read = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
+                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList());
+            int removed = ProbeGroupsOverview.RemoveDuplicates(read);
+            // The tab's own writes: a result still describes the scene.
+            foreach (var info in read.Where(info => info.group != null && info.group.probePositions.Length < info.Count))
+                ProbeSceneChanges.Remember(info.group);
             if (removed > 0)
                 CountUndoStep("Remove duplicate light probes");
             SetStatus($"Duplicates taken out of the groups: {removed}. Undo puts them back.", false);
@@ -432,9 +436,9 @@ namespace SashaRX.UnityMeshLab
                 if (wide)
                     GUILayout.Label(new GUIContent(RoomsText(info), "The rooms the group's probes stand in, most probes first"), EditorStyles.miniLabel,
                         GUILayout.MinWidth(UiTheme.FieldWidth), GUILayout.ExpandWidth(true));
-                GUILayout.Label(info.Count.ToString("N0"), GUILayout.Width(GroupCountColumn));
+                GUILayout.Label(UiNumber.Count(info.Count), GUILayout.Width(GroupCountColumn));
                 var (grade, words, why) = GroupState(info);
-                UiStatus.Text(grade, words, GroupStateColumn, why);
+                UiStatus.Text(grade, words, GroupStateColumn, why, focused);
                 DrawGroupButtons(info, running);
             }
         }
@@ -458,7 +462,7 @@ namespace SashaRX.UnityMeshLab
             + "Switch one group off or remove the copies.";
 
         static string TwinsText(ProbeGroupInfo info) =>
-            $"{info.duplicatesInside} of its probes have a twin of its own closer than {ProbeGroupsOverview.DuplicateDistance:0.##} m.";
+            $"{info.duplicatesInside} of its probes have a twin of its own closer than {UiNumber.Of(ProbeGroupsOverview.DuplicateDistance, "0.##")} m.";
 
         // Under the list: the group a click on its name marked, with where it is, the rooms it stands in and what is wrong with it.
         void DrawFocusedGroup(List<ProbeGroupInfo> groups)

@@ -13,22 +13,22 @@ Save the scene once if it is new. Nothing has to be selected.
 Then press **Level** and **Visibility** in the window. Settings are on the left, the result comes on the right.
 
 ## See where the player stands
-<!-- step tab=visibility target="Places > Show places" done=next -->
+<!-- step tab=visibility target="Places > Show places" done=press stay=yes -->
 
-Turn on **Show places** and wait until the number under it appears.
+Turn on **Show places**, if it is not on yet, and wait until the number under it appears.
 
 Now look at the Scene view. Each line is a place where the player can stand, as high as the eyes: yellow near walls, blue in the open.
 
 Look into a few rooms. A room without lines is one the player never enters, as far as the tab knows. All that stands in it would count as never seen.
 
-If you see a red text and no lines, read it: the floors may need colliders.
+If you see a message with a red sign and no lines, read it: the floors may need colliders.
 
 ## Say what your player can do
 <!-- step tab=visibility target="Player > The player" done=next -->
 
 At first the player climbs onto boxes and roofs. If yours only walks, choose **Walks only** and watch the lines on the roofs go.
 
-**Eye height, m** below is the height of the camera over the floor. For the lesson leave the numbers as they are.
+In **Eye height, m** below, Stand and Crouch are the height of the camera over the floor, + Jump is how much a jump adds. For the lesson leave the numbers as they are.
 
 ## Calculate
 <!-- step tab=visibility target="Calculate" done=finish -->
@@ -37,14 +37,14 @@ Press **Calculate**.
 
 The progress is in the strip at the bottom of the window, with **Cancel**. A large level takes a while. You can look around in the Scene view meanwhile, but do not move anything and open no other scene: the result would be out of date at once.
 
-The lesson goes on when the calculation is over. If you cancelled it, or an error stopped it, this step stays. If there is a red box, do what it says. Then press **Calculate** again, or go on without a result with **Next**.
+The lesson goes on when the calculation is over. If a message with a red sign appears under the button, do what it says, then press **Calculate** again.
 
 ## Read the four states
 <!-- step tab=visibility target="Never seen" done=next -->
 
 The buttons over the list count the objects of each state and show or hide them:
 
-- **Never seen**, red: no eye saw any part of it
+- **Never seen**, red: no eye saw any part of it. One sunk under the floor reads "Under the ground" in the list.
 - **Mostly hidden**, orange: the player sees a small part
 - **Too far**, grey: further than the view distance, so nobody looked. The button is there only if there are such objects.
 - **Visible**, green: all the rest, not listed at first
@@ -52,22 +52,24 @@ The buttons over the list count the objects of each state and show or hide them:
 "(moves?)" after a name: the object is not marked Static. A door or a lift may come into view later.
 
 ## Go to a hidden object
-<!-- step tab=visibility target="Frame" done=next -->
+<!-- step tab=visibility target="Frame" done=press stay=yes -->
 
-Press **Frame** in a row. The Scene view goes to the object. It is red, and you see it through walls.
+Press **Frame** in the first row that says **Never seen**. The Scene view goes to the object. It is red, and you see it through walls.
 
 Ask yourself two things. Does another camera of the game look here, for example in a cutscene? Is it a roof or an outer wall that keeps the sun out?
 
-If the list is empty, nothing is hidden in this level. Press **Visible** to have some rows for the next step.
+If there is no such row, nothing is hidden in this level. Turn on **Visible** to have some rows for the next step.
 
 ## Ask why something is visible
 <!-- step tab=visibility target="Who sees it" done=next -->
 
-Leave **Who sees it** on. Press **Visible** and click any name in the list.
+Turn **Show places** off first: its lines are yellow too.
+
+Leave **Who sees it** on. Turn on **Visible**, if it is not on yet, and click any name in the list.
 
 Yellow marks in the Scene view are the places that see the object, with lines to it. If the player could never stand there, the places are wrong, not the object.
 
-Press **Visible** again to hide those rows.
+Turn **Visible** off again to hide those rows.
 
 ## Think of the shadow
 <!-- step tab=visibility target="What to do with never seen objects > Keep their shadows" done=next -->
@@ -88,8 +90,8 @@ You do not have to press it now. **Turn Off Never Seen (N)…** asks first. Then
 ## Tidy up, and what comes next
 <!-- step tab=visibility target="Places > Show places" done=next -->
 
-Turn off **Show places** if the lines are in your way. The result stays: with a saved scene it is here again after a restart.
+If **Show places** is still on, turn it off. The result stays: with a saved scene it is here again after a restart.
 
-The page **Visibility** says how to take hidden meshes out of their prefabs for good, and what to do when a result looks wrong.
+The page [Visibility](../visibility.md) says how to take hidden meshes out of their prefabs for good, and what to do when a result looks wrong.
 
-For the light of the level go on with **UV2 Transfer** for lightmap UVs and **Light Probes** for characters and other moving things.
+For the light of the level go on with [UV2 Transfer](../uv2-transfer.md) for lightmap UVs and [Light Probes](../light-probes.md) for characters and other moving things.

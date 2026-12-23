@@ -17,7 +17,7 @@ The names, the assemblies and what each may reference are in `repo-conventions/S
 | `Tests/` | EditMode tests and fixtures, kept on main and out of `upm` | yes |
 | `Documentation~/`, `Tools~/`, `Native~/` | documents, scripts, C++ and Rust sources | no: a name ending in `~` is skipped and takes no `.meta` |
 
-There is no `Runtime/`: the package does nothing in a player, and every assembly has `includePlatforms: ["Editor"]`. Do not add one for form's sake.
+There is no `Runtime/`: the package does nothing in a player, and every assembly has `includePlatforms: ["Editor"]`, but for `Tests/Fixtures/` (components that tests put on scene objects: all platforms, with `UNITY_INCLUDE_TESTS`). Do not add one for form's sake.
 
 Everything else that is committed has its `.meta`, files at the root and folders included. A new one gets a new GUID, never a copy of another file's.
 

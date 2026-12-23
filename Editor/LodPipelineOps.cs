@@ -276,7 +276,7 @@ namespace SashaRX.UnityMeshLab
                             Undo.RegisterCreatedObjectUndo(mesh, "Remake LOD Mesh");
                             Undo.RecordObject(filter, "Remake LOD");
                             filter.sharedMesh = mesh;
-                            UvtLog.Info($"[LOD] {mesh.name}: {chain.levels[0].sourceTriangles:N0} → {chain.levels[0].triangles:N0} tris. {LodReport.Note(chain.levels[0])}");
+                            UvtLog.Info($"[LOD] {mesh.name}: {UiNumber.Count(chain.levels[0].sourceTriangles)} → {UiNumber.Count(chain.levels[0].triangles)} tris. {LodReport.Note(chain.levels[0])}");
                             replaced++;
                         }
                         if (group != null)
@@ -673,7 +673,7 @@ namespace SashaRX.UnityMeshLab
                     token.ThrowIfCancellationRequested();
                     var chain = unique[i];
                     if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
-                    report?.Invoke((float)i / unique.Count, $"LOD core: {chain.source.Surface.TriangleCount:N0} tris, source {i + 1} of {unique.Count}");
+                    report?.Invoke((float)i / unique.Count, $"LOD core: {UiNumber.Count(chain.source.Surface.TriangleCount)} tris, source {i + 1} of {unique.Count}");
                     var settings = opts.core.Chain(ratios, heights, startLod - lead, chain.size, pixelErrors);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     var made = Cache != null
@@ -682,8 +682,8 @@ namespace SashaRX.UnityMeshLab
                         : LodChain.Run(chain.source.Surface, settings, token);
                     chain.sourceLevel = lead > 0 ? made[0] : null;
                     chain.levels = lead > 0 ? made.Skip(1).ToArray() : made;
-                    if (!Quiet) UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({chain.source.Surface.TriangleCount:N0} tris) → " +
-                        string.Join(" / ", System.Array.ConvertAll(made, l => l.triangles.ToString("N0"))) + $" in {clock.ElapsedMilliseconds} ms");
+                    if (!Quiet) UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({UiNumber.Count(chain.source.Surface.TriangleCount)} tris) → " +
+                        string.Join(" / ", System.Array.ConvertAll(made, l => UiNumber.Count(l.triangles))) + $" in {clock.ElapsedMilliseconds} ms");
                 }
                 report?.Invoke(1, null);
             }
@@ -737,7 +737,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     CheckGenerationCancellation(cancelled);
                     float ratio = opts.ratios[lodIdx];
-                    UvProgress.Report((float)lodIdx / opts.count, $"LOD{startLod + lodIdx} (ratio {ratio:P0})");
+                    UvProgress.Report((float)lodIdx / opts.count, $"LOD{startLod + lodIdx} (ratio {UiNumber.Of(ratio * 100, "0.#")} %)");
 
                     var lodRenderers = new List<Renderer>();
                     int lodLevel = startLod + lodIdx;
@@ -766,7 +766,7 @@ namespace SashaRX.UnityMeshLab
                         bool targetNotReached = coreLevel.triangles > targetTris;
                         if (targetNotReached || coreLevel.overTolerance)
                             UvtLog.Warn($"[LodPipelineOps] LOD{lodLevel} of {srcMesh.name}: {reductionNote}");
-                        UvtLog.Info($"[LodPipelineOps] {meshName}: {sourceTriCount} → {coreLevel.triangles} tris ({actualRatio:P0})");
+                        UvtLog.Info($"[LodPipelineOps] {meshName}: {sourceTriCount} → {coreLevel.triangles} tris ({UiNumber.Of(actualRatio * 100, "0.#")} %)");
 
                         result.perLod.Add(new LodInfo
                         {

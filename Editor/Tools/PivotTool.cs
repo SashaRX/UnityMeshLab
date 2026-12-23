@@ -129,9 +129,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<PivotHierarchyDraft.Saved> history = new List<PivotHierarchyDraft.Saved>();
         string renameText;
         bool renameFocus;
-        // The field was drawn in this pass; the row to bring into view for it; a name typed whose edit is not made yet, and
-        // one refused since the last press of a mouse button.
-        bool renameDrawn, nameEnded, nameRefused;
+        // The field was drawn in this pass; its name is taken and it only waits for the mouse button to be let go; a name
+        // typed whose edit is not made yet, and one refused since the last press of a mouse button.
+        bool renameDrawn, renameTaken, nameEnded, nameRefused;
         int revealItem = -1;
         Vector2 dragFrom;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
@@ -524,6 +524,7 @@ namespace SashaRX.UnityMeshLab
         // The box points and edges a pivot snaps to: the least box when found, else the node's bounds.
         void UseBox()
         {
+            ForgetStandsThere();
             if (leastBox is MeshGeometry.OrientedBounds box)
             {
                 boundsPoints = PivotMove.BoxPoints(box);
@@ -586,7 +587,7 @@ namespace SashaRX.UnityMeshLab
             var placed = InScene;
             var size = new Vector3(placed.MultiplyVector(box.axes[0] * box.Size.x).magnitude,
                 placed.MultiplyVector(box.axes[1] * box.Size.y).magnitude, placed.MultiplyVector(box.axes[2] * box.Size.z).magnitude);
-            return (MinimalBox.IsTurned(box) ? $"It leans {angle:0.##}° from the axes of '{Node.name}'" : $"It stands along the axes of '{Node.name}'")
+            return (MinimalBox.IsTurned(box) ? $"It leans {UiNumber.Of(angle, "0.##")}° from the axes of '{Node.name}'" : $"It stands along the axes of '{Node.name}'")
                 + $": {PivotMove.Metres(size)} (the box along its axes: {PivotMove.Metres(PivotMove.ToMetres(Bounds.size, MetresPerUnit))})";
         }
 
@@ -673,7 +674,7 @@ namespace SashaRX.UnityMeshLab
             var options = new[]
             {
                 new GUIContent(Placed ? PivotPart + " (placed)" : PivotPart, PartNotes[(int)Part.Pivot] + (Placed ? "\n\nA new pivot is placed and not written yet." : "")),
-                new GUIContent(edits > 0 ? $"{TreePart} ({edits})" : TreePart, PartNotes[(int)Part.Tree] + (edits > 0 ? $"\n\n{edits} edit(s) are not written yet." : "")),
+                new GUIContent(edits > 0 ? $"{TreePart} ({edits})" : TreePart, PartNotes[(int)Part.Tree] + (edits > 0 ? $"\n\n{Edits(edits)} {(edits == 1 ? "is" : "are")} not written yet." : "")),
                 new GUIContent(MeshesPart, "Split a mesh, merge meshes, bake a scale, straighten a part, take pieces out. " + PartNotes[(int)Part.Meshes]),
             };
             using (new EditorGUILayout.HorizontalScope())
@@ -685,10 +686,13 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(PartNotes[(int)part]);
         }
 
+        static string Edits(int count) => MeshValidation.Plural(count, "edit", "edits");
+
         void ShowPart(Part next)
         {
             if (part == next) return;
             part = next;
+            ForgetStandsThere();
             hoverVertex = hoverBounds = previewHover = -1;
             Repaint();
             SceneView.RepaintAll();
@@ -767,7 +771,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiSection.Draw("Model: " + System.IO.Path.GetFileName(target.fbxPath), () =>
             {
-                UiStatus.Note($"'{target.instance.name}': {target.meshes.Count} mesh(es), {target.triangles:N0} triangles, " +
+                UiStatus.Note($"'{target.instance.name}': {MeshValidation.Plural(target.meshes.Count, "mesh", "meshes")}, {UiNumber.Count(target.triangles)} triangles, " +
                     PivotMove.Metres(PivotMove.ToMetres(target.bounds.size, PivotMove.MetresPerUnit(target.instance.localToWorldMatrix))));
                 target.swapped.RemoveAll(f => f == null);
                 if (target.swapped.Count > 0)
@@ -781,7 +785,7 @@ namespace SashaRX.UnityMeshLab
                         "Moving the pivot and the buttons of Meshes need it on the nodes they change; Names & Tree does not.", UiRole.Neutral))
                     {
                         int changed = PivotConsumers.UseModelMeshes(target.swapped);
-                        Say(PlaceOfPart, UiState.Ok, $"{changed} node(s) show the FBX's own mesh again (Undo shows the copies)");
+                        Say(PlaceOfPart, UiState.Ok, $"{(changed == 1 ? "1 node shows" : changed + " nodes show")} the FBX's own mesh again (Undo shows the copies)");
                         UvtLog.Info($"[reStruct] The model's own mesh put back on {changed} node(s) of '{target.instance.name}' (Undo takes it back).");
                         Later(OnRefresh);
                     }
@@ -805,7 +809,7 @@ namespace SashaRX.UnityMeshLab
                 const string note = "Saves what other tabs changed in this model's meshes. The pivot and the tree are written by their own buttons above.";
                 int edits = draft != null && target != null ? draft.ChangeCount : 0;
                 if (!Placed && edits == 0) return note;
-                return note + " Not written yet: " + string.Join(", ", new[] { Placed ? "a new pivot" : null, edits > 0 ? $"{edits} edit(s) of the tree" : null }
+                return note + " Not written yet: " + string.Join(", ", new[] { Placed ? "a new pivot" : null, edits > 0 ? $"{Edits(edits)} of the tree" : null }
                     .Where(w => w != null)) + ".";
             }
         }
@@ -853,10 +857,11 @@ namespace SashaRX.UnityMeshLab
             UiSection.Gap();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (!PivotClosedScenes.CanLook)
-                UiStatus.Line(UiState.Warning, "Scenes that are not open are not looked for: this project does not save them as text. A copy of the model placed in one will stand off by the move",
+                UiStatus.Line(UiState.Warning, "Scenes that are not open are not looked for: this project does not save them as text. A copy of the model placed in one will be shifted by the move",
                     "To have them looked for, choose Force Text in Project Settings > Editor > Asset Serialization. Or open the scenes that hold the model beside this one before you move the pivot.");
 #endif
-            if (UiActions.Primary(edited == 0 ? "Move Pivot of the Model in FBX" : $"Move Pivot of '{Short(Node.name)}' in FBX", WriteTooltip, WriteBlockedBy()))
+            if (UiActions.Primary(edited == 0 ? "Move Pivot of the Model in FBX" : $"Move Pivot of '{Short(Node.name)}' in FBX", WriteTooltip, WriteBlockedBy(),
+                    landmark: "Move Pivot of the Model in FBX"))
                 Later(() => StartWrite());
             DrawResult(Place.Pivot);
         }
@@ -913,9 +918,9 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Button("Bottom Centre", "The middle of the box's side that faces the floor, where a prop stands on the ground: " +
                     (leastBox == null ? $"its {(bottom % 2 == 0 ? "lowest" : "highest")} {AxisNames[bottom / 2]} here." : "of the smallest box here.") +
                     " For an object that leans in the scene, the side that is down in the model's own file."))
-                    SetPivot(PivotMove.SideCentre(Box, bottom));
+                    PressPlace(PivotMove.SideCentre(Box, bottom));
                 if (UiActions.Button("Box Centre", "The middle of the box."))
-                    SetPivot(leastBox == null ? Bounds.center : Box.Point((Box.min + Box.max) * .5f));
+                    PressPlace(leastBox == null ? Bounds.center : Box.Point((Box.min + Box.max) * .5f));
                 if (UiActions.Button("Reset", "Back to where the pivot is now.", UiRole.Neutral, Placed ? null : "The new pivot is the current one"))
                     SetPivot(Vector3.zero);
             }
@@ -980,7 +985,7 @@ namespace SashaRX.UnityMeshLab
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
             if (target.blockedBy != null) return target.blockedBy;
-            if (!Placed) return "Place the new pivot first: click a point in the 3D view or the Scene view, or press Bottom Centre";
+            if (!Placed) return "Place the new pivot first: click a point in the 3D view or the Scene view, or press Bottom Centre or Box Centre";
             return null;
 #else
             return NoExporter;
@@ -1001,6 +1006,22 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // A button that names a place. The pivot of most props stands at their bottom centre already: nothing moves then, and
+        // without a word the button would look broken.
+        void PressPlace(Vector3 at)
+        {
+            SetPivot(at);
+            if (!Placed) Say(Place.Pivot, UiState.NotRun, StandsThere);
+        }
+
+        const string StandsThere = "The pivot stands there already.";
+
+        // It answers one press: of another node, another box or another part it would be untrue.
+        void ForgetStandsThere()
+        {
+            if (resultLine == StandsThere) resultLine = null;
+        }
+
         // The scenes the write waits for the user's word about: each shown in the Project window on a press, to be opened
         // beside this one there, or left with its copies shifted.
         void DrawClosedScenes()
@@ -1015,7 +1036,7 @@ namespace SashaRX.UnityMeshLab
                 }
             if (closedScenes.Count > ClosedScenesListed) UiStatus.Note($"and {closedScenes.Count - ClosedScenesListed} more");
             UiStatus.Note("To open one beside this scene, press Show and drag it into the Hierarchy. Then press Move Pivot again.");
-            if (UiActions.Button("Move Pivot Anyway", "Writes the pivot now. In the scenes listed the model's copies, or what was added to them, stand off by the move until you set them right by hand; " +
+            if (UiActions.Button("Move Pivot Anyway", "Writes the pivot now. In the scenes listed the model's copies, or what was added to them, are shifted by the move until you set them right by hand; " +
                 "you are not asked about these scenes again for this model.", UiRole.Danger, WriteBlockedBy()))
             {
                 var goOn = closedScenes;
@@ -1189,7 +1210,10 @@ namespace SashaRX.UnityMeshLab
                     view.DrawLines(new[] { Vector3.zero, pivot }, frame, PivotPalette.Pending, 1.5f);
                     view.DrawLines(Cross(pivot, size * .1f), frame, PivotPalette.Pending, 3f);
                 }
-                view.DrawPoints(new[] { pivot }, frame, previewDragging ? PivotPalette.Hover : PivotPalette.Pending, 16f);
+                // The new pivot's point only where there is a new pivot, or where it is what the user drags: over the present
+                // one it would say that one is placed.
+                if (Placed || snap == Snap.Free || previewDragging)
+                    view.DrawPoints(new[] { pivot }, frame, previewDragging ? PivotPalette.Hover : PivotPalette.Pending, 16f);
             }
             finally { view.XRay = xray; }
         }

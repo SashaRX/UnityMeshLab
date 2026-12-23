@@ -74,6 +74,46 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(resized.x, initial.x); Assert.GreaterOrEqual(resized.y, 120);
         }
 
+        // The canvas is 200 px wide at the least with the guide open: the way to the other view is there all the same.
+        [TestCase(72f)]
+        [TestCase(198f)]
+        [TestCase(700f)]
+        public void TheViewSwitchFitsANarrowCanvas(float width)
+        {
+            var canvas = new Rect(40f, 20f, width, 400f);
+            Assert.IsTrue(UvToolHub.CanvasModeSwitchFits(canvas));
+            var place = UvToolHub.CanvasModeSwitchRect(canvas);
+            Assert.GreaterOrEqual(place.xMin, canvas.xMin);
+            Assert.LessOrEqual(place.xMax, canvas.xMax);
+            Assert.LessOrEqual(place.width, 180f);
+        }
+
+        [Test]
+        public void TheViewSwitchFitsBesideTheMeshListInTheNarrowestWindow()
+        {
+            const float column = 200f;
+            float canvas = UvToolHub.MeshGroupCanvasWidth(column, UvToolHub.MeshGroupPanelWidth(column, UvToolHub.MeshGroupPanelDefault));
+            Assert.Less(canvas, column * .5f, "the list takes half of the column");
+            Assert.IsTrue(UvToolHub.CanvasModeSwitchFits(new Rect(0f, 0f, canvas, 400f)));
+        }
+
+        [Test]
+        public void TheRightColumnGivesWayBeforeTheCanvasDoes()
+        {
+            // The window beside an open guide: the right column at its saved width left the canvas a strip.
+            var narrow = UvToolHub.ResolveColumnWidths(1000, 330, 360, true);
+            Assert.That(narrow.y, Is.EqualTo(UiTheme.CanvasMinWidth).Within(.001f));
+            Assert.AreEqual(330, narrow.x, .001f, "the left column stays as it was set");
+            Assert.Less(narrow.z, 360);
+            Assert.AreEqual(360, UvToolHub.ResolveColumnWidths(1400, 330, 360, true).z, .001f, "a window with room for all keeps the width");
+
+            // By the user's own hand the canvas may be narrower, and stays so.
+            var dragged = UvToolHub.ResizeColumns(1000, narrow, 400, true, true);
+            Assert.AreEqual(400, dragged.z, .001f);
+            Assert.Less(dragged.y, UiTheme.CanvasMinWidth);
+            Assert.AreEqual(dragged, UvToolHub.ResolveColumnWidths(1000, dragged.x, dragged.z, true, dragged.y));
+        }
+
         [Test]
         public void PipelineWorkMapsToItsPreviewButton()
         {
@@ -310,8 +350,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(new Color32(127, 191, 0, 255), uv[0]);
                 string report = inspection.Report(mesh);
                 StringAssert.Contains("UV7: Float32 ×4", report);
-                StringAssert.Contains($"U 0…{2.5f:0.###}", report);
-                StringAssert.Contains($"V {-.25f:0.###}…1", report);
+                StringAssert.Contains("U 0…2.5", report, "one way to write a number on every computer");
+                StringAssert.Contains("V -0.25…1", report);
                 Assert.AreEqual(new Color32(64, 64, 64, 255), MeshViewport3D.EncodeColors(mesh, MeshViewport3D.Shading.ColorAlpha)[0]);
                 Assert.AreNotEqual(MeshViewport3D.EncodeColors(mesh, MeshViewport3D.Shading.TangentSign)[0],
                     MeshViewport3D.EncodeColors(mesh, MeshViewport3D.Shading.TangentSign)[1]);

@@ -43,7 +43,7 @@ The most common job: put the pivot of a prop at the middle of its bottom.
 
 The model looks the same as before and stands in the same place. What moved is the point it turns around and is placed by.
 
-> Do not skip Ctrl+S. The file already holds the new pivot. If you close the scene without saving, its copies of the model stand off by the move when you open it again.
+> Do not skip Ctrl+S. The file already holds the new pivot. If you close the scene without saving, its copies of the model are shifted when you open it again.
 
 ## The three parts of the tab
 
@@ -83,7 +83,7 @@ Press **Names & Tree** and work in the tree as in Unity's Hierarchy:
 
 1. Rename with F2, drag a row onto another to put it under it, remove with Delete. **Create Empty** adds a node to group others under.
 2. Edited rows have a note: "new", "moved", "was 'old name'".
-3. Something went wrong? **Undo Edit** takes back one edit, **Revert** takes back all. Ctrl+Z does not work here: it belongs to the scene.
+3. Something went wrong? **Undo Edit** takes back one edit, **Revert** takes back all. Do not use Ctrl+Z here: it takes back your last change in the scene.
 4. Press **Apply Names & Hierarchy**. All edits are written together.
 
 The message says how many scenes and prefabs were changed to fit. Moved nodes stay where they were in the scene.
@@ -190,7 +190,7 @@ The keys, after a click in the tree: Up and Down move, Left and Right close and 
 | **Min**, **Centre**, **Max** | Along that axis: the end of the box with the lowest value, its middle, the end with the highest value. |
 | **Move Pivot of the Model in FBX**, **Move Pivot of '…' in FBX** | Writes the new pivot into the file. For a part the button names the part. Off until a new pivot is placed. |
 | **Show** | Beside a scene that is not open: finds it in the Project window. Drag it from there into the Hierarchy. |
-| **Move Pivot Anyway** | Writes the pivot though the listed scenes are not open. The model's copies in them, or what was added to those copies, stand off by the move, and you set them right by hand. It does not ask about those scenes again while the window stays open. |
+| **Move Pivot Anyway** | Writes the pivot though the listed scenes are not open. The model's copies in them, or what was added to those copies, are shifted by the move, and you set them right by hand. It does not ask about those scenes again while the window stays open. |
 | **Show Backup** | Opens the folder with every file the last write changed, as it was before. README.txt there says how to put them back. |
 
 The colours on the model, named under the settings too:
@@ -291,7 +291,7 @@ What has no message:
 
 - A click on the model picks no point. The canvas may show the UV layout: press **3D** under it. The points are there only while **Pivot** is pressed at the top.
 - The pivot moved, but the arrows in the Scene view stand in the old place. Unity has its own switch there: set it from Center to Pivot.
-- In one scene the model stands off. That scene was not open when the pivot moved, or was closed without saving. Move its copies by hand.
+- In one scene the model is shifted. That scene was not open when the pivot moved, or was closed without saving. Move its copies by hand.
 - Baked light looks wrong after a change of the meshes. Bake it again.
 
 ## Good to know

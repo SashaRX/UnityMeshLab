@@ -37,7 +37,10 @@ namespace SashaRX.UnityMeshLab
             public bool WireOnly { get; set; }
             // Overlay geometry still participates in framing and stays out of picking.
             internal bool SuppressWire { get; set; }
-            public Item(Mesh mesh, Matrix4x4 matrix, Material[] materials = null) { this.mesh = mesh; this.matrix = matrix; this.materials = materials; ShadingOverride = null; WireOnly = false; SuppressWire = false; }
+            // The same geometry with the colours a preview shows on the model: Shaded draws its surface from it, in the
+            // preview's materials. The wire, the UV layer, picking and every count stay on the mesh itself.
+            internal Mesh Worn { get; set; }
+            public Item(Mesh mesh, Matrix4x4 matrix, Material[] materials = null) { this.mesh = mesh; this.matrix = matrix; this.materials = materials; ShadingOverride = null; WireOnly = false; SuppressWire = false; Worn = null; }
         }
 
         public static readonly string[] ShadingNames = { "Surface", "Vertex colors", "Normals", "Tangents", "UV0", "UV1", "UV2", "UV3",
@@ -278,6 +281,9 @@ namespace SashaRX.UnityMeshLab
             if (item.WireOnly) return;
             var mesh = item.mesh;
             var mode = item.ShadingOverride ?? Mode;
+            // A preview taken off since the items were collected has destroyed its mesh.
+            bool worn = item.Worn;
+            var dressed = worn ? item.Worn : mesh;
             if (IsMaterialMode(mode)) {
                 int slots = MaterialChannelPreview.DrawSlotCount(mesh.subMeshCount, item.materials);
                 for (int slot = 0; slot < slots; ++slot) {
@@ -293,18 +299,19 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             if (SurfaceOpacity < .999f) {
-                var shown = mode == Shading.Shaded ? mesh : Encoded(mesh, mode);
+                var shown = mode == Shading.Shaded ? dressed : Encoded(mesh, mode);
                 if (!shown) shown = mesh;
                 int slots = mode == Shading.Shaded ? MaterialChannelPreview.DrawSlotCount(shown.subMeshCount, item.materials) : shown.subMeshCount;
                 for (int slot = 0; slot < slots; ++slot) {
                     int sub = Mathf.Min(slot, shown.subMeshCount - 1);
                     var material = item.materials != null && slot < item.materials.Length ? item.materials[slot] : null;
-                    var block = SurfaceBlock(shown, mode != Shading.Shaded);
+                    // A preview's colours are drawn as they are, without light, as its material draws them.
+                    var block = SurfaceBlock(shown, mode != Shading.Shaded || worn);
                     var albedo = MaterialChannelPreview.Read(material, Shading.Albedo);
                     Color tint = mode == Shading.Shaded ? albedo.tint : Color.white;
                     tint.a = Mathf.Clamp01(SurfaceOpacity) * (mode == Shading.Shaded && MaterialChannelPreview.UsesSurfaceAlpha(material) ? albedo.tint.a : 1);
                     block.SetColor(ColorId, tint);
-                    bool vertexColors = mode != Shading.Shaded || (material && material.HasProperty("_UseVertexColor") && material.GetFloat("_UseVertexColor") > .5f);
+                    bool vertexColors = mode != Shading.Shaded || worn || (material && material.HasProperty("_UseVertexColor") && material.GetFloat("_UseVertexColor") > .5f);
                     block.SetFloat(UseVertexColorId, vertexColors ? 1 : 0);
                     Texture texture = BindSurfaceTexture(material,block);
                     block.SetFloat("_UseTexture", mode == Shading.Shaded && texture ? 1 : 0);
@@ -319,8 +326,8 @@ namespace SashaRX.UnityMeshLab
                     int sub = Mathf.Min(slot, mesh.subMeshCount - 1);
                     var material = item.materials != null && slot < item.materials.Length ? item.materials[slot] : null;
 
-                    if (material) DrawMesh(mesh, item.matrix, material, sub);
-                    else utility.DrawMesh(mesh, item.matrix, surface, sub, SurfaceBlock(mesh, false));
+                    if (material) DrawMesh(dressed, item.matrix, material, sub);
+                    else utility.DrawMesh(dressed, item.matrix, surface, sub, SurfaceBlock(dressed, false));
                 }
                 return;
             }

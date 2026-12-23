@@ -170,7 +170,8 @@ namespace SashaRX.UnityMeshLab
 
     /// <summary>
     /// Optional for a tool whose 3D content has a choice of level of its own (a result, the source LOD, a LOD
-    /// field): the hub's LOD row picked a level, and the tool's 3D view goes to the model's meshes of it.
+    /// field): the hub's LOD row picked a level, and the tool's 3D view, or what it draws in the Scene view, goes
+    /// to the model's meshes of it.
     /// </summary>
     internal interface IUvToolPreviewLod
     {
@@ -265,6 +266,16 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>The work no longer reads that object (a remeshed model is a mesh of its own): it stays when the object is read again.</summary>
         bool OutlivesRoot { get; }
+    }
+
+    /// <summary>
+    /// The tab works on a model of its own choice, which the window may not show (Remesh &amp; Bake's Source root, several
+    /// meshes without a LODGroup): whether it has one is the tab's to say. A lesson's step that waits for a model asks it.
+    /// </summary>
+    internal interface IUvToolOwnModel
+    {
+        /// <summary>The object the tab works on; null while none is chosen. A look at a field.</summary>
+        UnityEngine.GameObject Model { get; }
     }
 
     /// <summary>

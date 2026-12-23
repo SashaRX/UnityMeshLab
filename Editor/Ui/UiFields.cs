@@ -26,13 +26,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A wide field's width in a settings column this wide (0: no column): the theme's in a full-window tab's
         /// column, more in one dragged wider up to its limit; in a column narrower than a label and a field with
-        /// their surround (a sidebar), what the label leaves, down to <see cref="UiTheme.FieldMinWidth"/>.
+        /// their surround (a sidebar), what the label leaves, down to <see cref="UiTheme.FieldMinWidth"/>. A label
+        /// narrower than a setting's own leaves more.
         /// </summary>
-        internal static float FieldWidthIn(float columnWidth)
+        internal static float FieldWidthIn(float columnWidth, float labelWidth = UiTheme.LabelWidth)
         {
             if (columnWidth <= 0f) return UiTheme.FieldWidth;
             if (columnWidth < UiTheme.SettingsMinWidth)
-                return Mathf.Max(UiTheme.FieldMinWidth, columnWidth - UiTheme.LabelWidth - UiTheme.SettingsChrome);
+                return Mathf.Clamp(columnWidth - labelWidth - UiTheme.SettingsChrome, UiTheme.FieldMinWidth, UiTheme.FieldWidth);
             return Mathf.Clamp(UiTheme.FieldWidth + columnWidth - UiTheme.SettingsWidth, UiTheme.FieldWidth, UiTheme.FieldMaxWidth);
         }
 
@@ -54,7 +55,7 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
             // The guide points at the setting with its field, not at the words alone.
-            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidthIn(column, width), label);
         }
 
         internal static float Float(string label, string tooltip, float value)
@@ -115,10 +116,17 @@ namespace SashaRX.UnityMeshLab
                 float width = CheckLabelWidthIn(column, text);
                 GUILayout.Label(content, width < text ? EditorStyles.wordWrappedLabel : GUI.skin.label, GUILayout.Width(width));
                 UiLandmarks.MarkLast(label, tooltip, UiTheme.CheckWidth);
-                value = Box(value);
+                // The words turn the box as the box itself does: a press on them is what a reader of "tick it" does first.
+                // With the left button alone, as on the box: a button of Unity's answers any.
+                bool words;
+                using (new EditorGUI.DisabledScope(Event.current.button != 0))
+                    words = GUI.Button(GUILayoutUtility.GetLastRect(), GUIContent.none, GUIStyle.none);
+                bool now = Box(value);
+                if (words) now = !value;
                 GUILayout.FlexibleSpace();
+                if (now != value) UiLandmarks.Pressed(label);
+                return now;
             }
-            return value;
         }
 
         /// <summary>
@@ -224,13 +232,26 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip);
-                float slider = Mathf.Max(UiTheme.NumberWidth, FieldWidth - UiTheme.RowButtonWidth - EditorGUIUtility.standardVerticalSpacing);
-                value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(slider));
-                pressed = UiActions.Row(action, actionTooltip, UiTheme.RowButtonWidth);
+                float button = UiActions.RowWidth(action, UiTheme.RowButtonWidth);
+                float left = Mathf.Max(UiTheme.NumberWidth, FieldWidth - button - EditorGUIUtility.standardVerticalSpacing);
+                // Too narrow for a bar, a slider leaves its place empty and shows the number at the far end of it.
+                if (SliderHasBar(left)) value = EditorGUILayout.Slider(value, min, max, GUILayout.Width(left));
+                else
+                {
+                    float typed = EditorGUILayout.FloatField(value, GUILayout.Width(left));
+                    if (!Mathf.Approximately(typed, value)) value = Mathf.Clamp(typed, min, max);
+                }
+                pressed = UiActions.Row(action, actionTooltip, button);
                 GUILayout.FlexibleSpace();
             }
             return value;
         }
+
+        // What Unity's slider keeps for its bar at least, and the gap before the number: less room, and it draws no bar.
+        const float SliderBarWidth = 60f, SliderGap = 5f;
+
+        /// <summary>A slider this wide draws its bar beside its number.</summary>
+        internal static bool SliderHasBar(float width) => width >= SliderBarWidth + SliderGap + EditorGUIUtility.fieldWidth;
 
         internal static int IntSlider(string label, string tooltip, int value, int min, int max)
         {
@@ -255,24 +276,26 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <param name="landmark">As in <see cref="Label"/>.</param>
-        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null)
+        /// <param name="labelWidth">Less than a setting's own where a narrow column holds no field beside that.</param>
+        internal static int Popup(string label, string tooltip, int index, string[] options, string landmark = null, float labelWidth = UiTheme.LabelWidth)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip, landmark: landmark);
-                index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
+                Label(label, tooltip, labelWidth, landmark);
+                index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidthIn(column, labelWidth)));
                 GUILayout.FlexibleSpace();
             }
             return index;
         }
 
         /// <summary>A text applied on Enter or when the field loses focus, so typing does not start work per key.</summary>
-        internal static string Text(string label, string tooltip, string value)
+        /// <param name="labelWidth">As in <see cref="Popup"/>.</param>
+        internal static string Text(string label, string tooltip, string value, float labelWidth = UiTheme.LabelWidth)
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                Label(label, tooltip);
-                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidth));
+                Label(label, tooltip, labelWidth);
+                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidthIn(column, labelWidth)));
                 GUILayout.FlexibleSpace();
             }
             return value;

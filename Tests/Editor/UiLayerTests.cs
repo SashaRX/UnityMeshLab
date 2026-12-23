@@ -71,6 +71,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(UiTheme.StateColor(UiState.Ok), UiTheme.StateColor(UiState.Warning));
             Assert.AreNotEqual(UiTheme.StateColor(UiState.Warning), UiTheme.StateColor(UiState.Error));
             Assert.AreEqual(UiTheme.StateColor(UiState.NotRun), UiTheme.StateColor(UiState.Stale), "What is not a verdict stays grey");
+            foreach (var state in new[] { UiState.Ok, UiState.Warning, UiState.Error, UiState.NotRun })
+                Assert.Greater(UiTheme.StateColorOnPicked(state).grayscale, .75f, state + " is read on the blue of a picked row");
+            Assert.AreNotEqual(UiTheme.StateColorOnPicked(UiState.Warning), UiTheme.StateColorOnPicked(UiState.Error), "and is still told from another");
         }
 
         [Test]
@@ -426,6 +429,9 @@ namespace SashaRX.UnityMeshLab.Tests
             for (float sidebar = UiTheme.LabelWidth + UiTheme.FieldMinWidth + UiTheme.SettingsChrome; sidebar < UiTheme.SettingsMinWidth; sidebar += 10f)
                 Assert.AreEqual(sidebar, UiTheme.LabelWidth + UiFields.FieldWidthIn(sidebar) + UiTheme.SettingsChrome, 0.01f, $"sidebar {sidebar}");
             Assert.AreEqual(UiTheme.FieldMinWidth, UiFields.FieldWidthIn(220f), "The narrowest sidebar");
+            Assert.AreEqual(300f, UiTheme.RowLabelWidth + UiFields.FieldWidthIn(300f, UiTheme.RowLabelWidth) + UiTheme.SettingsChrome, 0.01f,
+                "A narrower label leaves its field the room");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsMinWidth - 1f, 0f), "No jump there either");
             Assert.That(UiFields.FieldWidthIn(UiTheme.SettingsMinWidth - 1f), Is.LessThanOrEqualTo(UiTheme.FieldWidth), "No jump at the column's minimum");
             // At every width the window can leave the column, a label and a field fit it with their surround.
             for (float window = 800f; window <= 3840f; window += 40f)
@@ -619,6 +625,91 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("1 error, 1 observation", UiCheckRow.Summary(error, observation, ok, notChecked));
             Assert.AreEqual("2 errors", UiCheckRow.Counted(2, 0));
             Assert.AreEqual("3 observations", UiCheckRow.Counted(0, 3));
+        }
+
+        [Test]
+        public void AToolbarGoesOnInAFurtherRowWhereOneHasNoRoom()
+        {
+            var starts = new List<bool>();
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 500f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, false }, starts, "all of them fit");
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 400f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, true }, starts);
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 180f, starts);
+            CollectionAssert.AreEqual(new[] { false, true, true }, starts, "never an empty row before the first part");
+            UiToolbarRows.Settle(new[] { 200f, 0f, 150f }, 300f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, true }, starts, "a part that draws nothing takes no row");
+            UiToolbarRows.Settle(new[] { 200f, 150f, 100f }, 0f, starts);
+            CollectionAssert.AreEqual(new[] { false, false, false }, starts, "a place of unknown width keeps one row");
+        }
+
+        [Test]
+        public void AToolbarWhoseLastRowIsGoneIsDrawnAgain()
+        {
+            Assert.IsTrue(UiToolbarRows.TakesOtherRows(new[] { false, false }, new[] { false, false, true }), "its only part is no longer drawn");
+            Assert.IsTrue(UiToolbarRows.TakesOtherRows(new[] { false, true }, new[] { false, false }));
+            Assert.IsFalse(UiToolbarRows.TakesOtherRows(new[] { false, false }, new[] { false, false, false }), "the part gone stood in the same row");
+            Assert.IsFalse(UiToolbarRows.TakesOtherRows(new[] { false, true }, new[] { false, true }));
+        }
+
+        [Test]
+        public void ASliderTooNarrowForItsBarIsANumber()
+        {
+            Assert.IsTrue(UiFields.SliderHasBar(UiTheme.FieldWidth));
+            Assert.IsFalse(UiFields.SliderHasBar(UiTheme.NumberWidth));
+        }
+
+        [TestCase(0, true)]
+        [TestCase(2, true)]
+        [TestCase(0, false)]
+        public void AClickOnTheWordsOfATickTurnsItAsTheBoxDoes(int indent, bool enabled)
+        {
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            bool value = false;
+            int changes = 0;
+            Rect row = default;
+            Vector2 heard = default;
+            window.HandleEvent = () =>
+            {
+                EditorGUI.indentLevel = indent;
+                using (new EditorGUI.DisabledScope(!enabled))
+                using (var change = new EditorGUI.ChangeCheckScope())
+                {
+                    value = UiFields.Check("Cast from Both Sides", "What it does.", value);
+                    if (change.changed) changes++;
+                }
+                if (Event.current.type == EventType.MouseMove)
+                {
+                    row = GUILayoutUtility.GetLastRect();
+                    heard = Event.current.mousePosition;
+                }
+                EditorGUI.indentLevel = 0;
+            };
+            try
+            {
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                void Send(EventType type, Vector2 at, int button = 0)
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = at, button = button, clickCount = type == EventType.MouseMove ? 0 : 1 });
+                    Assert.IsNull(window.Failure);
+                }
+
+                // Where the words are, and how far the window's own frame moves a position on its way to them.
+                var sent = new Vector2(100f, 100f);
+                Send(EventType.MouseMove, sent);
+                Assert.Greater(row.width, 0f, "the row was drawn");
+                var words = new Vector2(row.x + 20f, row.center.y) + sent - heard;
+                Send(EventType.MouseDown, words);
+                Send(EventType.MouseUp, words);
+                Assert.AreEqual(enabled, value);
+                Assert.AreEqual(enabled ? 1 : 0, changes, "the caller hears of the change once, as from the box itself");
+                Send(EventType.MouseDown, words, 1);
+                Send(EventType.MouseUp, words, 1);
+                Assert.AreEqual(enabled, value, "the right button turns nothing, as on the box");
+                Assert.AreEqual(enabled ? 1 : 0, changes);
+            }
+            finally { window.Close(); }
         }
 
         [Test]

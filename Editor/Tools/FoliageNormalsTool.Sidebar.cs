@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
 
         // Each in the order of its enum.
         static readonly string[] SelectionNames = { "The Whole Model", "These Materials", "These Submeshes" };
-        static readonly string[] SourceNames = { "Wrapped Around the Leaves", "Sphere", "Hemisphere" };
+        static readonly string[] SourceNames = { "Around the Leaves", "Sphere", "Hemisphere" };
         static readonly string[] FitNames = { "The Leaves", "The Whole Object" };
 
         bool VoxelSource => settings.normalSource == FoliageNormalSource.VoxelEnvelope;
@@ -191,7 +191,7 @@ namespace SashaRX.UnityMeshLab
         void DrawShapeChoice()
         {
             settings.normalSource = (FoliageNormalSource)UiFields.Popup(Words.CrownShape,
-                "What the leaves take their direction from. Wrapped Around the Leaves: a closed surface that follows the crown. " +
+                "What the leaves take their direction from. Around the Leaves: a closed surface that follows the crown. " +
                 "Sphere, Hemisphere: one round shape stretched to the size of the crown, made at once; good for a bush or a clump of grass.",
                 (int)settings.normalSource, SourceNames);
             if (!VoxelSource) return;
@@ -250,8 +250,8 @@ namespace SashaRX.UnityMeshLab
             if (StaleStage != null)
                 UiStatus.Line(UiState.Stale, $"Settings changed since these normals were made: press {Words.MakeNormals} again.");
             else if (result.misses > 0)
-                UiStatus.Line(UiState.Warning, $"{result.transferred:N0} leaf vertices in {ResultLevels}. {result.misses:N0} more are too far from the shape and keep their normals: raise {Words.FarthestDistance} under {Words.NormalsStage}.");
-            else UiStatus.Line(UiState.Ok, $"{result.transferred:N0} leaf vertices in {ResultLevels}");
+                UiStatus.Line(UiState.Warning, $"{UiNumber.Count(result.transferred)} leaf vertices in {ResultLevels}. {UiNumber.Count(result.misses)} more are too far from the shape and keep their normals: raise {Words.FarthestDistance} under {Words.NormalsStage}.");
+            else UiStatus.Line(UiState.Ok, $"{UiNumber.Count(result.transferred)} leaf vertices in {ResultLevels}");
         }
 
         void DrawNormalComparison()
@@ -281,11 +281,11 @@ namespace SashaRX.UnityMeshLab
         {
             if (failure.TriangleCount > FoliageNormalsSettings.HardProxyTriangleCap)
             {
-                UiStatus.Message(UiState.Error, $"The shape needs {failure.TriangleCount:N0} triangles, over the most there can be ({FoliageNormalsSettings.HardProxyTriangleCap:N0}). Lower {Words.Detail}.");
+                UiStatus.Message(UiState.Error, $"The shape needs {UiNumber.Count(failure.TriangleCount)} triangles, over the most there can be ({UiNumber.Count(FoliageNormalsSettings.HardProxyTriangleCap)}). Lower {Words.Detail}.");
                 return;
             }
-            UiStatus.Message(UiState.Error, $"The shape needs {failure.TriangleCount:N0} triangles, over the limit of {failure.Limit:N0}. Raise the limit, or lower {Words.Detail}.");
-            if (UiActions.Button("Raise the Limit and Go On", $"Set {Words.TriangleLimit} to {failure.TriangleCount:N0} and make the leaf normals.") &&
+            UiStatus.Message(UiState.Error, $"The shape needs {UiNumber.Count(failure.TriangleCount)} triangles, over the limit of {UiNumber.Count(failure.Limit)}. Raise the limit, or lower {Words.Detail}.");
+            if (UiActions.Button("Raise the Limit and Go On", $"Set {Words.TriangleLimit} to {UiNumber.Count(failure.TriangleCount)} and make the leaf normals.") &&
                 pipeline.IncreaseEnvelopeBudget(settings, root))
             {
                 SettingsChanged();
@@ -301,7 +301,7 @@ namespace SashaRX.UnityMeshLab
             if (!pipeline.Has(Stage.Transfer)) return;
             UiSection.Draw("Keep the Result", () =>
             {
-                if (saveProblem == null) UiStatus.Note("In the model's FBX, for every scene: Overwrite FBX or Export New FBX at the bottom.");
+                if (saveProblem == null) UiStatus.Note("For every scene: Overwrite FBX at the bottom. Into a new file: Export New FBX.");
                 if (Applied) UiStatus.Line(UiState.Ok, "On this scene object only. The FBX is not changed yet.");
                 else if (!plantInPrefab) UiStatus.Note("Only on this object in this scene, to try it: Apply to Scene.");
                 using (new EditorGUILayout.HorizontalScope())
@@ -364,7 +364,7 @@ namespace SashaRX.UnityMeshLab
             if (stage == Stage.Envelope && pipeline.EnvelopeBudgetExceeded != null)
             {
                 row.State = UiState.Error;
-                row.Summary = $"{pipeline.EnvelopeBudgetExceeded.TriangleCount:N0} triangles, over the limit";
+                row.Summary = $"{UiNumber.Count(pipeline.EnvelopeBudgetExceeded.TriangleCount)} triangles, over the limit";
                 return row;
             }
             if (!pipeline.Has(stage))
@@ -383,27 +383,31 @@ namespace SashaRX.UnityMeshLab
             switch (stage)
             {
                 case Stage.Capture:
-                    row.Summary = pipeline.Targets.Count == 1 ? "1 mesh" : $"{pipeline.Targets.Count:N0} meshes, the shape from {pipeline.CaptureSourceCount:N0}";
+                    row.Summary = pipeline.Targets.Count == 1 ? "1 mesh" : $"{UiNumber.Count(pipeline.Targets.Count)} meshes, the shape from {UiNumber.Count(pipeline.CaptureSourceCount)}";
                     break;
                 case Stage.Scatter when pipeline.Samples != null:
                     var spheres = pipeline.Samples;
                     bool all = spheres.coveredIslands >= spheres.islands;
-                    row.Summary = $"{spheres.samples.Length:N0} spheres" + (all ? "" : $", on {spheres.coveredIslands:N0} of {spheres.islands:N0} pieces");
+                    row.Summary = $"{UiNumber.Count(spheres.samples.Length)} spheres" + (all ? "" : $", on {UiNumber.Count(spheres.coveredIslands)} of {UiNumber.Count(spheres.islands)} pieces");
                     if (!all) row.State = UiState.Warning;
                     break;
                 case Stage.Envelope when pipeline.Envelope != null:
-                    row.Summary = $"{pipeline.Envelope.TriangleCount:N0} triangles" + (pipeline.ProxyComponents > 1 ? $", {pipeline.ProxyComponents:N0} pieces" : "");
+                    row.Summary = $"{UiNumber.Count(pipeline.Envelope.TriangleCount)} triangles" + (pipeline.ProxyComponents > 1 ? $", {UiNumber.Count(pipeline.ProxyComponents)} pieces" : "");
                     break;
                 case Stage.Smooth when pipeline.SmoothDiagnostics != null:
-                    row.Summary = $"volume changed by {pipeline.SmoothDiagnostics.VolumeChange:0.0%}";
+                    row.Summary = $"volume changed by {UiNumber.Of(pipeline.SmoothDiagnostics.VolumeChange, "0.0%")}";
                     break;
                 // Turned off, the stage hands the smoothed shape on and holds nothing of its own.
                 case Stage.Remesh when pipeline.RemeshDiagnostics != null:
-                    row.Summary = $"{pipeline.Remeshed.TriangleCount:N0} triangles";
+                    row.Summary = $"{UiNumber.Count(pipeline.Remeshed.TriangleCount)} triangles";
+                    break;
+                case Stage.Remesh when pipeline.RemeshRefused != null:
+                    row.Summary = "left as smoothed";
+                    row.State = UiState.Warning;
                     break;
                 case Stage.Transfer when pipeline.TransferDiagnostics != null:
                     var normals = pipeline.TransferDiagnostics;
-                    row.Summary = $"{normals.transferred:N0} vertices" + (normals.misses > 0 ? $", {normals.misses:N0} too far" : "");
+                    row.Summary = $"{UiNumber.Count(normals.transferred)} vertices" + (normals.misses > 0 ? $", {UiNumber.Count(normals.misses)} too far" : "");
                     if (normals.misses > 0) row.State = UiState.Warning;
                     break;
             }
@@ -486,8 +490,8 @@ namespace SashaRX.UnityMeshLab
             settings.sampleByCount = UiFields.Check(Words.SetByCount, "On: so many spheres, spread evenly over the leaves. Off: one sphere every so far.", settings.sampleByCount);
             settings.maximumPrimitiveCount = Mathf.Clamp(UiFields.DelayedInt(settings.sampleByCount ? Words.SphereCount : Words.MostSpheres,
                 settings.sampleByCount
-                    ? $"How many spheres. More follow thin leaves better and need more memory; fewer are larger. 1 to {FoliageNormalsSettings.HardPrimitiveCap:N0}."
-                    : $"The run stops at more spheres than this. 1 to {FoliageNormalsSettings.HardPrimitiveCap:N0}.", settings.maximumPrimitiveCount),
+                    ? $"How many spheres. More follow thin leaves better and need more memory; fewer are larger. 1 to {UiNumber.Count(FoliageNormalsSettings.HardPrimitiveCap)}."
+                    : $"The run stops at more spheres than this. 1 to {UiNumber.Count(FoliageNormalsSettings.HardPrimitiveCap)}.", settings.maximumPrimitiveCount),
                 1, FoliageNormalsSettings.HardPrimitiveCap);
             if (!settings.sampleByCount) DrawSpacing();
             settings.radiusMultiplier = UiFields.Slider(Words.SphereSize, "A sphere's radius, in distances between spheres. Larger: they melt together into one volume. Smaller: gaps between the leaves stay open.", settings.radiusMultiplier, .1f, 10);
@@ -512,7 +516,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiStageRow.Header(Fold + "Envelope", stage, false)) return;
             settings.primitiveSubdivision = UiFields.IntSlider(Words.SphereRoundness, "How round each sphere is while the shape is built. 0 needs a quarter of the memory.", settings.primitiveSubdivision, 0, 1);
             settings.automaticProxyTriangleBudget = UiFields.Check("Automatic limit",
-                $"On: the shape may have as many triangles as it needs, up to {FoliageNormalsSettings.HardProxyTriangleCap:N0}. Off: the run stops at the limit below.", settings.automaticProxyTriangleBudget);
+                $"On: the shape may have as many triangles as it needs, up to {UiNumber.Count(FoliageNormalsSettings.HardProxyTriangleCap)}. Off: the run stops at the limit below.", settings.automaticProxyTriangleBudget);
             if (!settings.automaticProxyTriangleBudget)
                 settings.maximumProxyTriangles = Mathf.Clamp(UiFields.DelayedInt(Words.TriangleLimit, "The most triangles the shape may have. The model gets none of them.", settings.maximumProxyTriangles),
                     4, FoliageNormalsSettings.HardProxyTriangleCap);
@@ -546,6 +550,7 @@ namespace SashaRX.UnityMeshLab
             settings.remeshEdgeLength = UiFields.Float(Words.TriangleSize, "The length of an edge, in the plant's units. 0: as long as the shape's edges are on average.", settings.remeshEdgeLength);
             settings.remeshIterations = UiFields.IntSlider("Passes", "How many times the triangles are evened out.", settings.remeshIterations, 1, 20);
             settings.remeshRelaxation = UiFields.Slider(Words.Slide, "How far vertices slide along the surface in a pass to even the triangles out.", settings.remeshRelaxation, 0, 1);
+            if (stage.State == UiState.Warning) UiStatus.Message(UiState.Warning, Words.NotEvened(pipeline.RemeshRefused));
             if (UiStageRow.Action("Even Out Shape", "Even out the shape and show it. Drops the new normals.", stage, busy ?? NothingTicked)) RunFrom(Stage.Remesh);
         }
 
@@ -662,28 +667,28 @@ namespace SashaRX.UnityMeshLab
             var spheres = pipeline.Samples;
             if (spheres != null)
             {
-                yield return $"Leaves: {spheres.faces:N0} triangles in {spheres.islands:N0} pieces, area {spheres.area:G5}" +
-                    (spheres.skippedDegenerate > 0 ? $", {spheres.skippedDegenerate:N0} triangles without area left out" : "");
+                yield return $"Leaves: {UiNumber.Count(spheres.faces)} triangles in {UiNumber.Count(spheres.islands)} pieces, area {UiNumber.Of(spheres.area, "G5")}" +
+                    (spheres.skippedDegenerate > 0 ? $", {UiNumber.Count(spheres.skippedDegenerate)} triangles without area left out" : "");
                 // The radius is worked out from the setting, so it is said only of spheres made with it.
                 bool otherSpheres = StaleStage is Stage stale && stale <= Stage.Scatter;
-                yield return $"Spheres: {spheres.samples.Length:N0} of {spheres.generated:N0} places, {spheres.minNeighbour:G4} to {spheres.maxNeighbour:G4} apart ({spheres.meanNeighbour:G4} on average)" +
-                    (otherSpheres ? "" : $", radius about {spheres.spacing * settings.radiusMultiplier:G4}");
-                if (pipeline.ScatterPreviewCount < spheres.samples.Length) yield return $"The 3D view draws {pipeline.ScatterPreviewCount:N0} of the spheres.";
+                yield return $"Spheres: {UiNumber.Count(spheres.samples.Length)} of {UiNumber.Count(spheres.generated)} places, {UiNumber.Of(spheres.minNeighbour, "G4")} to {UiNumber.Of(spheres.maxNeighbour, "G4")} apart ({UiNumber.Of(spheres.meanNeighbour, "G4")} on average)" +
+                    (otherSpheres ? "" : $", radius about {UiNumber.Of(spheres.spacing * settings.radiusMultiplier, "G4")}");
+                if (pipeline.ScatterPreviewCount < spheres.samples.Length) yield return $"The 3D view draws {UiNumber.Count(pipeline.ScatterPreviewCount)} of the spheres.";
             }
             if (pipeline.Envelope != null)
-                yield return $"Shape: {pipeline.Envelope.TriangleCount:N0} triangles in {pipeline.ProxyComponents:N0} " + (pipeline.ProxyComponents == 1 ? "piece" : "pieces");
+                yield return $"Shape: {UiNumber.Count(pipeline.Envelope.TriangleCount)} triangles in {UiNumber.Count(pipeline.ProxyComponents)} " + (pipeline.ProxyComponents == 1 ? "piece" : "pieces");
             var round = pipeline.ShapeProxy;
             if (round != null) yield return $"Centre {round.center}, radii {round.radii}";
-            if (pipeline.SmoothDiagnostics != null) yield return $"Smoothing changed the volume by {pipeline.SmoothDiagnostics.VolumeChange:P1}";
+            if (pipeline.SmoothDiagnostics != null) yield return $"Smoothing changed the volume by {UiNumber.Of(pipeline.SmoothDiagnostics.VolumeChange, "0.0%")}";
             var even = pipeline.RemeshDiagnostics;
             if (even != null)
-                yield return $"Evened out: {even.before.triangles:N0} to {even.after.triangles:N0} triangles, edges {even.before.edgeVariation:P0} to {even.after.edgeVariation:P0} uneven, " +
-                    $"moved up to {even.maxSurfaceDistance:G4}, volume changed by {even.volumeChange:P1}";
+                yield return $"Evened out: {UiNumber.Count(even.before.triangles)} to {UiNumber.Count(even.after.triangles)} triangles, edges {UiNumber.Of(even.before.edgeVariation, "0%")} to {UiNumber.Of(even.after.edgeVariation, "0%")} uneven, " +
+                    $"moved up to {UiNumber.Of(even.maxSurfaceDistance, "G4")}, volume changed by {UiNumber.Of(even.volumeChange, "0.0%")}";
             var normals = pipeline.TransferDiagnostics;
             if (normals != null)
-                yield return $"Normals: {normals.transferred:N0} of {normals.selected:N0} leaf vertices on the {(normals.gpu ? "GPU" : "CPU")}, {normals.MeanDistance:G4} from the shape on average, {normals.maxDistance:G4} at most" +
-                    (normals.hemisphereFlips > 0 ? $", {normals.hemisphereFlips:N0} turned to the leaf's side" : "") +
-                    (normals.duplicated > 0 ? $", {normals.duplicated:N0} vertices added where leaves and other parts meet" : "");
+                yield return $"Normals: {UiNumber.Count(normals.transferred)} of {UiNumber.Count(normals.selected)} leaf vertices on the {(normals.gpu ? "GPU" : "CPU")}, {UiNumber.Of(normals.MeanDistance, "G4")} from the shape on average, {UiNumber.Of(normals.maxDistance, "G4")} at most" +
+                    (normals.hemisphereFlips > 0 ? $", {UiNumber.Count(normals.hemisphereFlips)} turned to the leaf's side" : "") +
+                    (normals.duplicated > 0 ? $", {UiNumber.Count(normals.duplicated)} vertices added where leaves and other parts meet" : "");
         }
     }
 }

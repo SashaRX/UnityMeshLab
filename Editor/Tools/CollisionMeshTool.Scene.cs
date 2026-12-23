@@ -110,13 +110,16 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        bool DrawPiecesIn3D(MeshViewport3D view)
+        bool DrawPiecesIn3D(MeshViewport3D view, bool behind)
         {
             var pieces = PiecesShown;
             if (pieces.Count == 0) return PreviewShown;
             var lit = LitRows(pieces);
             for (int i = 0; i < pieces.Count; i++)
-                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(pieces[i].source), ColourOf(pieces[i], lit));
+            {
+                var colour = ColourOf(pieces[i], lit);
+                view.DrawLineMesh(ShownWire(i), ctx.PreviewMatrix(pieces[i].source), behind ? CollisionPalette.Behind(colour) : colour);
+            }
             return true;
         }
 
@@ -232,15 +235,33 @@ namespace SashaRX.UnityMeshLab
             if (!drawnIn3D && !toolbarIn3D) Repaint();
             drawnIn3D = true;
             if (ctx?.LodGroup == null) return;
-            // A result of parts is drawn piece by piece, each in its method's colour; the other modes' hull by hull.
-            if (!DrawPiecesIn3D(view))
+            // Over the model the edges are drawn twice: faintly through it first, then in full where nothing stands before
+            // them. With the collision alone on screen, or X-Ray on, once is enough.
+            bool xray = view.XRay;
+            if (!xray && (previewSource || PreviewShown))
             {
-                int i = 0;
-                foreach (var result in lastResults)
-                    for (int h = 0; h < result.hullCount; ++h, ++i)
-                        view.DrawWire(generatedMeshes[i], PreviewMatrix(result), UvCanvasView.pal[i % UvCanvasView.pal.Length]);
+                try
+                {
+                    view.XRay = true;
+                    DrawCollisionIn3D(view, true);
+                }
+                finally { view.XRay = false; }
             }
+            DrawCollisionIn3D(view, false);
             DrawPickedElementIn3D(view);
+        }
+
+        // A result of parts is drawn piece by piece, each in its method's colour; the other modes' hull by hull.
+        void DrawCollisionIn3D(MeshViewport3D view, bool behind)
+        {
+            if (DrawPiecesIn3D(view, behind)) return;
+            int i = 0;
+            foreach (var result in lastResults)
+                for (int h = 0; h < result.hullCount; ++h, ++i)
+                {
+                    var colour = UvCanvasView.pal[i % UvCanvasView.pal.Length];
+                    view.DrawWire(generatedMeshes[i], PreviewMatrix(result), behind ? CollisionPalette.Behind(colour) : colour);
+                }
         }
 
         public override void OnSceneGUI(SceneView sv)
@@ -274,6 +295,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (UiToolbar.Pick(model, "Model + Collision",
                         UiActions.Tooltip("The model, with the edges of its collision over it: whether the collision follows it.", blocked))) previewSource = true;
+                UiToolbarRows.NextPart();
                 if (UiToolbar.Pick(!model, "Collision Only",
                         UiActions.Tooltip("The collision meshes alone, as surfaces: what the game will collide with.", blocked))) previewSource = false;
             }

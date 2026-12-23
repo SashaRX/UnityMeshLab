@@ -201,7 +201,7 @@ namespace SashaRX.UnityMeshLab
                     "The level is made in the background a moment after its settings change.");
                 return;
             }
-            int triangles = 0;
+            int triangles = 0, sourceTriangles = 0;
             float worstPixels = 0;
             var state = UiState.Ok;
             LodLevel worst = null;
@@ -210,16 +210,38 @@ namespace SashaRX.UnityMeshLab
                 // A source shared by several renderers is counted once a renderer: the level shows that many times.
                 var made = run.LevelOf(s, level);
                 triangles += made.triangles;
+                sourceTriangles += run.ReducesSource ? run.LevelOf(s, -1).triangles : made.sourceTriangles;
                 worstPixels = Mathf.Max(worstPixels, made.ErrorPixels);
                 var madeState = CoreState(made);
                 if (worst == null || UiStatus.Rank(madeState) > UiStatus.Rank(state)) worst = made;
                 state = UiStatus.Worst(state, madeState);
             }
-            string error = worstPixels > 0 ? $", error {worstPixels:0.##} px" : "";
-            UiStatus.Line(state, $"→ {triangles:N0} tris{error}", worst != null ? LodReport.Note(worst) : null);
+            string error = worstPixels > 0 ? $", error {UiNumber.Of(worstPixels, "0.##")} px" : "";
+            UiStatus.Line(state, $"→ {UiNumber.Count(triangles)} tris{error}", worst != null ? LodReport.Note(worst) : null);
             // The reason of a warning where the slider is: a limit that looks ignored is held by something.
             if (worst != null && state != UiState.Ok) UiStatus.Note(LodReport.Short(worst));
+            // The chain holds a level to the one it made before it: its first level is held to the one in the group here. The
+            // source as the run leaves it: one reduced before is whole again after a run that does not reduce it.
+            var before = LevelBefore(baselineStartLod);
+            string heavy = level >= 0 ? NotLighter(triangles, before.lod, before.source ? sourceTriangles : before.triangles) : null;
+            if (heavy != null) UiStatus.Note($"It is {heavy}: raise its pixel error, or leave this level out.");
         }
+
+        // The level of the group before this one, the source or one of the model's; none where the group holds none.
+        LevelRow LevelBefore(int lod) => LevelBefore(levelRows, lod);
+
+        internal static LevelRow LevelBefore(List<LevelRow> rows, int lod)
+        {
+            int at = rows.FindLastIndex(row => row.lod < lod);
+            return at >= 0 ? rows[at] : default;
+        }
+
+        /// <summary>
+        /// A level that saves nothing over the one before it, in words; null for one that is lighter, and where there is none
+        /// before it (no triangles).
+        /// </summary>
+        internal static string NotLighter(int triangles, int lodBefore, int trianglesBefore) =>
+            trianglesBefore > 0 && triangles >= trianglesBefore ? $"not lighter than LOD{lodBefore} ({UiNumber.Count(trianglesBefore)} tris)" : null;
 
         /// <summary>Which level the tab's 3D view shows, and whether levels are made as the settings change.</summary>
         void DrawPreviewChoice(int count)

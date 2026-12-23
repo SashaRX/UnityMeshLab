@@ -76,11 +76,13 @@ namespace SashaRX.UnityMeshLab
 
         // ── The box Result ──
 
+        const string ResultFold = "RemeshBake.Result";
+
         void DrawResult(bool busy)
         {
             using var saving = new EditorGUI.DisabledScope(Busy || busy);
             UiSection.Draw($"Result of '{pipeline.ResultName}'" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
-                "The new model as the last run made it.", foldKey: "RemeshBake.Result");
+                "The new model as the last run made it.", foldKey: ResultFold);
         }
 
         void DrawResultBody()
@@ -88,7 +90,7 @@ namespace SashaRX.UnityMeshLab
             long vertices = 0, triangles = 0;
             foreach (var node in pipeline.Nodes) { vertices += node.mesh.vertexCount; triangles += node.mesh.GetIndexCount(0) / 3; }
             UiStatus.Line(UiState.Ok, (pipeline.IsHierarchy ? RemeshPipeline.Count(pipeline.Nodes.Count, "part") + ", " : "") +
-                $"{triangles:N0} triangles, {vertices:N0} vertices, {pipeline.Maps.size} px textures.");
+                $"{UiNumber.Count(triangles)} triangles, {UiNumber.Count(vertices)} vertices, {pipeline.Maps.size} px textures.");
             if (AnotherModel) UiStatus.Line(UiState.Warning, $"Source root is now {source.name}: a run starts over with it.");
             else if (OutOfDate(RemeshPipeline.Stage.Bake)) UiStatus.Line(UiState.Stale, "Made with other settings than shown, or before the model changed. Run again, or save it as it is.");
             DrawMissed();
@@ -236,6 +238,8 @@ namespace SashaRX.UnityMeshLab
         // `then` runs once the result is written; not after an error, a cancel or a folder nobody chose.
         void Save(string outputFbxPath, Action then = null)
         {
+            // What the save comes to is said in the box, also of a folder that cannot be taken: it opens.
+            UiFolds.Set(ResultFold, true);
             saveError = saveNote = savedPrefab = savedAs = null;
             replacedOriginal = false;
             string parent = (pipeline.CapturedFbxPath != null ? RemeshExporter.ResolveDefaultFolder(pipeline.CapturedFbxPath)

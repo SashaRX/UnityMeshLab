@@ -34,7 +34,7 @@ thread, and script reload is locked while a run is in flight. A run that fails o
 not finish. A run goes on when another tab is shown. While one is in flight or a result is not saved, selecting another
 object changes nothing in the tab: the window offers the choice (`IUvToolUnsaved`, `IUvToolWorkRoot`).
 
-With **Crown shape** Sphere or Hemisphere instead of Wrapped Around the Leaves the proxy is built directly: Scatter,
+With **Crown shape** Sphere or Hemisphere instead of Around the Leaves the proxy is built directly: Scatter,
 Smooth and Remesh do nothing, the tab hides them, and no native code is needed.
 
 ## Spaces
@@ -145,8 +145,13 @@ package. For the target edge `h` (**Triangle size**; 0: the mean edge of the smo
 4. moves vertices towards the middle of their neighbours in the tangent plane (**Slide**: how far), then back onto the
    smoothed surface.
 
-The stage fails when a component's volume changes by more than 25%, when the surface moves more than `h/2` either way (measured
-at vertices and face centres), or when components or their topology change. A change of the total volume over 10% is a warning.
+The result is refused (`FoliageRemeshRefusedException`) when a component's volume changes by more than 25%, when the surface
+moves more than `1.5h` either way (measured at vertices and face centres), or when components or their topology change. The
+leaves then read the smoothed surface, as with the stage off, and the row says so (`RemeshRefused`): a refinement that did not
+come out stops no run. Only a triangle limit stops it here. The distance is the farthest of all points, and a collapse cuts the
+tip of a leaf by most of an edge, so it grows with the number of tips: a bush of 260 cards at the defaults came to `0.8h` with
+0.02% of its volume changed, and with `h/2` as the limit every bush of a few hundred cards failed. A change of the total volume
+over 10% is a warning.
 These are samples. They prove neither a distance nor the absence of a self-intersection.
 
 ## Triangle limit

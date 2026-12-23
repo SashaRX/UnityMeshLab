@@ -1,7 +1,10 @@
 using System.Collections.Generic;
 using NUnit.Framework;
+using Unity.Collections;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -104,6 +107,39 @@ namespace SashaRX.UnityMeshLab.Tests
             renderer.enabled = true;
             renderer.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
             Assert.IsNull(VisibilitySceneChanges.Changed(renderer, read), "Its shadow kept, as the tab does it");
+        }
+
+        // Light probes the tab writes to a group mark the group's scene as changed: a run reads no probes. Beside another tool's
+        // group the mark may be a wall's.
+        [Test]
+        public void ASceneMarkedByAWrittenProbeGroupIsNoChange()
+        {
+            var (crate, _, read) = Crate();
+            var group = Own(new GameObject("Probes", typeof(LightProbeGroup))).GetComponent<LightProbeGroup>();
+            StringAssert.Contains("changed as a whole", FirstOf(crate.scene, null, read), "Marked with nothing told of what changed");
+            StringAssert.Contains("changed as a whole", FirstOf(crate.scene, group, read), "Another tool's group");
+            ProbeSceneChanges.Remember(group);
+            Assert.IsNull(FirstOf(crate.scene, group, read));
+        }
+
+        // The scene marked as changed, with the change of a component beside it when one is given, as the editor publishes them.
+        static string FirstOf(Scene scene, Component changed, VisibilitySceneChanges.Read read)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
+            try
+            {
+                var mark = new ChangeSceneEventArgs(scene);
+                builder.PushChangeSceneEvent(ref mark);
+                if (changed != null)
+                {
+                    var properties = new ChangeGameObjectOrComponentPropertiesEventArgs(changed.GetInstanceID(), scene);
+                    builder.PushChangeGameObjectOrComponentPropertiesEvent(ref properties);
+                }
+                var stream = builder.ToStream(Allocator.Temp);
+                try { return VisibilitySceneChanges.First(ref stream, read); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
         }
 
         [Test]

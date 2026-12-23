@@ -88,37 +88,27 @@ namespace SashaRX.UnityMeshLab
             int name = where.IndexOf(" (", StringComparison.Ordinal);
             if (name > 0)
                 where = where.Substring(0, name);
-            return $"{where}: {run.Progress * 100f:0}% of the whole run ({run.Seconds:0} s)";
+            return $"{where}: {UiNumber.Of(run.Progress * 100f, "0")}% of the whole run ({UiNumber.Of(run.Seconds, "0")} s)";
         }
 
         // Between the two parts of a calculation (FindRoomsThenCalculate).
         static string WaitingLine() => JobBlockedBy != null ? "Finding rooms: waits for the other job to end" : "Finding rooms";
 
         // The room and the stage a run is at (its bar in the window's strip counts).
-        string RunStage()
+        string RunStage() => StageWords(run.Room, run.Stage);
+
+        // The run names both in lower case ("room 3 of 12 (Hall)", "reading"): the line begins as a sentence all the same.
+        internal static string StageWords(string room, string stage)
         {
-            string room = string.IsNullOrEmpty(run.Room) ? "" : run.Room + ": ";
-            string stage = string.IsNullOrEmpty(run.Stage) ? "preparing" : OnScreen(run.Stage);
-            return $"{room}{stage}. The editor is not blocked; Cancel stops it.";
+            string words = (string.IsNullOrEmpty(room) ? "" : room + ": ") + (string.IsNullOrEmpty(stage) ? "preparing" : OnScreen(stage));
+            return char.ToUpperInvariant(words[0]) + words.Substring(1) + ". The editor is not blocked; Cancel stops it.";
         }
 
-        // The last result or error in words.
-        // Availability can change after Calculate (Take Result, Undo, scene or draft replacement).
-        // The hint also for an empty draft (the warning in the draft panel is for one holding older probes), but only after the
-        // calculation's own line: after "Report saved" it would read as if the report were not kept.
-        internal string StatusText
-        {
-            get
-            {
-                if (statusIsError)
-                    return status;
-                if (result != null && sceneChanged)
-                    return status + " The scene changed. Calculate again before taking the result into the draft.";
-                return statusIsOfResult && CanTakeResult && draft.takenResultId != result.Id
-                    ? status + " Not kept yet: Take Result puts it into the draft."
-                    : status;
-            }
-        }
+        // The last result or error in words. That the result is not in the draft yet is said by the "Next:" line under it,
+        // with the button that takes it: never here too.
+        internal string StatusText => !statusIsError && result != null && sceneChanged
+            ? status + " The scene changed. Calculate again before taking the result into the draft."
+            : status;
 
         // The state the words above stand for, as the icon before them: an error; nothing calculated; a result of the scene
         // as it was; a result stopped part-way; a whole result.

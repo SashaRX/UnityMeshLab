@@ -12,6 +12,15 @@ namespace SashaRX.UnityMeshLab
         FoliageProxyRemesher.Result Remesh(RemeshNative.IndexedMesh input, FoliageNormalsSettings settings, CancellationToken token);
     }
 
+    /// <summary>
+    /// The evened surface is no longer the one that was handed in, so it is not taken: a refinement that did not work out,
+    /// and no fault of the surface or of the settings' limits. The caller goes on with what it had.
+    /// </summary>
+    internal sealed class FoliageRemeshRefusedException : InvalidOperationException
+    {
+        internal FoliageRemeshRefusedException(string message, Exception inner = null) : base(message, inner) { }
+    }
+
     // Original implementation of incremental isotropic surface remeshing.
     // No third-party implementation is copied; projection uses the shared BVH.
     internal sealed class FoliageProxyRemesher : IFoliageProxyRemesher
@@ -33,6 +42,10 @@ namespace SashaRX.UnityMeshLab
         {
             internal RemeshNative.IndexedMesh mesh; internal Diagnostics diagnostics;
         }
+
+        // How far the surface may move, in edges. Collapsing an edge cuts the tip of a leaf by most of one, and the more
+        // tips a crown has the nearer the farthest of them comes to it: bushes gave up to 0.9 at the mean edge and 1.3 at twice that.
+        const float FarthestEdges = 1.5f;
 
         public Result Remesh(RemeshNative.IndexedMesh input, FoliageNormalsSettings settings, CancellationToken token)
         {
@@ -70,34 +83,39 @@ namespace SashaRX.UnityMeshLab
                 diagnostics.iterations++;
             }
             var result = state.Export(out var afterVolumes);
-            var afterTopology = FoliageProxyBuilder.Validate(result, token, false);
-            if (!afterTopology.PreservesComponents(topology, false))
+            if (!Topology(result, token).PreservesComponents(topology, false))
             {
-                throw new InvalidOperationException("Proxy remeshing changed components or Euler characteristics.");
+                throw new FoliageRemeshRefusedException("Proxy remeshing changed components or Euler characteristics.");
             }
 
             diagnostics.maximumComponentVolumeChange = ComponentVolumeChange(beforeVolumes, afterVolumes);
             if (diagnostics.maximumComponentVolumeChange > .25)
             {
-                throw new InvalidOperationException("Proxy remesh component volume changed by more than 25%. Reduce target edge length or relaxation.");
+                throw new FoliageRemeshRefusedException("Proxy remesh component volume changed by more than 25%. Reduce target edge length or relaxation.");
             }
 
             result.normals = MeshGeometry.AveragedNormals(result.positions, result.indices, token);
             if (result.normals.Any(n => !FiniteValues.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
             {
-                throw new InvalidOperationException("Proxy remeshing produced invalid normals.");
+                throw new FoliageRemeshRefusedException("Proxy remeshing produced invalid normals.");
             }
 
             diagnostics.after = Measure(result, token);
             diagnostics.volumeChange = Math.Abs(FoliageProxyBuilder.SignedVolume(result.positions, result.indices) / FoliageProxyBuilder.SignedVolume(input.positions, input.indices) - 1);
             diagnostics.maxSurfaceDistance = Deviation(result, state.reference, token);
             diagnostics.maxReverseDistance = Deviation(input, new TriangleBvh(result.positions, result.indices), token);
-            if (diagnostics.volumeChange > .25 || Math.Max(diagnostics.maxSurfaceDistance, diagnostics.maxReverseDistance) > length * .5f)
+            if (diagnostics.volumeChange > .25 || Math.Max(diagnostics.maxSurfaceDistance, diagnostics.maxReverseDistance) > length * FarthestEdges)
             {
-                throw new InvalidOperationException("Proxy remesh deviates too far from the smoothed surface. Reduce target edge length or relaxation.");
+                throw new FoliageRemeshRefusedException(FormattableString.Invariant($"Proxy remesh deviates too far from the smoothed surface: {diagnostics.maxSurfaceDistance:G4}, reverse {diagnostics.maxReverseDistance:G4}, at a target edge of {length:G4}. Reduce target edge length or relaxation."));
             }
 
             return new Result { mesh = result, diagnostics = diagnostics };
+        }
+
+        static RemeshTopology.Snapshot Topology(RemeshNative.IndexedMesh result, CancellationToken token)
+        {
+            try { return FoliageProxyBuilder.Validate(result, token, false); }
+            catch (InvalidOperationException e) { throw new FoliageRemeshRefusedException("Proxy remeshing broke the surface.", e); }
         }
 
         static double ComponentVolumeChange(Dictionary<int, double> before, Dictionary<int, double> after)
@@ -107,7 +125,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!after.TryGetValue(component.Key, out double volume))
                 {
-                    throw new InvalidOperationException("Proxy remeshing removed a source component.");
+                    throw new FoliageRemeshRefusedException("Proxy remeshing removed a source component.");
                 }
                 maximum = Math.Max(maximum, Math.Abs(volume / component.Value - 1));
             }
@@ -314,7 +332,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (edge.second >= 0)
                     {
-                        throw new InvalidOperationException("Non-manifold remesh edit.");
+                        throw new FoliageRemeshRefusedException("Non-manifold remesh edit.");
                     }
 
                     edge.second = f;

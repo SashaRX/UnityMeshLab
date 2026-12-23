@@ -938,11 +938,11 @@ namespace SashaRX.UnityMeshLab
         // After an element's name: whether it goes with its mesh or is a part of its own, and what that came to.
         string ElementNote(PartRow row, CollisionPlan.Resolved resolved)
         {
-            string size = row.triangles > 0 ? $"{row.triangles} tris, " : "";
+            string size = row.triangles > 0 ? $"{UiNumber.Count(row.triangles)} tris, " : "";
             if (!CollisionPlan.IsApart(plan, row.meshRow, row.element)) return size + "with its mesh";
-            string note = size + CollisionReport.Method(resolved.method);
+            string method = CollisionReport.Method(resolved.method), note = size + method;
             if (!CameTo(row.path, out var node)) return note;
-            return note + ": " + Made(node);
+            return note + ": " + MadeBy(method, node);
         }
 
         // After a row's name: its method, where its geometry goes, and what the last generation made of it.
@@ -957,12 +957,19 @@ namespace SashaRX.UnityMeshLab
             }
             joinedInto.TryGetValue(row.path, out int members);
             // A row with no mesh of its own and none joined into it makes nothing: it only passes its settings down.
-            if (members == 0) return resolved.own != CollisionPlan.Sets.None ? method + " below" : "";
+            if (members == 0) return resolved.own != CollisionPlan.Sets.None ? "the parts below: " + method : "";
             string note = method;
             if (members > 1) note += $", {members} meshes";
             if (row.mesh && resolved.apart && (CollisionPlan.Uses(resolved.method) & CollisionPlan.Sets.Elements) != 0) note += ", pieces apart";
             if (!CameTo(row.path, out var node)) return note;
-            return note + ": " + Made(node);
+            return note + ": " + MadeBy(method, node);
+        }
+
+        /// <summary>What a part came to, after the name of its method: the method is not said a second time ("Proxy: 204 tris").</summary>
+        internal static string MadeBy(string method, CollisionReport.Node node)
+        {
+            string made = Made(node);
+            return made.StartsWith(method + ", ", StringComparison.OrdinalIgnoreCase) ? made.Substring(method.Length + 2) : made;
         }
 
         // What a row's part came to: by the result while it is of the plan as it stands, else by the preview made of the plan.
@@ -976,18 +983,19 @@ namespace SashaRX.UnityMeshLab
         // What a part came to, in a few words.
         static string Made(CollisionReport.Node node)
         {
+            string tris = UiNumber.Count(node.resultTriangles) + " tris";
             switch (node.built)
             {
                 case CollisionReport.Built.Failed: return "not built";
                 case CollisionReport.Built.Kept: return "existing kept";
                 case CollisionReport.Built.None: return "no collider";
-                case CollisionReport.Built.Apart: return $"{node.apart} pieces as parts";
-                case CollisionReport.Built.Proxy: return $"proxy, {node.resultTriangles} tris";
-                case CollisionReport.Built.Wrap: return $"wrap, {node.resultTriangles} tris";
-                case CollisionReport.Built.Compound: return $"{node.boxes + node.hulls} convex shapes, {node.resultTriangles} tris";
-                case CollisionReport.Built.Lod: return $"LOD{node.lod}, {node.resultTriangles} tris";
-                case CollisionReport.Built.Shape: return $"{node.shape}, {node.resultTriangles} tris";
-                default: return $"{node.resultTriangles} tris";
+                case CollisionReport.Built.Apart: return MeshValidation.Plural(node.apart, "piece as a part", "pieces as parts");
+                case CollisionReport.Built.Proxy: return "proxy, " + tris;
+                case CollisionReport.Built.Wrap: return "wrap, " + tris;
+                case CollisionReport.Built.Compound: return MeshValidation.Plural(node.boxes + node.hulls, "convex shape", "convex shapes") + ", " + tris;
+                case CollisionReport.Built.Lod: return $"LOD{node.lod}, {tris}";
+                case CollisionReport.Built.Shape: return $"{node.shape}, {tris}";
+                default: return tris;
             }
         }
 
@@ -996,7 +1004,7 @@ namespace SashaRX.UnityMeshLab
             if (row.element >= 0)
                 return "A piece of the mesh: a stretch of its surface that touches no other. It goes into its mesh's part unless its row names a method, " +
                        "or the mesh's row makes each piece on its own; then it is a part of its own. Picked, its box is drawn on the model." +
-                       (row.triangles > 0 ? FormattableString.Invariant($" {row.triangles} triangles, {row.facts.sizeShare:0.#%} of the model's size.") : " Not found on the mesh yet: Find Pieces on the mesh's row.");
+                       (row.triangles > 0 ? FormattableString.Invariant($" {row.triangles:N0} triangles, {row.facts.sizeShare:0.#%} of the model's size.") : " Not found on the mesh yet: Find Pieces on the mesh's row.");
             if (!row.mesh) return row.depth == 0 ? "The model: what it sets, every part takes unless the part sets its own." : "A group: what it sets, the parts below it take.";
             string words = "A part with a mesh.";
             string existing = ExistingOf(row.path);
@@ -1214,14 +1222,23 @@ namespace SashaRX.UnityMeshLab
         void DrawRowTuning(PartRow row, CollisionPlan.Resolved resolved, CollisionPlan.Sets uses)
         {
             const CollisionPlan.Sets tuned = CollisionPlan.Sets.MaxVertices | CollisionPlan.Sets.MaxTriangles;
+            // On the model's row the kind of object sets both: as the kind set them is no change of the user's, and the way
+            // back goes to the kind's values, never past them.
+            bool model = row.path.Length == 0;
             void Reset() => Change("Reset Collision Settings of " + row.name, () =>
             {
+                if (model)
+                {
+                    CollisionPresets.TuneAsKind(plan);
+                    return;
+                }
                 var own = CollisionPlan.Find(plan, row.path);
                 if (own == null) return;
                 own.maxVertices = -1;
                 own.maxTriangles = -1;
             });
-            if (!UiSection.Tuning("Collision.PartTuning", (resolved.own & tuned) == 0, Reset)) return;
+            bool untouched = model ? CollisionPresets.IsTunedAsKind(plan, uses) : (resolved.own & tuned) == 0;
+            if (!UiSection.Tuning("Collision.PartTuning", untouched, Reset)) return;
             if ((uses & CollisionPlan.Sets.MaxVertices) != 0)
                 Setting(row, resolved.maxVertices, value => UiFields.IntSlider("Corners per Hull",
                     "The most corners of a convex shape that is not a box. More follow a round part closer, with more triangles; a box always has 8.",

@@ -12,17 +12,17 @@ namespace SashaRX.UnityMeshLab
         internal static string Note(LodLevel level)
         {
             string error = level.pixel > 0
-                ? $"error {level.error * 1000:0.##} mm ({level.ErrorPixels:0.##} px, allowed {level.tolerance / level.pixel:0.##} px)"
-                : $"error {level.error * 1000:0.##} mm (allowed {level.tolerance * 1000:0.##} mm)";
+                ? $"error {Measure(level.error * 1000)} mm ({Measure(level.ErrorPixels)} px, allowed {Measure(level.tolerance / level.pixel)} px)"
+                : $"error {Measure(level.error * 1000)} mm (allowed {Measure(level.tolerance * 1000)} mm)";
             string note = level.triangles > level.ceiling
-                ? $"{level.triangles:N0} tris, {(float)level.triangles / level.ceiling:0.#}× its limit of {level.ceiling:N0}, {error}."
-                : $"{level.triangles:N0} tris (limit {level.ceiling:N0}), {error}.";
+                ? $"{UiNumber.Count(level.triangles)} tris, {UiNumber.Of((float)level.triangles / level.ceiling, "0.#")}× its limit of {UiNumber.Count(level.ceiling)}, {error}."
+                : $"{UiNumber.Count(level.triangles)} tris (limit {UiNumber.Count(level.ceiling)}), {error}.";
             string letGo = LetGo(level);
-            if (letGo != null) note += $" To come near its limit it let go {letGo}; keeping them it had {level.trianglesKeepingAll:N0} tris.";
+            if (letGo != null) note += $" To come near its limit it let go {letGo}; keeping them it had {UiNumber.Count(level.trianglesKeepingAll)} tris.";
             if (level.triangles > level.ceiling || level.noLighter)
             {
                 note += $" Held by {HeldBy(level)}";
-                note += level.trianglesWithoutHold > 0 ? $": without them about {level.trianglesWithoutHold:N0} tris." : ".";
+                note += level.trianglesWithoutHold > 0 ? $": without them about {UiNumber.Count(level.trianglesWithoutHold)} tris." : ".";
             }
             if (level.unreduced) note += " No reduction stayed within the error as measured: the level keeps the source's surface.";
             else if (level.overTolerance) note += " Went past its error to reach the limit.";
@@ -38,6 +38,8 @@ namespace SashaRX.UnityMeshLab
             return note;
         }
 
+        static string Measure(float value) => UiNumber.Of(value, "0.##");
+
         /// <summary>
         /// Why a level carries a warning, in one short sentence: what the live preview writes under the level's
         /// settings, where the whole <see cref="Note"/> is the tooltip. Null when the level is as it was asked.
@@ -47,7 +49,7 @@ namespace SashaRX.UnityMeshLab
             if (level.unreduced) return "Nothing lighter stays within its error: it keeps the source's faces.";
             if (level.triangles > level.ceiling)
                 return level.trianglesWithoutHold > 0
-                    ? $"Held by {HeldBy(level)} (without them about {level.trianglesWithoutHold:N0})."
+                    ? $"Held by {HeldBy(level)} (without them about {UiNumber.Count(level.trianglesWithoutHold)})."
                     : $"Held by {HeldBy(level)}.";
             if (LightmapSeamsLetGo(level)) return "Lightmap UVs change: run UV2 Transfer for this level before baking.";
             if (level.noLighter) return "No lighter than the level before.";

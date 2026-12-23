@@ -398,7 +398,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(KindWords(current));
             if (mode == CollisionMode.Parts) DrawTarget();
             DrawLevel();
-            UiStatus.Note(KeptWhere);
+            UiStatus.Note(KeptWhere, KeptHow);
         }, "Choose what the object is: that sets how its collision is made. Everything below can stay as it is.");
 
         // The kind the settings are, "" for Automatic, null for settings of the user's own.
@@ -434,9 +434,15 @@ namespace SashaRX.UnityMeshLab
                 if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
                 return planHasSidecar || PostprocessorDefineManager.IsEnabled()
                     ? "What you choose for this model is written beside its FBX (_uv2data.asset) when you save its collision, for everyone in the project. Until then it is on this computer only."
-                    : "What you choose for this model is kept on this computer only. Turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab to keep it beside the FBX, for everyone in the project.";
+                    : "What you choose for this model is remembered on this computer only.";
             }
         }
+
+        // How to keep them for the whole team, where only this computer has them: in the line's tooltip, since nobody has to
+        // decide that to make a collision.
+        string KeptHow => mode == CollisionMode.Parts && !string.IsNullOrEmpty(planModel) && !planHasSidecar && !PostprocessorDefineManager.IsEnabled()
+            ? "To keep it beside the FBX for everyone in the project, turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab."
+            : null;
 
         // A kind of object sets the model's row (the rows below keep what they set); Surface is the One Surface mode.
         internal void ApplyKind(string name)

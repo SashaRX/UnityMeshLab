@@ -39,6 +39,19 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
         }
 
         [Test]
+        public void ACountIsWrittenOneWayWhateverTheSystemsLanguage()
+        {
+            var system = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ru-RU");
+                Assert.AreEqual("2,480 meshes", RemeshPipeline.Count(2480, "mesh", "meshes"));
+                Assert.AreEqual("3,000 holes: 1,000 closed, 2,000 still open (see the Holes view).", RemeshPipeline.HoleWords(true, 3000, 1000));
+                Assert.AreEqual("stops at 12,500 triangles", RemeshBakeTool.SettingsWords(RemeshPipeline.Stage.Simplify, new RemeshSettings { targetTriangles = 12500 }));
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = system; }
+        }
+
+        [Test]
         public void WhatStoppedInTheLibrarySendsToTheFieldsOnTheScreen()
         {
             string voxels = RemeshPipeline.ResolutionField(new RemeshSettings { sourceShape = RemeshShape.LOD0 });

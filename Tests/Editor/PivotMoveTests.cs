@@ -83,8 +83,25 @@ namespace SashaRX.UnityMeshLab.Tests
         public void MovesAlong_NamesThePartsAndTheEmptyNodes()
         {
             Assert.IsNull(PivotMove.MovesAlong(0, 0));
-            StringAssert.Contains("4 part(s) and 2 empty node(s) move", PivotMove.MovesAlong(4, 2));
-            StringAssert.Contains("Its 1 empty node(s) move", PivotMove.MovesAlong(0, 1));
+            StringAssert.StartsWith("The pivots of its 4 parts and 2 empty nodes move by the same distance.", PivotMove.MovesAlong(4, 2));
+            StringAssert.StartsWith("The pivots of its 3 parts move by the same distance.", PivotMove.MovesAlong(3, 0));
+            StringAssert.StartsWith("The pivot of its 1 part moves by the same distance.", PivotMove.MovesAlong(1, 0));
+            string empty = PivotMove.MovesAlong(0, 1);
+            StringAssert.StartsWith("Its 1 empty node moves by the same distance.", empty);
+            StringAssert.DoesNotContain("door", empty, "there is no part that could turn");
+        }
+
+        [Test]
+        public void ASizeIsWrittenTheSameInEveryLocale()
+        {
+            var culture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("ru-RU");
+                Assert.AreEqual("0.849 × 1 × 0.849 m", PivotMove.Metres(new Vector3(.849f, 1f, .849f)));
+                Assert.AreEqual("(0, 0.5, -0.25)", PivotMove.Format(new Vector3(0f, .5f, -.25f)));
+            }
+            finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
         }
 
         [Test]
@@ -107,7 +124,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 data.entries.Add(new MeshUv2Entry { meshName = "Door" });
                 data.entries.Add(new MeshUv2Entry { meshName = "Frame" });
                 string all = SidecarStore.KeptFor(data, null, true);
-                StringAssert.Contains("UV2 of 2 mesh(es)", all);
+                StringAssert.Contains("UV2 of 2 meshes", all);
                 Assert.Less(all.IndexOf("Overwrite FBX"), all.IndexOf("Remove Saved UV2"), "the file takes the UV2 before it is removed here");
                 string unused = SidecarStore.KeptFor(data, null, false);
                 StringAssert.Contains("Sidecar UV2 Mode is off", unused, "why it can go");

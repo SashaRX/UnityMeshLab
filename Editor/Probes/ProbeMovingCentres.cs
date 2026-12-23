@@ -111,7 +111,7 @@ namespace SashaRX.UnityMeshLab
                 float size = Mathf.Max(box.size.x, box.size.y, box.size.z);
                 if (size > MaxSize)
                 {
-                    skipped?.Add($"{owner.name}: {size:0.#} m across, more than one object");
+                    skipped?.Add($"{owner.name}: {UiNumber.Of(size, "0.#")} m across, more than one object");
                     continue;
                 }
                 var leaves = inBake.TryGetValue(owner, out var shading) ? Leaves(owner, shading) : new List<Leaf>();

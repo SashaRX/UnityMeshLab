@@ -3,7 +3,6 @@
 // The labels such a sentence sends the user to stand here too, so that both change together.
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -85,6 +84,9 @@ namespace SashaRX.UnityMeshLab
             (nameof(FoliageNormalsSettings.remeshRelaxation), Slide),
         };
 
+        /// <summary>Why the shape was not evened out, and what the leaves read instead.</summary>
+        internal static string NotEvened(string message) => $"{Failure(message)} The leaves take their direction from the smoothed shape.";
+
         const string OutOfRange = " must be finite and between ";
 
         /// <summary>What stopped a run or a save, in the user's words; a message this table does not know as it is.</summary>
@@ -152,8 +154,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>"3 LODs", or "1 mesh" for a plant without levels.</summary>
         internal static string Levels(int levels, int meshes)
         {
-            if (levels > 1) return levels.ToString("N0", CultureInfo.CurrentCulture) + " LODs";
-            return meshes == 1 ? "1 mesh" : meshes.ToString("N0", CultureInfo.CurrentCulture) + " meshes";
+            if (levels > 1) return UiNumber.Count(levels) + " LODs";
+            return meshes == 1 ? "1 mesh" : UiNumber.Count(meshes) + " meshes";
         }
     }
 }
