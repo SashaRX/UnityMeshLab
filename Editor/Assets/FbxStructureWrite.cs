@@ -2313,11 +2313,20 @@ namespace SashaRX.UnityMeshLab
         static bool Near(double[] points, int i, double[] by, Dictionary<(long, long, long), List<int>> cells, Reach reach)
         {
             var (x, y, z) = Cell(points, i, reach.point);
+            // Its own cell first: the point it was made from is there but for a rounding, and the other 26 are seldom asked.
+            if (AnyWithin(points, i, by, (x, y, z), cells, reach)) return true;
             for (long dx = -1; dx <= 1; dx++)
                 for (long dy = -1; dy <= 1; dy++)
                     for (long dz = -1; dz <= 1; dz++)
-                        if (cells.TryGetValue((x + dx, y + dy, z + dz), out var list) && list.Exists(j => Within(points, i, by, j, reach)))
-                            return true;
+                        if ((dx != 0 || dy != 0 || dz != 0) && AnyWithin(points, i, by, (x + dx, y + dy, z + dz), cells, reach)) return true;
+            return false;
+        }
+
+        static bool AnyWithin(double[] points, int i, double[] by, (long, long, long) cell, Dictionary<(long, long, long), List<int>> cells, Reach reach)
+        {
+            if (!cells.TryGetValue(cell, out var list)) return false;
+            foreach (int j in list)
+                if (Within(points, i, by, j, reach)) return true;
             return false;
         }
 

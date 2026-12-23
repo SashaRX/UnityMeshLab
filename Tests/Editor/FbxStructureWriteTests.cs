@@ -218,6 +218,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void PointsWithinReachAreTheSameInAnyNeighbouringCell()
+        {
+            // The reach is 1e-5 of the extent, which the last point sets to 1.
+            double[] Points(double offX, double offY, double offZ) => new[] { 0.5 + offX, 0.25 + offY, offZ, 1, 0, 0 };
+            foreach (double x in new[] { -5e-6, 0, 5e-6 })
+                foreach (double y in new[] { -5e-6, 0, 5e-6 })
+                    foreach (double z in new[] { -5e-6, 0, 5e-6 })
+                        Assert.IsTrue(FbxStructureWrite.SamePoints(Points(0, 0, 0), Points(x, y, z)), $"{x} {y} {z}");
+            Assert.IsFalse(FbxStructureWrite.SamePoints(Points(0, 0, 0), Points(1.1e-5, 0, 0)), "past the reach");
+            Assert.IsFalse(FbxStructureWrite.SamePoints(new double[] { 1, 0, 0 }, Points(0, 0, 0)), "a point only one side has");
+        }
+
+        [Test]
         public void PositionsWithinTheWeldsReachAreOnePlaceAlsoAcrossACellBorder()
         {
             var random = new System.Random(5);
