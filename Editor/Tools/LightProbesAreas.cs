@@ -62,11 +62,7 @@ namespace SashaRX.UnityMeshLab
         {
             var scene = SceneManager.GetActiveScene();
             if (areas != null && areas.scenePath != scene.path && scene == areasScene)
-            {
-                // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
-                areas.scenePath = scene.path;
-                areas.Save();
-            }
+                AreasFollowScene();
             // Another scene, even one with the same (empty) path as the last: its own areas.
             else if (areas == null || scene != areasScene || areas.scenePath != scene.path)
             {
@@ -84,6 +80,26 @@ namespace SashaRX.UnityMeshLab
             if (areasUndo == null && IsActive)
                 areasUndo = ProbeAreaUndo.Of(areas);
             return areas;
+        }
+
+        // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
+        void AreasFollowScene()
+        {
+            areas.scenePath = areasScene.path;
+            areas.Save();
+        }
+
+        // The scene was saved: its areas are written now, not at the next draw of the tab. Behind another tab, or with the window
+        // closed right after the save, that draw does not come, and the areas of a scene never saved before would be lost.
+        void AreasFollowSave(Scene saved)
+        {
+            if (areas == null || areasScene != saved || areas.scenePath == saved.path)
+                return;
+            try { AreasFollowScene(); }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"Light probes: the areas of {saved.path} were not saved: {error.Message}. The next change of the areas saves them.");
+            }
         }
 
         void ReleaseAreasUndo()

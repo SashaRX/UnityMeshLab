@@ -62,6 +62,8 @@ namespace SashaRX.UnityMeshLab.Tests
             if (File.Exists(JsonB)) File.Delete(JsonB);
             string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
             if (File.Exists(firstJson)) File.Delete(firstJson);
+            foreach (string scene in new[] { PathA, PathB, FirstPath })
+                if (File.Exists(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene))) File.Delete(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene));
             if (Directory.Exists(ProbeDraft.Folder))
                 foreach (string json in new[] { JsonB, firstJson })
                     foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(json) + ".*.incoming.json"))
@@ -709,6 +711,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Undo.PerformUndo();
             Assert.IsTrue(tool.TakeUndo(), "The step was the areas'");
             Assert.AreEqual("Market", tool.Areas().areas.Single().name);
+        }
+
+        // "Save the scene to keep them", says the Areas step of a scene never saved: they are in the file with the save, also when
+        // the tab is not drawn after it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheAreasOfASceneNeverSavedAreKeptWithItsFirstSave(bool leaveTab)
+        {
+            Select(b);
+            tool.Areas().areas.Add(new ProbeArea { name = "Market" });
+            CallTool("AreasChanged", "Add an area");
+            if (leaveTab)
+                LeaveTheTab(false);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            Assert.AreEqual("Market", ProbeAreaSet.Load(PathB).areas.Single().name);
         }
 
         void LeaveTheTab(bool andReturn)

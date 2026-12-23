@@ -1699,6 +1699,8 @@ namespace SashaRX.UnityMeshLab
                 return;
 
             scenePaths[scene] = path;
+            foreach (var tab in activeDraftTabs)
+                tab.AreasFollowSave(scene);
             untitledDrafts.Remove(scene, out var source);
             var views = Viewing(scene).ToArray();
             if (views.Length > 0)
