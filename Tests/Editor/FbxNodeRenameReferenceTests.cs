@@ -432,7 +432,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Crate" }, data.collisionEntries.Select(entry => entry.sourceMeshName));
             Assert.AreEqual(uvBefore, JsonUtility.ToJson(data.entries.Single()));
             Assert.AreEqual(collisionBefore, JsonUtility.ToJson(data.collisionEntries.Single()));
-            Assert.IsTrue(outcome.warnings.Any(w => w.Contains("sidecar") && w.Contains("1 UV2") && w.Contains("1 collision")));
+            Assert.IsTrue(outcome.warnings.Any(w => w.Contains("Mesh Lab") && w.Contains("1 UV2") && w.Contains("1 collision")));
             foreach (var pair in guids) Assert.AreEqual(pair.Value, AssetDatabase.AssetPathToGUID(pair.Key), pair.Key + " GUID");
             foreach (var pair in keptMeshIds) Assert.AreEqual(pair.Value, Identity(MeshNamed(pair.Key)), pair.Key + " GUID/FileID");
             CollectionAssert.AreEqual(untouchedBefore, File.ReadAllBytes(untouched), "An unrelated mesh-only prefab is byte-for-byte intact.");

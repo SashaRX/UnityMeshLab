@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                 return $"'{node.name}' is a LOD level: changed alone it would part from its other levels. Keep its place instead, or change their parent";
             var data = SidecarStore.Load(plan.modelPath);
             if (mesh != null && data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
-                return $"the sidecar keeps UV2 or collision of '{mesh.name}', made for its points as they stand now";
+                return $"UV2 or collision made in Mesh Lab for '{mesh.name}' is not in the FBX yet: press Overwrite FBX below first";
             // The files are read as saved: unsaved references would be written by Run's save after this check.
             AssetDatabase.SaveAssets();
             string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);

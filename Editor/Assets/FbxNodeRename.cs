@@ -286,7 +286,7 @@ namespace SashaRX.UnityMeshLab
                     : node.GetComponent<SkinnedMeshRenderer>() != null ? $"'{node.name}' is skinned: its elements share its bones"
                     : mesh == null ? $"'{node.name}' shows no mesh"
                     : data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name))
-                        ? $"the sidecar keeps UV2 or collision of '{mesh.name}', which the split would leave behind"
+                        ? $"UV2 or collision made in Mesh Lab for '{mesh.name}' is not in the FBX yet: press Overwrite FBX below first"
                     : null;
                 plan.split = node;
                 if (outcome.Done)
@@ -380,7 +380,7 @@ namespace SashaRX.UnityMeshLab
             if (mesh == null) return $"'{node.name}' shows no mesh";
             if (mesh.name != pick.meshName) return $"'{node.name}' shows '{mesh.name}' now, not the picked '{pick.meshName}': pick again";
             if (data != null && (data.entries.Any(e => e.meshName == mesh.name) || data.collisionEntries.Any(e => e.sourceMeshName == mesh.name)))
-                return $"the sidecar keeps UV2 or collision of '{mesh.name}', which taking elements out would leave behind";
+                return $"UV2 or collision made in Mesh Lab for '{mesh.name}' is not in the FBX yet: press Overwrite FBX below first";
             return null;
         }
 
@@ -534,7 +534,7 @@ namespace SashaRX.UnityMeshLab
             var data = SidecarStore.Load(plan.modelPath);
             var named = meshes.Select(m => m.name).ToList();
             if (data != null && (data.entries.Any(e => named.Contains(e.meshName)) || data.collisionEntries.Any(e => named.Contains(e.sourceMeshName))))
-                return "the sidecar keeps UV2 or collision of a picked mesh, which the merge would leave behind";
+                return "UV2 or collision made in Mesh Lab for one of the picked meshes is not in the FBX yet: press Overwrite FBX below first";
             // An instance that places one branch otherwise than the file would put the merged polygons elsewhere there.
             var placed = new HashSet<Transform>();
             foreach (var t in plan.mergedAway)
@@ -2677,7 +2677,7 @@ namespace SashaRX.UnityMeshLab
             int collision = data.collisionEntries.RemoveAll(e => plan.sidecarDropped.Contains(e.sourceMeshName));
             if (uv2 + collision == 0) return;
             SidecarStore.Save(data);
-            warnings.Add($"the sidecar lost the data of the removed meshes: {uv2} UV2 entr{(uv2 == 1 ? "y" : "ies")}, {collision} collision entr{(collision == 1 ? "y" : "ies")}");
+            warnings.Add($"what Mesh Lab had made for the removed meshes went with them: {uv2} UV2, {collision} collision");
         }
 
         static bool RenameInSidecar(Plan plan, Dictionary<string, string> meshNames)
