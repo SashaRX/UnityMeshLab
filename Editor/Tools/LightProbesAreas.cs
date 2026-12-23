@@ -76,6 +76,7 @@ namespace SashaRX.UnityMeshLab
                 chosenArea = 0;
                 areaRows = null;
                 missingObjects = null;
+                volumeProblem = null;
             }
             // Made before any edit: the first step undoes to the areas as they are now.
             if (areasUndo == null && IsActive)
@@ -212,14 +213,18 @@ namespace SashaRX.UnityMeshLab
             var rooms = new HashSet<Transform>(objects);
             boxes.RemoveAll(box => box.zone == null || !rooms.Contains(box.zone));
             yield return 1f;
+            UiJob.Doing("the hand-placed reference probes");
             var reference = ProbeSceneCapture.ReferencePoints(scene, rules);
             var chained = boxes.SelectMany(box => ChainOf(box.zone)).Distinct().ToArray();
             var identities = new Dictionary<Transform, string>();
             for (int first = 0; first < chained.Length; first += IdentitiesPerStep)
             {
                 yield return 1f;
+                UiJob.Doing("the identities of the rooms and the objects over them");
                 ChainIdentities(chained, first, IdentitiesPerStep, identities);
             }
+            yield return 1f;
+            UiJob.Doing("the rooms' keys");
             // Destroyed during the identities' steps: no room of this read, and no key (a key reads the room's name).
             boxes.RemoveAll(box => box.zone == null);
             objects.RemoveAll(zone => zone == null);
@@ -479,9 +484,7 @@ namespace SashaRX.UnityMeshLab
             // Read when the tab is laid out: a frame is drawn against one list of the missing.
             if (Event.current.type == EventType.Layout || missingObjects == null)
                 missingObjects = AreaScope().Missing;
-            var scope = AreaScope();
-            if (scope.HasVolume && scope.VolumeBoxes.Count == 0)
-                UiStatus.Line(UiState.Warning, "The enabled Volume has no bounds: add a box or an object with geometry before calculating.");
+            UiStatus.Message(UiState.Warning, volumeProblem);
             if (missingObjects.Count > 0)
                 UiStatus.Message(UiState.Warning, "Objects an area names that the scene no longer has (deleted or renamed and moved): "
                     + string.Join(", ", missingObjects.Take(MissingShown))
@@ -626,7 +629,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate This Street", "Calculate the open ground of this street alone: no rooms, no other street",
                         UiRole.Neutral,
-                        running ? RunningReason : area.enabled ? null : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
+                        area.enabled ? CalculateBlockedBy(running) : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
                     Later(() => StartOutdoorRun(index));
                 if (UiActions.Button("Select", "Select the area's objects in the Hierarchy and frame them with its boxes", UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
                     SelectArea(area);

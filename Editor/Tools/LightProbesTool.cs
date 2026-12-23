@@ -496,6 +496,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (before != null && !before.sceneChanged && ProbeSceneChanges.Affects(ref stream, before.scene))
                 before.sceneChanged = true;
+            // A mesh or a collider given to a Volume's object may be the bounds Calculate waits for: the areas are read again.
+            if (volumeProblem != null && ProbeSceneChanges.Affects(ref stream, areasScene))
+            {
+                areaScopeStale = true;
+                RequestRepaint?.Invoke();
+            }
             if (!IsActive && !WatchesScene)
                 SceneChanges(OnSceneChanged, false);
         }
@@ -665,7 +671,7 @@ namespace SashaRX.UnityMeshLab
         // calculated too (State.roomsFromGeometry): its rooms are found, then the run starts with them (CalculateWithFoundRooms).
         void StartCalculationNow()
         {
-            if (!MayStartNow())
+            if (!MayStartNow() || RefusesVolume(AreaScope()))
                 return;
             if (UndecidedStructureRooms().Count == 0)
                 StructureTickDone();
@@ -675,6 +681,45 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             WithDraft(() => StartCalculationWith(null));
+        }
+
+        // Why nothing can be calculated in the scene's enabled Volume (ProbeAreaScope.VolumeProblem), as the last read of the areas
+        // has it: the buttons that calculate are off with it. Read once a frame on Layout; null: nothing stands in the way.
+        string volumeProblem;
+        // The reason a start was refused with: it leaves the header once the Volume is right.
+        string volumeRefusal;
+
+        internal void ReadVolumeProblem()
+        {
+            var set = Areas();
+            // A read the user cancelled says nothing of the Volume as it is now: the start reads the areas itself.
+            if (AreaScopeDeclined(set) || !set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Volume))
+                volumeProblem = null;
+            else
+            {
+                var scope = AreaScope();
+                // While a new read is under way the last answer stands: the buttons do not blink with each edit.
+                if (AreaScopeReady && !areaScopeStale)
+                    volumeProblem = scope.VolumeProblem;
+            }
+            if (volumeProblem != null || volumeRefusal == null)
+                return;
+            if (statusIsError && status == volumeRefusal)
+                SetStatus("", false);
+            volumeRefusal = null;
+        }
+
+        // A calculation in a Volume without bounds would end with nothing, minutes later: it does not start, and the header says
+        // which area it is and what to do.
+        bool RefusesVolume(ProbeAreaScope scope)
+        {
+            string problem = scope.VolumeProblem;
+            if (problem == null)
+                return false;
+            volumeProblem = volumeRefusal = problem;
+            SetStatus(problem, true);
+            RequestRepaint?.Invoke();
+            return true;
         }
 
         const string ChangedBeforeStart = "The scene changed before the calculation could start: Calculate again.";
@@ -764,6 +809,9 @@ namespace SashaRX.UnityMeshLab
         // alone), then the open space outside them all.
         void StartCalculationWith(List<(string room, ProbeTurnedBox box)> found)
         {
+            // Asked again: the areas may have been read anew since the calculation's first part.
+            if (RefusesVolume(AreaScope()))
+                return;
             var scene = SceneManager.GetActiveScene();
             var boxes = Zones();
             var names = state.zones.Where(boxes.ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -862,7 +910,7 @@ namespace SashaRX.UnityMeshLab
 
         void StartRunNow(IEnumerable<string> asked)
         {
-            if (!MayStartNow())
+            if (!MayStartNow() || RefusesVolume(AreaScope()))
                 return;
             var scene = SceneManager.GetActiveScene();
             var names = asked.Where(Zones().ContainsKey).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToList();
@@ -901,6 +949,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             var scene = SceneManager.GetActiveScene();
             var scope = AreaScope();
+            if (RefusesVolume(scope))
+                return;
             if (scope.HasVolume)
             {
                 // The geometry-only mode removes named rooms, not the calculation's volume.
@@ -979,6 +1029,8 @@ namespace SashaRX.UnityMeshLab
                 SetStatus($"The street area \"{street.name}\" picks no object and has no box: nothing to calculate.", true);
                 return;
             }
+            if (RefusesVolume(streetScope))
+                return;
             // The interiors' settings do not apply: the report names the open space's own.
             PutResultAside(scene, null);
             var outdoor = state.OutdoorSettings();

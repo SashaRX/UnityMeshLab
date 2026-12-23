@@ -322,6 +322,45 @@ namespace SashaRX.UnityMeshLab
             return current;
         }
 
+        // The box a Volume area's object gives: around its enabled renderers and colliders; for an object with none (a marker, a
+        // probe tool's group), around what marks a place there: the ones switched off, the probes of its groups, the boxes of its
+        // reflection probes. False when it holds none of these either.
+        internal static bool VolumeBox(Transform transform, out Bounds box) => BoxAround(transform, out box) || BoxOfMarks(transform, out box);
+
+        private static bool BoxOfMarks(Transform transform, out Bounds box)
+        {
+            var marks = transform.GetComponentsInChildren<Renderer>(false).Select(renderer => renderer.bounds)
+                .Concat(transform.GetComponentsInChildren<BoxCollider>(false).Select(BoundsOf))
+                .Concat(transform.GetComponentsInChildren<ReflectionProbe>(false).Select(probe => probe.bounds))
+                .Concat(transform.GetComponentsInChildren<LightProbeGroup>(false)
+                    .SelectMany(group => group.probePositions.Select(point => new Bounds(group.transform.TransformPoint(point), Vector3.zero))));
+            box = default;
+            bool any = false;
+            foreach (var mark in marks)
+            {
+                if (any)
+                    box.Encapsulate(mark);
+                else
+                    box = mark;
+                any = true;
+            }
+            // A flat or empty box (one probe, probes at one height) takes no room.
+            return any && box.size.x > 0f && box.size.y > 0f && box.size.z > 0f;
+        }
+
+        // A box collider's box from its own numbers: Unity gives an empty one for a collider switched off.
+        private static Bounds BoundsOf(BoxCollider collider)
+        {
+            var matrix = collider.transform.localToWorldMatrix;
+            var bounds = new Bounds(matrix.MultiplyPoint3x4(collider.center), Vector3.zero);
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var side = new Vector3((corner & 1) == 0 ? -.5f : .5f, (corner & 2) == 0 ? -.5f : .5f, (corner & 4) == 0 ? -.5f : .5f);
+                bounds.Encapsulate(matrix.MultiplyPoint3x4(collider.center + Vector3.Scale(side, collider.size)));
+            }
+            return bounds;
+        }
+
         // The box around an object's enabled renderers and colliders, with what lies under it; false when it has none.
         internal static bool BoxAround(Transform transform, out Bounds box)
         {
@@ -375,7 +414,8 @@ namespace SashaRX.UnityMeshLab
                 take(scope);
                 yield break;
             }
-            scope.VolumeEnabled = enabled.Any(area => area.kind == ProbeAreaKind.Volume);
+            scope.VolumeNames.AddRange(enabled.Where(area => area.kind == ProbeAreaKind.Volume).Select(area => area.name));
+            scope.VolumeEnabled = scope.VolumeNames.Count > 0;
             bool readsStructure = structure && enabled.Any(area => area.structure && area.kind == ProbeAreaKind.Rooms);
             float rulesShare = readsStructure ? .3f : 1f;
             var listed = enabled.Select(area => (area, objects: area.objects.ToList())).ToList();
@@ -395,7 +435,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var picked in scope.Volumes.ToList())
             {
                 UiJob.Doing("the box around a volume area's object");
-                if (picked != null && BoxAround(picked, out var box))
+                if (picked != null && VolumeBox(picked, out var box))
                     scope.VolumeBoxes.Add(box);
                 yield return rulesShare;
             }
@@ -541,6 +581,8 @@ namespace SashaRX.UnityMeshLab
         public List<ProbeTurnedBox> VolumeBoxes { get; } = new List<ProbeTurnedBox>();
         // An enabled but empty volume is an empty calculation, not an unrestricted scene.
         public bool VolumeEnabled { get; set; }
+        // The enabled Volume areas by name.
+        public List<string> VolumeNames { get; } = new List<string>();
         // Exact containers inferred from their geometry, not all scene objects sharing a name.
         public HashSet<Transform> ShellObjects { get; } = new HashSet<Transform>();
         // Models read as a room's shell one by one where its walls are filed with its props (ProbeStructureReport.ShellPieces):
@@ -567,6 +609,7 @@ namespace SashaRX.UnityMeshLab
             copy.RoomBoxes.AddRange(RoomBoxes);
             copy.ExcludedBoxes.AddRange(ExcludedBoxes);
             copy.VolumeBoxes.AddRange(VolumeBoxes);
+            copy.VolumeNames.AddRange(VolumeNames);
             copy.ShellObjects.UnionWith(ShellObjects);
             copy.ShellPieces.UnionWith(ShellPieces);
             copy.StructureRooms.UnionWith(StructureRooms);
@@ -591,6 +634,22 @@ namespace SashaRX.UnityMeshLab
             : kind == ProbeAreaKind.Volume ? VolumeBoxes : ExcludedBoxes;
 
         public bool HasVolume => VolumeEnabled || VolumeBoxes.Count > 0;
+
+        // Why nothing can be calculated in the volume, in words for the user: it is on and has no bounds. Null: no volume, or one
+        // with bounds. A calculation is not started with it: every place of the scene would lie outside.
+        public string VolumeProblem
+        {
+            get
+            {
+                if (!HasVolume || VolumeBoxes.Count > 0)
+                    return null;
+                string names = VolumeNames.Count > 0 ? " " + string.Join(", ", VolumeNames.Select(name => $"\"{name}\"")) : "";
+                string which = VolumeNames.Count > 1 ? $"The Volumes{names} have" : $"The Volume{names} has";
+                return which + " no bounds, so the whole scene is outside: "
+                    + (Volumes.Count > 0 ? "nothing in the objects picked has a size (a mesh, a collider, a probe group). " : "no box and no object of the scene. ")
+                    + "In step 1 press Add Box, or untick the area to calculate everything.";
+            }
+        }
 
         // Whether a point is calculated: in the volume, or anywhere when the scene has none.
         public bool InVolume(Vector3 point) => !HasVolume || VolumeBoxes.Any(box => box.Contains(point));

@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             {
                 entry.Action = "Calculate";
                 entry.ActionTooltip = CalculateTooltip();
-                entry.ActionBlockedBy = running ? RunningReason : null;
+                entry.ActionBlockedBy = CalculateBlockedBy(running);
             }
             return entry;
         }
@@ -173,6 +173,8 @@ namespace SashaRX.UnityMeshLab
             {
                 case Step.Areas:
                     // The areas are optional: without them the whole scene is taken.
+                    if (volumeProblem != null)
+                        return UiState.Warning;
                     return Areas().areas.Any(area => area.enabled) ? UiState.Ok : UiState.Skipped;
                 case Step.Calculate:
                     return RunState(running);
@@ -224,6 +226,9 @@ namespace SashaRX.UnityMeshLab
             if (step == Step.Calculate)
                 Later(StartCalculation);
         }
+
+        // Why no calculation can start: one is going on, or the enabled Volume holds nothing to calculate.
+        internal string CalculateBlockedBy(bool running) => running ? RunningReason : volumeProblem;
 
         int TickedRooms() => zones != null && zonesScene == SceneManager.GetActiveScene() ? state.zones.Count(zones.ContainsKey) : state.zones.Count;
 
@@ -287,7 +292,7 @@ namespace SashaRX.UnityMeshLab
                     "Take Result replaces them where the calculation works: in the rooms it calculates and on the open ground outside every room. "
                     + "Those in the rooms left unticked stay, and so does a pinned probe.");
             int ticked = TickedRooms();
-            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), running ? RunningReason : null,
+            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), CalculateBlockedBy(running),
                     landmark: CalculateFound))
                 Later(StartCalculation);
             UiSection.Gap();

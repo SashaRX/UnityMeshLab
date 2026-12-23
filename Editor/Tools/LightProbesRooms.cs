@@ -501,7 +501,7 @@ namespace SashaRX.UnityMeshLab
             string zone = room.Key;
             // Also while a calculation waits between its two parts: a run asked for then would not start. A menu's item has no
             // tooltip: off, it says why behind its name.
-            string blocked = Calculating ? RunningReason : ProbeRun.Blocked();
+            string blocked = CalculateBlockedBy(Calculating) ?? ProbeRun.Blocked();
             // A run finds a room by its key: of two rooms of one name, the one clicked.
             if (blocked == null)
                 menu.AddItem(new GUIContent(CalculateOneRoom), false, () => Later(() => StartRun(new[] { zone })));

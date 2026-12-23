@@ -224,6 +224,37 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, CurrentScope().Rooms);
         }
 
+        // An enabled Volume with no bounds: no calculation starts, the header and the buttons name the area; a box given to it, or
+        // a collider put on its object, lets Calculate start again and takes the refusal out of the header.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AVolumeWithoutBoundsStartsNoCalculationUntilItHasSome(bool byBox)
+        {
+            var marker = new GameObject("MLP Group 0");
+            var area = new ProbeArea { name = marker.name, kind = ProbeAreaKind.Volume, objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(marker.transform) } };
+            tool.Areas().areas.Add(area);
+
+            ProbeStructureIntegrationFixture.Invoke(tool, "StartCalculation");
+            Pump();
+            Assert.AreEqual(UiState.Error, tool.StatusState);
+            Assert.That(tool.StatusText, Does.Contain("\"MLP Group 0\" has no bounds"));
+            Assert.AreEqual(tool.StatusText, tool.CalculateBlockedBy(false));
+            Assert.IsNull(UiJob.Current, "Nothing goes on");
+            tool.ReadVolumeProblem();
+            Assert.AreEqual(tool.StatusText, tool.CalculateBlockedBy(false), "The view's own look at the areas says the same");
+
+            if (byBox)
+                area.boxes.Add(new ProbeAreaBox { center = Vector3.zero, size = Vector3.one * 10f });
+            else
+                marker.AddComponent<BoxCollider>();
+            tool.Areas().version++;
+            CurrentScope(force: true);
+            tool.ReadVolumeProblem();
+            Assert.IsNull(tool.CalculateBlockedBy(false));
+            Assert.AreNotEqual(UiState.Error, tool.StatusState);
+            Assert.IsEmpty(tool.StatusText);
+        }
+
         [Test]
         public void ASceneSwitchNeverDrawsThePreviousScenesAreaScope()
         {
