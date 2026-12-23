@@ -226,8 +226,11 @@ namespace SashaRX.UnityMeshLab
         /// (generated LODs, paired with the source-LOD mesh they were generated from), FBX
         /// meshes whose faces or points changed, renderers whose materials changed, and the
         /// sidecar's collision. Changed normals and tangents are channel work (FbxChannelWrite).
+        /// <paramref name="faces"/>: what a check run before it found of the group's faces; a mesh it does not know is
+        /// compared here.
         /// </summary>
-        internal static FbxStructurePlan Plan(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, int sourceLodIndex)
+        internal static FbxStructurePlan Plan(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, int sourceLodIndex,
+            FaceCheck faces = null)
         {
             var plan = new FbxStructurePlan();
             bool InFile(MeshEntry e) => e.fbxMesh != null
@@ -239,7 +242,7 @@ namespace SashaRX.UnityMeshLab
                 bool uv1Work = entry.repackedMesh != null || entry.transferredMesh != null;
                 if (InFile(entry))
                 {
-                    PlanFileMesh(plan, fbxPath, entry, result, uv1Work);
+                    PlanFileMesh(plan, fbxPath, entry, result, uv1Work, faces);
                     continue;
                 }
                 plan.wholeMeshUv1Edited |= uv1Work;
@@ -541,9 +544,15 @@ namespace SashaRX.UnityMeshLab
         // starting corner, same winding) in any order and any vertex numbering. Vertex dedup,
         // UV welds and symmetry splits keep that and are channel work, not geometry; a
         // re-triangulated quad, a flipped or moved face, or a submesh change is geometry.
-        internal static bool GeometryDiffers(Mesh imported, Mesh result)
+        internal static bool GeometryDiffers(Mesh imported, Mesh result, FaceCheck known = null)
         {
             if (result == null || result == imported) return false;
+            return known != null && known.Knows(imported, result, out bool differs) ? differs : ReadFaces(imported, result).Differ();
+        }
+
+        // The faces of both meshes as plain arrays (main thread); comparing them needs no Unity object.
+        static FacePair ReadFaces(Mesh imported, Mesh result)
+        {
             Mesh source = null, target = null;
             bool ownsSource = false, ownsTarget = false;
             try {
@@ -552,7 +561,7 @@ namespace SashaRX.UnityMeshLab
                 // treating inaccessible runtime buffers as unchanged geometry.
                 source = MeshAccess.Readable(imported, out ownsSource);
                 target = MeshAccess.Readable(result, out ownsTarget);
-                return ReadableGeometryDiffers(source, target);
+                return new FacePair(source, target);
             }
             finally {
                 if (ownsTarget) UnityEngine.Object.DestroyImmediate(target);
@@ -560,14 +569,82 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// Which meshes of a file's group have other faces than the file, found ahead of the plan in steps of a job: the
+        /// meshes read a pair a step, their faces compared on a worker, since comparing every face of a model on the main
+        /// thread held the editor for seconds. The answers are for the plan made right after it: they are not looked at
+        /// again when a mesh changes.
+        /// </summary>
+        internal sealed class FaceCheck
+        {
+            // Vertices held at once before the pairs read so far are compared.
+            const int BatchVertices = 200000;
+
+            readonly Dictionary<(Mesh imported, Mesh result), bool> answers = new Dictionary<(Mesh, Mesh), bool>();
+
+            internal bool Knows(Mesh imported, Mesh result, out bool differs) => answers.TryGetValue((imported, result), out differs);
+
+            /// <summary><paramref name="withEdits"/>: the scene edits too, which the save releases when the file has their faces.</summary>
+            internal IEnumerator<float> Steps(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, bool withEdits)
+            {
+                var pairs = Pairs(fbxPath, group, withEdits);
+                var held = new List<((Mesh, Mesh) meshes, FacePair faces)>();
+                int vertices = 0;
+                for (int i = 0; i < pairs.Count; i++)
+                {
+                    float progress = (float)i / pairs.Count;
+                    var faces = Read(pairs[i].imported, pairs[i].result);
+                    if (faces != null)
+                    {
+                        held.Add((pairs[i], faces));
+                        vertices += faces.VertexCount;
+                    }
+                    yield return progress;
+                    if (vertices < BatchVertices && i + 1 < pairs.Count) continue;
+                    var batch = held;
+                    held = new List<((Mesh, Mesh), FacePair)>();
+                    vertices = 0;
+                    using var compare = UiJob.Wait("Comparing the faces with " + System.IO.Path.GetFileName(fbxPath),
+                        stopped => batch.ConvertAll(p => { stopped.ThrowIfCancellationRequested(); return p.faces.Differ(); }),
+                        differ => { for (int k = 0; k < batch.Count; k++) answers[batch[k].meshes] = differ[k]; }, progress);
+                    while (compare.MoveNext()) yield return compare.Current;
+                }
+            }
+
+            static List<(Mesh imported, Mesh result)> Pairs(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, bool withEdits)
+            {
+                var pairs = new List<(Mesh, Mesh)>();
+                foreach (var (entry, result) in group)
+                {
+                    // A merge is written whole whatever its faces are.
+                    if (entry?.fbxMesh == null || result == null || MeshMergeRecords.Find(entry.sceneEditMesh, fbxPath) != null) continue;
+                    if (result != entry.fbxMesh) pairs.Add((entry.fbxMesh, result));
+                    var edit = entry.sceneEditMesh;
+                    if (withEdits && edit != null && edit != result && edit != entry.fbxMesh) pairs.Add((entry.fbxMesh, edit));
+                }
+                return pairs.Distinct().ToList();
+            }
+
+            static FacePair Read(Mesh imported, Mesh result)
+            {
+                try { return ReadFaces(imported, result); }
+                catch (Exception ex)
+                {
+                    // The plan reads the pair again and says why it cannot be saved.
+                    UvtLog.Verbose($"[FBX Export] '{result.name}': its faces could not be read ahead of the plan ({ex.Message}).");
+                    return null;
+                }
+            }
+        }
+
         // A mesh the file has: written whole when its faces changed, its points joined when a
         // Weld left the faces on fewer vertices, and its renderer's material changes.
-        static void PlanFileMesh(FbxStructurePlan plan, string fbxPath, MeshEntry entry, Mesh result, bool uv1Work)
+        static void PlanFileMesh(FbxStructurePlan plan, string fbxPath, MeshEntry entry, Mesh result, bool uv1Work, FaceCheck faces)
         {
             string name = entry.fbxMesh.name;
             var merge = MeshMergeRecords.Find(entry.sceneEditMesh, fbxPath);
             if (merge != null) PlanMerge(plan, merge, name, result, uv1Work);
-            else if (GeometryDiffers(entry.fbxMesh, result))
+            else if (GeometryDiffers(entry.fbxMesh, result, faces))
             {
                 AddReshaped(plan, name, result);
                 plan.wholeMeshUv1Edited |= uv1Work;
@@ -864,7 +941,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // One id for the positions within the Weld's reach of each other (the first seen stands for its place).
-        sealed class PositionIds
+        internal sealed class PositionIds
         {
             const float Reach = 1e-5f;
             const float Cell = 1e-3f;
@@ -873,10 +950,15 @@ namespace SashaRX.UnityMeshLab
 
             internal int Of(Vector3 p)
             {
-                long x = (long)Mathf.Floor(p.x / Cell), y = (long)Mathf.Floor(p.y / Cell), z = (long)Mathf.Floor(p.z / Cell);
-                for (long dx = -1; dx <= 1; ++dx)
-                    for (long dy = -1; dy <= 1; ++dy)
-                        for (long dz = -1; dz <= 1; ++dz)
+                long x = CellOf(p.x), y = CellOf(p.y), z = CellOf(p.z);
+                // A neighbouring cell can hold the place only when its border is within reach: for nearly every point
+                // that is its own cell alone, where asking all 27 took most of a save's plan on a dense mesh.
+                var (fromX, toX) = Near(p.x, x);
+                var (fromY, toY) = Near(p.y, y);
+                var (fromZ, toZ) = Near(p.z, z);
+                for (long dx = fromX; dx <= toX; ++dx)
+                    for (long dy = fromY; dy <= toY; ++dy)
+                        for (long dz = fromZ; dz <= toZ; ++dz)
                             if (cells.TryGetValue((x + dx, y + dy, z + dz), out var near) && Find(near, p, out int id)) return id;
                 if (!cells.TryGetValue((x, y, z), out var own))
                 {
@@ -886,6 +968,11 @@ namespace SashaRX.UnityMeshLab
                 own.Add((p, count));
                 return count++;
             }
+
+            static long CellOf(float at) => (long)Mathf.Floor(at / Cell);
+
+            // The cells beside its own that hold a place within reach, as offsets; twice the reach covers the rounding.
+            static (long from, long to) Near(float at, long cell) => (CellOf(at - 2 * Reach) - cell, CellOf(at + 2 * Reach) - cell);
 
             static bool Find(List<(Vector3 position, int id)> near, Vector3 p, out int id)
             {
@@ -900,28 +987,47 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static bool ReadableGeometryDiffers(Mesh imported, Mesh result)
+        // Two meshes' faces as plain arrays, read on the main thread and compared on any.
+        sealed class FacePair
         {
-            if (imported.subMeshCount != result.subMeshCount) return true;
-            // A Weld's join keeps one of the points it joins, so the file's vertex may stand
-            // within the Weld's reach of the result's: that is the same place, not a moved face.
-            var places = new PositionIds();
-            int[] importedPlaces = Array.ConvertAll(imported.vertices, places.Of);
-            int[] resultPlaces = Array.ConvertAll(result.vertices, places.Of);
-            for (int s = 0; s < imported.subMeshCount; s++)
+            readonly Vector3[] imported, result;
+            readonly List<(int size, int[] imported, int[] result)> submeshes = new List<(int, int[], int[])>();
+            // The submeshes alone tell them apart; no vertices are read then.
+            readonly bool otherSubmeshes;
+
+            internal int VertexCount => otherSubmeshes ? 0 : imported.Length + result.Length;
+
+            internal FacePair(Mesh imported, Mesh result)
             {
-                var topology = imported.GetTopology(s);
-                if (topology == result.GetTopology(s))
+                otherSubmeshes = imported.subMeshCount != result.subMeshCount;
+                for (int s = 0; s < imported.subMeshCount && !otherSubmeshes; s++)
                 {
-                    int size = topology == MeshTopology.Quads ? 4 : 3;
-                    if (!SameFaces(importedPlaces, imported.GetIndices(s), resultPlaces, result.GetIndices(s), size)) return true;
+                    var topology = imported.GetTopology(s);
+                    if (topology == result.GetTopology(s))
+                        submeshes.Add((topology == MeshTopology.Quads ? 4 : 3, imported.GetIndices(s), result.GetIndices(s)));
+                    // A Keep Quads import whose result stores each quad as Unity's two triangles has the
+                    // same faces; channels are written onto the quad polygons corner by corner.
+                    else if (Polygonal(topology) && Polygonal(result.GetTopology(s)))
+                        submeshes.Add((3, imported.GetTriangles(s), result.GetTriangles(s)));
+                    else otherSubmeshes = true;
                 }
-                // A Keep Quads import whose result stores each quad as Unity's two triangles has the
-                // same faces; channels are written onto the quad polygons corner by corner.
-                else if (!Polygonal(topology) || !Polygonal(result.GetTopology(s))
-                    || !SameFaces(importedPlaces, imported.GetTriangles(s), resultPlaces, result.GetTriangles(s), 3)) return true;
+                if (otherSubmeshes) return;
+                this.imported = imported.vertices;
+                this.result = result.vertices;
             }
-            return false;
+
+            internal bool Differ()
+            {
+                if (otherSubmeshes || submeshes.Exists(s => s.imported.Length != s.result.Length)) return true;
+                // Most of a save: the file's own vertices and faces, with other UVs or colours on them.
+                if (submeshes.TrueForAll(s => s.imported.SequenceEqual(s.result)) && imported.SequenceEqual(result)) return false;
+                // A Weld's join keeps one of the points it joins, so the file's vertex may stand
+                // within the Weld's reach of the result's: that is the same place, not a moved face.
+                var places = new PositionIds();
+                int[] importedPlaces = Array.ConvertAll(imported, places.Of);
+                int[] resultPlaces = Array.ConvertAll(result, places.Of);
+                return submeshes.Exists(s => !SameFaces(importedPlaces, s.imported, resultPlaces, s.result, s.size));
+            }
         }
 
         static bool Polygonal(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;

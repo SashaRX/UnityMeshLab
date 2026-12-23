@@ -1728,7 +1728,7 @@ namespace SashaRX.UnityMeshLab
         bool CheckThenSave(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, IDisposable scope)
         {
             var fileChanges = new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase);
-            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges));
+            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: true));
             job.Then((outcome, error) =>
             {
                 saveJob = null;
@@ -1840,14 +1840,15 @@ namespace SashaRX.UnityMeshLab
         // name of a new file. Answers the files left.
         int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, Dictionary<string, FbxSaveChanges.Found> fileChanges)
         {
-            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges)) while (steps.MoveNext()) { }
+            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: false)) while (steps.MoveNext()) { }
             return fbxGroups.Count;
         }
 
-        // LeaveOutUnchangedFiles in steps: a file's plan in one, its meshes one a step after it (the share of the files
-        // looked at is each step's answer). The files are taken out of fbxGroups at the end.
+        // LeaveOutUnchangedFiles in steps: a file's faces compared on a worker (in a job's steps, sliced), its plan in one
+        // step, its meshes one a step after it (the share of the files looked at is each step's answer). The files are
+        // taken out of fbxGroups at the end.
         IEnumerator<float> LeaveOutUnchangedFilesSteps(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups,
-            Dictionary<string, FbxSaveChanges.Found> fileChanges)
+            Dictionary<string, FbxSaveChanges.Found> fileChanges, bool sliced)
         {
             var unchanged = new List<string>();
             var files = fbxGroups.ToList();
@@ -1856,13 +1857,17 @@ namespace SashaRX.UnityMeshLab
                 var kv = files[f];
                 if (weldsAwaitingImport.ContainsKey(kv.Key)) { fileChanges[kv.Key] = new FbxSaveChanges.Found("weld re-import", AnyChange); continue; }
                 if (f > 0) yield return (float)f / files.Count;
+                var faces = new FbxStructureWrite.FaceCheck();
+                if (sliced)
+                    using (var check = faces.Steps(kv.Key, kv.Value, withEdits: false))
+                        while (check.MoveNext()) yield return (f + 0.1f * check.Current) / files.Count;
                 List<MeshEntry> entries;
                 bool structure, lods, collision;
                 string structureWords;
                 ICollection<string> wholeMeshes;
                 try
                 {
-                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex);
+                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex, faces);
                     structure = !plan.IsEmpty;
                     lods = plan.lods.Count > 0;
                     collision = plan.collisions.Count > 0;
@@ -1977,7 +1982,7 @@ namespace SashaRX.UnityMeshLab
                 if (entry != null) ImportOf(entry);
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
-            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase)))
+            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase), sliced))
                 while (check.MoveNext())
                     if (sliced) yield return .2f * check.Current;
             if (fbxGroups.Count == 0)
@@ -2044,10 +2049,18 @@ namespace SashaRX.UnityMeshLab
             bool overwriteSource, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced, ModelImportBatch batch)
         {
             var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
+            var faces = new FbxStructureWrite.FaceCheck();
+            if (sliced)
+            {
+                using (var check = faces.Steps(sourceFbxPath, kv.Value, withEdits: true))
+                    while (check.MoveNext()) yield return 0.02f * check.Current;
+                FbxSavePhases.Mark("faces");
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
             RestoreAllPreviews();
             FbxSavePhases.Mark("previews off");
-            using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
+            using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex, faces);
             FbxSavePhases.Mark("plan");
             // The plan and the reads after it (sidecar, users of the model) in steps of their own: nothing is changed yet,
             // so a stop here leaves the save as if it never began.
@@ -2100,7 +2113,7 @@ namespace SashaRX.UnityMeshLab
             // whole (a generated LOD may take it) keeps its channels out of the file.
             var whole = plan.WholeMeshNames();
             var superseded = new HashSet<MeshEntry>(kv.Value.Where(p => !reshaped.Contains(p.entry) && !welds.ContainsKey(p.entry)
-                    && SaveSupersedesEdit(p.entry, p.resultMesh) && !whole.Contains(p.entry.fbxMesh.name))
+                    && SaveSupersedesEdit(p.entry, p.resultMesh, faces) && !whole.Contains(p.entry.fbxMesh.name))
                 .Select(p => p.entry));
             // Read before the write: its import replaces the file meshes these compare with.
             // A variant never reports a released edit.
@@ -2294,11 +2307,11 @@ namespace SashaRX.UnityMeshLab
         // triangles) and the file's normals and tangents holds nothing this save does not write:
         // kept, the scene save would set it aside as unsaved after every export, so the save
         // releases it too.
-        internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result)
+        internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result, FbxStructureWrite.FaceCheck faces = null)
         {
             var edit = e?.sceneEditMesh;
             if (edit == null || e.fbxMesh == null || result == null || result == edit) return false;
-            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit)) return false;
+            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit, faces)) return false;
             return !SameVertices(edit, result) || !EditChangesFileVertices(e) && !EditChangesFileShading(e);
         }
 

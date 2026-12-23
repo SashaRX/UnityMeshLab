@@ -183,6 +183,60 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (moved) UnityEngine.Object.DestroyImmediate(moved);
             }
         }
+
+        [Test]
+        public void FacesComparedAheadOfThePlanAnswerAsThePlanDoes()
+        {
+            var imported = new UnityEngine.Mesh { vertices = new[] { UnityEngine.Vector3.zero, UnityEngine.Vector3.right, UnityEngine.Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            var painted = UnityEngine.Object.Instantiate(imported);
+            var flipped = UnityEngine.Object.Instantiate(imported);
+            try
+            {
+                painted.colors32 = new UnityEngine.Color32[3];
+                flipped.triangles = new[] { 0, 2, 1 };
+                var group = new List<(MeshEntry, UnityEngine.Mesh)>
+                {
+                    (new MeshEntry { fbxMesh = imported }, painted),
+                    (new MeshEntry { fbxMesh = imported, sceneEditMesh = flipped }, painted),
+                };
+                var check = new FbxStructureWrite.FaceCheck();
+                using (var steps = check.Steps("Assets/model.fbx", group, withEdits: true)) while (steps.MoveNext()) { }
+
+                Assert.IsTrue(check.Knows(imported, painted, out bool differs));
+                Assert.IsFalse(differs, "the file's faces with colours of their own");
+                Assert.IsTrue(check.Knows(imported, flipped, out differs), "the scene edit is compared too");
+                Assert.IsTrue(differs, "a flipped face");
+                Assert.IsFalse(check.Knows(flipped, painted, out _), "a pair that was not asked for");
+                Assert.AreEqual(FbxStructureWrite.GeometryDiffers(imported, flipped), FbxStructureWrite.GeometryDiffers(imported, flipped, check));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(imported);
+                UnityEngine.Object.DestroyImmediate(painted);
+                UnityEngine.Object.DestroyImmediate(flipped);
+            }
+        }
+
+        [Test]
+        public void PositionsWithinTheWeldsReachAreOnePlaceAlsoAcrossACellBorder()
+        {
+            var random = new System.Random(5);
+            float Off(float by) => (float)(random.NextDouble() * 2 - 1) * by;
+            var ids = new FbxStructureWrite.PositionIds();
+            // Places on, just beside and well inside the borders of the 1 mm cells, on both sides of zero.
+            float[] beside = { 0f, 3e-6f, -3e-6f, 9e-6f, -9e-6f, 4e-4f };
+            float Coordinate(int step) => step * 1e-3f + beside[random.Next(beside.Length)];
+            var places = new List<UnityEngine.Vector3>();
+            for (int x = -4; x <= 4; x++)
+                for (int y = -4; y <= 4; y++)
+                    for (int z = -4; z <= 4; z++)
+                        places.Add(new UnityEngine.Vector3(Coordinate(x), Coordinate(y), Coordinate(z)));
+            for (int i = 0; i < places.Count; i++) Assert.AreEqual(i, ids.Of(places[i]), "each place its own");
+            for (int round = 0; round < 8; round++)
+                for (int i = 0; i < places.Count; i++)
+                    Assert.AreEqual(i, ids.Of(places[i] + new UnityEngine.Vector3(Off(8e-6f), Off(8e-6f), Off(8e-6f))), $"{places[i]:F7} seen again");
+            Assert.AreEqual(places.Count, ids.Of(places[0] + new UnityEngine.Vector3(1.3e-5f, 0, 0)), "past the reach");
+        }
 #endif
 
         static FbxSpaceFit CubeFit()
