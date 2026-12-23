@@ -107,6 +107,8 @@ namespace SashaRX.UnityMeshLab
             public string error;
             public List<LodInfo> perLod = new List<LodInfo>();
             public List<GameObject> generatedObjects = new List<GameObject>();
+            /// <summary>The source objects that took the suffix _LOD0 (<see cref="SourceTakesLod0Suffix"/>), by the name they had and have.</summary>
+            public List<(string from, string to)> renamed = new List<(string from, string to)>();
         }
 
         /// <summary>
@@ -488,7 +490,7 @@ namespace SashaRX.UnityMeshLab
                 if (sources.Count == 0) { error = "No source meshes found"; return null; }
                 var lods = LodsBeforeGeneration(ctx.LodGroup.GetLODs(), replaceGenerated ? ctx.GeneratedLodObjects : null, out float cull);
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
-                try { RefuseForeignRenderers(lods, startLod, opts.count); }
+                try { RefuseUnsafeReplacement(ctx.LodGroup, lods, startLod, opts.count); }
                 catch (System.InvalidOperationException refused) { error = refused.Message; return null; }
                 return new Run(ctx, startLod, opts, replaceGenerated, sources, PlannedTransitions(lods, cull, startLod, opts.count));
             }
@@ -722,7 +724,7 @@ namespace SashaRX.UnityMeshLab
                 int existingLods = newLods.Count;
                 float cullHeight = existingLods > 0 ? newLods[existingLods - 1].screenRelativeTransitionHeight : 0;
                 LodGroupUtility.NormalizeSingleLodTransitionForGeneration(newLods, startLod);
-                RefuseForeignRenderers(newLods, startLod, opts.count);
+                RefuseUnsafeReplacement(ctx.LodGroup, newLods, startLod, opts.count);
                 // The heights the levels' errors were worked out with (Plan): the group must still end with them,
                 // or a level would show at another size than its error was set for.
                 var heightsNow = PlannedTransitions(newLods, cullHeight, startLod, opts.count);
@@ -895,11 +897,13 @@ namespace SashaRX.UnityMeshLab
                     Undo.RecordObject(entry.renderer.gameObject, "Rename LOD0");
                     string newName = entry.renderer.gameObject.name + "_LOD0";
                     UvtLog.Info($"[LodPipelineOps] Renamed source: {entry.renderer.gameObject.name} → {newName}");
+                    result.renamed.Add((entry.renderer.gameObject.name, newName));
                     entry.renderer.gameObject.name = newName;
                 }
             }
 
             FinishSourceSwaps(sourceSwaps);
+            DropReplacedEntries(ctx, startLod, opts.count);
             RegisterNewLodEntries(ctx);
             ctx.GeneratedLodObjects.RemoveAll(go => go == null);
             ctx.GeneratedLodObjects.AddRange(result.generatedObjects);
@@ -1032,10 +1036,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A slot a run writes to is emptied first: its objects are destroyed. The context lists
         /// only renderers with a MeshFilter, so a level made of skinned meshes or billboards looks
-        /// free to the tab; destroying it would lose what the tab cannot generate again.
+        /// free to the tab; destroying it would lose what the tab cannot generate again. The same for an object
+        /// with something else below it in the Hierarchy: the LODGroup itself, or a part of a level that stays.
         /// </summary>
-        static void RefuseForeignRenderers(List<LOD> lods, int startLod, int count)
+        static void RefuseUnsafeReplacement(LODGroup group, List<LOD> lods, int startLod, int count)
         {
+            var going = new HashSet<Renderer>();
+            for (int level = System.Math.Max(0, startLod); level < startLod + count && level < lods.Count; level++)
+                if (lods[level].renderers != null) going.UnionWith(lods[level].renderers);
             for (int level = startLod; level < startLod + count && level < lods.Count; level++)
             {
                 if (level < 0 || lods[level].renderers == null) continue;
@@ -1043,6 +1051,17 @@ namespace SashaRX.UnityMeshLab
                     if (renderer != null && renderer.GetComponent<MeshFilter>() == null)
                         throw new System.InvalidOperationException($"LOD{level} holds '{renderer.name}' ({renderer.GetType().Name}), which has no MeshFilter: " +
                             "this tab generates static meshes only and would destroy it. Remove that level from the LODGroup or generate fewer levels.");
+                foreach (var renderer in lods[level].renderers)
+                {
+                    if (renderer == null) continue;
+                    string below = group.transform.IsChildOf(renderer.transform) ? "the LODGroup" : null;
+                    if (below == null)
+                        foreach (var other in renderer.GetComponentsInChildren<Renderer>(true))
+                            if (!going.Contains(other)) { below = $"'{other.name}'"; break; }
+                    if (below != null)
+                        throw new System.InvalidOperationException($"LOD{level}'s object '{renderer.name}' cannot be replaced: {below} stands on it or below it " +
+                            "in the Hierarchy and would go with it. Move it out first, or start at a later level.");
+                }
             }
         }
 
@@ -1068,6 +1087,16 @@ namespace SashaRX.UnityMeshLab
             if (!UvProgress.CancelRequested && cancelled?.Invoke() != true) return;
             UvProgress.RequestCancel();
             throw new System.OperationCanceledException(CancellationMessage);
+        }
+
+        // A level of the model the run made again: its entries stand for objects no longer in the group, and with them
+        // in the list the new level's would not be added.
+        static void DropReplacedEntries(UvToolContext ctx, int startLod, int count)
+        {
+            var shown = new HashSet<Renderer>();
+            foreach (var lod in ctx.LodGroup.GetLODs())
+                if (lod.renderers != null) shown.UnionWith(lod.renderers);
+            ctx.MeshEntries.RemoveAll(e => e.lodIndex >= startLod && e.lodIndex < startLod + count && (e.renderer == null || !shown.Contains(e.renderer)));
         }
 
         static void RegisterNewLodEntries(UvToolContext ctx)
