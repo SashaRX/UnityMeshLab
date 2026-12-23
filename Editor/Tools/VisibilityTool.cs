@@ -361,10 +361,13 @@ namespace SashaRX.UnityMeshLab
         // What the run in flight read, or else the one whose result is shown. While the scenes are still being read it is not known.
         VisibilitySceneChanges.Read ReadOf()
         {
-            var scene = Running ? running : resultScene;
+            // The job that looks at prefabs or saves them is no run: the result it is about is the one shown.
+            bool run = Running && !removing;
+            var scene = run ? running : resultScene;
             return new VisibilitySceneChanges.Read
             {
-                renderers = scene?.readRenderers, materials = scene?.readMaterials, settings = Running ? runSettings : resultSettings, toggled = ownToggles,
+                renderers = scene?.readRenderers, materials = scene?.readMaterials, objects = scene?.readObjects,
+                settings = run ? runSettings : resultSettings, toggled = ownToggles, changedSince = !run && stale,
             };
         }
 

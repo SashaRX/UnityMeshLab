@@ -266,6 +266,8 @@ namespace SashaRX.UnityMeshLab
         // Null in a result kept from an earlier session: not known.
         internal Dictionary<int, int> readRenderers = new Dictionary<int, int>();
         internal Dictionary<int, string> readMaterials = new Dictionary<int, string>();
+        // The objects the run found on, with what else of them it read; null: not known.
+        internal VisibilityReadObjects readObjects;
 
         const int TerrainGridMax = 512;
 
@@ -325,6 +327,7 @@ namespace SashaRX.UnityMeshLab
                 this.settings = settings;
                 this.walking = walking;
                 reader = new Reader(settings);
+                scene.readObjects = new VisibilityReadObjects(settings);
             }
 
             /// <summary>The scene read; null until Places ended well.</summary>
@@ -349,7 +352,7 @@ namespace SashaRX.UnityMeshLab
                     using (ProbeMeshReader.Session())
                     {
                         // The hierarchy walked a few objects a step (the objects' share of the progress starts after it).
-                        var listing = new Listing(settings);
+                        var listing = new Listing(settings) { Met = go => scene.readObjects.Note(go, reader.open) };
                         var clock = Stopwatch.StartNew();
                         var walk = listing.Run(() =>
                         {
@@ -554,6 +557,8 @@ namespace SashaRX.UnityMeshLab
 
             internal List<Listed> Result { get; } = new List<Listed>();
             internal List<Terrain> Terrains { get; } = new List<Terrain>();
+            /// <summary>Told of every object walked, whatever is on it; null: nobody is.</summary>
+            internal Action<GameObject> Met { get; set; }
 
             internal IEnumerator<float> Run(Func<bool> due)
             {
@@ -572,6 +577,7 @@ namespace SashaRX.UnityMeshLab
                     groups.AddRange(ownGroups);
                     renderers.AddRange(ownRenderers);
                     Terrains.AddRange(ownTerrains);
+                    Met?.Invoke(go);
                     return false;
                 }, due);
                 while (walk.MoveNext()) yield return .8f * walk.Current;
@@ -696,7 +702,9 @@ namespace SashaRX.UnityMeshLab
         {
             public readonly VisibilitySettings settings;
             readonly ProbeSceneRules rules = ProbeSceneRules.Project;
-            readonly Dictionary<Transform, bool> open = new Dictionary<Transform, bool>();
+            public readonly VisibilityDoors open;
+            // The doors whose names the notes have.
+            readonly HashSet<Transform> noted = new HashSet<Transform>();
             readonly Dictionary<Material, bool> clear = new Dictionary<Material, bool>();
             // The cutout materials' masks, read as they are met.
             public readonly VisibilityCutout cutout = new VisibilityCutout();
@@ -706,34 +714,20 @@ namespace SashaRX.UnityMeshLab
             // Names for the notes: the doors' objects, the glass materials.
             public readonly SortedSet<string> doors = new SortedSet<string>(StringComparer.Ordinal), glass = new SortedSet<string>(StringComparer.Ordinal);
 
-            public Reader(VisibilitySettings settings) { this.settings = settings; }
+            public Reader(VisibilitySettings settings)
+            {
+                this.settings = settings;
+                open = new VisibilityDoors(settings);
+            }
 
             /// <summary>Whether the object is (part of) a door that stands open: it or a parent is named or marked as one.</summary>
             public bool Open(Transform transform)
             {
-                if (!settings.doorsOpen || transform == null) return false;
-                if (open.TryGetValue(transform, out bool known)) return known;
-                bool result;
-                if (NamedDoor(transform.name) || rules.IsCentreObject(transform.gameObject))
-                {
-                    result = true;
-                    doors.Add(transform.name);
-                }
-                else result = Open(transform.parent);
-                open[transform] = result;
-                return result;
-            }
-
-            // A word of the name (split at separators, case changes and digits: "SM_DoorLeft_01" is SM Door Left 01) starts with
-            // a door word, case ignored: "Doors", "Doorway"; "Indoor" does not.
-            bool NamedDoor(string name)
-            {
-                if (settings.doorWords == null || settings.doorWords.Count == 0) return false;
-                foreach (var word in MeshNaming.ParseTags(name).Words)
-                    foreach (var door in settings.doorWords)
-                        if (!string.IsNullOrWhiteSpace(door) && word.StartsWith(door.Trim(), StringComparison.OrdinalIgnoreCase))
-                            return true;
-                return false;
+                var door = open.Of(transform);
+                if (door is null) return false;
+                // A door destroyed between two steps of the read has no name to give.
+                if (noted.Add(door) && door != null) doors.Add(door.name);
+                return true;
             }
 
             /// <summary>
@@ -816,7 +810,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Static only chooses what is judged; a moving object still blocks the view.
-        static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
+        internal static bool Judged(GameObject go, VisibilitySettings settings) => !settings.staticOnly || go.isStatic;
 
         // What the objects' read takes from each renderer and terrain on the main thread (Unity's arrays, the renderer's
         // matrix, how each submesh blocks), in the order it reads them; Assemble puts the scene's vertices, blocking triangles,

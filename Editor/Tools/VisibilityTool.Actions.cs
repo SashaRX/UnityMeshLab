@@ -108,7 +108,11 @@ namespace SashaRX.UnityMeshLab
                 GUILayout.FlexibleSpace();
                 if (UiActions.Row("Use It Anyway", "Lets this result be used though the scene changed: for a change that opens no view, a moved crate or a new lamp. " +
                         "Do not use it when a wall, a door or the way the player walks changed.", UiTheme.LabelWidth))
+                {
                     useStale = true;
+                    // An object made empty since may hold walls by now: its deletion counts from here on.
+                    VisibilitySceneChanges.ForgetMade();
+                }
             }
         }
 
