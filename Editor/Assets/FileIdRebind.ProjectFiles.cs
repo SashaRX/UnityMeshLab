@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                 internal string text;
                 internal bool yaml;
                 internal HashSet<string> guids;
-                internal readonly Dictionary<string, long[]>[] ids = new Dictionary<string, long[]>[4];
+                internal readonly Dictionary<string, long[]>[] ids = new Dictionary<string, long[]>[Namings];
             }
 
             Named NamedIn(string file)
@@ -100,8 +100,8 @@ namespace SashaRX.UnityMeshLab
                 return all.TryGetValue(assetGuid, out var ids) ? ids : Array.Empty<long>();
             }
 
-            /// <summary>Works out what every user's text names, each way a check asks: on a worker, ahead of the checks
-            /// that would otherwise search the texts on the main thread. Touches no Unity object.</summary>
+            /// <summary>Works out what every user's text names, each way a check on the main thread asks: on a worker, ahead of
+            /// the checks that would otherwise search the texts there. Touches no Unity object.</summary>
             internal void WorkOutNames(CancellationToken token)
             {
                 foreach (string file in texts.Keys.ToList())

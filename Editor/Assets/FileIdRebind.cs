@@ -497,6 +497,43 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Added);
 
+        // As a PrefabInstance lists what it adds (m_AddedGameObjects, m_AddedComponents): the object of the asset it is added to,
+        // and the file's own object that is added. Unity may break the line before "type".
+        static readonly Regex Addition = new Regex(
+            @"targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s+(?:insertIndex: -?\d+\s+)?addedObject: \{fileID: (-?\d+)\}",
+            RegexOptions.Compiled, Timeout);
+
+        static readonly Regex ObjectHeader = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
+
+        const int BoxColliderClass = 65, SphereColliderClass = 135, CapsuleColliderClass = 136, LodGroupClass = 205;
+
+        static readonly HashSet<int> StandByAPoint = new HashSet<int>
+            { TransformClass, RectTransformClass, BoxColliderClass, SphereColliderClass, CapsuleColliderClass, LodGroupClass };
+
+        // Every addition of the text that stands by a point of its own, by the asset and the object it is added to. One whose
+        // object the file does not hold counts: it cannot be told apart.
+        static IEnumerable<(string guid, long id)> AddedAtPointIn(string text)
+        {
+            Dictionary<long, int> classes = null;
+            foreach (Match m in Addition.Matches(text))
+            {
+                if (!long.TryParse(m.Groups[1].Value, out long id) || !long.TryParse(m.Groups[3].Value, out long added)) continue;
+                if (classes == null)
+                {
+                    classes = new Dictionary<long, int>();
+                    foreach (Match header in ObjectHeader.Matches(text))
+                        if (int.TryParse(header.Groups[1].Value, out int type) && long.TryParse(header.Groups[2].Value, out long own)) classes[own] = type;
+                }
+                if (!classes.TryGetValue(added, out int kind) || StandByAPoint.Contains(kind)) yield return (m.Groups[2].Value, id);
+            }
+        }
+
+        /// <summary>
+        /// As <see cref="AddedTo"/>, for what stands by a point of its own: a child object, a box, sphere or capsule collider,
+        /// a LODGroup. A script or a MeshCollider follows the mesh wherever its points go.
+        /// </summary>
+        internal static List<string> AddedAtPoint(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.AddedAtPoint);
+
         /// <summary>The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/> themselves, not through another asset.</summary>
         internal static List<string> DirectUsers(string path) => DirectUsers(path, AssetDatabase.AssetPathToGUID(path));
 
@@ -518,7 +555,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>How a file names an asset's objects, as <see cref="Using"/> looks for them.</summary>
-        internal enum Naming { Reference, Placement, Scale, Added }
+        internal enum Naming { Reference, Placement, Scale, Added, AddedAtPoint }
+
+        internal const int Namings = (int)Naming.AddedAtPoint + 1;
 
         internal static IEnumerable<long> IdsIn(Naming naming, string text, string guid)
         {
@@ -527,6 +566,7 @@ namespace SashaRX.UnityMeshLab
                 case Naming.Placement: return PlacementOverrideIds(text, guid);
                 case Naming.Scale: return ScaleOverrideIds(text, guid);
                 case Naming.Added: return AddedToIds(text, guid);
+                case Naming.AddedAtPoint: return AddedAtPointIn(text).Where(added => added.guid == guid).Select(added => added.id);
                 default: return ReferencedIds(text, guid);
             }
         }
@@ -562,6 +602,10 @@ namespace SashaRX.UnityMeshLab
                         && long.TryParse(text.Substring(start, end - start), out long id))
                         Add(text.Substring(after, 32), id);
                 }
+            }
+            else if (naming == Naming.AddedAtPoint)
+            {
+                foreach (var (guid, id) in AddedAtPointIn(text)) Add(guid, id);
             }
             else
             {
