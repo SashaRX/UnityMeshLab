@@ -629,7 +629,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (area.kind == ProbeAreaKind.Street && UiActions.Button("Calculate This Street", "Calculate the open ground of this street alone: no rooms, no other street",
                         UiRole.Neutral,
-                        area.enabled ? CalculateBlockedBy(running) : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
+                        running ? RunningReason : area.enabled ? null : "The area is off: tick it in the list first.", GUILayout.ExpandWidth(false)))
                     Later(() => StartOutdoorRun(index));
                 if (UiActions.Button("Select", "Select the area's objects in the Hierarchy and frame them with its boxes", UiRole.Neutral, null, GUILayout.ExpandWidth(false)))
                     SelectArea(area);

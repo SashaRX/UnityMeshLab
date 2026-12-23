@@ -496,12 +496,6 @@ namespace SashaRX.UnityMeshLab
             }
             if (before != null && !before.sceneChanged && ProbeSceneChanges.Affects(ref stream, before.scene))
                 before.sceneChanged = true;
-            // A mesh or a collider given to a Volume's object may be the bounds Calculate waits for: the areas are read again.
-            if (volumeProblem != null && ProbeSceneChanges.Affects(ref stream, areasScene))
-            {
-                areaScopeStale = true;
-                RequestRepaint?.Invoke();
-            }
             if (!IsActive && !WatchesScene)
                 SceneChanges(OnSceneChanged, false);
         }
@@ -684,29 +678,37 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Why nothing can be calculated in the scene's enabled Volume (ProbeAreaScope.VolumeProblem), as the last read of the areas
-        // has it: the buttons that calculate are off with it. Read once a frame on Layout; null: nothing stands in the way.
+        // has it, for what the tab says of it. Read once a frame on Layout; null: nothing stands in the way. No button is off with
+        // it: a start reads the areas itself, so a Volume put right in a way this read missed is never held against the user.
         string volumeProblem;
-        // The reason a start was refused with: it leaves the header once the Volume is right.
-        string volumeRefusal;
+        // The words a start was refused with, and what the header said before them (the line of a result still on screen): it says
+        // that again once the Volume is right.
+        string volumeRefusal, refusedOver;
+        bool refusedOverError;
 
         internal void ReadVolumeProblem()
         {
-            var set = Areas();
-            // A read the user cancelled says nothing of the Volume as it is now: the start reads the areas itself.
-            if (AreaScopeDeclined(set) || !set.areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Volume))
+            if (!Areas().areas.Any(area => area.enabled && area.kind == ProbeAreaKind.Volume))
                 volumeProblem = null;
             else
             {
                 var scope = AreaScope();
-                // While a new read is under way the last answer stands: the buttons do not blink with each edit.
-                if (AreaScopeReady && !areaScopeStale)
+                // While a new read is under way the last answer stands: the words do not blink with each edit.
+                if (AreaScopeReady)
                     volumeProblem = scope.VolumeProblem;
             }
-            if (volumeProblem != null || volumeRefusal == null)
+            if (volumeRefusal == null || volumeRefusal == volumeProblem)
                 return;
-            if (statusIsError && status == volumeRefusal)
-                SetStatus("", false);
-            volumeRefusal = null;
+            // Another status since: the refusal is not on screen any longer.
+            if (!statusIsError || status != volumeRefusal)
+                volumeRefusal = null;
+            else if (volumeProblem != null)
+                SetStatus(volumeRefusal = volumeProblem, true);
+            else
+            {
+                volumeRefusal = null;
+                SetStatus(refusedOver, refusedOverError);
+            }
         }
 
         // A calculation in a Volume without bounds would end with nothing, minutes later: it does not start, and the header says
@@ -716,6 +718,8 @@ namespace SashaRX.UnityMeshLab
             string problem = scope.VolumeProblem;
             if (problem == null)
                 return false;
+            if (volumeRefusal == null || status != volumeRefusal)
+                (refusedOver, refusedOverError) = (status, statusIsError);
             volumeProblem = volumeRefusal = problem;
             SetStatus(problem, true);
             RequestRepaint?.Invoke();
@@ -1229,7 +1233,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        void SetStatus(string text, bool error)
+        internal void SetStatus(string text, bool error)
         {
             status = text;
             statusIsError = error;
@@ -2471,7 +2475,7 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        // The baked probe positions cover every loaded scene.
+        // The baked probe positions cover every loaded scene. Read in one call; the caller's step goes on with the probes by room.
         List<(BakedProbeCheck.Room room, Bounds bounds)> DarkZoneBoxes()
         {
             var boxes = new List<(Transform zone, Bounds bounds)>();
@@ -2485,6 +2489,7 @@ namespace SashaRX.UnityMeshLab
                 var rules = scene == activeScene ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
                 boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, rules));
             }
+            UiJob.Doing("the baked probes' rooms");
             return BakedProbeCheck.IdentifyRooms(boxes);
         }
 

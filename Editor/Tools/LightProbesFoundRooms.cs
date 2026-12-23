@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                 else if (UiActions.Button(rooms == null ? "Look for Rooms" : "Look Again", FoundRoomsHelp, UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(() => FindRooms(result));
                 if (rooms != null && rooms.Count > 0
-                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, FindBlockedBy ?? volumeProblem, GUILayout.ExpandWidth(false)))
+                    && UiActions.Button("Calculate These Rooms", CalculateFoundHelp, UiRole.Neutral, FindBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(StartFoundRoomsRun);
                 if (automatic && rooms != null && rooms.Count > 0
                     && UiActions.Button("Save as Rooms Area", SaveFoundHelp, UiRole.Apply, null, GUILayout.ExpandWidth(false)))

@@ -434,28 +434,43 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(new ProbeAreaScope().VolumeProblem, "No volume at all");
         }
 
-        // An object with nothing drawn or solid in it still marks a place by its probes, a switched off collider or a reflection
-        // probe's box; one probe alone marks no room.
+        // Magic Light Probes' group as it stands in a scene: an empty object, a cube with its renderer off and no collider scaled
+        // to the volume, and under that parts with sizes in metres and nothing to draw, which are no part of the box.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AVolumeTakesTheCubeWithItsRendererOff(bool objectOn)
+        {
+            var group = Track(new GameObject("MLP Group 0"));
+            group.transform.position = new Vector3(-40.5f, 19.5f, -111f);
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(group.transform, out _), "An empty object");
+
+            var volume = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
+            volume.name = "MLP Group 0 Volume (Outdoor)";
+            Object.DestroyImmediate(volume.GetComponent<BoxCollider>());
+            volume.GetComponent<MeshRenderer>().enabled = false;
+            volume.transform.SetParent(group.transform, false);
+            volume.transform.localScale = new Vector3(209f, 55f, 360f);
+            var part = new GameObject("Volume Part 1");
+            part.transform.SetParent(volume.transform, false);
+            part.transform.localScale = new Vector3(20f, 20f, 20f);
+            volume.SetActive(objectOn);
+
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(group.transform, out var box));
+            AreClose(new Vector3(-145f, -8f, -291f), box.min);
+            AreClose(new Vector3(64f, 47f, 69f), box.max);
+        }
+
+        // A collider switched off and a reflection probe's box mark a place too.
         [Test]
         public void AVolumeTakesTheBoxAnObjectMarksWithoutGeometry()
         {
-            var group = Track(new GameObject("Group_VolumeMarksTest"));
-            group.transform.position = new Vector3(100f, 0f, 0f);
-            var probes = group.AddComponent<LightProbeGroup>();
-            probes.probePositions = new[] { Vector3.zero };
-            Assert.IsFalse(ProbeAreaSet.VolumeBox(group.transform, out _), "One probe");
-            probes.probePositions = new[] { new Vector3(-2f, 0f, -3f), new Vector3(2f, 4f, 3f) };
-            Assert.IsTrue(ProbeAreaSet.VolumeBox(group.transform, out var box));
-            AreClose(new Vector3(98f, 0f, -3f), box.min);
-            AreClose(new Vector3(102f, 4f, 3f), box.max);
-
             var trigger = Track(new GameObject("Off_VolumeMarksTest"));
             trigger.transform.position = new Vector3(0f, 1f, 0f);
             trigger.transform.localScale = new Vector3(2f, 1f, 1f);
             var collider = trigger.AddComponent<BoxCollider>();
             collider.size = new Vector3(3f, 2f, 5f);
             collider.enabled = false;
-            Assert.IsTrue(ProbeAreaSet.VolumeBox(trigger.transform, out box));
+            Assert.IsTrue(ProbeAreaSet.VolumeBox(trigger.transform, out var box));
             AreClose(new Vector3(-3f, 0f, -2.5f), box.min);
             AreClose(new Vector3(3f, 2f, 2.5f), box.max);
 
@@ -465,12 +480,29 @@ namespace SashaRX.UnityMeshLab.Tests
             AreClose(new Vector3(6f, 3f, 8f), box.size);
         }
 
-        // Geometry in the object is its box alone: the probes beside it add nothing.
+        // A box with no height holds nothing: a flat mesh, on or off, is no volume. Nor is a probe group, whose probes hang over
+        // the floor: a box around them would leave the ground out.
+        [Test]
+        public void AFlatObjectOrAProbeGroupGivesNoVolume()
+        {
+            var floor = Track(GameObject.CreatePrimitive(PrimitiveType.Quad));
+            floor.transform.rotation = Quaternion.Euler(90f, 30f, 0f);
+            Object.DestroyImmediate(floor.GetComponent<Collider>());
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(floor.transform, out _), "A flat mesh");
+            floor.GetComponent<MeshRenderer>().enabled = false;
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(floor.transform, out _), "A flat mesh switched off");
+
+            var probes = Track(new GameObject("Probes_VolumeMarksTest"));
+            probes.AddComponent<LightProbeGroup>().probePositions = new[] { new Vector3(-2f, .5f, -3f), new Vector3(2f, 2.5f, 3f) };
+            Assert.IsFalse(ProbeAreaSet.VolumeBox(probes.transform, out _), "A probe group");
+        }
+
+        // Geometry that is on is the object's box alone: a marker beside it adds nothing.
         [Test]
         public void AVolumeObjectsGeometryComesBeforeItsMarks()
         {
             var cube = Track(GameObject.CreatePrimitive(PrimitiveType.Cube));
-            cube.AddComponent<LightProbeGroup>().probePositions = new[] { Vector3.one * -20f, Vector3.one * 20f };
+            cube.AddComponent<ReflectionProbe>().size = Vector3.one * 40f;
             Physics.SyncTransforms();
             Assert.IsTrue(ProbeAreaSet.VolumeBox(cube.transform, out var box));
             AreClose(Vector3.one, box.size);

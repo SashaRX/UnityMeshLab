@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Calculate, new LightProbesNext.Facts()), Does.Contain("optional"));
         }
 
-        // Calculate is off with a Volume area that has no bounds: the line sends to the area, not to a button that is off.
+        // Calculate does not start with a Volume area that has no bounds: the line sends to the area, not to the button.
         [Test]
         public void AVolumeWithoutBoundsComesBeforeTheCalculationOnly()
         {

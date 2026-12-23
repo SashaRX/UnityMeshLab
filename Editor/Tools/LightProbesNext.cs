@@ -18,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         {
             // A calculation is going on.
             public bool running;
-            // The enabled Volume area has no bounds: no calculation can start.
+            // The enabled Volume area has no bounds: no calculation starts.
             public bool volumeEmpty;
             // A result stands, of the scene as it was before a change, and whether the draft can take it and took it.
             public bool hasResult, stale, canTake, taken;
@@ -61,7 +61,7 @@ namespace SashaRX.UnityMeshLab
             switch (kind)
             {
                 case Kind.Volume:
-                    return "Next: Add Box to the Volume area in step 1, or untick the area. Until then Calculate cannot start: the Volume has no bounds.";
+                    return "Next: Add Box to the Volume area in step 1, or untick the area. Until then Calculate does not start: the Volume has no bounds.";
                 case Kind.Calculate:
                     return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";

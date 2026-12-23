@@ -224,8 +224,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { first.transform, second.transform }, CurrentScope().Rooms);
         }
 
-        // An enabled Volume with no bounds: no calculation starts, the header and the buttons name the area; a box given to it, or
-        // a collider put on its object, lets Calculate start again and takes the refusal out of the header.
+        // An enabled Volume with no bounds: no calculation starts, the header names the area over what it said before; a box given
+        // to it, or a collider put on its object, brings the line before back, and the start is no longer refused.
         [TestCase(true)]
         [TestCase(false)]
         public void AVolumeWithoutBoundsStartsNoCalculationUntilItHasSome(bool byBox)
@@ -233,15 +233,18 @@ namespace SashaRX.UnityMeshLab.Tests
             var marker = new GameObject("MLP Group 0");
             var area = new ProbeArea { name = marker.name, kind = ProbeAreaKind.Volume, objects = new List<ProbeAreaObject> { ProbeAreaSet.Reference(marker.transform) } };
             tool.Areas().areas.Add(area);
+            tool.SetStatus("1,234 probes in 12.3 s.", false);
 
-            ProbeStructureIntegrationFixture.Invoke(tool, "StartCalculation");
-            Pump();
-            Assert.AreEqual(UiState.Error, tool.StatusState);
-            Assert.That(tool.StatusText, Does.Contain("\"MLP Group 0\" has no bounds"));
-            Assert.AreEqual(tool.StatusText, tool.CalculateBlockedBy(false));
-            Assert.IsNull(UiJob.Current, "Nothing goes on");
-            tool.ReadVolumeProblem();
-            Assert.AreEqual(tool.StatusText, tool.CalculateBlockedBy(false), "The view's own look at the areas says the same");
+            for (int press = 0; press < 2; press++)
+            {
+                ProbeStructureIntegrationFixture.Invoke(tool, "StartCalculation");
+                Pump();
+                Assert.AreEqual(UiState.Error, tool.StatusState);
+                Assert.That(tool.StatusText, Does.Contain("\"MLP Group 0\" has no bounds"));
+                Assert.IsNull(UiJob.Current, "Nothing goes on");
+                tool.ReadVolumeProblem();
+                Assert.AreEqual(tool.StatusText, VolumeProblem(), "The view's own look at the areas says the same");
+            }
 
             if (byBox)
                 area.boxes.Add(new ProbeAreaBox { center = Vector3.zero, size = Vector3.one * 10f });
@@ -250,10 +253,38 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.Areas().version++;
             CurrentScope(force: true);
             tool.ReadVolumeProblem();
-            Assert.IsNull(tool.CalculateBlockedBy(false));
+            Assert.IsNull(VolumeProblem());
             Assert.AreNotEqual(UiState.Error, tool.StatusState);
-            Assert.IsEmpty(tool.StatusText);
+            Assert.AreEqual("1,234 probes in 12.3 s.", tool.StatusText);
         }
+
+        // The refusal in the header follows the areas: of two Volumes without bounds, the one switched off is no longer named, and
+        // with the last one off nothing is refused. A status of something else is left as it is.
+        [Test]
+        public void TheRefusalNamesOnlyTheVolumesStillInTheWay()
+        {
+            var first = new ProbeArea { name = "First", kind = ProbeAreaKind.Volume };
+            var second = new ProbeArea { name = "Second", kind = ProbeAreaKind.Volume };
+            tool.Areas().areas.AddRange(new[] { first, second });
+            ProbeStructureIntegrationFixture.Invoke(tool, "StartCalculation");
+            Pump();
+            Assert.That(tool.StatusText, Does.Contain("\"First\", \"Second\" have no bounds"));
+
+            first.enabled = false;
+            tool.Areas().version++;
+            CurrentScope(force: true);
+            tool.ReadVolumeProblem();
+            Assert.AreEqual(UiState.Error, tool.StatusState);
+            Assert.That(tool.StatusText, Does.Contain("The Volume \"Second\" has no bounds"));
+
+            tool.SetStatus("Something else", false);
+            second.enabled = false;
+            tool.ReadVolumeProblem();
+            Assert.IsNull(VolumeProblem(), "Without a Volume that is on there is nothing to read");
+            Assert.AreEqual("Something else", tool.StatusText);
+        }
+
+        string VolumeProblem() => ProbeStructureIntegrationFixture.Get<string>(tool, "volumeProblem");
 
         [Test]
         public void ASceneSwitchNeverDrawsThePreviousScenesAreaScope()

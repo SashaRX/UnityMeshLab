@@ -152,7 +152,7 @@ namespace SashaRX.UnityMeshLab
             {
                 entry.Action = "Calculate";
                 entry.ActionTooltip = CalculateTooltip();
-                entry.ActionBlockedBy = CalculateBlockedBy(running);
+                entry.ActionBlockedBy = running ? RunningReason : null;
             }
             return entry;
         }
@@ -227,9 +227,6 @@ namespace SashaRX.UnityMeshLab
                 Later(StartCalculation);
         }
 
-        // Why no calculation can start: one is going on, or the enabled Volume holds nothing to calculate.
-        internal string CalculateBlockedBy(bool running) => running ? RunningReason : volumeProblem;
-
         int TickedRooms() => zones != null && zonesScene == SceneManager.GetActiveScene() ? state.zones.Count(zones.ContainsKey) : state.zones.Count;
 
         // What Calculate does now, in words: the rooms it takes, then the open ground.
@@ -286,13 +283,14 @@ namespace SashaRX.UnityMeshLab
             UiSection.Draw("Open ground density", DrawDensity, "How far apart the probes of the open ground stand. Dense: sharper small shadows, more probes.");
             UiSection.Gap();
             UiStatus.Message(UiState.Warning, TerrainWords(Terrains()));
+            UiStatus.Message(UiState.Warning, volumeProblem);
             int fromGroup = DraftFromGroup();
             if (fromGroup > 0)
                 UiStatus.Line(UiState.Warning, $"The draft holds {MeshValidation.Plural(fromGroup, Probe, Probes)} opened from a group.",
                     "Take Result replaces them where the calculation works: in the rooms it calculates and on the open ground outside every room. "
                     + "Those in the rooms left unticked stay, and so does a pinned probe.");
             int ticked = TickedRooms();
-            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), CalculateBlockedBy(running),
+            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), running ? RunningReason : null,
                     landmark: CalculateFound))
                 Later(StartCalculation);
             UiSection.Gap();

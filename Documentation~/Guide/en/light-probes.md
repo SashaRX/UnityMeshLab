@@ -111,7 +111,7 @@ If the draft holds probes opened from a group, a new result replaces them where 
 Select the objects in the **Hierarchy**, open **1 Areas** and press the kind you need:
 
 - **Exclude**: leaves these objects out. For a place without an object press it with nothing selected, then press **Add Box** and pull the new box to its place and size by the handles in the Scene view.
-- **Volume**: only what is inside is calculated. It takes the box around the objects you select: a mesh, a collider, a group of probes. For a place without such an object press it with nothing selected, then press **Add Box**.
+- **Volume**: only what is inside is calculated. It takes the box around the objects you select: a mesh or a collider, also one that is switched off, or a Reflection Probe. For a place without such an object press it with nothing selected, then press **Add Box**.
 - **Street**: this is open ground. **Calculate This Street** then takes it alone.
 - **Rooms**: these objects are rooms, whatever their names are.
 
@@ -330,7 +330,7 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 ## If something is off
 
 - **"The scene has no collider that stops the player: there is no ground to stand on."** Add colliders to the floors, or set the right **Player Layer** in Scene Rules.
-- **"The Volume … has no bounds, so the whole scene is outside: …"** Calculate stays off until this is right. The object in the area has no mesh, no collider and no probes, so there is no box to calculate in. In **1 Areas** choose the area and press **Add Box**, or untick it in the list to calculate the whole scene.
+- **"The Volume … has no bounds, so the whole scene is outside: …"** Nothing is calculated until this is right. The object in the area has no mesh and no collider, or it is flat, so there is no box to calculate in. In **1 Areas** choose the area and press **Add Box**, or untick it in the list to calculate the whole scene.
 - **A room has "no probes".** Its floor has no collider, or the player does not fit into it in the pose you chose. The notes under the result say which.
 - **"The ground here is a Unity Terrain, or another kind of collider that is not read yet."** Lay a simple mesh or a box with a collider over the ground, or place these probes by hand.
 - **"The rooms are too large to read at once: …"** Tick fewer rooms, or raise **Cell size, m** in Fine-tuning.
