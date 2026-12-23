@@ -34,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
         CollisionTabPreferences preferences;
         CollisionMeshTool tool;
         UvToolContext ctx;
-        string folder;
+        string folder, assets;
 
         [SetUp]
         public void SetUp()
@@ -54,6 +54,8 @@ namespace SashaRX.UnityMeshLab.Tests
             owned.Clear();
             if (folder != null && Directory.Exists(folder)) Directory.Delete(folder, true);
             folder = null;
+            if (assets != null) AssetDatabase.DeleteAsset(assets);
+            assets = null;
         }
 
         // A LODGroup of that many boxes side by side, one level, and the tab over it with its rows read.
@@ -388,6 +390,32 @@ namespace SashaRX.UnityMeshLab.Tests
             Child(ctx.LodGroup.transform, "Block0_COL");
             Assert.IsNull(tool.MakeCollidersJob(), "an empty object is no collision mesh");
             Assert.IsEmpty(ctx.LodGroup.GetComponentsInChildren<Collider>(true));
+        }
+
+        string Words(string field) => (string)typeof(CollisionMeshTool).GetField(field, Private).GetValue(tool);
+
+        [Test]
+        public void AColliderOfAnotherObjectInTheSamePrefab_IsNotTheModels()
+        {
+            assets = "Assets/__MeshLabHouse_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", Path.GetFileName(assets));
+            var house = new GameObject("House");
+            owned.Add(house);
+            Child(house.transform, "Floor").AddComponent<BoxCollider>();
+            Child(house.transform, "Chair").AddComponent<LODGroup>();
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(PrefabUtility.SaveAsPrefabAsset(house, assets + "/House.prefab"));
+            owned.Add(instance);
+            var chair = instance.GetComponentInChildren<LODGroup>();
+            Assert.AreSame(instance, PrepareTarget.InstanceRoot(chair.gameObject));
+            ctx = new UvToolContext { LodGroup = chair };
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.IsNull(Words("colliderOn"), "the floor's collider");
+            Child(chair.transform, "Seat").AddComponent<BoxCollider>();
+            Assert.IsNull(tool.MakeCollidersJob());
+            Assert.AreEqual("'Seat'", Words("colliderOn"));
         }
 
         [Test]

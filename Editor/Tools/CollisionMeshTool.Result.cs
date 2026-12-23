@@ -621,9 +621,14 @@ namespace SashaRX.UnityMeshLab
             if (ctx?.LodGroup == null) return;
             // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
             var users = new Dictionary<Mesh, string>();
-            foreach (var collider in PrepareTarget.InstanceRoot(ctx.LodGroup.gameObject).GetComponentsInChildren<Collider>(true))
+            var instance = PrepareTarget.InstanceRoot(ctx.LodGroup.gameObject);
+            var files = SidecarStore.FbxPaths(ctx.MeshEntries);
+            var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(instance);
+            bool ofFile = source != null && files.Contains(AssetDatabase.GetAssetPath(source));
+            foreach (var collider in instance.GetComponentsInChildren<Collider>(true))
             {
-                if (colliderOn == null && Collides(collider)) colliderOn = collider.transform == ctx.LodGroup.transform ? "its root" : $"'{collider.name}'";
+                if (colliderOn == null && Collides(collider) && (ofFile || OfModel(collider, files)))
+                    colliderOn = collider.transform == ctx.LodGroup.transform ? "its root" : $"'{collider.name}'";
                 if (collider is MeshCollider of && of.sharedMesh != null && !users.ContainsKey(of.sharedMesh)) users[of.sharedMesh] = of.name;
             }
             foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
@@ -634,12 +639,17 @@ namespace SashaRX.UnityMeshLab
             }
             // Made, and then taken back by an Undo or by hand: the words are not true any more.
             if (bareMeshes > collidersLeft || collidersLeft == 0 && colliderOn == null) collidersWords = null;
-            foreach (string fbx in SidecarStore.FbxPaths(ctx.MeshEntries))
+            foreach (string fbx in files)
             {
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbx);
                 if (model != null) existingInFile += FindExistingCollisionObjects(model.transform).Count;
             }
         }
+
+        // In a prefab of more than this model (a house and what stands in it) a collider is the model's when it is on or under
+        // it, or made of a mesh of its file.
+        bool OfModel(Collider collider, List<string> files) => collider.transform.IsChildOf(ctx.LodGroup.transform)
+            || collider is MeshCollider made && files.Contains(AssetDatabase.GetAssetPath(made.sharedMesh));
 
         // A collision object in words: its triangles, and the collider that is made of it.
         static ExistingObject ExistingInfo(GameObject go, Dictionary<Mesh, string> users)
