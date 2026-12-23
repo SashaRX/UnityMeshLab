@@ -104,7 +104,7 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(prediction.hasOcclusion ? "The shadows of Mixed lights the probes hold (Shadowmask) are compared too."
                 : "The probes hold no shadows of Mixed lights: only their light is compared.");
             UiStatus.Line(gaps.Count > 0 ? UiState.Warning : UiState.Ok, GapsLine(),
-                $"Between two probes lit very differently, with no wall between them and the middle at most {GapReach:0.#} m over a floor.");
+                $"Between two probes lit very differently, with no wall between them and the middle at most {UiNumber.Of(GapReach, "0.#")} m over a floor.");
             DrawPredictionMarks();
             DrawGapRoom();
             var shown = ShownGapList();
@@ -153,9 +153,9 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 string room = gapRoom == null ? probe.room.label + ", " : "";
-                EditorGUILayout.LabelField(new GUIContent($"{room}probe #{probe.index}: value {probe.Value:0.00}",
-                    $"Light the others miss {probe.error:0.000} (of {ProbeBakedPrediction.UndersampledError:0.##}), probe occlusion {probe.occlusionError:0.00} "
-                    + $"(of {ProbeBakedPrediction.UndersampledOcclusion:0.##}), colour {probe.colourError:0.000} (of {ProbeBakedPrediction.ColourLimit:0.##})."),
+                EditorGUILayout.LabelField(new GUIContent($"{room}probe #{probe.index}: value {UiNumber.Of(probe.Value, "0.00")}",
+                    $"Light the others miss {UiNumber.Of(probe.error, "0.000")} (of {UiNumber.Of(ProbeBakedPrediction.UndersampledError, "0.##")}), probe occlusion {UiNumber.Of(probe.occlusionError, "0.00")} "
+                    + $"(of {UiNumber.Of(ProbeBakedPrediction.UndersampledOcclusion, "0.##")}), colour {UiNumber.Of(probe.colourError, "0.000")} (of {UiNumber.Of(ProbeBakedPrediction.ColourLimit, "0.##")})."),
                     EditorStyles.miniLabel);
                 if (UiActions.Row("Show", "Frame the probe in the Scene view", UiTheme.RowButtonWidth))
                     Frame(probe.position);
@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 string room = gapRoom == null ? gap.room.label + ", " : "";
-                EditorGUILayout.LabelField(new GUIContent($"{room}{gap.Source} smeared over {gap.length:0.0} m, {gap.difference * 100f:0} % apart",
+                EditorGUILayout.LabelField(new GUIContent($"{room}{gap.Source} smeared over {UiNumber.Of(gap.length, "0.0")} m, {UiNumber.Of(gap.difference * 100f, "0")} % apart",
                     $"Between probes #{gap.from} and #{gap.to} of the bake: how far apart their light is, 100 % being as much as the two are bright, or their "
                     + "baked shadows, whichever is further apart"), EditorStyles.miniLabel);
                 if (UiActions.Row("Show", "Frame the place in the Scene view", UiTheme.RowButtonWidth))
@@ -349,10 +349,10 @@ namespace SashaRX.UnityMeshLab
             predictionUndersampled = Count(ProbeBakedPrediction.Verdict.Undersampled);
             predictionRedundant = Count(ProbeBakedPrediction.Verdict.Redundant);
             predictionErrors = $"How far the light without a probe is off, {MeshValidation.Plural(prediction.probes.Count, Probe, Probes)}: half under "
-                + $"{ProbeBakedPrediction.Percentile(prediction, .5f):0.000}, 90% under {ProbeBakedPrediction.Percentile(prediction, .9f):0.000}, "
-                + $"99% under {ProbeBakedPrediction.Percentile(prediction, .99f):0.000}.";
+                + $"{UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .5f), "0.000")}, 90% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .9f), "0.000")}, "
+                + $"99% under {UiNumber.Of(ProbeBakedPrediction.Percentile(prediction, .99f), "0.000")}.";
             predictionValues = $"Value of the probes (what each holds that the others do not give, 0 to 1): half under "
-                + $"{ProbeBakedPrediction.ValuePercentile(prediction, .5f):0.00}, 90% under {ProbeBakedPrediction.ValuePercentile(prediction, .9f):0.00}.";
+                + $"{UiNumber.Of(ProbeBakedPrediction.ValuePercentile(prediction, .5f), "0.00")}, 90% under {UiNumber.Of(ProbeBakedPrediction.ValuePercentile(prediction, .9f), "0.00")}.";
             valueList = null;
             predictionVerdicts = $"Of {MeshValidation.Plural(prediction.probes.Count, "baked probe", "baked probes")}: {predictionRedundant} unneeded, {predictionUndersampled} with one "
                 + $"missing next to them, {Count(ProbeBakedPrediction.Verdict.Kept)} fine, {Count(ProbeBakedPrediction.Verdict.Edge)} at the outer edge (always kept), "

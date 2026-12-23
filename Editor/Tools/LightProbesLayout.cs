@@ -284,7 +284,8 @@ namespace SashaRX.UnityMeshLab
                     "Take Result replaces them where the calculation works: in the rooms it calculates and on the open ground outside every room. "
                     + "Those in the rooms left unticked stay, and so does a pinned probe.");
             int ticked = TickedRooms();
-            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), running ? RunningReason : null))
+            if (UiActions.Primary(CalculateLabel(ticked, HierarchyRoomsPending || state.roomsFromGeometry), CalculateTooltip(), running ? RunningReason : null,
+                    landmark: "Calculate Rooms and Open Ground"))
                 Later(StartCalculation);
             UiSection.Gap();
             DrawTuning();
@@ -307,12 +308,26 @@ namespace SashaRX.UnityMeshLab
             return draftFromGroup;
         }
 
-        // What the step works on and gives: the result of the last calculation over the rooms themselves.
+        bool resultAlone;
+
+        // What the step works on and gives: the result of the last calculation over the rooms themselves, when there are any.
         void DrawCalculatePane(bool running)
         {
             if (result == null || running)
             {
                 DrawZones();
+                return;
+            }
+            // No room is listed and none has to be: the result takes the pane, with no words about names under it. Settled as
+            // the tab is laid out: a switch pressed or a list read since then changes the pane at the next layout.
+            if (Event.current.type == EventType.Layout)
+                resultAlone = NoRoomNeeded;
+            if (resultAlone)
+            {
+                if (UiColumns.ResultStacked)
+                    DrawResultPanel();
+                else
+                    DrawResultScrolled();
                 return;
             }
             // Under the settings in a narrow window the pane has no height to share: one after the other.
@@ -361,12 +376,21 @@ namespace SashaRX.UnityMeshLab
         {
             int named = zones != null && zonesScene == SceneManager.GetActiveScene() ? zones.Count : 0;
             UiStatus.Note(named > 0 ? $"In the room list: {TickedRooms()} of {named} ticked. The ticked ones are calculated." : "In the room list: none yet, no room is named.");
-            var set = Areas();
-            bool hierarchy = StructureRoomsTaken(set) || set.StructureByDefaultPending;
+            bool hierarchy = RoomsFromHierarchy;
             if (UiFields.Check("Rooms from the hierarchy", RoomsFromHierarchyHelp, hierarchy) != hierarchy)
                 Later(() => TakeRoomsFromHierarchy(!hierarchy));
             state.roomsFromGeometry = UiFields.Check("Rooms from the geometry", RoomsFromGeometryHelp, state.roomsFromGeometry);
             UiStatus.Note(RoomSourcesWords(hierarchy, state.roomsFromGeometry));
+        }
+
+        // The switch Rooms from the hierarchy as it stands: on also before the first calculation, which puts its area in.
+        bool RoomsFromHierarchy
+        {
+            get
+            {
+                var set = Areas();
+                return StructureRoomsTaken(set) || set.StructureByDefaultPending;
+            }
         }
 
         internal static string RoomSourcesWords(bool hierarchy, bool geometry)

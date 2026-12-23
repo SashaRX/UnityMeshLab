@@ -2,6 +2,7 @@ using NUnit.Framework;
 using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -143,13 +144,69 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(PropertiesCount(unknown, scene), "What another object that is gone was is not known");
         }
 
-        static bool PropertiesCount(int id, UnityEngine.SceneManagement.Scene scene)
+        // A write that marks its group with EditorUtility.SetDirty marks the group's whole scene too: the editor tells of the
+        // mark beside the group's own change, and the result the group was written from still stands.
+        [Test]
+        public void ASceneMarkedByAWrittenGroupDoesNot()
+        {
+            var written = Child("Written probes", typeof(LightProbeGroup));
+            var wall = Child("Wall", typeof(BoxCollider));
+            var scene = written.scene;
+            int holder = written.GetInstanceID(), group = written.GetComponent<LightProbeGroup>().GetInstanceID();
+
+            Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) => Mark(ref batch, scene)), "Marked with nothing told of what changed");
+            Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Create(ref batch, holder, scene);
+                Structure(ref batch, holder, scene);
+                Mark(ref batch, scene);
+                Properties(ref batch, group, scene);
+            }), "A new group");
+            Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Mark(ref batch, scene);
+                Properties(ref batch, group, scene);
+            }), "A group written again");
+            Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Mark(ref batch, scene);
+                Properties(ref batch, group, scene);
+                Properties(ref batch, wall.transform.GetInstanceID(), scene);
+            }), "A wall moved in the same batch");
+        }
+
+        // The Undo of such a write tells of a group that is gone.
+        [Test]
+        public void ASceneMarkedByTheDeletionOfAWrittenGroupDoesNot()
+        {
+            var written = Child("Written probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
+            var scene = written.scene;
+            int holder = written.GetInstanceID();
+            Object.DestroyImmediate(written);
+            Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
+            {
+                Mark(ref batch, scene);
+                Destroy(ref batch, holder, scene);
+            }));
+        }
+
+        static bool PropertiesCount(int id, Scene scene) =>
+            Counts(scene, (ref ObjectChangeEventStream.Builder batch) => Properties(ref batch, id, scene));
+
+        // Whether the deletion of the object, as the editor tells of it, makes a result out of date.
+        static bool DeletionCounts(GameObject deleted) =>
+            Counts(deleted.scene, (ref ObjectChangeEventStream.Builder batch) => Destroy(ref batch, deleted.GetInstanceID(), deleted.scene));
+
+        delegate void Fill(ref ObjectChangeEventStream.Builder batch);
+
+        // Whether one batch of changes, as the editor publishes it, makes a result of the scene out of date.
+        static bool Counts(Scene scene, Fill fill)
         {
             var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
             try
             {
-                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(id, scene);
-                builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+                fill(ref builder);
                 var stream = builder.ToStream(Allocator.Temp);
                 try { return ProbeSceneChanges.Affects(ref stream, scene); }
                 finally { stream.Dispose(); }
@@ -157,19 +214,34 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { builder.Dispose(); }
         }
 
-        // Whether the deletion of the object, as the editor tells of it, makes a result out of date.
-        static bool DeletionCounts(GameObject deleted)
+        static void Mark(ref ObjectChangeEventStream.Builder batch, Scene scene)
         {
-            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
-            try
-            {
-                var args = new DestroyGameObjectHierarchyEventArgs(deleted.GetInstanceID(), deleted.scene);
-                builder.PushDestroyGameObjectHierarchyEvent(ref args);
-                var stream = builder.ToStream(Allocator.Temp);
-                try { return ProbeSceneChanges.Affects(ref stream, deleted.scene); }
-                finally { stream.Dispose(); }
-            }
-            finally { builder.Dispose(); }
+            var args = new ChangeSceneEventArgs(scene);
+            batch.PushChangeSceneEvent(ref args);
+        }
+
+        static void Create(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
+        {
+            var args = new CreateGameObjectHierarchyEventArgs(id, scene);
+            batch.PushCreateGameObjectHierarchyEvent(ref args);
+        }
+
+        static void Structure(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
+        {
+            var args = new ChangeGameObjectStructureEventArgs(id, scene);
+            batch.PushChangeGameObjectStructureEvent(ref args);
+        }
+
+        static void Properties(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
+        {
+            var args = new ChangeGameObjectOrComponentPropertiesEventArgs(id, scene);
+            batch.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+        }
+
+        static void Destroy(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
+        {
+            var args = new DestroyGameObjectHierarchyEventArgs(id, scene);
+            batch.PushDestroyGameObjectHierarchyEvent(ref args);
         }
 
         [Test]

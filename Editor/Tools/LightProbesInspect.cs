@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
                     Handles.color = corner.blocked ? ProbePalette.Blocked : ProbePalette.Lighting;
                     Handles.DrawLine(point, corner.position, 3f);
                     Handles.SphereHandleCap(0, corner.position, Quaternion.identity, HandleUtility.GetHandleSize(corner.position) * .1f, EventType.Repaint);
-                    Handles.Label(corner.position + Vector3.up * .15f, $"{k + 1}: {corner.weight:0.00}", EditorStyles.whiteBoldLabel);
+                    Handles.Label(corner.position + Vector3.up * .15f, $"{k + 1}: {UiNumber.Of(corner.weight, "0.00")}", EditorStyles.whiteBoldLabel);
                     if (corner.blocked)
                     {
                         float x = HandleUtility.GetHandleSize(corner.hit) * .06f;

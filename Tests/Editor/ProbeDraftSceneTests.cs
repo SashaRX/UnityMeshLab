@@ -99,7 +99,15 @@ namespace SashaRX.UnityMeshLab.Tests
         void CheckWarning(bool expected)
         {
             Assert.AreEqual(expected, tool.ResultNotTaken, "Draft warning");
-            Assert.AreEqual(expected, tool.StatusText.Contains("Take Result"), tool.StatusText);
+            Assert.AreEqual(expected, NextWords().Contains("Take Result"), NextWords());
+            StringAssert.DoesNotContain("Take Result", tool.StatusText, "Said once, by the line with the button");
+        }
+
+        // The "Next:" line as the tab's header reads it.
+        string NextWords()
+        {
+            CallTool("ReadNext");
+            return ReadToolField<string>("nextWords") ?? "";
         }
 
         [Test]
@@ -175,8 +183,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Select(b);
             var first = Calculation(Vector3.zero, Vector3.right);
             tool.SetRunOutcome(b, first, 1, false, null);
-            // The draft is empty: its panel has nothing to warn of, the line under the title says what to do.
-            StringAssert.Contains("Take Result", tool.StatusText);
+            // The draft is empty: its panel has nothing to warn of, the "Next:" line says what to do.
+            StringAssert.Contains("Take Result", NextWords());
 
             CallTool("PutResultAside", b, null);
             Assert.IsNull(ReadToolField<ProbeRunResult>("result"), "the run's own result takes its place");
@@ -185,20 +193,78 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(first, ReadToolField<ProbeRunResult>("result"));
             StringAssert.Contains("from before stands", tool.StatusText);
             if (failed) StringAssert.Contains("No ground", tool.StatusText);
-            else StringAssert.Contains("Take Result", tool.StatusText);
+            StringAssert.Contains("Take Result", NextWords());
             Assert.IsNull(ReadToolField<object>("before"));
         }
 
-        // "Not kept yet" is said of the calculation's result, never behind another message, where it would speak of that one.
+        // That a result is not kept yet stands in the "Next:" line, with its button: the line over it says how the
+        // calculation went, and says it alone.
         [Test]
-        public void OnlyTheCalculationsOwnLineSaysThatItsResultIsNotKeptYet()
+        public void ThatAResultIsNotKeptYetIsSaidOnce()
         {
             Select(b);
             tool.SetRunOutcome(b, Calculation(Vector3.zero), 1, false, null);
-            StringAssert.Contains("Not kept yet", tool.StatusText);
-            CallTool("SetStatus", "Report saved: Library/report.txt", false, false);
+            Assert.AreEqual("1 probe in 1.0 s.", tool.StatusText);
+            StringAssert.Contains("Until then they are not kept", NextWords());
+            CallTool("SetStatus", "Report saved: Library/report.txt", false);
             Assert.AreEqual("Report saved: Library/report.txt", tool.StatusText);
         }
+
+        // With no one room ticked the group holds the whole level, the open ground too: "Interior" would misname it.
+        [Test]
+        public void AGroupOfTheWholeLevelIsNotNamedAfterItsRooms()
+        {
+            Select(b);
+            Assert.AreEqual("LightProbes", CallTool("DefaultGroupName"));
+        }
+
+        // The editor's own events of a write are waited for: the result the draft was taken from stands, as do the rooms
+        // found with it, whether the write makes the group or fills it again. A wall moved after it still counts.
+        [UnityTest]
+        public IEnumerator AWriteToAGroupLeavesTheResultUpToDate()
+        {
+            var wall = new GameObject("Wall", typeof(BoxCollider));
+            SceneManager.MoveGameObjectToScene(wall, b);
+            var draft = Select(b);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
+            draft = Select(b);
+            // What was made and saved above is told before the result stands.
+            for (int i = 0; i < EventFrames; i++) yield return null;
+            var result = Calculation(Vector3.zero, Vector3.right);
+            tool.SetRunOutcome(b, result, 1, false, null);
+            tool.TakeResultIntoDraft();
+            // The panel names a new group as it draws; here nothing is drawn.
+            SetToolField("newGroupName", "Probes");
+            var read = new ProbeRunResult();
+            SetToolField("spaceRead", read);
+            SetToolField("spaceReadScene", b);
+
+            CallTool("WriteDraft");
+            Assert.IsNotNull(draft.writeTarget, ReadToolField<string>("draftMessage"));
+            for (int i = 0; i < EventFrames; i++) yield return null;
+            Assert.IsFalse(ReadToolField<bool>("sceneChanged"), "A new group");
+            Assert.AreSame(read, ReadToolField<ProbeRunResult>("spaceRead"));
+
+            draft.Move(new[] { 0 }, Vector3.up);
+            tool.DraftChanged();
+            CallTool("WriteDraft");
+            for (int i = 0; i < EventFrames; i++) yield return null;
+            Assert.IsFalse(ReadToolField<bool>("sceneChanged"), "The group written again");
+            StringAssert.DoesNotContain("scene changed", tool.StatusText);
+
+            Undo.RecordObject(wall.transform, "Move the wall");
+            wall.transform.position = Vector3.forward;
+            Undo.FlushUndoRecordObjects();
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (!ReadToolField<bool>("sceneChanged") && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(ReadToolField<bool>("sceneChanged"), "A wall moved");
+            Assert.IsNull(ReadToolField<ProbeRunResult>("spaceRead"));
+            Assert.AreEqual("2 probes in 1.0 s. The scene changed. Calculate again before taking the result into the draft.", tool.StatusText,
+                "One order, not two");
+        }
+
+        // The editor tells of its changes a frame after them: a few more than it needs.
+        const int EventFrames = 5;
 
         [Test]
         public void ANewResultTakesThePlaceOfTheOneFromBefore()

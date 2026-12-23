@@ -55,7 +55,7 @@ namespace SashaRX.UnityMeshLab
         void DrawNeverSeen()
         {
             if (turnableDirty) CountTurnable();
-            UiSection.FoldBox("Visibility.NeverSeen", "What to do with never seen objects", () => $"{listedNever:N0} listed", () =>
+            UiSection.FoldBox("Visibility.NeverSeen", "What to do with never seen objects", () => $"{UiNumber.Count(listedNever)} listed", () =>
             {
                 bool mostly = alsoMostly;
                 UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
@@ -66,12 +66,12 @@ namespace SashaRX.UnityMeshLab
                 if (mostly != alsoMostly) CountTurnable();
 
                 string what = alsoMostly ? "Turn Off Never Seen and Mostly Hidden" : "Turn Off Never Seen";
-                if (UiActions.Button($"{what} ({turnable:N0})…", "Turns off the meshes of these listed objects in the open scenes, after a question. Their objects and colliders stay. " +
+                if (UiActions.Button($"{what} ({UiNumber.Count(turnable)})…", "Turns off the meshes of these listed objects in the open scenes, after a question. Their objects and colliders stay. " +
                         (state.keepShadows ? "Their shadows stay." : ShadowsGo), UiRole.Apply, NothingToTurnOff() ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
                     Later(TurnOffNeverSeen);
                 UiStatus.Note("In this scene only. They can be turned back on at any time: Turned off, above the list.");
 
-                if (UiActions.Button($"Make Prefabs Without Them ({listedNever:N0})…", "Saves a new prefab beside each prefab these listed objects are part of, without their meshes and " +
+                if (UiActions.Button($"Make Prefabs Without Them ({UiNumber.Count(listedNever)})…", "Saves a new prefab beside each prefab these listed objects are part of, without their meshes and " +
                         "with its LOD Groups set for what is left, and uses it in the open scenes in place of the old one, after a question. The old prefabs do not change. " +
                         "Mostly hidden objects are never taken. " + ShadowsGo, UiRole.Apply,
                         (listedNever == 0 ? "No listed object is never seen." : null) ?? TurnOffBlockedBy() ?? JobBlockedBy, GUILayout.ExpandWidth(false)))
@@ -142,16 +142,16 @@ namespace SashaRX.UnityMeshLab
             if (renderers == 0) { SetStatus("The listed never seen objects are off already.", false); return; }
             if (!UiDialogs.Ask("Turn off never seen objects", TurnOffQuestion(going, renderers), "Turn Off", "Cancel")) return;
             SetRenderers(going, false, "Turn hidden objects off");
-            SetStatus($"Turned off {going.Count:N0} object(s). Save the scene to keep it so. " + (notRemembered == 0
+            SetStatus($"Turned off {UiNumber.Count(going.Count)} object(s). Save the scene to keep it so. " + (notRemembered == 0
                 ? "Turned off, above the list, turns them back on."
-                : $"{notRemembered:N0} of them are in a scene that was never saved: only Undo turns those back on."), false);
+                : $"{UiNumber.Count(notRemembered)} of them are in a scene that was never saved: only Undo turns those back on."), false);
         }
 
         string TurnOffQuestion(List<VisibilityResult> going, int renderers)
         {
             int mostly = going.FindAll(r => !r.NeverSeen).Count;
-            var words = new List<string> { $"Turn off {going.Count:N0} object(s), {renderers:N0} mesh(es) with their LODs?", NeverSeenMeans };
-            if (mostly > 0) words.Add($"{mostly:N0} of them are Mostly hidden: the player does see a small part of them. " + SeenMeans);
+            var words = new List<string> { $"Turn off {UiNumber.Count(going.Count)} object(s), {UiNumber.Count(renderers)} mesh(es) with their LODs?", NeverSeenMeans };
+            if (mostly > 0) words.Add($"{UiNumber.Count(mostly)} of them are Mostly hidden: the player does see a small part of them. " + SeenMeans);
             words.Add(MoveWords(going));
             words.Add(state.keepShadows ? "Their shadows stay." : ShadowsGo + " Keep their shadows, over the button, leaves them their shadows.");
             if (stale) words.Add(ChangeWords());
@@ -164,7 +164,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!anyStatic) return "Nothing in this level is marked static, so things that move (lifts, vehicles, characters) cannot be told from the rest: look the list through for them.";
             int moving = going.FindAll(MayMove).Count;
-            return moving == 0 ? null : $"{moving:N0} of them are not marked static and may come into view in the game: their rows say (moves?).";
+            return moving == 0 ? null : $"{UiNumber.Count(moving)} of them are not marked static and may come into view in the game: their rows say (moves?).";
         }
 
         // Prefabs without the listed never seen objects' meshes (HiddenMeshVariants), as the tab's job in two parts: first a
@@ -252,7 +252,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Named for what it was, not for the first of the imports and replaced objects it was made of.
                 stale = false;
-                MarkStale("new prefabs took the place of " + report.instances.ToString("N0") + " object(s)");
+                MarkStale("new prefabs took the place of " + UiNumber.Count(report.instances) + " object(s)");
             }
             string words = report.Words();
             if (outcome == UiJobOutcome.Cancelled) words = "Cancelled. " + words;
