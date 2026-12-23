@@ -128,20 +128,21 @@ namespace SashaRX.UnityMeshLab
                     key = key * 31 + (ReferenceEquals(item.mesh, null) ? 0 : item.mesh.GetInstanceID());
             }
             if (key == shownTrianglesKey) return shownTriangles;
-            // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
-            if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
             long triangles = 0;
             foreach (var item in viewportItems)
-            {
-                Mesh m = item.mesh;
-                if (m == null) continue;
-                int id = m.GetInstanceID();
-                if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(m);
-                triangles += count;
-            }
+                if (item.mesh != null) triangles += KeptTriangles(item.mesh);
             if (meshTriangles.Count > 4 * viewportItems.Count + 1024) meshTriangles.Clear();
             shownTrianglesKey = key; shownTriangles = triangles;
             return triangles;
+        }
+
+        // A mesh's count is kept while the context's version stands, so a new selection counts only its new meshes.
+        long KeptTriangles(Mesh mesh)
+        {
+            if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
+            int id = mesh.GetInstanceID();
+            if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(mesh);
+            return count;
         }
 
         readonly Dictionary<int, long> meshTriangles = new Dictionary<int, long>();
@@ -334,12 +335,14 @@ namespace SashaRX.UnityMeshLab
             }
             var entries = canvas.Entries(ctx);
             long vertices = 0, triangles = 0;
+            // A long list, a level's root, is not counted anew on every event.
+            bool many = entries.Count > UvCanvasView.FewEntries;
             foreach (var entry in entries)
             {
                 Mesh mesh = canvas.DisplayMesh(ctx, entry);
                 if (mesh == null) continue;
                 vertices += mesh.vertexCount;
-                triangles += MeshInspection.TriangleCount(mesh);
+                triangles += many ? KeptTriangles(mesh) : MeshInspection.TriangleCount(mesh);
             }
             string spot = canvas.HoverHitValid
                 ? $" · UV {UiNumber.Of(canvas.UvSpot.x, "F3")}, {UiNumber.Of(canvas.UvSpot.y, "F3")} · island {canvas.HoveredShellId}"
