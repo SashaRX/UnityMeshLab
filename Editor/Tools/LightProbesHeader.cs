@@ -1,7 +1,7 @@
-// LightProbesHeader.cs — what stands over the Light Probes tab's steps: while a calculation goes on, its bar with Cancel;
-// under it one line with the tab's state at the left (the room and the stage of the run, else the last result in a few words
-// with its state as an icon) and the tab's two switches at the right (Show in Scene, Scene Rules). An error is a message
-// box under the line: it is what the user has to act on.
+// LightProbesHeader.cs — what stands over the Light Probes tab's steps: one line with the tab's state at the left (the room and
+// the stage of a calculation going on, else the last result in a few words with its state as an icon) and what the Scene view
+// shows at the right (Show in Scene, Scene Panel) with Scene Rules; under it the "Next:" line. An error is a message box under the
+// line: it is what the user has to act on. A calculation's bar with Cancel is the window's, in the strip at its bottom.
 
 using System;
 using UnityEditor;
@@ -73,7 +73,8 @@ namespace SashaRX.UnityMeshLab
 
         static void OpenSceneRules() => MeshLabProjectSettingsPage.Open(MeshLabProjectSettingsPage.SceneRules);
 
-        // What the bar of a running calculation says: short, so a narrow tab does not cut it; the stage is on its own line below.
+        // What a running calculation's bar in the window's strip says: short, so a narrow window does not cut it; the stage is on
+        // the tab's own line (RunStage).
         string RunLine()
         {
             string where;

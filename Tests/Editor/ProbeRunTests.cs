@@ -582,7 +582,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // Rooms are found in where the player can be, not in a placement: the read places no probe, measures nothing and gives a
-        // result that cannot stand as a calculation's (Find Rooms Automatically).
+        // result that cannot stand as a calculation's (Look for Rooms, the geometry).
         [Test]
         public void ThePlayerSpaceReadForRoomsPlacesNoProbe()
         {

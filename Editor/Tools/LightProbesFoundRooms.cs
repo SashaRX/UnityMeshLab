@@ -39,7 +39,7 @@ namespace SashaRX.UnityMeshLab
         // Zones whose box holds other zones (a whole level filed as one zone): not matched as rooms.
         List<string> zoneGroups;
 
-        // The rooms of the shown result, or of the player space read for them (Find Rooms Automatically) while that scene is open.
+        // The rooms of the shown result, or of the player space read for them (Look for Rooms, or Calculate) while that scene is open.
         List<ProbeFoundRoom> FoundRooms => foundRoomsOf != null && (foundRoomsOf == result || FoundInSpace) ? foundRooms : null;
 
         // The rooms were found in the player space read for them, not in a calculation's result.
@@ -251,7 +251,7 @@ namespace SashaRX.UnityMeshLab
         // each time: the scene may have changed since.
         void FindRoomsAutomatically() => StartSpaceRun();
 
-        // The player space read by Find Rooms Automatically: the rooms are found in it, the result on screen is left as it was.
+        // The player space read for Look for Rooms or for Calculate: the rooms are found in it, the result on screen is left as it was.
         // Read as Calculate's first part, the rooms found are matched with the calculation's own zones and the calculation
         // starts with those no name holds (CalculateWithFoundRooms); a read that fails or is cancelled starts nothing.
         void SpaceOutcome(Scene scene, ProbeRunResult value, double seconds, bool cancelled, string error)
