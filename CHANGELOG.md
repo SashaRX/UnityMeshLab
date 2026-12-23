@@ -217,7 +217,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: the Pivot part draws the point of a new pivot only while there is one.
 - Collision: Fine-tuning is compared with the chosen kind of object, and Defaults gives back the values of that kind.
 - Collision: the collision's edges are seen through the model too, fainter; a note says when the largest distance of a Proxy or Wrap can lie inside the model.
-- LOD Gen: a level is said to be held by its edges or its seams only where they are what holds it, and not when it was tried without them in vain; a level that is not lighter than the one before it says so and what to do.
+- LOD Gen: a level is said to be held by its edges or its seams only where they are what holds it, and not by seams alone when it was tried without them in vain; a level that is not lighter than the one before it, the full mesh included, says so and what to do.
 - LOD Setup: Edges on Model draws the level chosen over the canvas and not all of them on top of each other; a group without lightmap UVs has a button to UV2 Transfer.
 - UV2 Transfer: the line over the save says that it asks first; a model with one LOD says so under Quality and has no Transfer to LODs button.
 - Prepare: a finding stands with its details, its meaning and its buttons close under it, and what is the same for several findings is written once; the line over Apply names the import settings last.

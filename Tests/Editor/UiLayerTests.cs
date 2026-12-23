@@ -429,6 +429,9 @@ namespace SashaRX.UnityMeshLab.Tests
             for (float sidebar = UiTheme.LabelWidth + UiTheme.FieldMinWidth + UiTheme.SettingsChrome; sidebar < UiTheme.SettingsMinWidth; sidebar += 10f)
                 Assert.AreEqual(sidebar, UiTheme.LabelWidth + UiFields.FieldWidthIn(sidebar) + UiTheme.SettingsChrome, 0.01f, $"sidebar {sidebar}");
             Assert.AreEqual(UiTheme.FieldMinWidth, UiFields.FieldWidthIn(220f), "The narrowest sidebar");
+            Assert.AreEqual(300f, UiTheme.RowLabelWidth + UiFields.FieldWidthIn(300f, UiTheme.RowLabelWidth) + UiTheme.SettingsChrome, 0.01f,
+                "A narrower label leaves its field the room");
+            Assert.AreEqual(UiTheme.FieldWidth, UiFields.FieldWidthIn(UiTheme.SettingsMinWidth - 1f, 0f), "No jump there either");
             Assert.That(UiFields.FieldWidthIn(UiTheme.SettingsMinWidth - 1f), Is.LessThanOrEqualTo(UiTheme.FieldWidth), "No jump at the column's minimum");
             // At every width the window can leave the column, a label and a field fit it with their surround.
             for (float window = 800f; window <= 3840f; window += 40f)

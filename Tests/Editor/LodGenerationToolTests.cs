@@ -135,6 +135,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheFirstLevelMadeIsHeldToTheSourceAndALaterStartToTheLevelBeforeIt()
+        {
+            var rows = new List<LodGenerationTool.LevelRow>
+            {
+                new LodGenerationTool.LevelRow { lod = 0, triangles = 1104, source = true },
+                new LodGenerationTool.LevelRow { lod = 1, triangles = 400 },
+            };
+            Assert.AreEqual(1104, LodGenerationTool.LevelBefore(rows, 1).triangles);
+            Assert.AreEqual(400, LodGenerationTool.LevelBefore(rows, 2).triangles);
+            Assert.AreEqual(0, LodGenerationTool.LevelBefore(rows, 0).triangles);
+        }
+
+        [Test]
         public void NormalizeSingleLodTransitionForGeneration_ExistingTransition_PreservesValue()
         {
             var lods = new List<LOD> { new LOD(0.25f, new Renderer[0]) };

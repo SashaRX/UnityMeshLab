@@ -206,6 +206,11 @@ namespace SashaRX.UnityMeshLab
             return rooms.OrderByDescending(room => room.Places.Count).ThenBy(room => room.Room, System.StringComparer.Ordinal).ToList();
         }
 
+        // Why the calculation could not start in a room, and what to do: a floor that is not there is no floor without a collider.
+        private static string NowhereToStart(ProbeSpaceZone zone) => zone.hasFreeSeed
+            ? "no place for the player to stand was found in it. Fine for a closed-off space; if the player gets in there, its floor needs a collider."
+            : "no drawn floor with a ceiling over it was found in it. One of the two may be switched off, or the floor counted to another room.";
+
         // Rooms with a remark and maybe no problem point: an opening into floor filed under no room; of a room-by-room run,
         // not calculated or nearly empty. `at`: the place the remark is about, null where the run keeps none.
         public static List<(string room, string note, Vector3? at)> RoomNotes(ProbeRunResult result)
@@ -224,8 +229,7 @@ namespace SashaRX.UnityMeshLab
                         continue;
                     notes.Add((zone.name, zone.hasFreeSeed && zone.hasReachSeed
                         ? "fewer than four probes: the room cannot be entered or its probes fall outside its box"
-                        : (own == 0 ? "no probes" : own == 1 ? "1 probe" : own + " probes") + ": no place for the player to stand was found in it. Fine for a closed-off "
-                          + "space; if the player gets in there, its floor needs a collider.", zone.bounds.center));
+                        : (own == 0 ? "no probes" : own == 1 ? "1 probe" : own + " probes") + ": " + NowhereToStart(zone), zone.bounds.center));
                 }
             }
             if (result.Rooms == null)

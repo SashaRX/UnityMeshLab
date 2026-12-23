@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // ── What the tab shows of the group and the selection, read on an event ──
-        struct LevelRow { public int lod, triangles, vertices; public bool source, made; }
+        internal struct LevelRow { public int lod, triangles, vertices; public bool source, made; }
         readonly List<LevelRow> levelRows = new List<LevelRow>();
         /// <summary>The first level the run makes: <see cref="baselineFreeLod"/>, or an earlier one the user starts at.</summary>
         int baselineSourceTris, baselineStartLod;
@@ -852,7 +852,7 @@ namespace SashaRX.UnityMeshLab
                 Later(ClearGeneratedLods);
         });
 
-        // The levels made that save nothing over the level of the model before them, by the whole level: a mesh of it may be lighter.
+        // The levels made that save nothing over the level of the group before them, by the whole level: a mesh of it may be lighter.
         void DrawHeavyLevels()
         {
             int first = levelRows.FindIndex(row => row.made);

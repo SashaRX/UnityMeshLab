@@ -26,13 +26,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A wide field's width in a settings column this wide (0: no column): the theme's in a full-window tab's
         /// column, more in one dragged wider up to its limit; in a column narrower than a label and a field with
-        /// their surround (a sidebar), what the label leaves, down to <see cref="UiTheme.FieldMinWidth"/>.
+        /// their surround (a sidebar), what the label leaves, down to <see cref="UiTheme.FieldMinWidth"/>. A label
+        /// narrower than a setting's own leaves more.
         /// </summary>
-        internal static float FieldWidthIn(float columnWidth)
+        internal static float FieldWidthIn(float columnWidth, float labelWidth = UiTheme.LabelWidth)
         {
             if (columnWidth <= 0f) return UiTheme.FieldWidth;
             if (columnWidth < UiTheme.SettingsMinWidth)
-                return Mathf.Max(UiTheme.FieldMinWidth, columnWidth - UiTheme.LabelWidth - UiTheme.SettingsChrome);
+                return Mathf.Clamp(columnWidth - labelWidth - UiTheme.SettingsChrome, UiTheme.FieldMinWidth, UiTheme.FieldWidth);
             return Mathf.Clamp(UiTheme.FieldWidth + columnWidth - UiTheme.SettingsWidth, UiTheme.FieldWidth, UiTheme.FieldMaxWidth);
         }
 
@@ -54,7 +55,7 @@ namespace SashaRX.UnityMeshLab
         {
             GUILayout.Label(UiContent.Temp(label, tooltip), GUILayout.Width(width));
             // The guide points at the setting with its field, not at the words alone.
-            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidth, label);
+            UiLandmarks.MarkLast(landmark ?? label, tooltip, FieldWidthIn(column, width), label);
         }
 
         internal static float Float(string label, string tooltip, float value)
@@ -281,7 +282,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip, labelWidth, landmark);
-                index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidth));
+                index = EditorGUILayout.Popup(index, options, GUILayout.Width(FieldWidthIn(column, labelWidth)));
                 GUILayout.FlexibleSpace();
             }
             return index;
@@ -294,7 +295,7 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 Label(label, tooltip, labelWidth);
-                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidth));
+                value = EditorGUILayout.DelayedTextField(value ?? "", GUILayout.Width(FieldWidthIn(column, labelWidth)));
                 GUILayout.FlexibleSpace();
             }
             return value;
