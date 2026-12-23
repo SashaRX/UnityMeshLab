@@ -126,6 +126,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(DeletionCounts(group), "A wall was put under it since");
         }
 
+        // The Undo of a write may tell of the group taken off its object too: both are gone when the batch is read.
+        [Test]
+        public void AWrittenGroupGoneAgainDoesNotInAnyChangeOfTheBatch()
+        {
+            var written = Child("Written probes", typeof(LightProbeGroup));
+            var other = Child("Other probes", typeof(LightProbeGroup));
+            ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
+            var scene = written.scene;
+            int[] gone = { written.GetInstanceID(), written.GetComponent<LightProbeGroup>().GetInstanceID() };
+            int unknown = other.GetInstanceID();
+            Object.DestroyImmediate(written);
+            Object.DestroyImmediate(other);
+            foreach (int id in gone)
+                Assert.IsFalse(PropertiesCount(id, scene));
+            Assert.IsTrue(PropertiesCount(unknown, scene), "What another object that is gone was is not known");
+        }
+
+        static bool PropertiesCount(int id, UnityEngine.SceneManagement.Scene scene)
+        {
+            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
+            try
+            {
+                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(id, scene);
+                builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
+                var stream = builder.ToStream(Allocator.Temp);
+                try { return ProbeSceneChanges.Affects(ref stream, scene); }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
+        }
+
         // Whether the deletion of the object, as the editor tells of it, makes a result out of date.
         static bool DeletionCounts(GameObject deleted)
         {

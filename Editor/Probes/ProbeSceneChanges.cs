@@ -10,10 +10,10 @@ namespace SashaRX.UnityMeshLab
     // component that is neither a transform nor geometry. Reads Unity objects: main thread.
     internal static class ProbeSceneChanges
     {
-        // The objects of the probe groups a draft was written to, by instance ID, while they hold nothing but the group: deleted
-        // (an Undo of the write among it), an object cannot be asked any more what it was. The ID stays after its object: a Redo
-        // gives the object back under it, and it can go again.
-        static readonly HashSet<int> WrittenGroups = new HashSet<int>();
+        // The objects of the probe groups a draft was written to, each with its group, by instance ID, while they hold nothing but
+        // the group: deleted (an Undo of the write among it), an object cannot be asked any more what it was. The IDs stay after
+        // their object: a Redo gives the object back under them, and it can go again.
+        static readonly Dictionary<int, int> WrittenGroups = new Dictionary<int, int>();
 
         // A draft was written to this group: its deletion changes nothing a calculation read.
         public static void Remember(LightProbeGroup written)
@@ -25,18 +25,32 @@ namespace SashaRX.UnityMeshLab
                 ObjectChangeEvents.changesPublished -= OnChanges;
                 ObjectChangeEvents.changesPublished += OnChanges;
             }
-            WrittenGroups.Add(written.gameObject.GetInstanceID());
+            WrittenGroups[written.gameObject.GetInstanceID()] = written.GetInstanceID();
+        }
+
+        static bool WasWrittenGroup(int id) => WrittenGroups.ContainsKey(id) || WrittenGroups.ContainsValue(id);
+
+        // A changed object by its ID. One gone again within the batch counts, but for a group the tab wrote: the Undo of a write
+        // may tell of the group taken off its object, or changed, beside the object's deletion.
+        static bool Counts(int id)
+        {
+            var changed = EditorUtility.InstanceIDToObject(id);
+            return changed != null ? Matters(changed) : !WasWrittenGroup(id);
         }
 
         static void OnChanges(ref ObjectChangeEventStream stream) => ForgetGroupsWithGeometry();
 
         // A model put on or under such a group since makes its deletion one that counts. Looked at after every change: only then
         // is the object still there to be asked.
-        internal static void ForgetGroupsWithGeometry() => WrittenGroups.RemoveWhere(id =>
+        internal static void ForgetGroupsWithGeometry()
         {
-            var group = EditorUtility.InstanceIDToObject(id) as GameObject;
-            return group != null && Matters(group);
-        });
+            foreach (int id in new List<int>(WrittenGroups.Keys))
+            {
+                var group = EditorUtility.InstanceIDToObject(id) as GameObject;
+                if (group != null && Matters(group))
+                    WrittenGroups.Remove(id);
+            }
+        }
 
         // One batch of changes, as ObjectChangeEvents.changesPublished gives it. Changes to assets are not looked at.
         public static bool Affects(ref ObjectChangeEventStream stream, Scene scene)
@@ -51,28 +65,28 @@ namespace SashaRX.UnityMeshLab
                         break;
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                        if (properties.scene == scene && Matters(EditorUtility.InstanceIDToObject(properties.instanceId))) return true;
+                        if (properties.scene == scene && Counts(properties.instanceId)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructure:
                         stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                        if (structure.scene == scene && Matters(EditorUtility.InstanceIDToObject(structure.instanceId))) return true;
+                        if (structure.scene == scene && Counts(structure.instanceId)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                         stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                        if (hierarchy.scene == scene && Matters(EditorUtility.InstanceIDToObject(hierarchy.instanceId))) return true;
+                        if (hierarchy.scene == scene && Counts(hierarchy.instanceId)) return true;
                         break;
                     case ObjectChangeKind.CreateGameObjectHierarchy:
                         stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                        if (created.scene == scene && Matters(EditorUtility.InstanceIDToObject(created.instanceId))) return true;
+                        if (created.scene == scene && Counts(created.instanceId)) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectParent:
                         stream.GetChangeGameObjectParentEvent(i, out var parent);
-                        if ((parent.previousScene == scene || parent.newScene == scene) && Matters(EditorUtility.InstanceIDToObject(parent.instanceId))) return true;
+                        if ((parent.previousScene == scene || parent.newScene == scene) && Counts(parent.instanceId)) return true;
                         break;
                     // What was destroyed or replaced cannot be asked what it was; a group the tab wrote is known.
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                        if (destroyed.scene == scene && !WrittenGroups.Contains(destroyed.instanceId)) return true;
+                        if (destroyed.scene == scene && !WasWrittenGroup(destroyed.instanceId)) return true;
                         break;
                     case ObjectChangeKind.UpdatePrefabInstances:
                         stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
