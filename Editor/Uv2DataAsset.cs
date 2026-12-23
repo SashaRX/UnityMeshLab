@@ -207,6 +207,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The LODs read the LOD0 lightmap: collapsed target shells take the LOD0 surface's UV2.</summary>
         public bool lodsShareLod0Lightmap;
 
+        /// <summary>
+        /// Every setting of UV2 Transfer's pipeline (<see cref="UvTransferPipelineSettings"/> as JSON), the fields above
+        /// among them. Empty in a sidecar saved before it was kept: the fields above are then all there is.
+        /// </summary>
+        public string pipeline;
+
         // Pipeline
         public bool saveNewMeshAssets = true;
         public string savePath = "Assets/UnityMeshLab/Output";
