@@ -106,6 +106,10 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Call(tool, "ForgetLayers"); }
         }
 
+        const string CrateFile = "Assets/Crate.fbx", BarrelFile = "Assets/Barrel.fbx";
+
+        static MeshAssetOperations.ToolSaveEnd Written(string file) => new MeshAssetOperations.ToolSaveEnd { written = { file }, saved = { file } };
+
         // What a save was asked to write, as the tab hands it to itself for the end of the save.
         static object Asked(params (string file, Mesh mesh)[] baked)
         {
@@ -125,7 +129,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Set(tool, "ctx", new UvToolContext());
             Mesh crate = Triangle(), barrel = Triangle();
             Call(tool, "MarkUnsaved", new List<Mesh> { crate, barrel });
-            var asked = Asked(("Assets/Crate.fbx", crate), ("Assets/Barrel.fbx", barrel));
+            var asked = Asked((CrateFile, crate), (BarrelFile, barrel));
             (UiState state, string text) Said() => Get<(UiState state, string text)?>(tool, "applyOutcome").Value;
 
             Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { cancelled = true });
@@ -135,14 +139,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(tool.Unsaved, "Nothing was written");
             Assert.AreEqual(UiState.Error, Said().state);
 
-            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { written = { "Assets/Crate.fbx" }, saved = { "Assets/Crate.fbx" } });
+            Call(tool, "SaveEnded", asked, Written(CrateFile));
             CollectionAssert.AreEquivalent(new[] { barrel }, Get<HashSet<Mesh>>(tool, "aoUnsaved"), "One of two files");
             Assert.AreEqual(UiState.Warning, Said().state);
             StringAssert.Contains("the result of 1 mesh", Said().text);
 
             // The file holds the result already: nothing is written, and nothing is left to save.
-            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { upToDate = { "Assets/Barrel.fbx" }, saved = { "Assets/Barrel.fbx" } });
+            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { upToDate = { BarrelFile }, saved = { BarrelFile } });
             Assert.IsNull(tool.Unsaved);
+        }
+
+        // A second bake of fewer meshes: the one left out has no result any more, so no save has to wait for it.
+        [Test]
+        public void ABakeOfFewerMeshesLeavesNoUnsavedWorkOfTheOthers()
+        {
+            var tool = Painted(out var entry);
+            try
+            {
+                Mesh crate = entry.originalMesh, barrel = Triangle();
+                Set(tool, "bakeKind", VertexColorBakingTool.BakeKind.AO);
+                Call(tool, "MarkUnsaved", new List<Mesh> { crate, barrel });
+                Set(tool, "bakedRawAO", new Dictionary<Mesh, float[]> { { crate, new[] { .2f, .4f, .6f } } });
+                Call(tool, "FinalizeBake", new List<MeshEntry> { entry });
+                CollectionAssert.AreEquivalent(new[] { crate }, Get<HashSet<Mesh>>(tool, "aoUnsaved"));
+
+                Call(tool, "SaveEnded", Asked((CrateFile, crate)), Written(CrateFile));
+                Assert.IsNull(tool.Unsaved);
+            }
+            finally { Call(tool, "ForgetLayers"); }
         }
 
         [Test]
@@ -152,9 +176,9 @@ namespace SashaRX.UnityMeshLab.Tests
             Set(tool, "ctx", new UvToolContext());
             var crate = Triangle();
             Call(tool, "MarkUnsaved", new List<Mesh> { crate });
-            var asked = Asked(("Assets/Crate.fbx", crate));
+            var asked = Asked((CrateFile, crate));
             Set(asked, "submeshOnly", true);
-            Call(tool, "SaveEnded", asked, new MeshAssetOperations.ToolSaveEnd { written = { "Assets/Crate.fbx" }, saved = { "Assets/Crate.fbx" } });
+            Call(tool, "SaveEnded", asked, Written(CrateFile));
             Assert.IsNotNull(tool.Unsaved);
         }
 
@@ -169,7 +193,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 end.upToDate.AddRange(upToDate ?? new string[0]);
                 return end;
             }
-            string[] crate = { "Assets/Crate.fbx" }, barrel = { "Assets/Barrel.fbx" };
+            string[] crate = { CrateFile }, barrel = { BarrelFile };
             Assert.AreEqual((UiState.Ok, "Saved into Crate.fbx."), VertexColorBakingTool.SavedOutcome(End(crate), 1, true, 0));
             var same = VertexColorBakingTool.SavedOutcome(End(upToDate: crate), 1, true, 0);
             Assert.AreEqual(UiState.Ok, same.state);
@@ -523,9 +547,9 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void AVariantIsMadeFromOneFbxFile()
         {
-            Assert.AreEqual("Assets/Crate.fbx", VertexColorBakingTool.VariantSource(new[] { "", "Assets/Crate.fbx", "Assets/crate.FBX" }, out string problem));
+            Assert.AreEqual(CrateFile, VertexColorBakingTool.VariantSource(new[] { "", CrateFile, "Assets/crate.FBX" }, out string problem));
             Assert.IsNull(problem);
-            Assert.IsNull(VertexColorBakingTool.VariantSource(new[] { "Assets/Crate.fbx", "Assets/Barrel.fbx" }, out problem));
+            Assert.IsNull(VertexColorBakingTool.VariantSource(new[] { CrateFile, BarrelFile }, out problem));
             StringAssert.Contains("one FBX file", problem);
             Assert.IsNull(VertexColorBakingTool.VariantSource(new string[] { null }, out problem));
             Assert.IsNotNull(problem);
