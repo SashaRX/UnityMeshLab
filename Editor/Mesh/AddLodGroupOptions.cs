@@ -59,15 +59,15 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>Create LODGroup of LOD Gen (<see cref="LodHierarchy.CreateByName(GameObject, bool, out int, out int, out int)"/>).</summary>
         internal const string CreateTooltip = ByNameTooltip + "Meshes that are switched off go in too and are switched on. " + LevelsTooltip +
-            "A LODGroup further down is replaced by the new one, its levels kept; Add LODGroup in LOD Setup leaves it as it is. One Undo step.";
+            "A LODGroup further down is replaced by the new one: its meshes are parts with the LODs they have there. Add LODGroup in LOD Setup leaves it as it is. One Undo step.";
 
         /// <summary>What Create LODGroup does to the LODGroups below the selected object, said over the button: "" for none.</summary>
         internal static string ReplacedWords(int groupsBelow)
         {
             if (groupsBelow == 0) return "";
             return groupsBelow == 1
-                ? " The LODGroup below it is replaced by the new one, its levels kept. Add LODGroup in LOD Setup leaves it as it is."
-                : $" The {groupsBelow:N0} LODGroups below it are replaced by the new one, their levels kept. Add LODGroup in LOD Setup leaves them as they are.";
+                ? " The LODGroup below it is replaced by the new one, which takes its meshes as parts. Add LODGroup in LOD Setup leaves it as it is."
+                : $" The {groupsBelow:N0} LODGroups below it are replaced by the new one, which takes their meshes as parts. Add LODGroup in LOD Setup leaves them as they are.";
         }
 
         /// <summary>
