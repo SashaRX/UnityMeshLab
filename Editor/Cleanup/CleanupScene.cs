@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
                     gameObject = root.gameObject,
                     description = $"{root.name}: the object with the LODGroup draws a mesh itself, which no level hides",
                     // Only a MeshFilter's mesh can move: a skinned one belongs to its bones.
-                    repair = rootMf != null && rootMf.sharedMesh != null ? "moves the mesh to a child as LOD0 and fills the levels again" : null,
+                    repair = rootMf != null && rootMf.sharedMesh != null ? "moves the mesh to a new child with _LOD0 in its name, shown at LOD0 alone, and fills the levels by the names" : null,
                 });
             }
 
@@ -392,8 +392,8 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn($"Skipped root mesh move for '{go.name}': the level written to has no mesh on its root.");
                     continue;
                 }
-                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
-                UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
+                var child = LodHierarchy.MoveRootMeshToChild(go);
+                UvtLog.Info($"Moved the mesh of '{go.name}' to its new child {child.name}.");
                 moved.Add(go);
             }
             return moved;

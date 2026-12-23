@@ -1,8 +1,8 @@
 // LodHierarchy.cs — a LODGroup read from and written to its hierarchy: the LOD
 // renderers a root's children name, the LOD array built from them, a group created
 // from renderers, detected siblings or every renderer by its name, the compaction of
-// a LOD array, a root mesh moved into a LOD0 child with the children sorted by
-// polycount, and the root MeshCollider fed from a collision child. The Cleanup,
+// a LOD array, a root mesh moved into a LOD0 child, and the root MeshCollider fed
+// from a collision child. The Cleanup,
 // LOD Setup and LOD Generation tabs and the tool context each carried their
 // own; this is the one implementation.
 // LodGroupUtility stays the component-level half (recreate, apply, transitions).
@@ -567,21 +567,20 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Moves the root's MeshFilter/MeshRenderer into a new child (materials, renderer
         /// settings and static flags carried over; a MeshCollider stays on the root, where
-        /// the Node(Collider) → LOD children convention wants it), then renames the root's
-        /// mesh children <c>{base}_LOD0..N</c> by descending polycount
-        /// (<see cref="SortChildrenAsLods"/>); a LODGroup on the root shows it from then on.
-        /// Everything is recorded for Undo. Returns the number of LOD children named; 0 when
-        /// the root has no mesh.
+        /// the Node(Collider) → LOD children convention wants it), named after the root with
+        /// _LOD0; a LODGroup on the root shows it at LOD0 from then on. The other children keep
+        /// their names: which of them are levels and which are parts, their triangles do not say
+        /// (LOD Setup's Normalize names a model's levels). Everything is recorded for Undo.
+        /// Returns the child; null when the root has no mesh.
         /// </summary>
-        internal static int MoveRootMeshToChild(GameObject root)
+        internal static GameObject MoveRootMeshToChild(GameObject root)
         {
-            if (root == null) return 0;
+            if (root == null) return null;
             var rootMf = root.GetComponent<MeshFilter>();
             var rootMr = root.GetComponent<MeshRenderer>();
-            if (rootMf == null || rootMf.sharedMesh == null) return 0;
+            if (rootMf == null || rootMf.sharedMesh == null) return null;
 
-            string baseName = BaseName(root.name);
-            var lod0Child = new GameObject(baseName + "_temp");
+            var lod0Child = new GameObject(FreeLod0Name(root.transform));
             Undo.RegisterCreatedObjectUndo(lod0Child, "Move Root Mesh");
             lod0Child.transform.SetParent(root.transform, false);
             lod0Child.AddComponent<MeshFilter>().sharedMesh = rootMf.sharedMesh;
@@ -597,18 +596,36 @@ namespace SashaRX.UnityMeshLab
             }
             Undo.DestroyObjectImmediate(rootMf);
 
-            int named = SortChildrenAsLods(root.transform, baseName);
             if (root.TryGetComponent(out LODGroup lodGroup)) JoinLod0(lodGroup, lod0Child.GetComponent<Renderer>());
-            return named;
+            return lod0Child;
         }
 
+        // The root's name with _LOD0, a number before it while a child is that part's LOD0 already: the two are not one mesh.
+        static string FreeLod0Name(Transform root)
+        {
+            string baseName = BaseName(CleanupScene.WithoutCopyNumber(root.name)), part = baseName;
+            for (int n = 2; HasLod0Child(root, part); n++) part = baseName + "_" + n;
+            return MeshNaming.LodName(part, 0);
+        }
+
+        // A name without a number is LOD0 as well.
+        static bool HasLod0Child(Transform root, string part) => root.Cast<Transform>().Any(child => MeshNaming.LodIndex(child.name) <= 0
+            && !MeshNaming.IsCollision(child.name) && string.Equals(MeshNaming.GroupKey(child.name), part, StringComparison.OrdinalIgnoreCase));
+
         // The root's mesh goes into the group as LOD0 also when that shows only meshes further down: a rebuild by the names
-        // would leave out a part it shows nothing of.
+        // would leave out a part it shows nothing of. A group whose first level shows LOD1s has no LOD0: it gets one.
         static void JoinLod0(LODGroup lodGroup, Renderer moved)
         {
             var lods = lodGroup.GetLODs();
             if (moved == null || lods.Length == 0 || PartsShown(lodGroup).Contains(PartOf(moved.transform, lodGroup.transform))) return;
-            lods[0].renderers = (lods[0].renderers ?? Array.Empty<Renderer>()).Append(moved).ToArray();
+            int first = (lods[0].renderers ?? Array.Empty<Renderer>()).Where(r => r != null)
+                .Select(r => MeshNaming.LodIndex(r.name)).DefaultIfEmpty(0).Min();
+            if (first > 0 && lods.Length < MeshHygieneUtility.MaxLodLevels)
+            {
+                lods = lods.Prepend(new LOD(1f, new[] { moved })).ToArray();
+                for (int i = 0; i < lods.Length; i++) lods[i].screenRelativeTransitionHeight = Transition(i, lods.Length);
+            }
+            else lods[0].renderers = (lods[0].renderers ?? Array.Empty<Renderer>()).Append(moved).ToArray();
             Undo.RecordObject(lodGroup, "Move Root Mesh");
             lodGroup.SetLODs(lods);
         }
@@ -620,39 +637,6 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(baseName)) baseName = nodeName;
             baseName = MeshHygieneUtility.SanitizeName(baseName);
             return string.IsNullOrEmpty(baseName) ? "Unnamed" : baseName;
-        }
-
-        /// <summary>
-        /// Renames the root's direct mesh children (collision objects excluded)
-        /// <c>{baseName}_LOD0..N</c> in descending polycount order, through temporary names
-        /// so existing <c>_LOD</c> names cannot collide. Returns how many were named.
-        /// </summary>
-        internal static int SortChildrenAsLods(Transform root, string baseName)
-        {
-            var colSet = new HashSet<GameObject>(MeshHygieneUtility.FindCollisionObjects(root));
-            var candidates = new List<(Transform t, int polyCount)>();
-            foreach (Transform child in root)
-            {
-                if (colSet.Contains(child.gameObject)) continue;
-                var mf = child.GetComponent<MeshFilter>();
-                var smr = child.GetComponent<SkinnedMeshRenderer>();
-                var mesh = mf != null ? mf.sharedMesh : (smr != null ? smr.sharedMesh : null);
-                if (mesh == null) continue;
-                candidates.Add((child, MeshHygieneUtility.GetTriangleCount(mesh)));
-            }
-            candidates.Sort((a, b) => b.polyCount.CompareTo(a.polyCount));
-
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                Undo.RecordObject(candidates[i].t.gameObject, "Rename LOD");
-                candidates[i].t.name = "__UVTMP_LOD_" + i + "_" + Guid.NewGuid().ToString("N");
-            }
-            for (int i = 0; i < candidates.Count; i++)
-            {
-                Undo.RecordObject(candidates[i].t.gameObject, "Rename LOD");
-                candidates[i].t.name = baseName + "_LOD" + i;
-            }
-            return candidates.Count;
         }
 
         // ── the collider ──
