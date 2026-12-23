@@ -95,9 +95,9 @@ namespace SashaRX.UnityMeshLab
                         .Equals((d.eyeHeight, d.crouchEyeHeight, d.jumpHeight, d.playerRadius, d.maxDistance, d.climbHeight, d.jumpGap, d.dropHeight));
                 case Part.Places:
                     return denserAtEdges == d.denserAtEdges && walkIntoRooms == d.walkIntoRooms
-                        && edgeSpacing.Equals(d.edgeSpacing) && viewpointSpacing.Equals(d.viewpointSpacing);
+                        && Mathf.Approximately(edgeSpacing, d.edgeSpacing) && Mathf.Approximately(viewpointSpacing, d.viewpointSpacing);
                 case Part.Objects:
-                    return layers == d.layers && staticOnly == d.staticOnly && lodParts == d.lodParts && mostlyHiddenShare.Equals(d.mostlyHiddenShare);
+                    return layers == d.layers && staticOnly == d.staticOnly && lodParts == d.lodParts && Mathf.Approximately(mostlyHiddenShare, d.mostlyHiddenShare);
                 default:
                     return cutoutOccludes == d.cutoutOccludes && terrainOccludes == d.terrainOccludes && glassClear == d.glassClear
                         && doorsOpen == d.doorsOpen && string.Join(",", doorWords ?? d.doorWords) == string.Join(",", d.doorWords);

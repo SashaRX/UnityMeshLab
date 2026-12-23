@@ -849,7 +849,7 @@ namespace SashaRX.UnityMeshLab
                 // The number under the cursor of a field in focus would stay the old one.
                 GUIUtility.keyboardControl = 0;
             }
-            else if (!set.Equals(maxRadius))
+            else if (!Mathf.Approximately(set, maxRadius))
             {
                 radiusAuto = false;
                 maxRadius = set;

@@ -739,7 +739,7 @@ namespace SashaRX.UnityMeshLab
         internal static void ChooseField(VertexColorField field, VertexColorFieldKind kind)
         {
             float before = field.kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
-            if (field.edge.Equals(before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            if (Mathf.Approximately(field.edge, before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
             field.kind = kind;
         }
 
