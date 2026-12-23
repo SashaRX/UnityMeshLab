@@ -94,7 +94,8 @@ another tab.
   it.") and has a tick to leave it out, or says what to do by hand where no fix exists;
   a line about a mesh has Show, which turns the previews to its LOD. After a fix the row
   is checked again by itself, and what stayed is said with the reason. A fix that writes
-  a file asks first and is not called Fix. A fold's Check All / Fix All stand side by side over
+  a file says so on its button ("Fix in FBX…", in the overwrite colour), and one that
+  replaces the FBX asks first. A fold's Check All / Fix All stand side by side over
   its rows; candidates a fix takes one by one (Split, Merge) are listed under their row
   with a switch each and one button for the chosen ones.
 - A field never stretches to the window: a 150 px label, then a 64 px number or a
