@@ -54,12 +54,13 @@ namespace SashaRX.UnityMeshLab
             return new SettingsProvider(Path, SettingsScope.Project)
             {
                 guiHandler = _ => Draw(),
+                activateHandler = (search, root) => namesInScene.Clear(),
                 keywords = new HashSet<string>
                 {
                     "mesh", "lab", "tab", "atlas", "repack", "padding",
                     "uv", "sidecar", "ao", "vertex", "lightmap", "fbx", "binary",
                     "prepare", "collider", "surface", "preset", "recipe", "requirement",
-                    "probe", "light", "zone", "glass", "log", "debug", "embree",
+                    "probe", "light", "room", "zone", "glass", "scene", "rules", "visibility", "log", "debug", "embree",
                 },
             };
         }
@@ -245,20 +246,25 @@ namespace SashaRX.UnityMeshLab
 
         static void DrawSceneRules(ProbeSceneRules rules)
         {
-            Part(SceneRules, "Light Probes: Scene", () => string.IsNullOrEmpty(rules.zonePrefix) ? "no rooms by name" : $"rooms are named {rules.zonePrefix}…", () =>
+            Part(SceneRules, "Scene Rules", () => string.IsNullOrEmpty(rules.zonePrefix) ? "no rooms by name" : $"rooms are named {rules.zonePrefix}…", () =>
             {
                 UiStatus.Note("How the Light Probes and Visibility tabs read a level: which objects are rooms, which hold the walls, what is one piece of furniture. "
+                    + "The names in a new project are examples from another one: leave a field empty that does not fit your levels, everything works without them. "
                     + "Names are matched exactly, case included; several stand with commas between them.");
-                rules.zonePrefix = UiFields.Text("Zone Prefix",
-                    "An object whose name starts with this is a room, named as the object. Empty: the level has no rooms by name.", rules.zonePrefix);
+                rules.zonePrefix = UiFields.Text("Room Name Prefix",
+                    "An object whose name starts with this is a room, listed under its name. Empty: no room is known by its name, and the rooms are found from "
+                    + "the hierarchy and the geometry.", rules.zonePrefix);
                 rules.openGroundContainers = UiFields.Words("Open Ground Container",
                     "An object named as a room under (or itself) an object with this name is the street, not a room: "
-                    + "it is not offered as a room, and Open Space takes its ground.", rules.openGroundContainers);
+                    + "it is not offered as a room, and the open ground takes it.", rules.openGroundContainers);
+                SayWhichAreMissing(rules.openGroundContainers);
                 rules.architectureContainers = UiFields.Words("Shell Container",
                     "What is drawn on or under an object with this name is the room's shell: walls, floors, ceilings. The rest is furniture.", rules.architectureContainers);
+                SayWhichAreMissing(rules.architectureContainers);
                 rules.objectContainers = UiFields.Words("Object Container",
                     "Each direct child of an object with this name is one object (a chair with all its parts). "
                     + "What stands under none belongs to the topmost object of the scene it is in.", rules.objectContainers);
+                SayWhichAreMissing(rules.objectContainers);
                 rules.glassWords = UiFields.Words("Glass Word",
                     "A material whose name holds this word is glass: a window, not a wall. Case is ignored.", rules.glassWords);
                 rules.transparentIsGlass = UiFields.Check("Transparent Is Glass",
@@ -272,6 +278,7 @@ namespace SashaRX.UnityMeshLab
                 rules.referenceRoot = UiFields.Text("Reference Root",
                     "The topmost object of the scene whose sphere colliders mark probes placed by hand, to compare a result with. It is left out of the level itself. Empty: none.",
                     rules.referenceRoot);
+                SayWhichAreMissing(rules.referenceRoot);
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     UiFields.Label("Player Layer",
@@ -280,6 +287,27 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                 }
             });
+        }
+
+        // The names the page asked the open scenes for: once when it opens, and once for a name typed.
+        static readonly Dictionary<string, bool> namesInScene = new Dictionary<string, bool>();
+
+        // Names of the rules that no active object of the open scenes has, said under their field: examples left in, or a
+        // typing error.
+        static void SayWhichAreMissing(IEnumerable<string> names)
+        {
+            string missing = string.Join(", ", names.Where(name => !InOpenScene(name)));
+            if (missing.Length > 0) UiStatus.Note("No active object of this name in the open scene: " + missing + ".");
+        }
+
+        static void SayWhichAreMissing(string name) => SayWhichAreMissing(new[] { name });
+
+        static bool InOpenScene(string name)
+        {
+            // A slash asks Unity for a path, not for a name.
+            if (string.IsNullOrWhiteSpace(name) || name.Contains("/")) return true;
+            if (!namesInScene.TryGetValue(name, out bool found)) namesInScene[name] = found = GameObject.Find(name) != null;
+            return found;
         }
 
         // ── For whoever works on Mesh Lab, and what is this computer's alone ──
