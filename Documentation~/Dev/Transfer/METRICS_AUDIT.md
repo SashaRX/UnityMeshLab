@@ -249,7 +249,7 @@ so the whole shell/LOD bakes into a single texel with no warning.
   in the orchestrator vs. raw shell indices inside the transfer.
 
 #### T3. Absolute epsilons / thresholds that don't scale with mesh size
-EXPERIMENTS.md limitation #3 ("пороги не масштабируются") is alive in
+`../../EXPERIMENTS.md` limitation #3 ("пороги не масштабируются") is alive in
 many concrete places:
 - `GroupedShellTransfer.cs:367` — 3D match gate `max(10% diag, 0.03)`
   mixes an absolute world-unit floor with squared-vs-linear distances;

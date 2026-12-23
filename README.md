@@ -347,6 +347,7 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)
 * [Baking (vertex colours) architecture](Documentation~/VERTEX_COLOR_BAKING_ARCHITECTURE.md)
+* [Engineering notes](Documentation~/Dev/README.md) — how the transfer, Remesh & Bake and their UV work inside, what was measured, what was tried
 * [CHANGELOG](CHANGELOG.md)
 
 ## License

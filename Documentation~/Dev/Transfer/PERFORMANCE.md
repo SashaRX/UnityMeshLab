@@ -38,7 +38,7 @@ branch of the stack.
 The remaining PR253/254 implementations and their associated concurrency tests
 are not claimed as part of the current result. The presence of an option field
 alone is not evidence that its concurrent implementation runs. Their prior
-experiments are retained in `EXPERIMENTS.md` and the stack commits.
+experiments are retained in `../../EXPERIMENTS.md` and the stack commits.
 
 Intel experiments also remain available, with their distinct outcomes:
 
@@ -52,8 +52,8 @@ Intel experiments also remain available, with their distinct outcomes:
 
 The later compatible Embree work supersedes the first incompatible prototype
 as correctness evidence; it does not establish a whole-workflow performance
-gain. See `EMBREE_COMPATIBILITY.md`, `REVERSE_QUERY_BACKEND.md` and
-`INTEL_LIBRARY_BENCHMARKS.md`. The old private native builds, model fixtures and
+gain. See `../../EMBREE_COMPATIBILITY.md`, `../../REVERSE_QUERY_BACKEND.md` and
+`../../INTEL_LIBRARY_BENCHMARKS.md`. The old private native builds, model fixtures and
 benchmark artifacts remain separate from the current default-plugin runs.
 
 ### Controlled comparison
@@ -91,7 +91,7 @@ These measurements use the package's existing native binaries. Intel oneTBB,
 ISPC, Embree and IPP experimental backends are OFF. Burst is installed, but
 neither of these exclusive-mode runs records executed Burst raster spans; this
 gain is shared preparation and spatial indexing, not measured Burst execution.
-The earlier optional Intel results below and in `INTEL_LIBRARY_BENCHMARKS.md`
+The earlier optional Intel results below and in `../../INTEL_LIBRARY_BENCHMARKS.md`
 remain separate experiments.
 
 The same integration audit found PR255 (`10032dc4`, worker Burst direct calls)
