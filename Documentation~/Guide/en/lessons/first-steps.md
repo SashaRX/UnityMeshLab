@@ -26,16 +26,16 @@ Mesh Lab works on the object you select in Unity's **Hierarchy**.
 It appears in the canvas, the picture in the middle of the window. If it does not, look at the left side: a model of several meshes without LOD levels waits for you to press **Check These N Meshes** (N is how many there are).
 
 ## Run a check
-<!-- step tab=cleanup target="Mesh Data > Check All" done=finish -->
+<!-- step tab=cleanup target="Check Model" done=finish -->
 
-Each part of a tab can be folded. Open **Mesh Data** and press **Check All**.
+Press **Check Model**, the first button of the tab. It runs all its checks.
 
 A check only reads: it changes nothing. Long work shows its progress in the strip at the bottom of the window, with **Cancel** beside it, and you can go on using Unity meanwhile.
 
 ## Read the result
 <!-- step tab=cleanup target="Mesh Data" done=next -->
 
-Every row is one check:
+Each part of a tab can be folded. The parts with something found are open now; open **Mesh Data** if it is closed. Every row is one check:
 
 - ✓ nothing is wrong
 - **!** works, but look at it

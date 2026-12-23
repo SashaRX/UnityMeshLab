@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: the Result box names an object that was renamed to _LOD0, and the Levels box what became of the parts when a LODGroup was made.
 - LOD Setup: a model without a LODGroup gets **Add LODGroup to 'X'**; an empty selection, a file of the project and an object without meshes each say what to do next.
 - LOD Setup: typed names stay with their object while another one is looked at; a line counts the names not applied yet, and **Discard Names** puts the real ones back.
+- Cleanup: **Check Model**, the first button of the tab, runs every check at once, opens the folds with something found and says in one line what the model came to.
 - Cleanup: every line under Scene, Colliders and Material slots says what Fix does about it and has a tick to leave it out.
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
@@ -82,6 +83,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
 
 ### Changed
+- The Target line over a tab gives the names alone, so that the file at its end is not cut; the overrides are counted in its fold.
 - The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
 - Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
 - The question before FBX files are overwritten: with one file there is nothing to tick, only Cancel and Save All.
