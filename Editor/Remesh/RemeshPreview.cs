@@ -10,8 +10,9 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>
     /// Right-sidebar previews for Remesh &amp; Bake: the stage picker and surface toggles
-    /// for the shared 3D canvas (Fill3D / Overlay3D), the result UV layout and the baked
-    /// maps. Owns every Unity object it creates.
+    /// for the shared 3D canvas (Fill3D / Overlay3D), and the baked maps. A model kept as a
+    /// hierarchy is shown whole; one part of it is looked at closely (its textures, its UVs),
+    /// picked in a list. Owns every Unity object it creates.
     /// </summary>
     internal sealed class RemeshPreview : IDisposable
     {
@@ -35,6 +36,14 @@ namespace SashaRX.UnityMeshLab
             public bool closureReady, closureStale;
             public int sourceVertices, sourceTriangles;
             public Matrix4x4 spaceToWorld = Matrix4x4.identity;
+            /// <summary>The holes' preview holds every part in one mesh: its place, whichever part is looked at.</summary>
+            public Matrix4x4 closureSpace = Matrix4x4.identity;
+            // A hierarchy's parts by name, the one looked at, and the shapes of the others at the stage shown.
+            public string[] partNames;
+            public int part;
+            public readonly List<(Mesh mesh, Matrix4x4 place)> otherParts = new List<(Mesh, Matrix4x4)>();
+            /// <summary>The canvas is switched to UV: the stage's surface is not what it shows.</summary>
+            public bool canvasShowsUv;
             public RemeshNative.Geometry geometry;
             public RemeshBaker.Maps maps;
             public Texture2D baseColor;
@@ -57,8 +66,15 @@ namespace SashaRX.UnityMeshLab
             public float progress = -1;
         }
 
-        static readonly string[] ViewNames = { "3D", "Maps" };
+        static readonly GUIContent[] ViewNames = {
+            new GUIContent("Stages", "Pick the stage the canvas shows: the original, its holes, the remesh, the simplified mesh or the finished result."),
+            new GUIContent("Textures", "Look at the baked textures one by one."),
+        };
+        static readonly string[] MapNames = { "Base color", "Normal", "Metallic and smoothness", "Occlusion (AO)", "Emission" };
+        static readonly string[] ClosureSurfaceNames = { "Everything", "Original only", "Lids only" };
         public Action RequestRepaint;
+        /// <summary>The user picked another part of a hierarchy to look at.</summary>
+        internal Action<int> PickPart;
         View view;
         Stage stage = Stage.Result;
         Channel channel;
@@ -100,7 +116,7 @@ namespace SashaRX.UnityMeshLab
                 closureSurface = closureSurface
             });
 
-        Material surface;
+        Material surface, partSurface;
         Material resultSurface;
         Texture2D emissionTexture;
         RenderTexture litNormalTexture;
@@ -118,13 +134,26 @@ namespace SashaRX.UnityMeshLab
 
         public void Show(Stage value) { stage = value; }
         internal bool IsSource => stage == Stage.Source;
+        /// <summary>A part's shape at the stage shown; null where the stage has none of its own (the source and the holes are one mesh of every part).</summary>
+        internal Mesh Shape(RemeshPipeline.Node node) =>
+            stage == Stage.Remesh ? node.voxelMesh : stage == Stage.Simplified ? node.simplifiedMesh : stage == Stage.Result ? node.mesh : null;
         internal bool ShowsSyntheticFaces => stage == Stage.Simplified && syntheticMaskView;
 
         public void Draw(Data data)
         {
-            view = (View)GUILayout.Toolbar((int)view, ViewNames, EditorStyles.toolbarButton);
-            EditorGUILayout.Space(2);
+            view = (View)UiActions.Segments((int)view, ViewNames);
+            EditorGUILayout.Space(UiTheme.RowGap);
             if (view == View.Mesh) DrawMesh(data); else DrawMaps(data);
+        }
+
+        // One part of a hierarchy is looked at closely; the others are drawn beside it.
+        void DrawPart(Data data)
+        {
+            if (data.partNames == null || data.partNames.Length < 2) return;
+            int picked = UiFields.Popup("Part",
+                "Keep hierarchy made every mesh a part of its own. The 3D view shows them all; the textures, the UVs and the numbers are of the part picked here.",
+                data.part, data.partNames);
+            if (picked != data.part) PickPart?.Invoke(picked);
         }
 
         /// <summary>Drop cached per-mesh wireframes; call before destroying preview meshes.</summary>
@@ -152,6 +181,7 @@ namespace SashaRX.UnityMeshLab
             Invalidate();
             ReleaseClosureParts();
             if (surface) Object.DestroyImmediate(surface);
+            if (partSurface) Object.DestroyImmediate(partSurface);
         }
 
         // ── 3D ──
@@ -160,76 +190,75 @@ namespace SashaRX.UnityMeshLab
         // Overlay3D feed the viewport through the tool's IUvTool3D implementation.
 
         // Vertical, for a narrow right column beside the canvas. Only what is specific
-        // to this tool lives here: the stage, the baked maps on the result, the trim
-        // mask and the cage. Wire, shading modes, UV fill and island borders are the
-        // canvas's own controls (status bar and the 3D view's shading row) and apply
-        // to the stage mesh like to any other.
+        // to this tool lives here: the stage, and what the stage shown has to switch: a
+        // stage without lids or textures shows no switch for them. Wire, shading modes, UV
+        // fill and island borders are the canvas's own controls and apply to the stage mesh
+        // like to any other.
         void DrawMesh(Data data)
         {
             DrawStageButtons(data);
+            if (data.canvasShowsUv)
+                UiStatus.Line(UiState.NotRun, "The canvas shows the UVs. Press 3D at its corner to see the model of the stage.",
+                    "The switch UV | 3D stands over the canvas; Tab over the canvas turns it too.");
+            if (stage != Stage.Source && stage != Stage.Closure) DrawPart(data);
             bool result = stage == Stage.Result;
-            using (new EditorGUI.DisabledScope(!result || !data.baseColor))
-                textured = EditorGUILayout.ToggleLeft(new GUIContent("Baked base color", "Result stage: show the baked base color on the surface."), textured);
-            using (new EditorGUI.DisabledScope(!result || data.maps == null))
-                bumpMap = EditorGUILayout.ToggleLeft(new GUIContent("Baked normal map", "Result stage: shade with the baked tangent-space normal map using the saved material's shader and the viewport lights."), bumpMap);
-            using (new EditorGUI.DisabledScope(stage != Stage.Remesh || !data.trimMask))
-                trimMaskView = EditorGUILayout.ToggleLeft(new GUIContent("Trim mask", "Remesh stage: colour the untrimmed remesh by what Trim to source surface did with each face."), trimMaskView);
-            using (new EditorGUI.DisabledScope(stage != Stage.Simplified || !data.syntheticMask))
-                syntheticMaskView = EditorGUILayout.ToggleLeft(new GUIContent("Cap / Bridge faces", "Simplified stage: geometric association to closure patches. Orange faces mix original and synthetic surface; inspect them before removal."), syntheticMaskView);
-            using (new EditorGUI.DisabledScope(!result || data.geometry == null))
-                cageView = EditorGUILayout.ToggleLeft(new GUIContent("Cage shells", "Result stage: the projection limits — every corner pushed ±its reach along its cage direction; orange where the rays start, blue where they end."), cageView);
-            if (cageView && result)
-                EditorGUILayout.LabelField(cageWork.IsPending ? "Preparing cage…" : "", EditorStyles.miniLabel);
+            if (result && data.baseColor)
+                textured = UiFields.Check("Baked colour", "Shows the baked base colour on the result. Off: the plain shape, to judge the new mesh itself.", textured);
+            if (result && data.maps != null)
+                bumpMap = UiFields.Check("Baked normal map", "Shades the result with its baked normal map, as the saved material will. Off: only what the triangles themselves give.", bumpMap);
+            if (stage == Stage.Remesh && data.trimMask)
+                trimMaskView = UiFields.Check("Show trimmed faces", "Paints what Trim to original did with each face of the remesh: green stays; red is the back of an open sheet and orange its rim, both removed.", trimMaskView);
+            if (stage == Stage.Simplified && data.syntheticMask)
+                syntheticMaskView = UiFields.Check("Show lids", "Paints the faces that close a hole: purple is a lid, orange is part lid and part original surface, yellow is picked. Lids nobody sees, such as the bottom of a house, can be removed here.", syntheticMaskView);
+            if (result && data.geometry != null)
+                cageView = UiFields.Check("Show search distance", "Draws how far the bake looks for the original from each point: orange is where it starts, blue where it stops. The original has to lie between the two; what lies outside is missed.", cageView);
+            if (cageView && result && cageWork.IsPending) UiStatus.Note("Preparing the search distance…");
             var mesh = data.meshes[(int)stage];
-            string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices · {Triangles(mesh):N0} triangles" : "Run this stage to preview it.";
+            string meshSummary = mesh ? $"{mesh.vertexCount:N0} vertices, {Triangles(mesh):N0} triangles" + (data.otherParts.Count > 0 ? " in this part" : "") : "Not made yet.";
             if (stage == Stage.Source && data.sourceVertices > 0)
-                meshSummary = $"{data.sourceVertices:N0} vertices · {data.sourceTriangles:N0} triangles";
-            EditorGUILayout.LabelField(meshSummary, EditorStyles.miniLabel);
-            if (ShowTrimMask(data))
-                EditorGUILayout.LabelField("Trim mask: green kept · red back of a sheet (opposite normal) · orange rim / no source within reach", EditorStyles.wordWrappedMiniLabel);
+                meshSummary = $"{data.sourceVertices:N0} vertices, {data.sourceTriangles:N0} triangles";
+            UiStatus.Note(meshSummary);
+            if (ShowTrimMask(data)) UiStatus.Note("Green stays; red, the back of a sheet, and orange, its rim, are removed.");
             if (ShowsSyntheticFaces && data.syntheticMask)
-                EditorGUILayout.LabelField("Purple: closure · orange: mixed / uncertain · yellow: selected. Shift-click to select a connected region; X-ray shows masked faces through the surface.", EditorStyles.wordWrappedMiniLabel);
-            if (stage == Stage.Closure) {
-                closureSurface = (ClosureSurface)EditorGUILayout.Popup("Surface", (int)closureSurface,
-                    new[] { "All geometry", "Original surface", "Cap / Bridge only" });
-                if (closureSelectionMesh != data.meshes[(int)Stage.Closure]) { closureSelectionMesh = data.meshes[(int)Stage.Closure]; closureContour = 0; }
-                DrawClosureSearch(data);
-                EditorGUILayout.LabelField("Grey: original surface · orange / purple: accepted patches · cyan: original rims · red: refused contours.", EditorStyles.wordWrappedMiniLabel);
-                EditorGUILayout.LabelField(data.closureSummary ?? "Prepare closure to inspect it before Remesh.", EditorStyles.wordWrappedMiniLabel);
-                if (!string.IsNullOrEmpty(data.closureLoopRanges))
-                    EditorGUILayout.LabelField("Available loops: " + data.closureLoopRanges, EditorStyles.wordWrappedMiniLabel);
-                if (!string.IsNullOrEmpty(data.closureSelectionWarning))
-                    EditorGUILayout.HelpBox(data.closureSelectionWarning, MessageType.Warning);
-                if (closureContour > 0 && data.closureContourInfo != null && closureContour <= data.closureContourInfo.Length &&
-                    !string.IsNullOrEmpty(data.closureContourInfo[closureContour-1]))
-                    EditorGUILayout.LabelField(data.closureContourInfo[closureContour-1],EditorStyles.wordWrappedMiniLabel);
-                if (data.closureContourReasons != null) {
-                    if (closureContour > 0 && closureContour <= data.closureContourReasons.Length) {
-                        string reason = data.closureContourReasons[closureContour - 1];
-                        if (!string.IsNullOrEmpty(reason)) EditorGUILayout.HelpBox(reason, MessageType.Warning);
-                    }
-                    else {
-                        int shown = 0, refused = 0;
-                        for (int i = 0; i < data.closureContourReasons.Length; ++i) {
-                            if (string.IsNullOrEmpty(data.closureContourReasons[i])) continue;
-                            ++refused;
-                            if (shown++ < 3) EditorGUILayout.LabelField(data.closureContourNames[i + 1] + ": " + data.closureContourReasons[i], EditorStyles.wordWrappedMiniLabel);
-                        }
-                        if (refused > 3) EditorGUILayout.LabelField($"{refused - 3} more refused contours. Select a Hole rim to inspect its reason.", EditorStyles.wordWrappedMiniLabel);
-                    }
-                }
-            }
+                UiStatus.Note("Purple: lid. Orange: part lid, part original. Yellow: picked. Shift-click a lid to pick it; X-ray shows the hidden ones.");
+            if (stage == Stage.Closure) DrawClosure(data);
             if (result && data.maps != null && data.maps.beauty && textured)
-                EditorGUILayout.LabelField("Beauty contains baked scene lighting and renders unlit.", EditorStyles.wordWrappedMiniLabel);
+                UiStatus.Note("The scene's light is baked into the texture, so the material is unlit.");
+            if (result && data.otherParts.Count > 0 && textured) UiStatus.Note("Textures are shown on the picked part; the others are plain.");
             if (result && data.twoSided && resultSurface && !resultSurface.HasProperty("_Cull"))
-                EditorGUILayout.HelpBox("This result shader renders only front faces, including after export. Use a two-sided shader to show the back of a sheet.", MessageType.Warning);
+                UiStatus.Message(UiState.Warning, "The original shows both sides of its sheets, but the result's shader draws only the front, also after the save. Give the saved material a two-sided shader.");
             var g = data.geometry;
             if (g != null) {
-                string coverage = data.maps != null ? $" · {100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size):0.#}% texels used" : "";
-                EditorGUILayout.LabelField($"Atlas: {g.chartCount:N0} islands{coverage}", EditorStyles.miniLabel);
+                string coverage = data.maps != null ? $", {100.0 * data.maps.covered / ((double)data.maps.size * data.maps.size):0.#}% of the texture used" : "";
+                UiStatus.Note($"{g.chartCount:N0} UV islands{coverage}");
             }
-            EditorGUILayout.LabelField("Wire, shading modes, UV fill and island borders: canvas controls (status bar, 3D shading row).", EditorStyles.wordWrappedMiniLabel);
             if (GUI.changed) RequestRepaint?.Invoke();
+        }
+
+        void DrawClosure(Data data)
+        {
+            closureSurface = (ClosureSurface)UiFields.Popup("Show", "What of the model the canvas shows: everything, only its own surface, or only the lids that close its holes.",
+                (int)closureSurface, ClosureSurfaceNames);
+            if (closureSelectionMesh != data.meshes[(int)Stage.Closure]) { closureSelectionMesh = data.meshes[(int)Stage.Closure]; closureContour = 0; }
+            DrawClosureSearch(data);
+            UiStatus.Note("Grey: original. Orange and purple: lids. Cyan: the edge of a hole. Red: a hole that could not be closed.");
+            UiStatus.Note(data.closureSummary ?? "Press Read Model in Remesh to look at the holes before the remesh.");
+            if (!string.IsNullOrEmpty(data.closureLoopRanges)) UiStatus.Note("Hole numbers: " + data.closureLoopRanges);
+            UiStatus.Message(UiState.Warning, data.closureSelectionWarning);
+            if (closureContour > 0 && data.closureContourInfo != null && closureContour <= data.closureContourInfo.Length)
+                UiStatus.Note(data.closureContourInfo[closureContour - 1]);
+            if (data.closureContourReasons == null) return;
+            if (closureContour > 0 && closureContour <= data.closureContourReasons.Length) {
+                UiStatus.Message(UiState.Warning, data.closureContourReasons[closureContour - 1]);
+                return;
+            }
+            const int named = 3;
+            int refused = 0;
+            for (int i = 0; i < data.closureContourReasons.Length; ++i) {
+                if (string.IsNullOrEmpty(data.closureContourReasons[i])) continue;
+                if (++refused <= named) UiStatus.Line(UiState.Warning, data.closureContourNames[i + 1] + ": " + data.closureContourReasons[i]);
+            }
+            if (refused > named) UiStatus.Note($"{refused - named} more could not be closed. Pick one in 'Hole' to read why.");
         }
 
         internal static Stage? PreviewStage(RemeshPipeline.Stage? running)
@@ -242,9 +271,16 @@ namespace SashaRX.UnityMeshLab
             var area = GUILayoutUtility.GetRect(0, buttonHeight * 3 + gap * 2, GUILayout.ExpandWidth(true));
             var running = PreviewStage(data.runningStage);
             var stages = new[] { Stage.Source, Stage.Closure, Stage.Remesh, Stage.Simplified, Stage.Result };
-            var labels = new[] { "Source", "Cap / Bridge", "Remesh", "Simplify", "Result" };
+            var labels = new[] { "Source", "Holes", "Remesh", "Simplify", "Result" };
             var ready = new[] { data.sourceVertices > 0 || data.meshes[0], data.closureReady, data.remeshReady, data.simplifyReady, data.unwrapReady };
             var stale = new[] { false, data.closureStale, data.remeshStale, data.simplifyStale, data.unwrapStale || data.bakeStale };
+            var tips = new[] {
+                "The original as the remesh reads it.",
+                "The holes of the original and the lids that close them, before the remesh.",
+                "The new surface, before its triangles are reduced.",
+                "The new mesh with its triangles reduced.",
+                "The finished mesh with its UVs and baked textures.",
+            };
             var titleStyle = new GUIStyle(EditorStyles.label) {
                 alignment = TextAnchor.MiddleCenter, fontSize = 12, fontStyle = FontStyle.Bold,
                 padding = new RectOffset(), margin = new RectOffset(), fixedHeight = 0, wordWrap = false
@@ -270,14 +306,14 @@ namespace SashaRX.UnityMeshLab
                     EditorGUI.DrawRect(new Rect(r.x, r.yMax - 2, r.width, 2), border);
                 }
                 string state = working ? (data.runningStage == RemeshPipeline.Stage.Unwrap ? "Unwrapping…" : data.runningStage == RemeshPipeline.Stage.Bake ? "Baking…" : "Working…") :
-                    stale[i] ? "Settings changed" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UV ready" : "Ready") : "Not built";
+                    stale[i] ? "Out of date" : ready[i] ? (value == Stage.Result ? data.bakeReady ? "Baked" : "UVs made" : "Ready") : "Not made yet";
                 if (working && data.progress >= 0) state += $" {data.progress * 100:0}%";
                 titleStyle.normal.textColor = ready[i] || working ? Color.white : new Color(.75f, .75f, .75f);
                 stateStyle.normal.textColor = new Color(.8f, .8f, .8f);
                 GUI.Label(new Rect(r.x + 4, r.y + 5, Mathf.Max(0, r.width - 8), 17), labels[i], titleStyle);
                 GUI.Label(new Rect(r.x + 4, r.y + 23, Mathf.Max(0, r.width - 8), 15), state, stateStyle);
                 using (new EditorGUI.DisabledScope(!ready[i]))
-                    if (GUI.Button(r, new GUIContent("", labels[i] + ": " + state + ". Select the preview stage. Orange border: selected; green: ready; blue: running; amber: changed settings."), GUIStyle.none)) {
+                    if (GUI.Button(r, new GUIContent("", tips[i] + " Click to show it in the canvas.\n\nNow: " + state + ". Green: ready. Amber: a setting before it or its own changed since. Blue: being made. The orange frame marks the stage shown."), GUIStyle.none)) {
                         stage = value; RequestRepaint?.Invoke();
                     }
             }
@@ -343,25 +379,24 @@ namespace SashaRX.UnityMeshLab
         void DrawClosureSearch(Data data)
         {
             if (data.closureContourNames == null || data.closureContourNames.Length <= 1) return;
-            closureSearch = EditorGUILayout.TextField(new GUIContent("Find rim", "Filter by node name or loop number."), closureSearch);
-            onlyRefusedContours = EditorGUILayout.ToggleLeft("Refused contours only", onlyRefusedContours);
-            var choices = new List<int> { 0 }; var names = new List<string> { "All original rims" };
+            closureSearch = UiFields.Text("Find hole", "Shows only the holes with these letters: a mesh's name, or a hole's number.", closureSearch) ?? "";
+            onlyRefusedContours = UiFields.Check("Only holes not closed", "Lists only the holes no lid could be made for. Pick one to read why.", onlyRefusedContours);
+            var choices = new List<int> { 0 }; var names = new List<string> { data.closureContourNames[0] };
             for (int i = 1; i < data.closureContourNames.Length; ++i) {
                 string name = data.closureContourNames[i];
                 if (closureSearch.Length > 0 && name.IndexOf(closureSearch, StringComparison.OrdinalIgnoreCase) < 0) continue;
                 if (onlyRefusedContours && (data.closureContourReasons == null || i > data.closureContourReasons.Length || string.IsNullOrEmpty(data.closureContourReasons[i - 1]))) continue;
+                // "Mesh / hole 3": the popup opens a mesh's holes as a submenu under its name.
                 choices.Add(i); names.Add(name);
             }
-            int current = Mathf.Max(0, choices.IndexOf(closureContour));
+            int current = UiFields.Popup("Hole", "The hole to mark in the canvas.", Mathf.Max(0, choices.IndexOf(closureContour)), names.ToArray());
             using (new EditorGUILayout.HorizontalScope()) {
-                current = EditorGUILayout.Popup("Hole rim", current, names.ToArray());
-                using (new EditorGUI.DisabledScope(choices.Count <= 1)) {
-                    if (GUILayout.Button("<", GUILayout.Width(24))) current = current <= 1 ? choices.Count - 1 : current - 1;
-                    if (GUILayout.Button(">", GUILayout.Width(24))) current = current >= choices.Count - 1 ? 1 : current + 1;
-                }
+                UiStatus.Note(choices.Count == 2 ? "1 hole listed. X-ray shows the hidden ones." : $"{choices.Count - 1:N0} holes listed. X-ray shows the hidden ones.");
+                string none = choices.Count <= 1 ? "No hole is listed." : null;
+                if (UiActions.Row("<", "The hole before.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current <= 1 ? choices.Count - 1 : current - 1;
+                if (UiActions.Row(">", "The next hole.", UiTheme.RowIconButtonWidth, blockedBy: none)) current = current >= choices.Count - 1 ? 1 : current + 1;
             }
             closureContour = choices[current];
-            EditorGUILayout.LabelField($"{choices.Count - 1} matching original contours. Use X-ray to inspect hidden rims and patches.", EditorStyles.wordWrappedMiniLabel);
         }
 
         void ReleaseSyntheticParts()
@@ -387,6 +422,11 @@ namespace SashaRX.UnityMeshLab
             var mesh = DisplayMesh(data);
             if (!mesh) return false;
             if (!EnsureResources()) return false;
+            var place = stage == Stage.Closure ? data.closureSpace : data.spaceToWorld;
+            if (stage != Stage.Closure && stage != Stage.Source) {
+                foreach (var (shape, at) in data.otherParts)
+                    if (shape) items.Add(new MeshViewport3D.Item(shape, at, PartMaterials(shape.subMeshCount)));
+            }
             // Source uses its original materials under the viewport lights. Result
             // must use the exported PBR shader under those same lights, not the
             // geometry/trim preview's camera-facing light approximation.
@@ -395,7 +435,7 @@ namespace SashaRX.UnityMeshLab
                 if (material) {
                     var resultMaterials = new Material[mesh.subMeshCount];
                     for (int sub = 0; sub < resultMaterials.Length; ++sub) resultMaterials[sub] = material;
-                    items.Add(new MeshViewport3D.Item(mesh, data.spaceToWorld, resultMaterials));
+                    items.Insert(0, new MeshViewport3D.Item(mesh, place, resultMaterials));
                     return true;
                 }
             }
@@ -415,8 +455,24 @@ namespace SashaRX.UnityMeshLab
             surface.SetColor("_Color", Color.white);
             var materials = new Material[mesh.subMeshCount];
             for (int sub = 0; sub < materials.Length; ++sub) materials[sub] = surface;
-            items.Add(new MeshViewport3D.Item(mesh, data.spaceToWorld, materials));
+            // The part looked at comes first: the canvas's own tools take the first item.
+            items.Insert(0, new MeshViewport3D.Item(mesh, place, materials));
             return true;
+        }
+
+        // The parts beside the one looked at: the plain surface, in a material of its own, since the other one holds
+        // the picked part's textures.
+        Material[] PartMaterials(int count)
+        {
+            if (!partSurface) {
+                partSurface = new Material(surface.shader) { hideFlags = HideFlags.HideAndDontSave };
+                partSurface.SetFloat("_UseTexture", 0); partSurface.SetFloat("_UseBumpMap", 0);
+                partSurface.SetFloat("_UseVertexColor", 0); partSurface.SetFloat("_Lit", 1);
+                partSurface.SetColor("_Color", Color.white);
+            }
+            var materials = new Material[count];
+            for (int sub = 0; sub < count; ++sub) materials[sub] = partSurface;
+            return materials;
         }
 
         Material ResultMaterial(Data data)
@@ -463,11 +519,11 @@ namespace SashaRX.UnityMeshLab
             if (stage == Stage.Closure && data.closureRims) {
                 PrepareClosureParts(data);
                 if (closurePatches && closureSurface != ClosureSurface.Original)
-                    view.DrawHighlightMesh(closurePatches, data.spaceToWorld, new Color(1, 1, 1, .65f), true);
+                    view.DrawHighlightMesh(closurePatches, data.closureSpace, new Color(1, 1, 1, .65f), true);
                 var color = Color.white;
-                view.DrawLineMesh(data.closureRims, data.spaceToWorld, color, ViewportHighlight.EdgeWidth);
+                view.DrawLineMesh(data.closureRims, data.closureSpace, color, ViewportHighlight.EdgeWidth);
                 if (closureSelectionMesh == data.meshes[(int)Stage.Closure] && closureContour > 0 && data.closureContourEdges != null && closureContour <= data.closureContourEdges.Length)
-                    view.DrawLines(data.closureContourEdges[closureContour - 1], data.spaceToWorld,
+                    view.DrawLines(data.closureContourEdges[closureContour - 1], data.closureSpace,
                         data.closureContourColors != null && closureContour <= data.closureContourColors.Length
                             ? ViewportHighlight.Selected : ViewportHighlight.Hole, ViewportHighlight.ActiveWidth);
             }
@@ -612,10 +668,11 @@ namespace SashaRX.UnityMeshLab
 
         void DrawMaps(Data data)
         {
-            channel = (Channel)EditorGUILayout.EnumPopup("Map", channel);
+            DrawPart(data);
+            channel = (Channel)UiFields.Popup("Texture", "The baked texture shown here. Magenta in the base colour: the bake found no original there.", (int)channel, MapNames);
             Rect rect = GUILayoutUtility.GetAspectRect(1);
-            if (data.maps == null) { EditorGUILayout.LabelField("Bake to preview the maps.", EditorStyles.miniLabel); return; }
-            EditorGUILayout.LabelField($"{data.maps.size} × {data.maps.size}", EditorStyles.miniLabel);
+            if (data.maps == null) { UiStatus.Note("No textures yet: press Run All Stages."); return; }
+            UiStatus.Note($"{data.maps.size} × {data.maps.size} px");
             if (Event.current.type != EventType.Repaint) return;
             var texture = MapTexture(data.maps, channel);
             if (texture) EditorGUI.DrawPreviewTexture(rect, texture);

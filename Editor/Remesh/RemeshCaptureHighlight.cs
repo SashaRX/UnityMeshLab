@@ -96,8 +96,8 @@ namespace SashaRX.UnityMeshLab
                     painted.SetIndices(indices, MeshTopology.Triangles, 0, false);
                     painted.RecalculateNormals(); painted.RecalculateBounds();
                 }
-                Summary = $"{keptFaces:N0} triangles captured · {smallFaces:N0} in small parts · {rodFaces:N0} in rods · {excluded.Count:N0} renderer(s) excluded" +
-                    (skippedNodes > 0 ? $" · {skippedNodes:N0} node(s) fully filtered" : "");
+                Summary = $"{keptFaces:N0} triangles kept, {smallFaces:N0} in small parts, {rodFaces:N0} in thin parts; " +
+                    RemeshPipeline.Count(excluded.Count, "object") + " ignored" + (skippedNodes > 0 ? "; " + RemeshPipeline.Count(skippedNodes, "whole mesh", "whole meshes") + " left out" : "") + ".";
             }
             catch (Exception e) { Clear(); Error = e.Message; }
         }
