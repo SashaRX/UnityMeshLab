@@ -3,7 +3,7 @@
 Open **Tools → Mesh Lab → Open Mesh Lab**, then select the **Texture Packer** tab.
 The tool is available only inside Mesh Lab; there is no standalone window or menu entry.
 
-Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot thumbnail, or use its browse button.
+Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot, anywhere on its row, or use its `…` button.
 Files can come from anywhere on disk. Source files are read directly; they are
 never copied into the project and their Unity import settings are never changed.
 TGA inputs support raw/RLE 24/32-bit true color and 8-bit grayscale, with either
@@ -19,29 +19,37 @@ and EXR are also unsupported. Export an RGB PNG or a TIFF without those options.
 PSD/TIFF sources are limited to 64 megapixels to bound decoder memory.
 
 - **Albedo:** a whole RGB image plus an optional separate alpha, or separate R/G/B/A inputs.
-- **MRCA:** separate R/G/B/A inputs by default; whole RGB plus optional alpha is also available.
+- **Mask (MRCA):** separate R/G/B/A inputs by default; whole RGB plus optional alpha is also available.
 - **Normal:** a whole RGB image, with an option to retain its alpha. No channel splitting.
 
 Every scalar slot selects its source R, G, B or A channel. For example, put the
 albedo in RGB, a mask in A, then choose R on the mask slot. An assigned alpha
 slot overrides the RGB image's alpha. Empty scalar slots use an editable byte
 constant (255 initially). With whole RGB, an empty alpha slot uses the RGB alpha
-when enabled, otherwise the alpha constant. Files without alpha are opaque.
-MRCA channel meaning is determined by your shader; no channel is inverted.
+when enabled (the slot then offers no value), otherwise the alpha constant. Files without
+alpha are opaque. MRCA channel meaning is determined by your shader; no channel is
+inverted. **Holds** in each mask channel is a note for you, such as "Metallic": it is
+kept with the tab's settings and changes no texture.
 
-X and Y resolution are shared by all outputs (64–8192). The default lock keeps
-X = Y; unlock for rectangular outputs. Images are resized across their full
+Width and height are shared by all outputs (64–8192). **Square** (on by default) keeps
+them equal; turn it off for rectangular outputs. Images are resized across their full
 extent with bilinear interpolation of stored channel bytes, without cropping,
 gamma conversion, normal renormalization or premultiplication. Preview is a
 small representation; final export is built at the requested resolution.
 
-Selecting an FBX asset (or a scene instance linked to it) fills the base name and
-output folder while **Use selected FBX name / folder** is enabled. Only the
-leading `SM_` is removed. You can edit the name and folder manually. `T_` is
-optional and is not duplicated if already present. Each block has a suffix
-dropdown: `_Albedo`, `_Normal`, `_MRCA`.
+Selecting an FBX fills the base name and output folder while **Follow selected model**
+is on; so does a prefab or a scene object made from one FBX, and one made from several
+is told to be so. Typing a name or choosing a folder turns the check off. Only the
+leading `SM_` is removed. `T_` is optional and is not duplicated if already present.
+Each block has a suffix dropdown: `_Albedo`, `_Normal`, `_MRCA`.
 
-Assigning an input enables its output. Save one block or all enabled blocks.
+Each slot remembers the name its image was dropped for. When another model's name comes
+into the field, the tab says so: **Clear All Slots** starts with the new model, **Keep the
+Images** saves them under the new name.
+
+Assigning an input includes its output (**Included**); emptying its last slot takes it out.
+**Save This One** writes one block, **Save Included** all included ones; an included block
+without an image is named and holds the save.
 The output is a 32-bit TGA with RLE packets and eight alpha bits. Existing files
 require an overwrite confirmation; output names must be distinct and cannot
 overwrite loaded sources. Exporting under Assets imports only the resulting
@@ -65,8 +73,8 @@ assignments of one file share one load. Full-resolution resizing and RLE encodin
 run in the background. Resize parallelizes rows with at most four workers,
 leaving a processor available when possible; outputs are encoded sequentially
 to avoid retaining several large output buffers. Preview is bounded to 256 pixels.
-Cancel directly in the window to discard staged outputs; closing the
-Mesh Lab window or switching to another tab also cancels loading and export. Unity texture creation and AssetDatabase
+Cancel in the strip at the bottom of the window to discard staged outputs; closing the
+Mesh Lab window also cancels loading and export, which go on behind another tab. Unity texture creation and AssetDatabase
 imports remain on the editor thread; Unity's own import phase can still pause
 the editor. Importing is limited to one output per editor update. After files
 commit, the import queue finishes their settings even if the window closes;
@@ -90,8 +98,11 @@ an error. Filesystem path checks probe the destination's actual case rules,
 including case-insensitive macOS volumes and case-sensitive Windows directories.
 FBX selection changes made during export are applied when the export finishes.
 
-Sources are cached while the tab is active; **Reload source files** picks up external
-edits. Paths and settings are stored in project-specific editor preferences and survive
+Sources are cached while the tab is active. When the editor gets the focus back, and
+before a save, each file's length and date are compared with those it was read with (on a
+worker for the focus): a changed one is read again, the tab says which, and a save waits
+for it and goes on by itself. A file that is gone keeps what was read of it. **Read Files
+Again** reads every file anew. Paths and settings are stored in project-specific editor preferences and survive
 tab switches and domain reload. Temporary GPU textures are released when the tab
 deactivates or Mesh Lab closes or reloads.
 Clearing or replacing a slot cancels unused loads, so stale results cannot

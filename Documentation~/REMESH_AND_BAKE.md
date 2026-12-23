@@ -2,13 +2,14 @@
 
 Build a new static low-poly mesh, new UV0 atlas, and reproject source materials in
 the **Remesh & Bake** tab of **Tools → Mesh Lab → Open Mesh Lab**. The original
-meshes, materials, importers, scene objects and LODGroups are not replaced.
+meshes, materials, importers, scene objects and LODGroups are not replaced, unless
+you ask for it with **Replace Source FBX…** (see *Save* below).
 
 Source-preview mesh reads and skinned posing are scheduled after IMGUI drawing.
 The sidebar shows `Preparing source preview…` while queued. Empty meshes are
 omitted from the preview. If a nonempty mesh has no Position channel or its data
 cannot be read, the partial preview is discarded and the sidebar shows the error
-with **Retry source preview**. Selecting another source or refreshing also retries.
+with **Read Again**. Selecting another source or refreshing also retries.
 Queued work is cancelled when the preview/tool is cleared. MeshData availability
 is checked against the source layout/count; imported buffers use the Editor
 MeshUtility read-only snapshot without changing Read/Write. Unavailable snapshots
@@ -18,18 +19,28 @@ not the strict geometry validation of Remesh/Reverse UV stages.
 
 ## Workflow
 
-The tab prepares the source and then runs four native/bake stages. **Prepare / inspect Cap & Bridge**
-in the Remesh section captures and filters the source, welds the geometry-only
+The left column holds, from the top: **Model** (the source and its size), **Settings**
+(the few most models need: shape, voxel resolution, triangle limit, texture size, bake
+mode), **Run All Stages**, the **Result** with its save once there is one, and under them
+the four stages, each a closed fold whose header says what it holds, whether it is out of
+date and why. A stage's rarer settings stand in its *Fine-tuning*.
+
+The tab reads the source and then runs four native/bake stages. **Read Model**
+in the Remesh stage captures and filters the source, welds the geometry-only
 support and prepares the selected closures without invoking native Remesh. The
-**Cap / Bridge** preview shows all retained hierarchy nodes: grey original faces,
-orange/purple closure patches, cyan original hole rims and red refused contours.
+**Holes** preview shows all retained hierarchy nodes: grey original faces,
+orange/purple lids, cyan original hole rims and red holes that could not be closed.
 Each refused contour has a selectable reason; its refusal does not cancel closures
-on other contours. A failed compound Cap or Bridge is rolled back in full. Its summary reports
-initial loops, generated patches/faces and remaining boundary edges. A partial
+on other contours. A failed compound Cap or Bridge is rolled back in full. Its summary
+reports how many meshes were read, what was left out, and how many holes are closed. A partial
 loop selection can be inspected even with other holes still open. Remesh consumes
 the same snapshot; a subsequent solid-input or native-output refusal retains it.
-Changing capture/filter/closure settings requires preparation again. Changing
+Changing capture/filter/closure settings requires reading the model again. Changing
 only Solve, trim, Simplify, UV or bake settings reuses the captured support.
+
+A mesh the source cannot give (no UV0, an empty material slot, over 512 MiB of
+textures) is left out and named in the Remesh stage with the reason; **Show Left-Out
+Meshes** selects them.
 
 Closure contacts are checked against its connected geometric element after weld.
 Faces and earlier Caps from other elements do not block closure, including inside
@@ -45,63 +56,66 @@ The full proposal is discarded on refusal; accepted closures on other rims remai
 Each stage has its own settings and button; running a
 stage first brings every earlier stage up to date (missing output or changed
 settings, marked "settings changed" in its header) and clears everything after it.
-**Run all stages** re-runs the whole chain. The right panel previews the result:
+**Run All Stages** re-runs the whole chain. A result no save wrote is asked about
+before a run drops it, and the tab stays with its model while it is there. The right
+panel previews the result:
 
-- **3D** — a vertical list for the narrow right column: the **Stage** (source,
-  voxel remesh, simplified mesh or final result) shown in the canvas's 3D view,
-  then what is specific to this tool — **Baked base color** and **Baked normal
-  map** on the result, **Trim mask** on the remesh stage, **Cage shells** on the
-  result. Wireframe, the shading modes (vertex colours, normals, tangents, UV
-  channels), the UV fill mode, the island borders (**Bdr**) and spot picking are
+- **Stages** — the stage (source, holes, remesh, simplified mesh or result) shown in
+  the canvas's 3D view, then the switches of the stage shown — **Baked colour** and
+  **Baked normal map** on the result, **Show trimmed faces** on the remesh, **Show
+  lids** on the simplified mesh, **Show search distance** on the result. Wireframe, the shading modes (vertex colours, normals, tangents, UV
+  channels), the UV fill mode, the island borders (**Borders**) and spot picking are
   the canvas's own controls (status bar and the 3D view's shading row) and
   apply to the stage mesh like to any other mesh: with the result stage shown,
   the UV layer draws the atlas's islands and their borders on the model in 3D.
   The normal-map toggle applies the baked tangent-space normal map to the
   result stage only (earlier stages have no tangents); with *Hard edges = UV
   islands* the vertex normals are smooth by design, so this toggle is what
-  shows the transferred detail — the vivid pink/cyan atlas in **Maps ▸ Normal**
+  shows the transferred detail — the vivid pink/cyan atlas in **Textures ▸ Normal**
   is that same detail in tangent space, not corruption.
-  **Trim mask**, at the *Remesh* stage, shows the untrimmed remesh coloured
-  by what *Trim to source surface* did with each face: green kept, red the back
+  **Show trimmed faces**, at the *Remesh* stage, shows the untrimmed remesh coloured
+  by what *Trim to original* did with each face: green kept, red the back
   of a sheet (a source face within reach faces the other way), orange a rim or a
   face with no source within reach — so what the cut removes, and why, is
   visible before the simplifier touches it.
-  **Part filter highlight**, at the *Source* stage, paints the original capture
-  green for kept parts, orange for parts removed by size, and red for parts
-  removed by thickness. It follows the filter sliders and selected root, and
-  includes completely filtered nodes in *Keep hierarchy*. The paint uses
+  **Show left-out parts** (left column, stage Remesh) paints the original here at
+  the *Source* stage and in the Scene view alike, as described under *Source*
+  below. In the canvas the paint uses
   temporary preview meshes and does not replace scene meshes or materials.
-  The 3D panel also reports the atlas: island count and texel usage.
-- **Maps** — each baked map (base color, normal, metallic/smoothness, occlusion,
+  With *Keep hierarchy* the 3D view shows every part; **Part** picks the one whose
+  textures, UVs and numbers are shown.
+  The panel also reports the atlas: island count and texel usage.
+- **Textures** — each baked map (base color, normal, metallic/smoothness, occlusion,
   emission).
 
 The canvas's **UV** mode (the UV | 3D switch at its bottom) shows the result's
 atlas once Normals & UV ran — the same shells, wire, border, spot picking and
 status line as any mesh — over the baked base color (or the checker when the
 canvas asks for it), with an **Islands** fill mode that tints every UV shell.
-Before the UV stage the canvas shows the selected model as usual.
+Before the UV stage it shows the UVs of the stage picked at the right: the source's
+own, or the temporary ones of the remesh.
 
 1. **Source.** Select a model root. **Source root** follows the
    selection: a LOD child resolves to its LODGroup, and selections without a
    MeshRenderer (lights, cameras) are ignored. An object dragged into the field
    holds until the selection changes. Active/enabled MeshRenderers under it are
    combined in root-local coordinates; LODGroups contribute LOD0 only, collision
-   nodes are excluded, and **LOD0 only** (default on) skips meshes named
+   nodes are excluded, and **Ignore LOD1 and lower** (default on) skips meshes named
    `Name_LOD1` and higher wherever they sit. **Shape** picks what the remesh
-   stage builds from the capture: *LOD0* voxelizes the geometry (the default);
-   *Bounding box* replaces every captured renderer with its own oriented box —
+   stage builds from the capture: *Model surface* voxelizes the geometry (the default);
+   *Box per part* replaces every captured renderer with its own oriented box —
    measured over the renderer's geometry along the renderer's authored axes and
    placed back in the capture space, so a yawed building keeps a yawed box
    instead of the inflated axis-aligned one (weld: one box per renderer, all in
    one mesh; keep-hierarchy: one box per node; a flat renderer gets a minimal
-   slab thickness); *Hull* runs the same geometry
+   slab thickness); *Rough hull* runs the same geometry
    through a coarse voxel pass (*Hull resolution*, solid fill, no shell fit) and
    a strongly regularized simplification down to *Hull triangles*, giving a
    closed, rounded blob that follows L- and T-shapes without the box
    decomposition's guesswork. Both proxy shapes bake the original's materials
    and lighting through the proxy projection described under **Bake**.
-   **Exclude parts smaller than** (a fraction of the capture diagonal) and
-   **Exclude rods thinner than** (in voxel cells) run before any shape over the
+   **Skip parts under** (a fraction of the capture diagonal) and
+   **Skip rods under (voxels)** run before any shape over the
    connected pieces of the capture — the connected components of the
    position-welded triangle graph, so a pipe goes even when it shares a mesh
    with the wall. A piece goes when its extent is under the size fraction, or
@@ -112,7 +126,7 @@ Before the UV stage the canvas shows the selected model as usual.
    glass pane or a decal has one thin extent and stays; pipes, cables, railings
    and bolts have two and go. The stage status reports how many pieces went,
    and a filter that would remove everything is skipped with a warning instead
-   of producing an empty remesh. **Highlight capture in Scene** paints the
+   of producing an empty remesh. **Show left-out parts** paints the
    source in the Scene view as the remesh stage will see it, before any stage
    runs and live with the filter sliders: green = captured, orange = dropped
    as a small part, red = dropped as a rod, grey = renderer the capture skips
@@ -125,9 +139,9 @@ Before the UV stage the canvas shows the selected model as usual.
    meshes; pose the model the way you want it baked. Every contributing submesh
    needs UV0. Read/Write-disabled imports are read through MeshData; the source
    importers are never touched (no reimports).
-2. **Voxel remesh** — voxel resolution (4–1024), fit to source surface, two-sided
-   shell. Higher resolution preserves smaller gaps but produces a denser,
-   uniform intermediate mesh. **Trim to source surface** (default on) masks the
+2. **Remesh** — voxel resolution (4–1024), *Fit to original*, *Two-sided
+   shell*. Higher resolution preserves smaller gaps but produces a denser,
+   uniform intermediate mesh. **Trim to original** (default on) masks the
    result against the source: the voxelizer closes every surface, so an open
    sheet (a wall, a roof plane, a curtain) comes back as a slab with a front, a
    back and rims — and because the remesher fits its vertices onto the input
@@ -144,10 +158,10 @@ Before the UV stage the canvas shows the selected model as usual.
    majority of each piece keeps the side that agreed with the source), so a
    source modeled with arbitrary winding — common under a two-sided material —
    comes out orientable. The status reports how many faces went and how many
-   were re-wound, and the Remesh stage's **Trim** toggle colours the untrimmed
+   were re-wound, and **Show trimmed faces** colours the untrimmed
    remesh by class. Turn it off to keep the slab, for instance with *Two-sided
-   shell*. **Source backfaces** decides which source faces count from behind as
-   well: *From materials* (default) marks a material two-sided when its cull
+   shell*. **Back sides** decides which source faces count from behind as
+   well: *As the materials show* (default) marks a material two-sided when its cull
    mode property (`_Cull`, `_CullMode`) is Off or a double-sided switch
    (`_DoubleSidedEnable`, `_TwoSided`, `_DoubleSided`) is on; *Always* treats
    every face as two-sided (for a `Cull Off` written into the shader itself,
@@ -158,12 +172,12 @@ Before the UV stage the canvas shows the selected model as usual.
    face from either side, and the winding probe ignores it. The setting marks
    both the remesh and the bake stage stale.
 3. **Simplify** — quadric simplification of the voxel mesh. It collapses the
-   cheapest edges first, so with *Regularize = None* flat areas reduce to a few
+   cheapest edges first, so with *Even triangles* off flat areas reduce to a few
    large triangles while curved or detailed areas keep their density. *Maximum
    error* is relative to the mesh size. *Stop at triangles* ends simplification
    at that count or at the error limit, whichever comes first; 0 lets the error
-   alone decide. *Light/Strong* regularization evens out triangle sizes instead.
-   *Preserve folds* keeps sharp creases; *Remove small parts* drops tiny
+   alone decide. *Light* and *Strong* even out triangle sizes instead.
+   *Keep folds* keeps sharp creases; *Remove small parts* drops tiny
    disconnected pieces. Turn *Simplify* off to unwrap the voxel mesh as is.
    Generated intermediate geometry (voxel, trim, boxes and simplify) always
    carries averaged, area-weighted normals. Missing UV0 is filled with local
@@ -171,20 +185,20 @@ Before the UV stage the canvas shows the selected model as usual.
    UVs are temporary channel data; the unwrap stage replaces them with the
    real atlas before UV-dependent normal modes or baking run.
    They carry a `draftUv` flag in stage geometry, exposed by the preview's
-   `MeshEntry.draftUv` and shown as **Draft UV0**. Generated planar UV0 on a Unity
+   `MeshEntry.draftUv` and shown as **Temporary UVs**. Generated planar UV0 on a Unity
    mesh uses a reserved third component (`Z = -1048576`) for this provenance;
    XY stays unchanged, and the marker survives asset saving and domain reload.
    Authored UV channels are preserved. A completed xatlas unwrap replaces the
    draft UV0 with the real two-component atlas and clears this flag. Final normals and bake reject
    draft target UVs; `UvTopology.HasFinalUv` distinguishes them from usable
    channel data without hiding them from the UV preview.
-4. **Normals & UV** — *Hard edges* (defaults to *UV islands*):
-   - *Smooth* — no hard edges.
-   - *Angle* — edges sharper than *Crease angle*. On coarse organic
+4. **Normals & UV** — *Hard edges* (defaults to *At UV islands*):
+   - *None (all smooth)* — no hard edges.
+   - *By angle* — faces that meet at more than *Hard over angle*. On coarse organic
      decimations a low crease angle can make the final shading faceted.
-   - *UV islands* — hard exactly along UV island borders, smooth inside each
+   - *At UV islands* — hard exactly along UV island borders, smooth inside each
      island (the usual choice for baked normal maps).
-   - *UV islands + angle* — both.
+   - *At UV islands and by angle* — both.
 
    Whichever mode is active, xatlas receives averaged normals. The final
    *Hard edges*, *Normal weighting* and *Normal smoothing* settings run
@@ -204,50 +218,51 @@ Before the UV stage the canvas shows the selected model as usual.
    slider dead in the default mode.
 
    Stage settings persist across domain reloads and tab switches (EditorPrefs);
-   *Run all stages* still re-runs everything with the restored values.
+   *Run All Stages* still re-runs everything with the restored values.
 
-   **Unwrapper** chooses who cuts the islands and packs them. *Xatlas* is the
-   default and everything below describes it. *Foil*
-   ([codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
-   plugin) chooses its own seams and packing from Texture size and Atlas padding
-   alone: Reduce UV fragmentation and the island options of Islands & packing do
-   not apply; Max island area and border still limit Merge charts, and the
-   packing options apply to Merge charts and to Final packing below. On the
+   **Unwrap method** chooses who cuts the islands and packs them. *Standard* (xatlas) is
+   the default and everything below describes it. *Dense* (foil,
+   [codepawl/foil](https://github.com/codepawl/foil), through the `meshlab_foil`
+   plugin) chooses its own seams and packing from Texture size and Space between islands
+   alone: Fewer islands and the island options of Fine-tuning do
+   not apply; Largest island area and Longest island border still limit Merge islands, and
+   the packing options apply to Merge islands and to Pack islands below. On the
    meshes compared so far it packed denser and ran
    faster than xatlas with these defaults, with more stretch, and on meshes with
    thousands of tiny islands the gap between islands fell below a texel; that
    comparison ran outside Unity. Its packer leaves at most 16/1024 of the atlas
-   between islands (8 px at 512, 32 px at 2048). **Final packing** (shown with
-   foil) says who places foil's islands in the atlas as the last step of the
-   Unwrap stage; the islands stay as foil cut them. *Auto* (the default) keeps
+   between islands (8 px at 512, 32 px at 2048). **Pack islands** (shown with
+   Dense) says who places foil's islands in the atlas as the last step of the
+   Unwrap stage; the islands stay as foil cut them. *Automatic* (the default) keeps
    foil's placement, then measures the smallest gap between two islands in
-   texels: where it falls short of Atlas padding by more than half a texel, or
+   texels: where it falls short of Space between islands by more than half a texel, or
    the padding is past what foil's packer can leave, xatlas packs the islands
-   again, each at its texel density. *Foil* keeps foil's placement always.
-   *Xatlas* always has xatlas pack them again, with the packing options of
-   Islands & packing. If xatlas cannot pack them, foil's layout is kept and the
-   log says so. *Foil stretch limit* (2.5–20, foil's own 4.2 by
+   again, each at its texel density. *As cut* keeps foil's placement always.
+   *Pack again* always has xatlas pack them again, with the packing options of
+   Fine-tuning. If xatlas cannot pack them, foil's layout is kept and the
+   log says so. *Stretch limit* (2.5–20, foil's own 4.2 by
    default) is how much stretch an island may hold before foil cuts it again:
    its symmetric Dirichlet limit, where 2 is none; lower gives less stretch and
    more islands. foil cannot be interrupted: after Cancel the run waits
    `UiJob.CancelSeconds` (5 s) for it, then ends as cancelled and leaves it to
    finish on its own, unused, with script reloads held until it has. Overlap
-   repair, Merge charts (which still packs
+   repair, Merge islands (which still packs
    through xatlas), final normals and the bake run on foil's result unchanged.
 
-   *Islands & packing* exposes the xatlas chart options: max cost (lower = more,
-   smaller islands), normal deviation, hard-edge seam weight (islands prefer to
-   break on hard edges), straightness, roundness, iterations, max island area and
-   border length (source units, 0 = unlimited), rotation, 4×4 block alignment and
-   brute-force packing. Texture size and padding set the atlas.
+   *Fine-tuning* exposes the xatlas chart options: *Island growth* (max cost: lower =
+   more, smaller islands), *Avoid bends* (normal deviation), *Cut at hard edges* (normal
+   seam weight), *Straight borders* (straightness), *Compact islands* (roundness),
+   *Passes* (iterations), *Largest island area* and *Longest island border* (source
+   units, 0 = unlimited), *Rotate islands*, *Align to 4×4 blocks* and
+   *Best packing (slow)* (brute force). Texture size and padding set the atlas.
    The measured balanced chart default uses max cost 2, normal deviation 2,
    **roundness 0.5**, straightness 6, hard-edge seam 4 and one iteration.
    Rotation is on; block alignment and brute force are off. Previously saved
-   values stay intact. **Recommended xatlas settings** explicitly applies these
+   values stay intact. **Defaults** of the Fine-tuning explicitly applies these
    chart/packing defaults while preserving texture size/padding, optimizer
    toggles, mesh, shading and bake settings. See the
    [settings comparison](XATLAS_DEFAULTS_BENCHMARK.md) for the corpus and tradeoffs.
-   **Reduce UV fragmentation** is enabled by default, including restored settings.
+   **Fewer islands** is enabled by default, including restored settings.
    It compares the requested unwrap with up to two chart-growth alternatives
    (max cost 5, normal deviation 2, roundness 0.01, normal seam 4, one iteration,
    straightness 6 or 10). It accepts a result only if neither the total island
@@ -263,7 +278,7 @@ Before the UV stage the canvas shows the selected model as usual.
    status reports before/after island counts. Turn it off to use only the
    manually configured chart settings. Automatic charting still chooses its
    own seams; this control does not specify anatomical seams on a head or suit.
-   **Merge charts** (off by default) runs after the fragmentation search and
+   **Merge islands** (off by default) runs after the fragmentation search and
    deterministically merges adjacent island pairs: a Procrustes similarity
    (rotation + uniform scale + translation, no mirror) fits one chart's UVs onto
    its neighbour through the seam vertices, the seam is snapped bit-exact onto
@@ -285,12 +300,12 @@ Before the UV stage the canvas shows the selected model as usual.
    per-vertex displacement and the packer's per-axis stretch alike — and any
    anomaly reverts to the unmerged unwrap. Adds one xatlas pack pass on the
    worker.
-   Baking first fills that padding, then applies **Dilation radius (px)**
+   Baking first fills that padding, then applies **Extra bleed (px)**
    (default 64, 0 disables the extra pass). Dilation extends all maps into the
    remaining background from the nearest filled pixel within the additional
    radius, without changing island pixels or averaging normal-map directions.
    It also applies to Texture AO and is included in previews and saved maps.
-5. **Bake** — **Bake filtered-out parts** (default off) projects from the full
+5. **Bake** — **Bake left-out parts** (default off) projects from the full
    captured source before the small-part/rod filter. Small bolts, pipes and
    cables can contribute materials, normals, vertex colours and lighting to
    the retained shape even though they were removed from Remesh. In *Keep
@@ -299,17 +314,17 @@ Before the UV stage the canvas shows the selected model as usual.
    readbacks are reused. Changing this option requires only another Bake,
    and the cage preview uses the selected donor. Projection reach and backface
    rules still apply; the option does not restore removed geometry to the shape.
-   **GPU projection** (default on where compute shaders exist) runs
+   **Use the GPU** (default on where compute shaders exist) runs
    the geometry queries — the projection rays and the nearest-point fallbacks —
    on the GPU through `Shaders/BvhQueries.compute`, the same BVH as the CPU with
    the same filters and the same hit records, so the result is the one the CPU
    path produces, usually several times faster on large atlases; the atlas is
    processed in bands of rows (sample requests built on workers, answered in one
    dispatch per batch, evaluated on workers), and the status says which path
-   ran. Projection distance (fraction of the source bounds diagonal),
-   *Samples per texel* (1, 4, 9 or 16; stratified supersampling that also covers
+   ran. *Search distance* (fraction of the source bounds diagonal),
+   *Samples per pixel* (1, 4, 9 or 16; stratified supersampling that also covers
    texels only partly inside an island, for clean chart edges and less aliasing)
-   and vertex color transfer: *Vertex color (RGB)* and *Vertex alpha* copy the
+   and vertex color transfer: *Vertex colour* and *Vertex alpha* copy the
    source vertex colors, interpolated at the nearest source surface point, onto
    the result mesh independently. Missed covered texels are magenta, not silently
    patched with unrelated material data. Projection rays are cast along a smooth
@@ -322,7 +337,7 @@ Before the UV stage the canvas shows the selected model as usual.
    meeting at one position are clustered by the hemisphere their face normals
    share (within 120°), and only one cluster's corners are averaged (face area ×
    corner angle) and Laplacian-smoothed together over the cluster connectivity
-   (**Cage smoothing**, 0–10 passes, 2 by default). UV-chart and crease splits
+   (**Smooth directions**, 0–10 passes, 2 by default). UV-chart and crease splits
    weld back into one smooth direction as a plain cage does, but a double-sided
    sheet — the wall of a non-closed source, thinner than a voxel cell and
    collapsed to zero thickness by the simplifier, both windings on the same
@@ -331,7 +346,7 @@ Before the UV stage the canvas shows the selected model as usual.
    180° from their face, preview shells spiking across the whole model). Every
    corner direction is checked against its own face and falls back to the
    unsmoothed side, then to the face normal, so no ray starts behind the surface
-   it belongs to. **Fit cage to source** (default on) replaces the one global
+   it belongs to. **Adapt search distance** (default on) replaces the one global
    ray travel with a per-side reach: each side casts along its direction both
    ways (then asks for the nearest point) to measure where the source actually
    is, doubles that for oblique surfaces, clamps it between 1× and 8× the
@@ -346,9 +361,9 @@ Before the UV stage the canvas shows the selected model as usual.
    meet an outer surface first, and that triangle's winding against the ray
    gives the answer whatever the target's density — and it stays off when
    fewer than 70% of the rays agree (open sheets, mixed winding). Two-sided
-   source faces (see *Source backfaces*) pass the filter from either side and
-   cast no vote in the probe. The 3D view's
-   **Cage** toggle (the right sidebar's 3D panel drives the canvas's shared 3D
+   source faces (see *Back sides*) pass the filter from either side and
+   cast no vote in the probe. **Show search
+   distance** (the right column drives the canvas's shared 3D
    view — switch the canvas to **3D** at its bottom centre) draws the projection
    limits — every corner pushed ±its reach along its cage direction, one line
    per welded side pair, orange for the outer (ray origin) shell, blue for the
@@ -358,9 +373,9 @@ Before the UV stage the canvas shows the selected model as usual.
    shell's offset stops short of self-intersection (cast against the surface
    itself), so a tight concavity shows a pinch instead of folding through to the
    far side.
-   For the *Bounding box* and *Hull* shapes the cage is replaced by **proxy
+   For the *Box per part* and *Rough hull* shapes the cage is replaced by **proxy
    projection**: every texel casts straight along its face normal from just
-   outside the proxy, as deep as **Proxy search depth** allows (a fraction of
+   outside the proxy, as deep as **Search depth** allows (a fraction of
    the capture diagonal, 0.1 by default), and takes the first source surface it
    meets, so each proxy face shows what sits behind it; a ray that meets
    nothing falls back to the nearest surface within the same reach, so a hull's
@@ -370,13 +385,13 @@ Before the UV stage the canvas shows the selected model as usual.
    empty corners of a box around an L-shaped building) are written
    with **alpha 0** in the color map and filled from the nearest hit texel, and
    the stage status counts them — a shader that clips on alpha turns the proxy
-   into a silhouette-correct impostor. **Vertex color tints albedo** multiplies
+   into a silhouette-correct impostor. **Tint by vertex colour** multiplies
    the baked albedo by the source's interpolated vertex color (RGB, read as
    linear, the way vertex-tinting shaders do), independently of the vertex color
    transfer toggles. It is on by default and does nothing on meshes without
    vertex colors; turn it off for shaders that ignore the vertex color.
    **Bake mode** selects what lands in the maps: *Materials* transfers the source
-   maps; *Beauty* bakes the object as the player sees it — realtime/mixed light
+   maps; *Lit look* (Beauty in the code) bakes the object as the player sees it — realtime/mixed light
    with hard ray shadows, the renderer's lightmaps (sampled at its UV2, RGBM/HDR
    decoded), ambient (flat, trilight or the ambient probe) and reflection probes
    (equirectangular readbacks, roughness-lerped) all folded into one lit
@@ -431,13 +446,18 @@ Before the UV stage the canvas shows the selected model as usual.
    front-face filter state, two-sided source face count and the normal map's tilt statistics (mean/max angle
    from flat, texels >45°); a map dominated by extreme tilts additionally raises
    a warning.
-6. **Save**. The output lands in a `remesh` subfolder next to the source model's
+6. **Save**. **Save as New Model** in the Result box (**Export New FBX** under the
+   column does the same) writes into a `remesh` subfolder next to the source model's
    asset (its FBX/prefab, or any mesh asset under it), created if missing;
    scene-only sources fall back to a folder picker. A unique output folder
    inside it contains the model, material, prefab and
    BaseColor/Normal/MetallicSmoothness/Occlusion PNGs plus a linear
-   floating-point Emission EXR. Source files are never overwritten.
-   *Normalize size (saved at scale 1)* (default on) bakes the source root's
+   floating-point Emission EXR. After it the tab offers to show the prefab, to place it
+   in the scene and to open LOD Gen, UV2 Transfer or Collision on it.
+   **Replace Source FBX…** (**Overwrite FBX** under the column) writes the result over the
+   source's own file instead: its LODs, collision meshes, other objects, animations and
+   saved UV2 are gone from it, and the question before it counts them. There is no Undo.
+   *Normalize transform* (default on) bakes the source root's
    world scale into the saved geometry — real size, identity transform — with
    normals and tangents taking the inverse scale and the winding flipping on a
    mirroring determinant; off keeps root-local geometry and carries the scale
@@ -459,7 +479,8 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
 ## Code layout
 
 - `Editor/Tools/RemeshBakeTool.cs` — the tab: source selection, per-stage
-  settings and buttons, the right-sidebar previews, the save button.
+  settings and buttons (`.Stages.cs`), the result and its save (`.Result.cs`), the
+  right-column previews.
 - `Editor/Remesh/RemeshPipeline.cs` — the stage machine. The work unit is a node
   (capture → voxel → simplified → unwrapped → baked); the weld is one node in
   root space, keep-hierarchy one node per renderer, and every stage runs the same
@@ -560,7 +581,7 @@ Normal maps are decoded on the GPU before readback and transformed from source
 TBN to destination TBN. Metallic/smoothness, occlusion and emission stay separate
 from base color. The output normal map is imported as a Unity normal map.
 
-The bake and Maps view store canonical RGB normals. The Result Lit preview uses
+The bake and the Textures view store canonical RGB normals. The Result Lit preview uses
 a separate linear GPU texture packed for the active shader decoder. Android's
 DXT5nm setting enables AG decoding in URP, so its preview places normal X in alpha;
 feeding a raw RGB texture with alpha 1 would make lighting depend on chart tangents.
@@ -588,11 +609,9 @@ compression or max-size settings.
   renderer level: every node the weld would have folded in runs the whole
   voxel → simplify → unwrap → bake chain in its own local space, and the save
   rebuilds them as children of one root prefab at their captured root-relative
-  transforms, each with its own baked material and mesh asset. The FBX lane
-  stays weld-only (a multi-node FBX round-trip re-imports per-node normals and
-  mappings for no gain over the native prefab), the source root's scale stays on
-  the prefab root (so *Normalized size* is weld-only and says so), and preview
-  panels show the largest node's stage outputs. Node granularity = the renderers
+  transforms, each with its own baked material. The source root's scale stays on
+  the prefab root (so *Normalize transform* is weld-only and says so). The 3D view shows
+  every part, and *Part* picks the one shown closely. Node granularity = the renderers
   of the capture scope (the same list the weld captures); each renderer is its
   own node, so nothing is captured twice. A node's capture space is the TRS the
   save restores, so a sheared renderer matrix (rotated child under a
@@ -605,10 +624,11 @@ compression or max-size settings.
 - Source snapshot/readback and export are synchronous editor operations.
 - Cancellation is observed after the current native remesh/unwrap completes,
   and throughout CPU projection. Assembly reload is deferred while the job owns
-  native resources. Switching tabs requests cancellation and disposes previews.
+  native resources. A run goes on behind another tab; its Cancel stands in the strip at
+  the bottom of the window.
 - UV0 is newly generated; this feature does not generate/transfer lightmap UV2.
 - Output color/normal/material maps use 8-bit PNG; emission is float EXR.
-- Save creates assets, not a scene replacement. Asset export is not scene Undo;
+- A save as a new model creates assets, not a scene replacement. Asset export is not scene Undo;
   use the generated folder as the unit of deletion. A failed export rolls it back.
 - Unity visual QA remains required before release: native and static checks alone
   do not establish shader, material or imported-normal-map correctness.

@@ -190,7 +190,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The whole subtree under root welded into one snapshot in root-local space.</summary>
         public static RemeshSource Capture(GameObject root, bool lod0Only)
         {
-            if (!root) throw new ArgumentException("Select a source root.");
+            if (!root) throw new ArgumentException("Select a model in the Hierarchy first.");
             return Capture(Matrix4x4.identity, CollectRenderers(root, lod0Only), captureRoot: root.transform);
         }
 

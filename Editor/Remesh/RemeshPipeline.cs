@@ -603,9 +603,9 @@ namespace SashaRX.UnityMeshLab
                 if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException("The remesh came out empty. Raise 'Voxel resolution', or lower the size limits in Remesh.");
                 node.voxelSyntheticFaces = await Task.Run(() => RemeshSyntheticFaces.Classify(node.voxel.positions,node.voxel.indices,node.support,token),token);
                 if (trim != null) {
-                    if (trim.gaveUp) UvtLog.Warn(LogPrefix + (hierarchy ? node.name + ": " : "") + "Trim to source surface kept under a tenth of the remesh " +
-                        "with the source's winding and with its inverse, so nothing was trimmed. The source winding is mixed beyond one flip, or the remesh sits " +
-                        "more than two cells from it (raise the voxel resolution).");
+                    if (trim.gaveUp) UvtLog.Warn(LogPrefix + (hierarchy ? node.name + ": " : "") + "Trim to original kept under a tenth of the remesh " +
+                        "with the original's faces as they are and turned over, so nothing was trimmed. The original's faces point both ways, or the remesh stands " +
+                        "more than two voxels from it (raise Voxel resolution).");
                     trimmedFaces += trim.removed; flippedFaces += trim.flipped;
                     if (UvtLog.IsCategoryEnabled(UvtLog.Category.RemeshDiag)) {
                         int back = 0, rim = 0;

@@ -503,7 +503,7 @@ namespace SashaRX.UnityMeshLab
             {
                 settings.chartMaxCost = UiFields.Slider("Island growth", "How far one island may grow before a new one starts. Higher: fewer, larger islands that stretch more.", settings.chartMaxCost, 0.1f, 10);
                 settings.chartNormalDeviation = UiFields.Slider("Avoid bends", "How much an island avoids running over bent places. Higher: flatter islands with less stretch, and more of them.", settings.chartNormalDeviation, 0, 10);
-                settings.chartNormalSeam = UiFields.Slider("Cut at hard edges", "How much the borders of islands prefer to lie on hard edges, where a seam does not show. Over 1000 they always do.", settings.chartNormalSeam, 0, 1000);
+                settings.chartNormalSeam = UiFields.Slider("Cut at hard edges", "How much the borders of islands prefer to lie on hard edges, where a seam does not show. At 1000 they always do.", settings.chartNormalSeam, 0, 1000);
                 settings.chartStraightness = UiFields.Slider("Straight borders", "How much islands prefer straight borders, which pack closer.", settings.chartStraightness, 0, 20);
                 settings.chartRoundness = UiFields.Slider("Compact islands", "How much islands prefer a compact shape to a long, thin one.", settings.chartRoundness, 0, 1);
                 settings.chartIterations = UiFields.IntSlider("Passes", "How often the islands are improved. More takes longer; past a few it changes little.", settings.chartIterations, 1, 16);
