@@ -374,8 +374,8 @@ the ground the player can stand on. It reads the scene by the same rules.
   or a ledge is a piece of its own, and one smaller than that tenth gets no
   probes (a roof larger than it is kept); a note counts what was left out.
 * A street filed like a room (an object named as a zone, `Area_0_0` under
-  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Light
-  Probes: Scene ▸ **Open Ground Container** names the objects whose zones are
+  `OutdoorArea`) is open ground, not a room: Project Settings ▸ Mesh Lab ▸ Scene
+  Rules ▸ **Open Ground Container** names the objects whose zones are
   streets. Such a zone is not offered as a room either.
 * A node every 8 m (the step above) on the world's grid gets a probe 0.5 m over
   the ground and one 2.5 m over it, lower under a canopy, per floor. A probe that
@@ -873,7 +873,7 @@ what is left, a round per bake.
 
 ## Debug view
 
-With **Project Settings → Mesh Lab → Developer → Show Debug UI** on, the result
+With **Project Settings → Mesh Lab → Debug → Show Debug UI** on, the result
 gains **Debug: the voxel grid, every candidate, the run's numbers**: a slice of
 the voxel grid at a chosen layer (geometry, free space, where the player can be,
 not enclosed, openings), the candidates the run rejected with their reasons, and
