@@ -362,6 +362,8 @@ namespace SashaRX.UnityMeshLab
             HashSet<string> importedNames = null;
             using (var tagging = ImportTaggedSteps(sourceFbxPath, swapUv, false, sliced, (t, n) => { tagged = t; importedNames = n; }))
                 while (tagging.MoveNext()) if (sliced) yield return tagging.Current;
+            // The temporary copy deleted and the tags kept for the next save are the last mesh's step; what follows is its own.
+            if (sliced) yield return 0.49f;
             FbxSavePhases.Mark("reading the tags");
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, file);
             // A Weld by position keeps hard edges. Read here: the setting is an editor preference, out of a worker's reach.
@@ -1820,7 +1822,10 @@ namespace SashaRX.UnityMeshLab
                     "tagged copy import");
                 if (sliced) yield return 0.45f;
                 if (importer.meshCompression == ModelImporterMeshCompression.Off)
-                    ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged);
+                {
+                    using var read = ReadImportedTags(tempPath, copy, importedNames, tagged);
+                    while (read.MoveNext()) if (sliced) yield return 0.46f;
+                }
                 else
                 {
                     // Mesh Compression quantizes the tag channel too: a large mesh's corner indices
@@ -1837,7 +1842,8 @@ namespace SashaRX.UnityMeshLab
                         importer.SaveAndReimport();
                         FbxSavePhases.Mark("tagged copy import, uncompressed");
                         if (sliced) yield return 0.49f;
-                        ReadImportedTags(tempPath, copy.tagChannels, copy.cornerCounts, copy.takenSets, importedNames, tagged, compressed);
+                        using var read = ReadImportedTags(tempPath, copy, importedNames, tagged, compressed);
+                        while (read.MoveNext()) if (sliced) yield return 0.49f;
                     }
                     finally { foreach (var c in compressed) Object.DestroyImmediate(c); }
                 }
@@ -1911,16 +1917,19 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // Read one mesh a step: a file of many large meshes is read while the editor draws.
         // With vertexSources (the compressed import's meshes, in import order) the tags come from
         // the meshes at path and everything else from the source at the same index; a source
         // whose vertices or faces differ is read on its own, as without them.
-        static void ReadImportedTags(string path, Dictionary<int, int> tagChannels, Dictionary<int, int> cornerCounts, Dictionary<int, double[]> takenSets,
-            HashSet<string> importedNames, Dictionary<string, Tagged> tagged, List<Mesh> vertexSources = null)
+        static IEnumerator<float> ReadImportedTags(string path, TagCopy copy, HashSet<string> importedNames, Dictionary<string, Tagged> tagged,
+            List<Mesh> vertexSources = null)
         {
+            var (tagChannels, cornerCounts, takenSets) = (copy.tagChannels, copy.cornerCounts, copy.takenSets);
             var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToList();
             bool paired = vertexSources != null && vertexSources.Count == meshes.Count;
             for (int i = 0; i < meshes.Count; i++)
             {
+                if (i > 0) yield return (float)i / meshes.Count;
                 var mesh = meshes[i];
                 // A mesh without vertices has no corners: there is nothing of it to pair or to keep.
                 if (mesh.vertexCount == 0) continue;
