@@ -80,6 +80,50 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void OnlyTheTickedSlotsAreJoined()
+        {
+            var a = NewMaterial("A");
+            var b = NewMaterial("B");
+            var entry = Entry("Box_LOD0", 0, "Box", 4, new[] { a, a, b, b });
+            var issues = new List<CleanupMaterials.Issue>();
+            CleanupMaterials.Scan(new[] { entry }, issues);
+            Assert.AreEqual(2, issues.Count);
+            Assert.IsTrue(issues.All(i => i.kind == CleanupMaterials.Issue.Kind.DuplicateSlot && i.repair != null));
+            var left = issues[1];
+            left.leftOut = true;
+            issues[1] = left;
+
+            CleanupMaterials.Fix(CleanupFindings.Taken(issues));
+            created.Add(entry.meshFilter.sharedMesh);
+
+            CollectionAssert.AreEqual(new[] { a, b, b }, entry.renderer.sharedMaterials);
+            Assert.AreEqual(3, entry.meshFilter.sharedMesh.subMeshCount);
+            Assert.AreEqual(6, entry.meshFilter.sharedMesh.GetIndexCount(0));
+
+            var after = new List<CleanupMaterials.Issue>();
+            CleanupMaterials.Scan(new[] { entry }, after);
+            CleanupFindings.KeepLeftOut(issues, after);
+            Assert.IsTrue(after.Single().LeftOut, "its slots have other numbers now, and it is still the line without a tick");
+        }
+
+        [Test]
+        public void EmptySlotsAreNoPairToJoin()
+        {
+            var a = NewMaterial("A");
+            var entry = Entry("Box_LOD0", 0, "Box", 4, new[] { a, null, null, a });
+            var issues = new List<CleanupMaterials.Issue>();
+            CleanupMaterials.Scan(new[] { entry }, issues);
+
+            CleanupMaterials.Fix(issues.Where(i => i.kind == CleanupMaterials.Issue.Kind.DuplicateSlot).ToList());
+            created.Add(entry.meshFilter.sharedMesh);
+
+            var slots = entry.renderer.sharedMaterials;
+            Assert.AreEqual(3, slots.Length);
+            Assert.AreSame(a, slots[0]);
+            Assert.IsTrue(slots[1] == null && slots[2] == null, "two slots with nothing in them share nothing");
+        }
+
+        [Test]
         public void FixFillsEmptySlotsAndTrimsExtraSlots()
         {
             var a = NewMaterial("A");

@@ -29,9 +29,12 @@ namespace SashaRX.UnityMeshLab
         static UiState LevelOf(ColliderIssue.Kind kind) => Level(kind == ColliderIssue.Kind.RendererActive);
 
         // An empty slot or a tool's preview material left on the model shows wrong in the game; a
-        // LOD with its own material, a spare slot or a material in two slots may be meant.
-        static UiState LevelOf(MaterialIssue.Kind kind) => Level(kind == MaterialIssue.Kind.NullSlot
-            || kind == MaterialIssue.Kind.HiddenShader || kind == MaterialIssue.Kind.ImporterRemap);
+        // LOD with its own material, a spare slot or a material in two slots may be meant. A default
+        // name in the file is an error while the import has no other material for it (current: the
+        // one it shows, remapSourceName: the name in the file).
+        internal static UiState LevelOf(MaterialIssue issue) => Level(issue.kind == MaterialIssue.Kind.NullSlot
+            || issue.kind == MaterialIssue.Kind.HiddenShader
+            || issue.kind == MaterialIssue.Kind.ImporterRemap && (issue.current == null || issue.current.name == issue.remapSourceName));
 
         static UiState LevelOf(MeshHygieneUtility.ImportSettingsIssue issue) => Level(issue.isHardIssue);
 
@@ -63,7 +66,7 @@ namespace SashaRX.UnityMeshLab
 
         (int errors, int observations) MaterialCounts()
         {
-            int errors = materialIssues?.Count(i => LevelOf(i.kind) == UiState.Error) ?? 0;
+            int errors = materialIssues?.Count(i => LevelOf(i) == UiState.Error) ?? 0;
             return (errors, (materialIssues?.Count ?? 0) - errors);
         }
 

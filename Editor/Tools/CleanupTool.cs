@@ -261,14 +261,14 @@ namespace SashaRX.UnityMeshLab
 
         UiCheck MaterialsRow() => IssueRow("Material slots",
             "Empty slots, a preview material left on, LODs whose materials differ from LOD0, slots too many, one material in two slots, wrong material names in the FBX.",
-            materialIssues, i => LevelOf(i.kind), CleanupFindings.AnyTaken(materialIssues),
+            materialIssues, LevelOf, CleanupFindings.AnyTaken(materialIssues),
             "Fixes the ticked lines below on the object in the scene. One Undo step.");
 
         void DrawMaterialsSection(UiCheck row)
         {
             Act(UiCheckRow.Draw(row, UiJob.BusyReason), ScanMaterials, FixMaterials);
             if (materialIssues == null) return;
-            DrawFindings("Cleanup.MaterialFindings", materialIssues, ref materialFocus, i => LevelOf(i.kind));
+            DrawFindings("Cleanup.MaterialFindings", materialIssues, ref materialFocus, LevelOf);
             UiStatus.Message(UiState.Warning, materialStayed);
         }
 
