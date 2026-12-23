@@ -453,17 +453,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(errors, Has.Count.EqualTo(1)); StringAssert.Contains(expected, errors[0]);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void GpuWatchdogReportsErrorsButKeepsCancellationTerminal(bool cancel)
+        [UnityTest]
+        public System.Collections.IEnumerator GpuWatchdogReportsErrorsButKeepsCancellationTerminal([Values(false, true)] bool cancel)
         {
             if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("GPU readback unavailable");
             var mesh = Plane(); int errors = 0, completions = 0;
             var job = VertexAOBaker.StartGPUBake(new List<(Mesh, Matrix4x4)> { (mesh, Matrix4x4.identity) },
-                new VertexAOSettings { sampleCount = 1 }, _ => completions++, _ => errors++);
+                new VertexAOSettings { sampleCount = 1024 }, _ => completions++, _ => errors++);
             Assert.IsNotNull(job);
             try {
-                if (cancel) job.Cancel();
+                if (cancel) {
+                    // While its rays are traced a cancel waits for the GPU: there the watchdog can meet it.
+                    double from = EditorApplication.timeSinceStartup;
+                    while (job.IsRunning && !job.StatusText.StartsWith("Baking", StringComparison.Ordinal) && EditorApplication.timeSinceStartup - from < 60) yield return null;
+                    job.Cancel();
+                    Assert.AreEqual("Cancelling...", job.StatusText);
+                }
                 var watchdog = job.GetType().GetMethod("FailStalled", BindingFlags.Instance | BindingFlags.NonPublic);
                 ExpectError("[Vertex AO] GPU bake stalled", () => watchdog.Invoke(job, new object[] { "injected readback" }));
                 Assert.IsFalse(job.IsRunning); Assert.AreEqual(cancel ? 0 : 1, errors); Assert.AreEqual(0, completions);
