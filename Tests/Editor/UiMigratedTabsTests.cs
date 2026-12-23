@@ -39,6 +39,9 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesStructure.cs",
             "Editor/Tools/LightProbesSight.cs",
             "Editor/Tools/PrepareTool.cs",
+            // The Project Settings page with the recipes of Prepare.
+            "Editor/Settings/MeshLabProjectSettingsPage.cs",
+            "Editor/Settings/MeshLabProjectSettingsPage.Recipes.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
             "Editor/Tools/TextureAoBakePanel.cs",

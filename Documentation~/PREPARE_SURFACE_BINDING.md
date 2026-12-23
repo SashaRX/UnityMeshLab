@@ -14,7 +14,7 @@ Open **Project Settings > Mesh Lab > Prepare: Collider Surfaces**.
 | Component | Fully qualified, concrete runtime component type |
 | Field | Serialized field name, including any leading underscore; not the C# property or setter |
 | Asset Type | Fully qualified asset type assignable to that field |
-| Surface words | Keyword to exact asset object name, without `.asset` |
+| Surface Words | Keyword to exact asset object name, without `.asset` |
 
 The component's field may be public or private with `[SerializeField]`. The
 binding writes it through `SerializedObject`; it does not invoke a custom setter.
@@ -23,7 +23,7 @@ binding. Prefer full type names: short names can collide across assemblies.
 
 Enable **Colliders** and **Surfaces** in the matching recipe. For FBX hierarchy
 changes also enable **Prefab**, which writes a variant. The first matching recipe
-wins; the default only matches `SM_*`. **Run on Import** is opt-in and handles
+wins; the default only matches `SM_*`. **Run on First Import** is opt-in and handles
 first imports without an existing `.meta`, not ordinary reimports.
 
 ## Recognition and asset selection
