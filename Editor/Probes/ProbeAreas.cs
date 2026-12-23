@@ -64,6 +64,8 @@ namespace SashaRX.UnityMeshLab
         // A Rooms area only: it also takes every object the scene's structure reads as a room (ProbeSceneStructure) and the
         // project's rules do not name, read again whenever the areas are: no room is listed by hand.
         public bool structure;
+        // Where an area the user did not make came from, in words; empty: made by the user.
+        public string note = "";
 
         public bool HasRule => !string.IsNullOrEmpty(namePrefix) || !string.IsNullOrEmpty(tag) || layer >= 0;
 
@@ -98,7 +100,10 @@ namespace SashaRX.UnityMeshLab
         [NonSerialized] internal bool structureTickUnsaved;
 
         // The name of the Rooms area that reads the rooms from the structure.
-        public const string StructureAreaName = "Rooms by structure";
+        public const string StructureAreaName = "Rooms from the hierarchy";
+        // The note of the area a calculation, or the tab's switch for these rooms, put in.
+        public const string AddedByCalculation = "Added by the first calculation (Rooms from the hierarchy, step 2): it reads which objects of the Hierarchy are "
+            + "rooms, by how they are nested and what they hold. Switch it off or delete it to leave those rooms out; it is not added again.";
         // Changed on every edit, for whoever caches what the areas resolve to.
         [NonSerialized] public int version;
         // The file could not be read (held by another program): the first save sets it aside instead of overwriting it.
@@ -118,7 +123,7 @@ namespace SashaRX.UnityMeshLab
             structureByDefault = true;
             if (!areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure))
             {
-                areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true });
+                areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, name = StructureAreaName, structure = true, note = AddedByCalculation });
                 structureTickPending = true;
             }
             return true;

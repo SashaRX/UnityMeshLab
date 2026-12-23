@@ -43,6 +43,10 @@ namespace SashaRX.UnityMeshLab
                     GUILayout.FlexibleSpace();
                 }
             DrawShown();
+            if (hierarchyRooms != null)
+                UiStatus.Line(UiState.Ok, hierarchyRooms, "Rooms no name and no area lists: the hierarchy shows them, by what they hold and how they are nested");
+            if (hierarchyRoomsLeft != null)
+                UiStatus.Line(UiState.Skipped, hierarchyRoomsLeft);
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
             if (SurfaceOf(result) != null)
                 UiSection.Draw("Rooms in the geometry", DrawFoundRooms, FoundRoomsHelp);

@@ -292,7 +292,7 @@ namespace SashaRX.UnityMeshLab
             else
                 set.areas[existing].enabled = true;
             ChooseArea(existing);
-            AreasChanged();
+            AreasChanged("Take the rooms read from the hierarchy");
             int taken = set.version;
             // The report on screen was read before the rooms were taken: it goes on as the next analysis would give it. The
             // count is read after that: with the walls' container read as the shell, taking can find rooms the report had not.

@@ -342,6 +342,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             MeshLabProjectSettings.Changed -= ForgetZones;
             DeactivateDraft();
+            ReleaseAreasUndo();
             ReleaseDebug();
             // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
             // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
@@ -364,6 +365,7 @@ namespace SashaRX.UnityMeshLab
             }
             Bakes(OnBaked, false);
             StopBakeCheck();
+            ReleaseAreasUndo();
             SceneChanges(OnSceneChanged, false);
         }
 
@@ -534,7 +536,7 @@ namespace SashaRX.UnityMeshLab
             // stands in by their own analyses are ticked when it ends (TickStructureRooms; a run cancelled or failed, a read dropped
             // or a start refused, leaves them to the next one).
             if (Areas().TakeStructureByDefault())
-                AreasChanged();
+                AreasChanged("Add the area of the rooms read from the hierarchy");
             RefreshBeforeRun(StartCalculationNow);
         }
 
@@ -592,13 +594,26 @@ namespace SashaRX.UnityMeshLab
             SaveWindowPreferences();
             // A failed write of the areas file is tried again later (StructureTickDone).
             StructureTickDone();
-            if (ticked.Count > 0)
-                UvtLog.Info($"Light probes: {MeshValidation.Plural(ticked.Count, "room", "rooms")} read from the scene's structure (no rule names them) "
-                    + "calculated as rooms from now on. Switch the Rooms by structure area off in the Areas step to leave them to the open space.");
-            if (left.Count > 0)
-                UvtLog.Info($"Light probes: not ticked, the player has nowhere to stand in them: {string.Join(", ", left.OrderBy(key => key, StringComparer.Ordinal))}. "
-                    + "They are left to Open Space; tick one in the room list to calculate it as a room.");
+            hierarchyRooms = HierarchyRoomsWords(ticked.Count, StructureAreaNow());
+            hierarchyRoomsLeft = left.Count == 0 ? null
+                : $"Not ticked, the player has nowhere to stand in them: {string.Join(", ", left.OrderBy(key => key, StringComparer.Ordinal))}. "
+                    + "They are left to the open ground; tick one in the room list to calculate it as a room.";
+            if (hierarchyRooms != null)
+                UvtLog.Info("Light probes: " + hierarchyRooms);
+            if (hierarchyRoomsLeft != null)
+                UvtLog.Info("Light probes: " + hierarchyRoomsLeft);
         }
+
+        // What the calculation on screen did with the rooms it read from the hierarchy, said under its result: an area and ticks
+        // the user did not make are not left for them to come across. Null: nothing of the kind.
+        string hierarchyRooms, hierarchyRoomsLeft;
+
+        string StructureAreaNow() =>
+            Areas().areas.FirstOrDefault(area => area.enabled && area.kind == ProbeAreaKind.Rooms && area.structure)?.name ?? ProbeAreaSet.StructureAreaName;
+
+        internal static string HierarchyRoomsWords(int ticked, string area) => ticked == 0 ? null
+            : $"{MeshValidation.Plural(ticked, "room was", "rooms were")} read from the hierarchy and ticked (area \"{area}\" in step 1: switch it off to leave them to the "
+                + "open ground).";
 
         // The scene's own flag (ProbeAreaSet.structureTickPending), so a start in another scene does not take it. Cleared in memory
         // at once: the rooms are decided whether or not the areas file can be written, and a failed write is tried again at the
@@ -1088,6 +1103,7 @@ namespace SashaRX.UnityMeshLab
             foundCalculated = 0;
             var undecided = runUndecided;
             runUndecided = new List<string>();
+            hierarchyRooms = hierarchyRoomsLeft = null;
             // The structure's rooms are decided by a run that ends: one cancelled or failed, or one whose scene was edited meanwhile
             // (its result out of date), leaves them, and the flag, to the next.
             if (undecided.Count > 0 && value != null && error == null && !cancelled && !sceneChanged && scene == SceneManager.GetActiveScene())
@@ -1728,6 +1744,7 @@ namespace SashaRX.UnityMeshLab
 
         void OnUndoRedo()
         {
+            UndoAreas();
             if (draft == null)
                 return;
             OnHierarchyChanged();

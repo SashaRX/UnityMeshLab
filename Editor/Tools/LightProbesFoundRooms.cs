@@ -348,7 +348,7 @@ namespace SashaRX.UnityMeshLab
                 if (removed > 0)
                 {
                     ChooseArea(-1);
-                    AreasChanged();
+                    AreasChanged("Remove the found rooms' area");
                 }
                 SetStatus("Every room found is in a zone of the scene already: no area kept"
                     + (removed > 0 ? $", the area \"{FoundAreaName}\" kept before removed." : "."), false);
@@ -362,7 +362,7 @@ namespace SashaRX.UnityMeshLab
                 boxes = fresh.Select(piece => new ProbeAreaBox { center = piece.box.center, size = piece.box.size, yaw = piece.box.yaw }).ToList(),
             });
             ChooseArea(set.areas.Count - 1);
-            AreasChanged();
+            AreasChanged("Save the found rooms as an area");
             SetStatus(SavedRoomsWords(saved, fresh.Count), false);
         }
 

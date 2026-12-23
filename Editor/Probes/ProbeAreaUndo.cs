@@ -1,0 +1,71 @@
+// ProbeAreaUndo.cs — a scene's areas as Unity's Undo sees them. The areas are plain data in a file under Library/, which Undo
+// knows nothing of: this object holds them as text, each edit is recorded on it, and after an Undo or a Redo the areas are
+// read back from it. Only the areas: what the set remembers for the calculation (its flags) is no edit of the user's.
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace SashaRX.UnityMeshLab
+{
+    internal sealed class ProbeAreaUndo : ScriptableObject
+    {
+        [Serializable]
+        private sealed class Saved
+        {
+            public List<ProbeArea> areas = new List<ProbeArea>();
+        }
+
+        [SerializeField] private string json;
+        // The text as the last edit or the last Undo left it: another one means that an Undo step of the areas was undone.
+        [NonSerialized] private string _known;
+
+        public static ProbeAreaUndo Of(ProbeAreaSet set)
+        {
+            var undo = CreateInstance<ProbeAreaUndo>();
+            undo.hideFlags = HideFlags.DontSave;
+            undo.json = undo._known = Text(set);
+            return undo;
+        }
+
+        private static string Text(ProbeAreaSet set) => JsonUtility.ToJson(new Saved { areas = set.areas });
+
+        // An edit already made to the set becomes an Undo step; nothing changed: none.
+        public void Record(ProbeAreaSet set, string label)
+        {
+            string now = Text(set);
+            if (now == json)
+                return;
+            Undo.RecordObject(this, label);
+            json = _known = now;
+            Undo.FlushUndoRecordObjects();
+        }
+
+        // After an Undo or a Redo: the set's areas as they are now by this object. False when the step was of something else.
+        public bool Restore(ProbeAreaSet set)
+        {
+            if (json == _known)
+                return false;
+            _known = json;
+            // The objects found for the entries are kept: looking one up again is slow in a large scene.
+            var found = new Dictionary<string, Transform>();
+            foreach (var item in set.areas.SelectMany(area => area.objects))
+                if (!string.IsNullOrEmpty(item.id) && item.found != null)
+                    found[item.id] = item.found;
+            set.areas = JsonUtility.FromJson<Saved>(json).areas;
+            foreach (var item in set.areas.SelectMany(area => area.objects))
+                if (!string.IsNullOrEmpty(item.id) && found.TryGetValue(item.id, out var transform))
+                    item.found = transform;
+            return true;
+        }
+
+        // The areas are no longer shown: their steps leave the Undo history with the object.
+        public void Release()
+        {
+            Undo.ClearUndo(this);
+            DestroyImmediate(this);
+        }
+    }
+}
