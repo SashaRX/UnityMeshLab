@@ -1451,9 +1451,11 @@ namespace SashaRX.UnityMeshLab
         // through a wall; a place that came inside the probes, or whose light from behind a wall fell by more than the
         // threshold, counts for each one within HarmReach it sees in the open. A probe with more against it than for it is
         // rejected (a probe that keeps a street's places from a room's light may light a place in that room: both count).
-        // The count.
+        // `mustHelp`: the probes among them put for no place of the measure (a pair through a wall, ProbeWallPairs), which
+        // stay only where a place counts for them: one that changed no place's light is a probe nobody would see the
+        // difference of. The count.
         internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added, ProbeGeometryIndex geometry,
-            ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default)
+            ProbeSourceFilter barrier, ProbeOutdoorSettings settings, CancellationToken cancel = default, ICollection<ProbeCandidate> mustHelp = null)
         {
             if (before == null || after == null || added.Count == 0)
                 return 0;
@@ -1499,6 +1501,12 @@ namespace SashaRX.UnityMeshLab
                     + $"of the light from behind one) and helped {forIt}");
                 count++;
             }
+            if (mustHelp != null)
+                foreach (var probe in mustHelp.Where(probe => probe.status == ProbeCandidateStatus.Accepted && (!score.TryGetValue(probe, out var entry) || entry.forIt == 0)))
+                {
+                    ProbeCandidateGenerator.Reject(probe, "Taken back: no place's light changed with it");
+                    count++;
+                }
             return count;
         }
 

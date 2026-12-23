@@ -1416,6 +1416,37 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("1 of them taken back", ProbeStructurePlacement.RefereeNote(before, 3, settings, takenBack));
         }
 
+        // A probe put for no place of the measure (a pair through a wall) stays only where a place's light got better with
+        // it: one beside which nothing changed is taken back, one a place came inside the probes with stays.
+        [Test]
+        public void AProbeThatMustHelpIsTakenBackWhereNoPlaceChanged()
+        {
+            var settings = new ProbeOutdoorSettings();
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .4f, 3));
+            before.Problems.Add((At(20f), true, .4f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(20f), true, .4f, 3));
+            ProbeCandidate Pair(float x) => new ProbeCandidate
+            {
+                position = new Vector3(x, 1.4f, 0f), found = new Vector3(x, 1.4f, 1f), status = ProbeCandidateStatus.Accepted,
+            };
+            var helps = Pair(1f);
+            var idle = Pair(21f);
+            var referee = Pair(40f);
+            var added = new List<ProbeCandidate> { helps, idle, referee };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, added, null, null, settings, default, new[] { helps, idle });
+
+            Assert.AreEqual(1, takenBack);
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, helps.status, "the place beside it lost its light from behind a wall");
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, idle.status, "the place beside it leaks as before");
+            Assert.AreEqual(ProbeCandidateStatus.Accepted, referee.status, "a referee's probe is not asked to show its good");
+            StringAssert.Contains("2 probe(s) tried", ProbeWallPairs.Note(new[] { helps, idle }));
+            StringAssert.Contains("1 stand", ProbeWallPairs.Note(new[] { helps, idle }));
+        }
+
         // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
         // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
         [Test]

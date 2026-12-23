@@ -72,12 +72,12 @@ namespace SashaRX.UnityMeshLab
             return added;
         }
 
-        // The pairs that stand after the colliders' clearing, as the run's notes say them.
-        public static string Note(IEnumerable<ProbeCandidate> candidates)
+        // The pairs as the run's notes say them: those put, and those that stand after the colliders' clearing and the measure.
+        public static string Note(IReadOnlyCollection<ProbeCandidate> pairs)
         {
-            int kept = candidates.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.reason != null
-                && candidate.reason.StartsWith(Prefix, System.StringComparison.Ordinal));
-            return $"Pairs through the walls: {kept} probe(s) put behind a wall a probe stood by alone, where the player is on the far side.";
+            int kept = pairs.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted);
+            return $"Pairs through the walls: {pairs.Count} probe(s) tried behind a wall a probe stood by alone, where the player is on the far side; "
+                + $"{kept} stand, the rest lit a place through a wall or changed no place's light.";
         }
 
         // The spot straight through the wall the probe stands by: as far past its far face as the probe stands before the near
