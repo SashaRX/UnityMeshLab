@@ -14,12 +14,44 @@ namespace SashaRX.UnityMeshLab
     {
         // ── Over the canvas ──
 
-        void DrawCanvasToolbar()
+        // How far the two parts of the toolbar reach, as they were last drawn: whether they share a row.
+        float shownPartWidth, viewPartWidth;
+        bool canvasToolbarSplit;
+
+        /// <summary>
+        /// What is shown (the level, the UV channel, the picked island) and how it is looked at (light, floor, zoom).
+        /// On one row where the canvas holds both, else the second under the first: a row cut at the window's edge
+        /// would hide its last buttons.
+        /// </summary>
+        void DrawCanvasToolbar(float width)
         {
+            // Settled on the layout pass alone, so that the event after it draws the same controls.
+            if (Event.current.type == EventType.Layout) canvasToolbarSplit = shownPartWidth + viewPartWidth > width;
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             DrawLodButtons();
-            DrawUvCanvasToolbarBody();
+            DrawUvChannelToggle();
+            DrawSpotControls();
+            float shownEnd = ToolbarEnd();
+            if (canvasToolbarSplit)
+            {
+                GUILayout.FlexibleSpace();
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+            }
+            DrawViewControls();
+            DrawToolExtras();
+            float viewEnd = ToolbarEnd();
+            if (Event.current.type == EventType.Repaint)
+            {
+                shownPartWidth = shownEnd;
+                viewPartWidth = canvasToolbarSplit ? viewEnd : viewEnd - shownEnd;
+                if (shownPartWidth + viewPartWidth > width != canvasToolbarSplit) Repaint();
+            }
+            DrawToolbarTail();
         }
+
+        // Where the row drawn so far ends, on Repaint.
+        static float ToolbarEnd() => GUILayoutUtility.GetRect(0f, 1f, GUILayout.Width(0f)).xMax;
 
         // The LOD row shared by the UV and 3D canvas toolbars.
         void DrawLodButtons()
@@ -59,12 +91,8 @@ namespace SashaRX.UnityMeshLab
         // The button of a row that is chosen stands in the primary colour.
         static UiActions.TintScope Chosen(bool on) => new UiActions.TintScope(on ? UiRole.Primary : UiRole.Neutral);
 
-        void DrawUvCanvasToolbarBody()
+        void DrawViewControls()
         {
-            DrawUvChannelToggle();
-            DrawSpotControls();
-
-            // ── Zoom + Fit ──
             if (canvas3D || UseGeometry2D) {
                 viewport.Lit = UiToolbar.Toggle(viewport.Lit, "Lit", "Light the model, or show its colours flat.", 30f);
                 viewport.ShowGrid = UiToolbar.Toggle(viewport.ShowGrid, canvas3D ? "Floor" : "Grid", "Show or hide the reference grid in the preview.", 40f);
@@ -83,8 +111,6 @@ namespace SashaRX.UnityMeshLab
                 UiLandmarks.Mark("Zoom", zoomTip, zoom);
                 if (UiToolbar.Button("Fit", "Bring the whole UV layout into view (F over the canvas).", 28f)) canvas.FitToUvBounds(ctx);
             }
-
-            DrawToolbarTail();
         }
 
         static readonly GUIContent[] UpAxisLabels = {
@@ -173,13 +199,15 @@ namespace SashaRX.UnityMeshLab
             GUILayout.Space(6);
         }
 
-        void DrawToolbarTail()
+        void DrawToolExtras()
         {
-            // ── Tool extra toolbar ──
             UiLandmarks.DrawnByWindow(false);
             ActiveTool?.OnDrawToolbarExtra();
             UiLandmarks.DrawnByWindow(true);
+        }
 
+        void DrawToolbarTail()
+        {
             // ── Right side ──
             GUILayout.FlexibleSpace();
 
@@ -304,8 +332,10 @@ namespace SashaRX.UnityMeshLab
             string what = toolOwnsUvContent
                 ? (ActiveTool?.ToolName ?? "Mesh") + " result"
                 : $"LOD{ctx.PreviewLod} · {meshes}";
-            EditorGUILayout.LabelField(new GUIContent($"{what} · {vertices:N0} vertices · {triangles:N0} triangles · UV{ctx.PreviewUvChannel}{spot}",
-                "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."), EditorStyles.miniLabel);
+            // As wide as its words, and cut only where the canvas has no room for them.
+            GUILayout.Label(new GUIContent($"{what} · {vertices:N0} vertices · {triangles:N0} triangles · UV{ctx.PreviewUvChannel}{spot}",
+                "What the canvas shows: the level, its meshes and their size, the UV channel, and with Spot on the place under the pointer."),
+                EditorStyles.miniLabel, GUILayout.MinWidth(0f));
         }
     }
 }

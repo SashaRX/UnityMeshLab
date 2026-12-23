@@ -13,7 +13,7 @@ namespace SashaRX.UnityMeshLab
             public string toolId;
             // The tab last used in each group of the first row (HubTabGroups): what a press on the group opens.
             public string[] groupTabs = Array.Empty<string>();
-            public float leftWidth = 300, rightWidth = 360;
+            public float leftWidth = UiTheme.SidebarWidth, rightWidth = 360;
             public Vector2 leftScroll, rightScroll, tabsScroll, inspectScroll;
             public bool canvas3D;
             // The tabs whose canvas the user turned, by the way it was left.
@@ -36,6 +36,13 @@ namespace SashaRX.UnityMeshLab
             public Color background = new Color(.16f, .19f, .24f, 1);
         }
 
+        // The sidebar's default before it was widened to hold its longest choices, saved with every window closed since.
+        const float FormerSidebarWidth = 300f;
+
+        /// <summary>The sidebar's width as it was saved; one never dragged takes the default of now.</summary>
+        internal static float SidebarWidthOf(float saved) =>
+            MeshLabWindowPreferences.Clamp(Mathf.Approximately(saved, FormerSidebarWidth) ? UiTheme.SidebarWidth : saved, 220f, 900f, UiTheme.SidebarWidth);
+
         void RestoreWindowSettings()
         {
             var state = MeshLabWindowPreferences.Load<WindowSettings>("Hub");
@@ -45,7 +52,7 @@ namespace SashaRX.UnityMeshLab
             foreach (string id in state.tabsIn3D ?? Array.Empty<string>()) canvasOfTab[id] = true;
             foreach (string id in state.tabsInUv ?? Array.Empty<string>()) canvasOfTab[id] = false;
             SelectToolById(string.IsNullOrEmpty(pendingToolId) ? state.toolId : pendingToolId);
-            sideW = MeshLabWindowPreferences.Clamp(state.leftWidth, 220, 900, 300);
+            sideW = SidebarWidthOf(state.leftWidth);
             rightSideW = MeshLabWindowPreferences.Clamp(state.rightWidth, 220, 700, 360);
             sideScroll = state.leftScroll; rightSideScroll = state.rightScroll;
             toolTabsScroll = state.tabsScroll; inspectionScroll = state.inspectScroll;

@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
         float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
 
         // ── Layout ──
-        float sideW = 300f;
+        float sideW = UiTheme.SidebarWidth;
         bool sideDragging;
         Vector2 sideScroll;
         // Right sidebar — only rendered when ActiveTool implements
@@ -550,7 +550,7 @@ namespace SashaRX.UnityMeshLab
                 using (UiHoldMeter.Part("canvas entries")) CollectCanvasEntries();
                 canvasEntriesCollected = true;
             }
-            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar();
+            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar(canvasRect.width);
             using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 

@@ -191,10 +191,10 @@ namespace SashaRX.UnityMeshLab
             if (shown == null) { Contents(book); return; }
             BeginScroll();
             if (page == null && shown.Tab == null) WithoutPage();
-            GUILayout.Label(shown.Title, GuidePageView.Title);
+            Title(shown.Title, width);
             var lesson = shown.Tab == null ? null : book.LessonOfTab(shown.Tab);
             if (lesson != null && LessonButton(lesson)) StartLesson(lesson.Id);
-            string link = view.Draw(shown.Blocks, TextWidth(width), Seen());
+            string link = view.Draw(lesson != null ? shown.UnderItsLesson(lesson.Id) : shown.Blocks, TextWidth(width), Seen());
             EndScroll();
             if (link != null) Follow(link);
         }
@@ -207,12 +207,19 @@ namespace SashaRX.UnityMeshLab
             UiStatus.Note(info.About + "\n" + GuideWords.Of("The guide has no page about this tab yet. Below is the page about the window."));
         }
 
+        // The lesson's name under the button, where it wraps: on it, a long one would be cut in a narrow pane.
         static bool LessonButton(GuidePage lesson)
         {
-            string words = GuideWords.Of("Lesson") + ": " + lesson.Title;
+            string words = GuideWords.Of("Start the lesson");
             if (lesson.Minutes > 0) words += " (" + GuideWords.Of("{0} min", lesson.Minutes) + ")";
-            return UiActions.Button(words, GuideWords.Of("Take the job step by step: the lesson points at each control in the window."), UiRole.Primary);
+            bool pressed = UiActions.Button(words, GuideWords.Of("Take the job step by step: the lesson points at each control in the window."), UiRole.Primary);
+            UiStatus.Note(lesson.Title);
+            return pressed;
         }
+
+        // A title as wide as the text under it: measured without the scroll bar, its last word would stand behind it.
+        static void Title(string words, float width) =>
+            GUILayout.Label(words, GuidePageView.Title, GUILayout.Width(TextWidth(width)));
 
         void Follow(string link)
         {
@@ -247,7 +254,7 @@ namespace SashaRX.UnityMeshLab
             var step = Run.Step;
             int count = Run.Lesson.Steps.Count;
             BeginScroll();
-            GUILayout.Label(Run.Lesson.Title, GuidePageView.Title);
+            Title(Run.Lesson.Title, width);
             GUILayout.Label(GuideWords.Of("Step {0} of {1}", Run.Index + 1, count), EditorStyles.miniLabel);
             Rect bar = GUILayoutUtility.GetRect(0f, UiTheme.StepProgressHeight, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint)
@@ -256,7 +263,7 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.DrawRect(HubTabBar.ProgressFill(bar, (Run.Index + 1f) / count), UiTheme.TabProgress);
             }
             UiSection.Gap();
-            GUILayout.Label(step.Title, EditorStyles.boldLabel);
+            GUILayout.Label(step.Title, GuidePageView.Term, GUILayout.Width(TextWidth(width)));
             string link = view.Draw(step.Blocks, TextWidth(width), Seen());
             if (step.Tab != null && step.Tab != tab)
             {
