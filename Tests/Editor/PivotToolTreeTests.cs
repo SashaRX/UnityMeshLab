@@ -198,6 +198,47 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void UndoEditGoesOnWhereItWasAfterAnotherModel()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            foreach (int id in new[] { 3, 2 })
+            {
+                Pick(tool, id);
+                Call(tool, "DeletePicked", false);
+            }
+            Assert.AreEqual(2, Draft(tool).DeletedCount);
+
+            Show(tool, Model(ModelB));
+            Call(tool, "UndoEdit");
+            Assert.IsFalse(Draft(tool).Changed, "the other model has no edit to take back");
+
+            Show(tool, Model(ModelA));
+            Call(tool, "UndoEdit");
+            Assert.AreEqual(1, Draft(tool).DeletedCount, "the last edit alone is taken back");
+            Assert.IsTrue(Draft(tool).Items[3].deleted);
+            Call(tool, "UndoEdit");
+            Assert.IsFalse(Draft(tool).Changed);
+        }
+
+        [Test]
+        public void ARevertCanBeTakenBackAfterAnotherModel()
+        {
+            var tool = new PivotTool();
+            Show(tool, Model(ModelA));
+            Pick(tool, 3);
+            Call(tool, "DeletePicked", false);
+            Call(tool, "Revert");
+
+            Show(tool, Model(ModelB));
+            Assert.IsEmpty(PivotDraftStore.Waiting(ModelB).Where(k => k.path == ModelA), "a tree put back as it was has nothing to write");
+            Show(tool, Model(ModelA));
+            Assert.IsFalse(Draft(tool).Changed);
+            Call(tool, "UndoEdit");
+            Assert.AreEqual(1, Draft(tool).DeletedCount, "Undo Edit brings the edits back, as Revert says");
+        }
+
+        [Test]
         public void EditsOfATreeThatIsAnotherOneNowAreDroppedAndSaid()
         {
             var tool = new PivotTool();
