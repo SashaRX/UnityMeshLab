@@ -153,7 +153,7 @@ namespace SashaRX.UnityMeshLab
         static string Line(LodPipelineOps.LodInfo level)
         {
             int source = level.actualRatio > 0 ? Mathf.RoundToInt(level.simplifiedTris / level.actualRatio) : level.simplifiedTris;
-            return $"{level.meshName}: {source} → {MeshValidation.Plural(level.simplifiedTris, "triangle", "triangles")} ({level.actualRatio:P0})";
+            return $"{level.meshName}: {source} → {MeshValidation.Plural(level.simplifiedTris, "triangle", "triangles")} ({UiNumber.Of(100.0 * level.actualRatio, "0")}%)";
         }
 
         static string Subject(string model) => $"'{model}'";

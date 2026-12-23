@@ -113,6 +113,10 @@ namespace SashaRX.UnityMeshLab.Tests
             writes.prefabs.Add("Assets/A.prefab");
             Assert.AreEqual("Writes 2 FBX files and 1 prefab. No Undo.", writes.Words());
             Assert.AreEqual("1 prefab", writes.BesideTheFbx());
+            // "the import settings of 1 model and 1 prefab" would read as the settings of both.
+            writes.settings.Add("Assets/A.fbx");
+            Assert.AreEqual("Writes 2 FBX files, 1 prefab and the import settings of 1 model. No Undo.", writes.Words());
+            Assert.AreEqual("1 prefab and the import settings of 1 model", writes.BesideTheFbx());
             Assert.AreEqual("repaired and cleaned up, LODs added", writes.FbxChanges("Assets/A.fbx"));
             Assert.AreEqual("Apply would write nothing: errors stop it.", new PrepareWrites { stopped = 1 }.Words());
         }
@@ -182,9 +186,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("Static", PrepareStepWords.Does(prefab, kinds));
                 StringAssert.DoesNotContain("Static", PrepareStepWords.Does(new PrefabStep(), kinds));
             }
-            StringAssert.Contains("no preset", PrepareStepWords.Does(new PresetStep(null), new PrepareTargetKind[0]));
+            StringAssert.Contains("no preset", PrepareStepWords.Does(new PresetStep(null), new[] { PrepareTargetKind.ModelAsset }));
+            StringAssert.DoesNotContain("recipe", PrepareStepWords.Does(new PresetStep(null), new PrepareTargetKind[0]), "nothing selected: no recipe to speak of");
             foreach (var step in new PrepareRecipe { colliderSurfaces = false }.Steps())
                 Assert.IsNotEmpty(PrepareStepWords.Does(step, new PrepareTargetKind[0]), step.Name);
+        }
+
+        [Test]
+        public void ANewProjectsRecipe_HasLodsUv2AndCollisionOff()
+        {
+            // What the tab shows with nothing selected, and what the guide says of it.
+            var off = new PrepareRecipe { colliderSurfaces = false }.Steps().Where(step => step is SkippedStep).Select(step => step.Name);
+            CollectionAssert.AreEqual(new[] { LodStep.StepName, Uv2Step.StepName, CollisionStep.StepName }, off);
+        }
+
+        [Test]
+        public void WhatACheckMeans_IsSaidOnceUnderTheLastOfItsLines()
+        {
+            PrepareLine Warning(string subject, string check) => new PrepareLine(PrepareLevel.Warning, subject, check, "found");
+            var read = PrepareHelp.ByCheck(new[]
+            {
+                new PrepareLine(PrepareLevel.Changed, "'Seat'", "Colliders", "made"),
+                Warning("'Seat_LOD0'", "Missing lightmap UV"), Warning("'Seat_LOD0'", "Tiny faces"),
+                Warning("'Seat_LOD1'", "Missing lightmap UV"), Error("Units", "'Seat'"),
+                new PrepareLine(PrepareLevel.Changed, "'Leg'", "Colliders", "made"),
+            }).Select(row => row.line.subject + " " + row.line.check + (row.last ? ", then its meaning" : "")).ToList();
+
+            CollectionAssert.AreEqual(new[]
+            {
+                "'Seat' Units, then its meaning",
+                "'Seat_LOD0' Missing lightmap UV", "'Seat_LOD1' Missing lightmap UV, then its meaning", "'Seat_LOD0' Tiny faces, then its meaning",
+                "'Seat' Colliders, then its meaning", "'Leg' Colliders, then its meaning",
+            }, read, "the worst first, the lines of one check together, a step's own lines as it wrote them");
         }
 
         [Test]

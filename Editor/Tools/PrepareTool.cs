@@ -55,6 +55,8 @@ namespace SashaRX.UnityMeshLab
             internal int on;
             /// <summary>The recipes of the selection that have it off.</summary>
             internal List<PrepareRecipe> off;
+            /// <summary>With nothing selected: a new project's recipe has it off.</summary>
+            internal bool offAtFirst;
         }
 
         public override string ToolName => "Prepare";
@@ -141,6 +143,7 @@ namespace SashaRX.UnityMeshLab
                     does = PrepareStepWords.Does(on.Count > 0 ? on[0].chain.Steps[i] : step, kinds),
                     on = on.Count,
                     off = selection.Where(s => s.chain.Recipe != null && !s.chain.Recipe.Has(step.Name)).Select(s => s.chain.Recipe).Distinct().ToList(),
+                    offAtFirst = selection.Count == 0 && step is SkippedStep,
                 };
             }).ToList();
         }
@@ -250,6 +253,8 @@ namespace SashaRX.UnityMeshLab
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label(KindName(target.Kind), EditorStyles.miniLabel, GUILayout.Width(UiTheme.RowLabelWidth));
+                // What the lesson waits for: it is about a model's file, and a scene object may be selected instead.
+                if (target.Kind == PrepareTargetKind.ModelAsset) UiLandmarks.MarkLast("FBX", "The row is a model's file.");
                 if (GUILayout.Button(new GUIContent(target.Name, target.Display), EditorStyles.label)) Ping(target);
                 GUILayout.FlexibleSpace();
                 UiStatus.Line(chain.Recipe != null ? UiState.Ok : UiState.Skipped, chain.Recipe != null ? chain.Recipe.name : "no recipe", chain.Match);
@@ -295,7 +300,7 @@ namespace SashaRX.UnityMeshLab
         void DrawStep(int index, StepRow step)
         {
             // Off for every model a recipe takes: a tick would promise a step that does not run.
-            bool offered = selection.Count == 0 || step.on > 0;
+            bool offered = selection.Count == 0 ? !step.offAtFirst : step.on > 0;
             bool ticked = offered && !leftOut.Contains(step.name);
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -303,6 +308,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     bool now = UiFields.Tick($"{index + 1}  {step.name}", step.purpose + "\n\n"
                         + (offered ? "Untick to leave it out of Preview and of the next Apply; it is ticked again after that. The recipe stays as it is."
+                            : step.offAtFirst ? "It is off at first. Once a model is selected, Turn On stands beside it and turns it on in the model's recipe."
                             : withRecipe == 0 ? "It runs once a recipe takes the selection." : "It is off in the recipe."), ticked, UiTheme.CheckNameWidth);
                     if (now != ticked)
                     {
@@ -376,6 +382,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (PreviewHolds) UiStatus.Line(writes.Files ? UiState.Warning : UiState.NotRun, writes.Words());
             else UiStatus.Note("Apply previews first, and asks before it replaces an FBX file.");
+            UiLandmarks.MarkLast("What Apply writes", "What a press on Apply would write, and whether Undo takes it back.");
         }
 
         // ── The runs: the tab's job, a target a step ──

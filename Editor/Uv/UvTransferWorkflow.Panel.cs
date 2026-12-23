@@ -227,7 +227,7 @@ namespace SashaRX.UnityMeshLab
             {
                 foreach (var (go, lodIndex, rendererCount, triangleCount) in cachedSetupDetectedLods)
                     UiStatus.Line(UiState.NotRun,
-                        $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {triangleCount:N0} tris)");
+                        $"LOD{lodIndex}: {go.name}  ({rendererCount} renderer{(rendererCount != 1 ? "s" : "")}, {UiNumber.Count(triangleCount)} tris)");
                 if (!UiActions.Button("Create LODGroup",
                         "Create a LODGroup from these LOD objects, to continue. " + AddLodGroupOptions.SwitchedOffTooltip + "With Undo.",
                         UiRole.Apply, CreateLodGroupBlockedBy)) return;
@@ -440,12 +440,10 @@ namespace SashaRX.UnityMeshLab
             }
             DrawRunResult();
             UiSection.Gap();
-            if (WithoutLodGroup)
-                UiStatus.Line(UiState.Skipped, "No other LODs to check",
-                    "To check the layout itself, show UV1 in the canvas and choose Validation as its fill.");
-            else if (!HasTransferSource())
+            if (!HasTransferSource())
             {
-                if (UiEmptyState.Draw("LOD" + ctx.SourceLodIndex + " has no lightmap UV yet", "Make it on the Setup page first; the other LODs take it from there.",
+                if (UiEmptyState.Draw("LOD" + ctx.SourceLodIndex + " has no lightmap UV yet",
+                        "Make it on the Setup page first" + (NoOtherLods ? "." : "; the other LODs take it from there."),
                         "Go to Setup", "Show the page with the button Make Lightmap UVs."))
                 {
                     tab = Tab.Setup;
@@ -455,8 +453,11 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 UiSection.Draw("Quality", DrawQuality, "How the other LODs took the source LOD's lightmap UV, checked when it was laid on them.");
-                EditorGUILayout.Space(UiTheme.RowGap);
-                DrawTransferAction();
+                if (!NoOtherLods)
+                {
+                    EditorGUILayout.Space(UiTheme.RowGap);
+                    DrawTransferAction();
+                }
             }
             UiSection.Gap();
             UiSection.Draw("Keep it or go back", () =>
@@ -467,25 +468,48 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
+        // No level takes the source LOD's layout: a model without LODs, or a LODGroup of one level.
+        bool NoOtherLods => WithoutLodGroup || ctx.MeshEntries.All(e => e == null || e.lodIndex == ctx.SourceLodIndex);
+
         void DrawQuality()
         {
+            if (NoOtherLods)
+            {
+                UiStatus.Line(UiState.Skipped, "No other LODs to check",
+                    "To check the layout itself, show UV1 in the canvas and choose Validation as its fill.");
+                return;
+            }
             var targets = ctx.MeshEntries.Where(e => e != null && e.include && e.lodIndex != ctx.SourceLodIndex).ToList();
             var verdict = ctx.HasTransfer ? UvTransferQuality.Verdict(targets, ctx.LodsShareLod0Lightmap) : null;
             if (verdict.HasValue) UiStatus.Line(verdict.Value.state, verdict.Value.words);
             else if (ctx.HasTransfer) UiStatus.Line(UiState.NotRun, "Not checked: Reverse UV writes its own report to the Console.");
             else UiStatus.Line(UiState.NotRun, "No new UV2 on the other LODs yet.", "Make Lightmap UVs or " + TransferToLods + " lays it on them and checks it.");
 
-            reportScroll = EditorGUILayout.BeginScrollView(reportScroll, GUILayout.MaxHeight(UiTheme.StackedListHeight));
-            for (int li = 0; li < ctx.LodCount; li++)
-            {
-                if (li == ctx.SourceLodIndex) continue;
-                var entries = ctx.ForLod(li);
-                if (entries.Count == 0) continue;
-                if (!UiSection.Fold(Fold + "Report" + li, "LOD" + li, false, UvTransferQuality.Short(entries, ctx.LodsShareLod0Lightmap))) continue;
-                foreach (var e in entries) DrawQualityRow(e);
-            }
+            reportScroll = EditorGUILayout.BeginScrollView(reportScroll, GUILayout.Height(reportHeight));
+            using (new EditorGUILayout.VerticalScope())
+                for (int li = 0; li < ctx.LodCount; li++)
+                {
+                    if (li == ctx.SourceLodIndex) continue;
+                    var entries = ctx.ForLod(li);
+                    if (entries.Count == 0) continue;
+                    if (!UiSection.Fold(Fold + "Report" + li, "LOD" + li, false, UvTransferQuality.Short(entries, ctx.LodsShareLod0Lightmap))) continue;
+                    foreach (var e in entries) DrawQualityRow(e);
+                }
+            if (Event.current.type == EventType.Repaint) FitReport(GUILayoutUtility.GetLastRect().yMax);
             EditorGUILayout.EndScrollView();
             DrawProblemFilter();
+        }
+
+        // The place of the levels' rows: as tall as they were drawn last, up to the most a stacked list takes. Given only
+        // that most, the layout takes all of it, and two rows stand over an empty box.
+        float reportHeight = UiTheme.StackedListHeight;
+
+        void FitReport(float rows)
+        {
+            float height = Mathf.Min(rows + UiTheme.SectionGap, UiTheme.StackedListHeight);
+            if (Mathf.Approximately(height, reportHeight)) return;
+            reportHeight = height;
+            RequestRepaint?.Invoke();
         }
 
         void DrawQualityRow(MeshEntry e)

@@ -10,7 +10,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class PrepareStepWords
     {
-        /// <summary>What <paramref name="step"/> does to targets of these kinds; with none, as for a model.</summary>
+        /// <summary>What <paramref name="step"/> does to targets of these kinds; with none, what it is for on a model.</summary>
         internal static string Does(IPrepareStep step, IReadOnlyCollection<PrepareTargetKind> kinds)
         {
             bool scene = Only(kinds, PrepareTargetKind.SceneObject), prefab = Only(kinds, PrepareTargetKind.PrefabAsset);
@@ -19,11 +19,12 @@ namespace SashaRX.UnityMeshLab
                 case ValidateStep.StepName: return "checks, changes nothing";
                 case FixStep.StepName: return "repairs and cleans the FBX file";
                 case PresetStep.StepName:
-                    return step is PresetStep preset && !preset.HasPreset ? PresetStep.NoPreset : "sets the FBX's import settings";
+                    // Said of a recipe that takes something: with nothing selected there is no recipe to speak of.
+                    return kinds.Count > 0 && step is PresetStep preset && !preset.HasPreset ? PresetStep.NoPreset : "sets the FBX's import settings";
                 case MaterialStep.StepName: return "connects the project's materials";
-                case LodStep.StepName: return "adds LODs to an FBX without";
+                case LodStep.StepName: return "adds LODs where there are none";
                 case Uv2Step.StepName: return "makes a lightmap UV where none was made";
-                case CollisionStep.StepName: return "adds collision to an FBX without";
+                case CollisionStep.StepName: return "adds collision where there is none";
                 case ColliderStep.StepName: return scene ? "puts colliders on the object" : "puts colliders on the prefab";
                 case PrefabStep.StepName:
                     bool still = step is PrefabStep made && made.MakesStatic;
