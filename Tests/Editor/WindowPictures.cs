@@ -62,6 +62,17 @@ namespace SashaRX.UnityMeshLab.Tests
                 yield return Wait(id == "uv2_transfer" || id == "collision_mesh" ? 6 : 3);
                 yield return Shot("10-" + id);
             }
+            // The same tabs in a narrow window: what is cut off or needs a scroll bar shows here.
+            Try("the narrow window", () => hub.position = new Rect(60, 60, 860, 850));
+            yield return Wait(2);
+            foreach (string id in Tabs)
+            {
+                Try(id, () => Call(hub, "SelectToolById", id));
+                yield return Wait(2);
+                yield return Shot("30-" + id);
+            }
+            Try("the wide window", () => hub.position = new Rect(60, 60, 1360, 850));
+            yield return Wait(2);
             if (typeof(UvToolHub).GetMethod("OpenGuide", Any) != null)
             {
                 Try("the guide", () => { Call(hub, "SelectToolById", "lod_generation"); Call(hub, "OpenGuide", new object[] { null }); });
