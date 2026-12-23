@@ -363,9 +363,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (Context?.LodGroup == null) return null;
                 string reduced = sourceReduced ? $" LOD{Context.SourceLodIndex}'s full mesh in the file is replaced by the reduced one." : "";
+                string others = MadeWithOthers ? " The levels were made with other settings than the tab has now." : "";
                 return holdsGenerated
-                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere +
-                      (MadeWithOthers ? " The levels were made with other settings than the tab has now." : "") + reduced
+                    ? "Saves the generated levels and what else is on this model's meshes into its FBX. " + HeldElsewhere + others + reduced
                     : "Saves what is on this model's meshes into its FBX. " + HeldElsewhere +
                       " The previewed levels are not among them until Generate puts them into the LODGroup." + reduced;
             }
@@ -1024,12 +1024,12 @@ namespace SashaRX.UnityMeshLab
                 && !Same(SettingsNow(baselineStartLod), lastRun.settings);
         }
 
-        // Read on every layout event: no enumerator, nothing allocated.
+        // Read on every layout event: no enumerator, nothing allocated. By their bits: a setting is the one it was or it is not.
         static bool Same(List<float> now, float[] then)
         {
             if (now.Count != then.Length) return false;
             for (int i = 0; i < then.Length; i++)
-                if (!now[i].Equals(then[i])) return false;
+                if (BitConverter.SingleToInt32Bits(now[i]) != BitConverter.SingleToInt32Bits(then[i])) return false;
             return true;
         }
 
