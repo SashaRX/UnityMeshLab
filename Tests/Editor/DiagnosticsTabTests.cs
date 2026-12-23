@@ -104,6 +104,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.Error, TransferBenchmarkCommands.Told(Of(2, false, false, "It broke")).state);
         }
 
+        [Test]
+        public void ABenchmarkNamesTheShownModelsItLeftWithTheirImportSettingsOff()
+        {
+            Assert.IsEmpty(DiagnosticsTool.KeptOffWords(Array.Empty<string>()));
+            Assert.AreEqual(" Crate.fbx is shown in Mesh Lab and keeps its import settings off: Put Import Settings Back in UV2 Transfer turns them on again.",
+                DiagnosticsTool.KeptOffWords(new[] { "Assets/Props/Crate.fbx" }));
+            StringAssert.StartsWith(" Crate.fbx, Lid.fbx are shown", DiagnosticsTool.KeptOffWords(new[] { "Assets/Crate.fbx", "Assets/Lid.fbx" }));
+        }
+
         // ── The benchmark's own bench ──
 
         // The fields of the context that are the model shown, how it is shown, or what was worked out from it.

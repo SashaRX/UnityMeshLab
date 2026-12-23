@@ -283,8 +283,8 @@ namespace SashaRX.UnityMeshLab
                 }
 
                 if (UiActions.Row("↻", ctx.RepackPerMesh
-                            ? "Redo '" + key + "': make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
-                            : "Redo '" + key + "'. It shares one layout with the other meshes, so it asks whether to make them all again.",
+                            ? RedoWords(key) + ": make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
+                            : RedoWords(key) + ". It shares one layout with the other meshes, so it asks whether to make them all again.",
                         UiTheme.RowIconButtonWidth, UiRole.Neutral, RedoBlockedBy(part)))
                     RedoMesh(key);
 
@@ -306,15 +306,17 @@ namespace SashaRX.UnityMeshLab
                 foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
         }
 
+        static string RedoWords(string key) => "Redo '" + key + "'";
+
         void RedoMesh(string key)
         {
             if (ctx.RepackPerMesh)
             {
-                FireAndForget(() => ExecRegenerateMeshPartAsync(key), "Redo '" + key + "'");
+                FireAndForget(() => ExecRegenerateMeshPartAsync(key), RedoWords(key));
                 return;
             }
             bool all = TickedOnly == null;
-            if (UiDialogs.Ask("Redo '" + key + "'", "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
+            if (UiDialogs.Ask(RedoWords(key), "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
                     + "Make the lightmap UVs of " + (all ? "the whole model" : "every ticked mesh") + " again?\n\n"
                     + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once.",
                     all ? "Redo the Whole Model" : "Redo the Ticked Meshes", CancelButton))
@@ -369,22 +371,35 @@ namespace SashaRX.UnityMeshLab
             return parts.Where(p => p.entries.Any(e => e.include)).Select(p => p.key).ToList();
         }
 
-        List<string> TickedOnly => ctx?.MeshEntries == null ? null
-            : TickedOnlyKeys(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+        /// <summary>
+        /// The one mesh of a model whose LODs are not all ticked, when one left out holds a new UV2: a run over that mesh
+        /// takes its ticked LODs only, and a full run would drop what the other one holds. Null otherwise.
+        /// </summary>
+        internal static List<string> OneMeshKeepingLods(IEnumerable<MeshEntry> entries)
+        {
+            var parts = MeshParts(entries);
+            return parts.Count == 1 && parts[0].entries.Any(e => !e.include && e.HasNewUv2) ? new List<string> { parts[0].key } : null;
+        }
+
+        List<string> TickedOnly => ctx?.MeshEntries == null ? null : TickedOnlyKeys(ShownEntries);
+
+        IEnumerable<MeshEntry> ShownEntries => ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null);
 
         // Why the last run over some meshes did not start, shown under the run button until the next run.
         string partialRunRefused;
 
         /// <summary>
         /// Make Lightmap UVs: every mesh, or with some meshes unticked in the list only the ticked ones, the
-        /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take).
+        /// others keeping the UV2 they have (a run never rewinds or clears a mesh it does not take). The LODs of a model
+        /// of one mesh likewise.
         /// </summary>
         Task ExecRunPipelineAsync()
         {
             ForgetRunProblems();
             var keys = TickedOnly;
-            if (keys == null) return ExecFullPipelineAsync();
-            return ExecMeshPartsAsync(keys, keys.Count + " ticked meshes");
+            if (keys != null) return ExecMeshPartsAsync(keys, keys.Count + " ticked meshes");
+            keys = ctx?.MeshEntries == null ? null : OneMeshKeepingLods(ShownEntries);
+            return keys == null ? ExecFullPipelineAsync() : ExecMeshPartsAsync(keys, "The ticked LODs");
         }
 
         // The full pipeline over the meshes partKeys (their LODs, the copies of one FBX mesh among them),
@@ -411,7 +426,7 @@ namespace SashaRX.UnityMeshLab
                 if (othersHaveResults)
                 {
                     partialRunRefused = "Not run. The model must first be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off, "
-                        + "and that drops the UV2 of the other meshes too. Tick every mesh and make the lightmap UVs once; then redo single meshes.";
+                        + "and that drops the UV2 of the other meshes too. Tick every mesh with all its LODs and make the lightmap UVs once; then redo single meshes.";
                     UvtLog.Warn($"[Pipeline] {what}: " + partialRunRefused);
                     RequestRepaint?.Invoke();
                     return;

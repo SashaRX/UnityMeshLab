@@ -142,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             "under the picked one, at the same place, with its materials, UVs, normals and colours. The picked node stays, without a mesh.\n\n" +
             "Scenes and prefabs that use the node's mesh themselves are named in the result. Undo does not take the file back (Show Backup).";
 
-        string SplitProblem(PivotHierarchyDraft.Item item)
+        static string SplitProblem(PivotHierarchyDraft.Item item)
             => item.source < 0 || !item.hasMesh ? $"'{Short(item.name)}' shows no mesh: click a node that does"
                 : item.source == 0 ? RootMeshProblem : null;
 

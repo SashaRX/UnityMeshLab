@@ -255,6 +255,20 @@ That is all.
         }
 
         [Test]
+        public void ThePageUnderItsLessonsButtonDoesNotSendToTheLessonAgain()
+        {
+            const string text = "<!-- page tab=cleanup order=20 -->\n# Cleanup: check\n\nWhat it does.\n\n"
+                + "First time here? Take the lesson [Check a model](lessons/cleanup.md).\n\n## Then\n\nAlso in [Check a model](lessons/cleanup.md).\n";
+            var page = GuidePage.Parse("cleanup", text);
+            var shown = page.UnderItsLesson("lessons/cleanup");
+            Assert.AreEqual(page.Blocks.Count - 1, shown.Count, "The line over the first heading is the button's work here");
+            Assert.AreEqual(1, shown.Count(block => block.Links != null), "A link further down stays");
+            Assert.AreSame(shown, page.UnderItsLesson("lessons/cleanup"), "The same blocks every frame: the page is laid out once");
+            var other = GuidePage.Parse("cleanup", text);
+            Assert.AreEqual(other.Blocks.Count, other.UnderItsLesson("lessons/first-steps").Count);
+        }
+
+        [Test]
         public void TheButtonOnARowIsTakenBeforeTheRow()
         {
             var marks = new[] { new UiLandmark("Row", null, new Rect(0, 0, 200, 20)), new UiLandmark("Fix", null, new Rect(150, 0, 40, 20)) };

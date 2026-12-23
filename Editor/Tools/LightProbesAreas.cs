@@ -130,6 +130,11 @@ namespace SashaRX.UnityMeshLab
         bool AreaScopeReady => areaScope != null && areaScopeVersion >= 0 && areas != null && areaScopeVersion == areas.version
             && areasScene == SceneManager.GetActiveScene() && !areaScopeQueued;
 
+        // The areas and the rooms of the list as they are now, or read by the job that read the areas: asking for either walks no
+        // scene. The tab opened again, or a change of the hierarchy while it is shown, asks for a new read.
+        bool RoomsRead => AreaScopeReady && !areaScopeStale && (zones != null ? !zonesStale && zonesScene == areasScene
+            : zoneRead != null && ReferenceEquals(zoneRead.scope, areaScope) && zoneRead.scene == areasScene);
+
         // The read in flight (a job of the tab) until it is over; one of them whose answer is not taken (dropped for another
         // read, the tab left, the areas forgotten); the areas a read the user cancelled was of.
         UiJob areaScopeJob, areaScopeDropped;

@@ -20,6 +20,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/VisibilityTurnedOff.cs",
             "Editor/Tools/VisibilityExport.cs",
             "Editor/Tools/CollisionMeshTool.cs",
+            "Editor/Tools/CollisionMeshTool.Batch.cs",
             "Editor/Tools/CollisionMeshTool.Parts.cs",
             "Editor/Tools/CollisionMeshTool.Preview.cs",
             "Editor/Tools/CollisionMeshTool.Result.cs",
@@ -47,6 +48,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesSight.cs",
             "Editor/Tools/LightProbesShown.cs",
             "Editor/Tools/LightProbesPipeline.cs",
+            "Editor/Tools/LightProbesFoundRooms.cs",
+            "Editor/Tools/LightProbesRefine.cs",
             // Prepare, every file of the tab, and the Project Settings page with its recipes.
             "Editor/Tools/PrepareTool.cs",
             "Editor/Tools/PrepareTool.Results.cs",

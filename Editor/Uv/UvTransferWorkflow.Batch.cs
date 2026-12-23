@@ -1,10 +1,10 @@
 // UvTransferWorkflow.Batch.cs — a model's lightmap UV made with no tab shown: what the Prepare chain's UV2 step runs
 // (Editor/Prepare/Uv2Step.cs).
 //
-// It is UV2 Transfer's own Full Pipeline and its own Apply UV2, not a second packer: an instance of the model in a
+// It is UV2 Transfer's own full pipeline (Make Lightmap UVs) and its own save into the FBX, not a second packer: an instance of the model in a
 // preview scene of its own (no scene of the user's is touched), a workflow over it that no window shows, with the
 // settings saved with the model when it has them (else the tab's defaults), then the pipeline (analyze, weld,
-// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and Apply UV2, which
+// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and ApplyUv2ToFbx, which
 // stores the new UV2 for the model's import and reimports it.
 //
 // In the steps of a job (sliced) the pipeline runs as the tab's Run Full Pipeline runs it: its packs and transfers
