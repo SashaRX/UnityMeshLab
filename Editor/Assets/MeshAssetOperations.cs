@@ -81,8 +81,7 @@ namespace SashaRX.UnityMeshLab
             {
                 UvtLog.Warn("[Apply] Not applied: " + string.Join(", ", unstored) +
                     (unstored.Count == 1 ? " is" : " are") + " not from a model file, so the new UV2 cannot be stored there " +
-                    "and would be lost after the write. Turn " + (unstored.Count == 1 ? "it" : "them") +
-                    " off in the list of meshes and save again.");
+                    "and would be lost after the write. Untick " + (unstored.Count == 1 ? "it" : "them") + ", then save again.");
                 return;
             }
             RestoreAllPreviews();
@@ -122,18 +121,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The included meshes with a result Apply cannot store (a mesh with no file, a .asset mesh), and
-        // whether it stores any: one from a model file. UV2 Transfer says it at its button.
+        // whether it stores any: one from a model file. UV2 Transfer says it at its button. One not ticked is let go
+        // by the user's own hand: it holds nothing back here, and Apply names it in the log.
         internal List<string> ResultsApplyCannotStore(out bool writesAny)
         {
             var names = new List<string>();
             writesAny = false;
             foreach (var e in ctx.MeshEntries)
             {
-                if (!e.include || GetResultMesh(e) == null) continue;
+                if (!e.TakenBySave || GetResultMesh(e) == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string path = pathMesh ? AssetDatabase.GetAssetPath(pathMesh) : null;
                 if (!string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter) writesAny = true;
-                else names.Add("'" + (e.renderer ? e.renderer.name : pathMesh ? pathMesh.name : "?") + "'");
+                else if (e.include) names.Add("'" + (e.renderer ? e.renderer.name : pathMesh ? pathMesh.name : "?") + "'");
             }
             return names;
         }
@@ -143,7 +143,7 @@ namespace SashaRX.UnityMeshLab
             var fbxPathSet = new HashSet<string>();
             foreach (var e in ctx.MeshEntries)
             {
-                if (!e.include) continue;
+                if (!e.TakenBySave) continue;
                 Mesh m = e.fbxMesh ?? e.originalMesh;
                 if (m == null) continue;
                 string p = AssetDatabase.GetAssetPath(m);
@@ -158,7 +158,7 @@ namespace SashaRX.UnityMeshLab
             var fbxGroups = new Dictionary<string, List<MeshUv2Entry>>();
             foreach (var e in ctx.MeshEntries)
             {
-                if (!e.include) continue;
+                if (!e.TakenBySave) continue;
                 Mesh resultMesh = GetResultMesh(e);
                 if (resultMesh == null) continue;
 
@@ -640,7 +640,7 @@ namespace SashaRX.UnityMeshLab
         bool SaveToolFile(ToolSaveFile file)
         {
             if (InputsGone(file.source, file.group)) return false;
-            var copies = file.group.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+            var copies = SavedCopies(file.group);
             bool sourceSave = string.IsNullOrEmpty(file.output) || string.Equals(file.output, file.source, StringComparison.OrdinalIgnoreCase);
             var bindings = sourceSave ? FbxExport.CaptureSceneMeshReferences(file.source,
                 file.collision == null ? copies : Array.Empty<MeshEntry>()) : null;
@@ -955,7 +955,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (sourceFbxPath, outputFbxPath, group) = chosen[i];
                 if (InputsGone(sourceFbxPath, group)) return false;
-                var entries = group.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+                var entries = SavedCopies(group);
                 RestoreAllPreviews();
                 if (ExportFbxIsolatedCore(sourceFbxPath, entries, intent, outputFbxPath)) return true;
                 MarkUnsaved(group);
@@ -1460,6 +1460,17 @@ namespace SashaRX.UnityMeshLab
 
         static Mesh WorkingMesh(MeshEntry e) => e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh;
 
+        /// <summary>
+        /// The entries of one file's save, each a copy with its result as its mesh. The group has decided what is saved: a
+        /// mesh in it for the result it holds, though not ticked, is written like the others.
+        /// </summary>
+        internal static List<MeshEntry> SavedCopies(IEnumerable<(MeshEntry entry, Mesh resultMesh)> group) => group.Select(p =>
+        {
+            var copy = p.entry.PreviewCopy(p.resultMesh);
+            copy.include = true;
+            return copy;
+        }).ToList();
+
         // After a source re-save the working copies are in the file, and the refresh that
         // follows drops the entries holding them: give the renderers their baseline meshes
         // back and free the copies instead of leaking them. A scene edit is a baseline, not a
@@ -1789,7 +1800,7 @@ namespace SashaRX.UnityMeshLab
                     structureWords = structure ? FbxSaveChanges.Of(plan, FbxExportIntent.None) : null;
                     // The channel step leaves out the meshes the structure step writes whole.
                     wholeMeshes = structure ? plan.WholeMeshNames() : null;
-                    entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+                    entries = SavedCopies(kv.Value);
                 }
                 // A file that cannot be read here goes on to the save, which reports why.
                 catch (Exception) { continue; }
@@ -1981,7 +1992,7 @@ namespace SashaRX.UnityMeshLab
                 FbxSavePhases.Mark("project files");
                 if (InputsGone(sourceFbxPath, kv.Value)) yield break;
             }
-            var entries = kv.Value.Select(p => p.entry.PreviewCopy(p.resultMesh)).ToList();
+            var entries = SavedCopies(kv.Value);
             RestoreAllPreviews();
             // The source's persistent sidecar, or a variant's written into the project that
             // may already have one of its own.

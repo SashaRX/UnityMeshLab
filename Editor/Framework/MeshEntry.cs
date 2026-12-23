@@ -111,6 +111,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Experimental reverse atlas ancestry, valid for the current result only.</summary>
         internal string reverseTransferJson;
 
+        /// <summary>The entry holds a new UV2 no file has yet: packed, or from the source LOD.</summary>
+        internal bool HasNewUv2 => repackedMesh != null || transferredMesh != null;
+
+        /// <summary>
+        /// Whether a save of the model takes this mesh: it is ticked, or it holds something no file has yet. A save ends
+        /// by releasing every working mesh, so a result left out of it because its mesh was unticked after it was made
+        /// would be lost with nobody told.
+        /// </summary>
+        internal bool TakenBySave => include || HasNewUv2 || writtenChannels != FbxExportIntent.None;
+
         /// <summary>Intermediate transfer solver state. Set during Transfer, cleared on reset.</summary>
         public TargetTransferState transferState;
 
