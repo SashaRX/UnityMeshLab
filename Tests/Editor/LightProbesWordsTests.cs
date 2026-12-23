@@ -130,6 +130,14 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AResultNotTakenSaysEverythingThatDropsIt()
+        {
+            string words = LightProbesNext.Words(LightProbesNext.Kind.Take, new LightProbesNext.Facts());
+            foreach (string end in new[] { "the window closes", "another scene is opened", "Play starts", "scripts compile" })
+                StringAssert.Contains(end, words);
+        }
+
+        [Test]
         public void WithNoRoomNamePrefixNoNameIsShown()
         {
             Assert.AreEqual(" (Area_*)", LightProbesTool.ByPrefix("Area_"));

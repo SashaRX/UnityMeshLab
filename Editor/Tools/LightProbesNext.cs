@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab
                 case Kind.Calculate:
                     return facts.stale ? "Next: Calculate again, the scene changed since the result."
                         : "Next: Calculate. The areas of step 1 are optional: without them the whole scene is taken.";
-                case Kind.Take: return "Next: Take Result puts the calculated probes into the draft. Until then they are not kept: they go when the window closes or scripts compile.";
+                case Kind.Take: return "Next: Take Result puts the calculated probes into the draft. Until then they are not kept: they go when the window closes, another scene is opened, Play starts or scripts compile.";
                 case Kind.Write: return "Next: write the draft to a Light Probe Group (step 3). Until then the scene has none of it.";
                 case Kind.Bake: return "Next: save the scene (Ctrl+S) and bake the lighting (Window > Rendering > Lighting), then check it in After a Bake.";
                 case Kind.Check:
