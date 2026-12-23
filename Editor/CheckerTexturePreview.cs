@@ -1,6 +1,6 @@
 // CheckerTexturePreview.cs — Procedural checker texture with cell labels + 3D preview.
 // Generates a colored 8×8 grid with alphanumeric labels (A1, B2 ...) to verify
-// UV2 mapping on 3D models. Applies via the CheckerUV2 shader using TEXCOORD2.
+// a UV channel on 3D models. Applies via the CheckerUV2 shader, which takes the channel to show as a setting.
 // Temporarily swaps both materials AND meshes (to inject UV2 working copies),
 // restoring everything on disable.
 
@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
             if (ShellColorModelPreview.IsActive)
                 ShellColorModelPreview.Restore();
 
-            // Prefab Builder preview is per-tool instance — static guard.
+            // LOD Setup preview is per-tool instance — static guard.
             PrefabBuilderPreview.RestoreIfActive();
 
             // Lightmap preview is per-window instance — find open Mesh Lab windows and restore.
@@ -225,8 +225,13 @@ namespace SashaRX.UnityMeshLab
     public static class CheckerTexturePreview
     {
         // ── Shader name constants for preview material detection ──
-        internal const string ToolShaderPrefix = "Hidden/UnityMeshLab/";
+        const string ToolShaderPrefix = "Hidden/UnityMeshLab/", PreviewShaderPrefix = "Hidden/MeshLab/";
         internal const string VertexColorShader = "Hidden/Internal-Colored";
+
+        /// <summary>Whether the shader is one of the tool's own hidden ones: never a material of the user's.</summary>
+        internal static bool IsToolShader(string shaderName) => !string.IsNullOrEmpty(shaderName)
+            && (shaderName.StartsWith(ToolShaderPrefix, System.StringComparison.OrdinalIgnoreCase)
+                || shaderName.StartsWith(PreviewShaderPrefix, System.StringComparison.OrdinalIgnoreCase));
 
         /// <summary>
         /// Returns true if the shader name belongs to a preview material
@@ -236,8 +241,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool IsPreviewShader(string shaderName)
         {
             if (string.IsNullOrEmpty(shaderName)) return false;
-            return shaderName.Equals(VertexColorShader, System.StringComparison.OrdinalIgnoreCase)
-                || shaderName.StartsWith(ToolShaderPrefix, System.StringComparison.OrdinalIgnoreCase);
+            return shaderName.Equals(VertexColorShader, System.StringComparison.OrdinalIgnoreCase) || IsToolShader(shaderName);
         }
 
         /// <summary>

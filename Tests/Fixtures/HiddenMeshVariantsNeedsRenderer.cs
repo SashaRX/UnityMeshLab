@@ -1,4 +1,4 @@
-// A script that cannot be without its renderer, for Remove Never Seen's tests: Unity refuses to destroy the renderer
+// A script that cannot be without its renderer, for the tests of Make Prefabs Without Them: Unity refuses to destroy the renderer
 // beside it. Outside the editor tests' assembly, and in a file of its own name, so the script is saved with a prefab.
 using UnityEngine;
 

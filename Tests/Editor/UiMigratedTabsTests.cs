@@ -15,11 +15,19 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly string[] Migrated =
         {
             "Editor/Tools/VisibilityTool.cs",
+            "Editor/Tools/VisibilityTool.Actions.cs",
+            "Editor/Tools/VisibilityTool.Kept.cs",
             "Editor/Tools/VisibilityTurnedOff.cs",
             "Editor/Tools/VisibilityExport.cs",
             "Editor/Tools/CollisionMeshTool.cs",
+            "Editor/Tools/CollisionMeshTool.Batch.cs",
             "Editor/Tools/CollisionMeshTool.Parts.cs",
             "Editor/Tools/CollisionMeshTool.Preview.cs",
+            "Editor/Tools/CollisionMeshTool.Result.cs",
+            "Editor/Tools/CollisionMeshTool.Scene.cs",
+            "Editor/Tools/CollisionMeshTool.Settings.cs",
+            "Editor/Tools/CollisionMeshToolPlans.cs",
+            "Editor/Tools/CollisionMeshToolState.cs",
             // Light Probes, every file of the tab.
             "Editor/Tools/LightProbesTool.cs",
             "Editor/Tools/LightProbesLayout.cs",
@@ -38,35 +46,65 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/LightProbesOverlay.cs",
             "Editor/Tools/LightProbesStructure.cs",
             "Editor/Tools/LightProbesSight.cs",
+            "Editor/Tools/LightProbesShown.cs",
+            "Editor/Tools/LightProbesPipeline.cs",
+            "Editor/Tools/LightProbesFoundRooms.cs",
+            "Editor/Tools/LightProbesRefine.cs",
+            // Prepare, every file of the tab, and the Project Settings page with its recipes.
             "Editor/Tools/PrepareTool.cs",
+            "Editor/Tools/PrepareTool.Results.cs",
+            "Editor/Tools/PrepareTool.Finding.cs",
+            "Editor/Tools/PrepareTool.Validate.cs",
+            "Editor/Settings/MeshLabProjectSettingsPage.cs",
+            "Editor/Settings/MeshLabProjectSettingsPage.Recipes.cs",
             "Editor/Tools/VertexColorBakingTool.cs",
             "Editor/Tools/VertexColorBakingTool.Layers.cs",
+            "Editor/Tools/VertexColorBakingTool.Keep.cs",
+            "Editor/Tools/VertexColorBakingTool.Save.cs",
             "Editor/Tools/TextureAoBakePanel.cs",
             "Editor/Tools/LodGenerationTool.cs",
             "Editor/Tools/LodGenerationTool.Preview.cs",
             "Editor/Tools/PivotTool.cs",
             "Editor/Tools/PivotTool.Elements.cs",
+            "Editor/Tools/PivotTool.Meshes.cs",
+            "Editor/Tools/PivotTool.Tree.cs",
             "Editor/Tools/FoliageNormalsTool.cs",
+            "Editor/Tools/FoliageNormalsTool.Sidebar.cs",
             "Editor/Tools/RemeshBakeTool.cs",
+            "Editor/Tools/RemeshBakeTool.Stages.cs",
+            "Editor/Tools/RemeshBakeTool.Result.cs",
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
             "Editor/Textures/TextureChannelPackerPanel.cs",
             // UV2 Transfer: the sidebar of the shared UV workflow (its canvas and Scene view drawing stay in UvTransferWorkflow.cs).
             "Editor/Uv/UvTransferWorkflow.Panel.cs",
+            "Editor/Uv/UvTransferWorkflow.Stages.cs",
+            "Editor/Uv/UvTransferWorkflow.Result.cs",
+            "Editor/Uv/UvTransferWorkflow.Settings.cs",
             // UV2 Transfer: the Setup list of a model's meshes (switches, All / None, one mesh again).
             "Editor/Uv/UvTransferWorkflow.MeshParts.cs",
+            // Remove Saved UV2: the one question of the tab's button and the canvas's.
+            "Editor/Uv/SavedUv2Removal.cs",
             // Cleanup, every file of the tab.
             "Editor/Tools/CleanupTool.cs",
+            "Editor/Tools/CleanupTool.FbxFile.cs",
+            "Editor/Tools/CleanupTool.Findings.cs",
             "Editor/Tools/CleanupTool.Levels.cs",
             "Editor/Tools/CleanupTool.MaterialReplace.cs",
             "Editor/Tools/CleanupTool.MeshChecks.cs",
             "Editor/Tools/CleanupTool.MeshDefects.cs",
+            "Editor/Tools/CleanupTool.SkinnedMeshes.cs",
             "Editor/Tools/CleanupTool.WithoutLodGroup.cs",
             // The question before a save overwrites FBX files.
             "Editor/Assets/FbxOverwritePrompt.cs",
-            // Prefab Builder.
+            // The FBX files of a group of models, each with its tick, in Hierarchy Mode.
+            "Editor/Framework/FbxSaveSelection.cs",
+            // LOD Setup.
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",
+            "Editor/Tools/PrefabBuilderTool.WithoutLodGroup.cs",
+            // Diagnostics.
+            "Editor/Tools/DiagnosticsTool.cs",
             // The Start tab, and the guide beside every tab.
             "Editor/Tools/StartTool.cs",
             "Editor/Guide/GuidePane.cs",

@@ -221,7 +221,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(0, 2, "2 observations")]
         [TestCase(2, 1, "2 errors, 1 observation")]
         public void HeadersCountErrorsAndObservationsApart(int errors, int observations, string expected)
-            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private).Invoke(null, new object[] { errors, observations }));
+            => Assert.AreEqual(expected, typeof(CleanupTool).GetMethod("Counted", Private, null, new[] { typeof(int), typeof(int) }, null).Invoke(null, new object[] { errors, observations }));
 
         [Test]
         public void ShowDrawsTheFlippedFaceAndTheOpenEdges()
@@ -277,6 +277,35 @@ namespace SashaRX.UnityMeshLab.Tests
             var checks = Array.CreateInstance(CheckType, rows.Length);
             for (int i = 0; i < rows.Length; i++) checks.SetValue(Check(rows[i]), i);
             return checks;
+        }
+
+        // Only meshes without bones are read (UvToolContext.MeshEntries): OK would promise a check nobody made.
+        [Test]
+        public void OnACharacterARowSaysThatNothingWasRead()
+        {
+            var body = new Mesh { name = "Body", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 2, 1 } };
+            owned.Add(body);
+            go = new GameObject("Soldier");
+            owned.Add(go);
+            var skin = new GameObject("Body").AddComponent<SkinnedMeshRenderer>();
+            skin.transform.SetParent(go.transform, false);
+            skin.sharedMesh = body;
+            var lodGroup = go.AddComponent<LODGroup>();
+            lodGroup.SetLODs(new[] { new LOD(.01f, new Renderer[] { skin }) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(lodGroup);
+            tool = new CleanupTool();
+            tool.OnActivate(ctx, null);
+
+            Run("BoneWeights", false);
+
+            var row = tool.MeshRow(CleanupTool.MeshCheck.BoneWeights);
+            Assert.AreEqual(UiState.Skipped, UiCheckRow.State(row));
+            Assert.AreEqual("nothing read: skinned meshes", UiCheckRow.StatusText(row));
+
+            skin.sharedMesh = null;
+            ctx.Refresh(lodGroup);
+            Assert.AreEqual("nothing read: empty levels", tool.NothingRead);
         }
     }
 }

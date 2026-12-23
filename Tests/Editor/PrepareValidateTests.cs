@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var plan = PrepareRunner.Preview(target, steps);
             var result = PrepareRunner.Apply(target, steps);
 
-            Assert.IsTrue(plan.BlocksApply, "Seat has no UV0, lightmap UV or tangents: " + plan);
+            Assert.IsTrue(plan.BlocksApply, "Seat has no UV0 or tangents: " + plan);
             Assert.IsFalse(result.Applied, result.ToString());
             StringAssert.Contains(ValidateStep.StepName, result.Refused);
             Assert.IsNull(root.transform.Find("Seat_COL").GetComponent<MeshCollider>(), "the Colliders step did not run");
@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(4, lines.Count, string.Join("\n", lines));
             StringAssert.StartsWith("Geometry: finite values, degenerate faces (error); unused vertices", lines[0]);
-            Assert.AreEqual("Channels: has UV0, UV1 (lightmap), normals, lightmap UV inside [0,1] (error)", lines[1]);
+            Assert.AreEqual("Channels: has UV0, normals, lightmap UV inside [0,1] (error); has a lightmap UV (warning)", lines[1]);
             StringAssert.DoesNotContain("smoothing groups", lines[2]);
             StringAssert.Contains("units", lines[2]);
 

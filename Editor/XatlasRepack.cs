@@ -1131,7 +1131,7 @@ namespace SashaRX.UnityMeshLab
             if (UvProgress.CancelRequested) return Task.FromResult(false);
             var wait = new NativePackWait(Task.Run(nativePack), shellCount, internalRes);
             // Keep the phase string compact — the strip already shows the
-            // outer operation title ("Repack" / "Run Full Pipeline"). Detail
+            // outer operation title ("Repack Islands" / "Make Lightmap UVs"). Detail
             // carries the live metrics (shells, elapsed).
             UvProgress.SetPhase("xatlas pack", fraction: -1f);
 
@@ -2111,7 +2111,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Async variant: the main thread is free during the whole pack, not only xatlas's native pack. The meshes
         /// are read on the main thread and their UV2 set there; the shells, ARAP, the density passes and reading the
-        /// atlas back run on a worker, so Run Full Pipeline holds the editor only for the reads.
+        /// atlas back run on a worker, so Make Lightmap UVs holds the editor only for the reads.
         /// </summary>
         public static Task<RepackResult[]> RepackMultiAsync(Mesh[] meshes, RepackOptions opts)
             => RepackMultiCore(meshes, opts, RunPackCancelableAsyncDelegate, onWorker: true);

@@ -22,11 +22,11 @@ namespace SashaRX.UnityMeshLab
             catch (Exception ex)
             {
                 // The check did not run: say so, as the smoothing check does for a file it cannot read.
-                report.Add(PrepareLevel.Warning, fbxPath, "Concave faces", $"the file's polygons could not be read: {ex.Message}");
+                report.Add(PrepareLevel.Warning, fbxPath, ModelRequirements.ConcaveFacesCheck, $"the file's polygons could not be read: {ex.Message}");
                 return;
             }
             foreach (var mesh in concave)
-                report.Add(requirements.concaveFaces, $"'{mesh.Key}'", "Concave faces",
+                report.Add(requirements.concaveFaces, $"'{mesh.Key}'", ModelRequirements.ConcaveFacesCheck,
                     $"{MeshValidation.Plural(mesh.Value, "concave polygon", "concave polygons")} in the FBX; they triangulate unevenly");
         }
 

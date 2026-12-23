@@ -29,9 +29,12 @@ namespace SashaRX.UnityMeshLab
         static UiState LevelOf(ColliderIssue.Kind kind) => Level(kind == ColliderIssue.Kind.RendererActive);
 
         // An empty slot or a tool's preview material left on the model shows wrong in the game; a
-        // LOD with its own material, a spare slot or a material in two slots may be meant.
-        static UiState LevelOf(MaterialIssue.Kind kind) => Level(kind == MaterialIssue.Kind.NullSlot
-            || kind == MaterialIssue.Kind.HiddenShader || kind == MaterialIssue.Kind.ImporterRemap);
+        // LOD with its own material, a spare slot or a material in two slots may be meant. A default
+        // name in the file is an error while the import has no other material for it (current: the
+        // one it shows, remapSourceName: the name in the file).
+        internal static UiState LevelOf(MaterialIssue issue) => Level(issue.kind == MaterialIssue.Kind.NullSlot
+            || issue.kind == MaterialIssue.Kind.HiddenShader
+            || issue.kind == MaterialIssue.Kind.ImporterRemap && (issue.current == null || issue.current.name == issue.remapSourceName));
 
         static UiState LevelOf(MeshHygieneUtility.ImportSettingsIssue issue) => Level(issue.isHardIssue);
 
@@ -63,11 +66,12 @@ namespace SashaRX.UnityMeshLab
 
         (int errors, int observations) MaterialCounts()
         {
-            int errors = materialIssues?.Count(i => LevelOf(i.kind) == UiState.Error) ?? 0;
+            int errors = materialIssues?.Count(i => LevelOf(i) == UiState.Error) ?? 0;
             return (errors, (materialIssues?.Count ?? 0) - errors);
         }
 
-        // The rows of the Mesh check table with findings, by level; Split / Merge candidates are observations.
+        // The rows of the Mesh check table with findings, by level. What Split and Merge may take is no finding: they
+        // are offers, on a sound model too.
         (int errors, int observations) MeshCounts()
         {
             int errors = 0, observations = 0;
@@ -77,18 +81,20 @@ namespace SashaRX.UnityMeshLab
                     if (StateOf(check) == CheckState.NotChecked || !HasIssues(check)) continue;
                     if (RowLevel(check) == UiState.Error) errors++; else observations++;
                 }
-            observations += (splitCandidates?.Count(s => s.include) ?? 0) + (mergeCandidates?.Count(g => g.include) ?? 0);
             return (errors, observations);
         }
 
-        (int errors, int observations) ImportCounts()
-        {
-            int errors = importIssues?.Count(i => i.isHardIssue) ?? 0;
-            return (errors, (importIssues?.Count ?? 0) - errors);
-        }
+        // Unity's own defaults on a model without lightmap UVs of the tool are no finding (ImportRow).
+        (int errors, int observations) ImportCounts() => (importIssues?.Count(i => i.isHardIssue) ?? 0, 0);
 
-        /// <summary>A group's closed header: what its checks found, by level, or "not checked" before any ran.</summary>
-        static string Summary(bool scanned, (int errors, int observations) counts)
-            => scanned ? Counted(counts.errors, counts.observations) : UiCheckRow.NotCheckedWords;
+        /// <summary>
+        /// A group's closed header: what its checks found, by level, or "not checked" before any ran, or "nothing read" when
+        /// the model has nothing for them (<paramref name="nothingRead"/>, <see cref="NothingRead"/>).
+        /// </summary>
+        static string Summary(bool scanned, (int errors, int observations) counts, string nothingRead = null)
+        {
+            if (!scanned) return UiCheckRow.NotCheckedWords;
+            return nothingRead != null ? UiCheckRow.NothingReadWords : Counted(counts.errors, counts.observations);
+        }
     }
 }

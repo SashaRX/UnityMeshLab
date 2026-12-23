@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
         float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
 
         // ── Layout ──
-        float sideW = 300f;
+        float sideW = UiTheme.SidebarWidth;
         bool sideDragging;
         Vector2 sideScroll;
         // Right sidebar — only rendered when ActiveTool implements
@@ -96,10 +96,8 @@ namespace SashaRX.UnityMeshLab
         string pendingToolId;
         string windowDebugTag;
 
-        // The window opener and the validator submenu must share the same
-        // top-level "Tools/Mesh Lab" namespace, otherwise Unity collapses the
-        // action item into the submenu and the entry to open the window
-        // disappears (only "Validators ▸" remains visible).
+        // An item of its own under Tools/Mesh Lab, beside the submenus: an item named "Tools/Mesh Lab"
+        // itself would be lost under the submenu of that name.
         [MenuItem("Tools/Mesh Lab/Open Mesh Lab", false, 0)]
         static void Open()
         {
@@ -132,6 +130,13 @@ namespace SashaRX.UnityMeshLab
             ctx.BeforeRefresh += PrepareModelSelection;
             ctx.OnMeshEntriesChanged += OnContextEntriesChanged;
             ctx.OnEditTargetCounted += Repaint;
+            ctx.ShowModelIn3D = () => SetCanvas3D(true);
+            ctx.KeepsModel = WhyModelIsKept;
+            ctx.NamesUnsaved = next => HeldOnModel(tools, ShownModel, next);
+            ctx.DropsUnsaved = DropUnsavedOnModel;
+            ctx.NamesUnsavedIn = files => HeldOnImport(tools, ShownModel,
+                root => SidecarStore.FbxPaths(root).Exists(path => files.Contains(path, StringComparer.OrdinalIgnoreCase)));
+            ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
             canvas.RequestRepaint = Repaint;
@@ -174,6 +179,7 @@ namespace SashaRX.UnityMeshLab
             ObjectChangeEvents.changesPublished += OnObjectChanges;
             EditorApplication.projectChanged -= ForgetEditTarget;
             EditorApplication.projectChanged += ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, true);
         }
 
         // A drag in the Scene view publishes changes every frame: what they do to the Target fold is gathered and done
@@ -255,6 +261,7 @@ namespace SashaRX.UnityMeshLab
             WaitForObjectChangesToStop(false);
             objectChangesEffect = EditTargetChanges.Effect.None;
             EditorApplication.projectChanged -= ForgetEditTarget;
+            HookUpdate(LookBehindOtherWindows, false);
 
             MeshLabProjectSettings.ModulesChanged -= OnModulesChanged;
             // A save between two files stops here and finishes its bookkeeping (the files written are imported and
@@ -268,6 +275,7 @@ namespace SashaRX.UnityMeshLab
                 ctx.OnEditTargetCounted -= Repaint;
                 ctx.ForgetEditTarget();
                 ctx.Assets.BeforeWrite = null; ctx.Assets.AfterWrite = null; ctx.Assets.WriteFinished = null;
+                ctx.SavedUv2Removed = null;
             }
 
             // Restore all previews
@@ -281,8 +289,7 @@ namespace SashaRX.UnityMeshLab
             RestoreLightmapPreview();
             if (canvas != null) canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
 
-            if (ctx?.LodGroup != null)
-                ctx.LodGroup.ForceLOD(-1);
+            ctx?.HoldSceneLod(-1);
 
             canvas?.Cleanup();
             DisposeUvQuality();
@@ -359,9 +366,6 @@ namespace SashaRX.UnityMeshLab
         // (none is expected) still finds them.
         bool canvasEntriesCollected;
 
-        // A selection change that arrived while a tool's operation was in flight; taken when it ends.
-        bool selectionChangePending;
-
         /// <summary>
         /// A tool's operation is in flight between editor frames. It reads and writes the
         /// context's entries, so nothing the hub does on its own may rebuild them meanwhile.
@@ -376,78 +380,13 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
-        void OnSelectionChange()
-        {
-            if (ctx == null) return;
-            // Selecting another model while a pipeline awaits its native pack used to refresh the
-            // context: the run then published its meshes onto entries nothing releases any more.
-            if (ToolBusy()) { selectionChangePending = true; return; }
-            selectionChangePending = false;
-
-            var go = Selection.activeGameObject;
-            if (go != null)
-            {
-                var lg = go.GetComponentInParent<LODGroup>();
-                if (lg != null && lg != ctx.LodGroup)
-                {
-                    PrepareModelSelection();
-                    ctx.Refresh(lg);
-                    _cachedLodCount = ctx.LodCount;
-                    _cachedRendererCount = CountValidRenderers(lg);
-                    ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
-                    ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                }
-                else if (lg == null)
-                {
-                    // Selected object has no LODGroup — check for standalone mesh
-                    // or LOD siblings so clicking a Light/Camera doesn't disrupt workflow.
-                    var mr = go.GetComponent<MeshRenderer>();
-                    var mf = go.GetComponent<MeshFilter>();
-                    bool isStandaloneMesh = mr != null && mf != null && mf.sharedMesh != null;
-
-                    // Skip if already showing this standalone renderer, or the model without a
-                    // LODGroup it belongs to (as a click on a LOD keeps its LODGroup).
-                    bool alreadyShown = ctx.ShowsStandalone(go);
-                    if (alreadyShown) { /* no-op */ }
-                    else
-                    {
-                        bool hasMeshRelevance = isStandaloneMesh
-                                             || go.GetComponentInChildren<MeshFilter>() != null
-                                             || go.GetComponentInChildren<MeshRenderer>() != null
-                                             || LodGroupUtility.FindLodSiblings(go) != null;
-                        if (hasMeshRelevance)
-                        {
-                            PrepareModelSelection();
-
-                            if (isStandaloneMesh)
-                            {
-                                ctx.RefreshStandalone(mr);
-                                _cachedLodCount = 1;
-                                _cachedRendererCount = 1;
-                            }
-                            else
-                            {
-                                ctx.Refresh(null);
-                                _cachedLodCount = 0;
-                                _cachedRendererCount = 0;
-                            }
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                    }
-                }
-            }
-
-            UpdateSelectedSidecar();
-            Repaint();
-        }
-
         void PrepareModelSelection()
         {
             // Work going on behind the shown tab was started on the entries about to go: it is dropped first.
             RefreshToolsBehind();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(-1);
+            ctx.HoldSceneLod(-1);
             RestoreWorkingMeshes();
             reapplyPreview = true;
         }
@@ -493,7 +432,10 @@ namespace SashaRX.UnityMeshLab
         void OnUndoRedo()
         {
             if (ctx == null) return;
+            // A slider of a tab taken back changes nothing of the model: what other tabs made of it stays.
+            if (TabTookUndo(tools) && ModelStandsAsRead()) { Repaint(); return; }
             ctx.Assets?.StopSave();
+            var held = WorkByTab(tools);
 
             // Preview modes can temporarily replace MeshFilter.sharedMesh. Restore
             // those swaps and the imported meshes before rebuilding MeshEntries,
@@ -517,6 +459,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
+            SayUndoDropped(held);
             Repaint();
         }
 
@@ -536,12 +479,12 @@ namespace SashaRX.UnityMeshLab
             // pass only: Unity lays out before every event, so the event after it sees the same state, and a mouse
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
-            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) RefreshLodStructure();
+            if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); MeasureHeldStrip(); }
 
             canvas.SyncSnapshotVersion(ctx);
             BeginGuide(layoutPass);
             using var tabWidth = UiColumns.Body(BodyWidth);
-            using (UiHoldMeter.Part("hub toolbar")) DrawHubToolbar();
+            using (UiHoldMeter.Part("hub toolbar")) { DrawHubToolbar(); DrawHeldStrip(TabRowHeight * 2f); }
 
             if (ActiveTool is IUvToolFullWindow fullWindow)
             {
@@ -609,7 +552,7 @@ namespace SashaRX.UnityMeshLab
                 using (UiHoldMeter.Part("canvas entries")) CollectCanvasEntries();
                 canvasEntriesCollected = true;
             }
-            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar();
+            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar(canvasRect.width);
             using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
@@ -680,7 +623,13 @@ namespace SashaRX.UnityMeshLab
             {
                 GUILayout.BeginArea(new Rect(canvasColumn - groupPanelW, slotTop, groupPanelW, slotHeight));
                 using (UiHoldMeter.Part("mesh list"))
-                    if (toolMeshPanel) meshPanel.DrawMeshPanel(groupPanelW);
+                    if (toolMeshPanel)
+                    {
+                        // The list is the tab's: the guide explains it on the tab's page.
+                        UiLandmarks.DrawnByWindow(false);
+                        meshPanel.DrawMeshPanel(groupPanelW);
+                        UiLandmarks.DrawnByWindow(true);
+                    }
                     else DrawMeshGroupPanel(groupPanelW);
                 GUILayout.EndArea();
             }
@@ -715,7 +664,10 @@ namespace SashaRX.UnityMeshLab
         void DrawProgressStrips()
         {
             float height = ProgressStripsHeight;
-            GUILayout.BeginArea(new Rect(0, position.height - height, position.width, height));
+            var strips = new Rect(0, position.height - height, position.width, height);
+            UiLandmarks.Column(strips);
+            UiLandmarks.DrawnByWindow(true);
+            GUILayout.BeginArea(strips);
             DrawOwnWorkStrips();
             DrawProgressStrip();
             GUILayout.EndArea();
@@ -794,6 +746,7 @@ namespace SashaRX.UnityMeshLab
         //  button flush with the right edge.
         // ════════════════════════════════════════════════════════════
         const float kProgressStripHeight = 22f;
+        const float SeenSeconds = .5f;
 
         // Every work in flight has its row in this one place, with its Cancel in the same spot: the job's strip, and
         // over it a row for each tab's own run (IUvToolOwnWork) that goes on beside it. Read on the layout event, so
@@ -829,7 +782,7 @@ namespace SashaRX.UnityMeshLab
                 DrawStripBackground(rect, true);
                 string phase = work.OwnWorkPhase;
                 DrawWorkRow(rect, string.IsNullOrEmpty(phase) ? tool.ToolName : tool.ToolName + " · " + phase, null, work.OwnWorkFraction, null,
-                    true, work.OwnWorkStopping, work.StopOwnWork);
+                    true, work.OwnWorkStopping, CancelTooltip(false), work.StopOwnWork);
             }
         }
 
@@ -860,8 +813,9 @@ namespace SashaRX.UnityMeshLab
             if (!snap.active)
             {
                 // Idle — show last operation outcome if we have one.
+                // One done before it could be seen (a tab reading what it shows) is no news.
                 var last = UvProgress.Last;
-                if (!last.valid) return;
+                if (!last.valid || last.status == UnityEditor.Progress.Status.Succeeded && last.duration < SeenSeconds) return;
                 string symbol;
                 Color symbolColor;
                 switch (last.status)
@@ -906,14 +860,26 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(detail) && !string.IsNullOrEmpty(snap.phase)
                 && detail.StartsWith(snap.phase, System.StringComparison.Ordinal))
                 detail = null;
-            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested, UvProgress.RequestCancel);
+            DrawWorkRow(rect, primary, detail, snap.fraction, $"{snap.Elapsed:0.0}s", snap.cancelable, snap.cancelRequested,
+                CancelTooltip(UiEscapeStop.Works), UvProgress.RequestCancel);
             // An unknown fraction is a band that moves: keep it moving.
             if (snap.fraction < 0f) Repaint();
         }
 
+        const string CancelLabel = "Cancel";
+
+        /// <summary>
+        /// What the strip's Cancel does. <paramref name="escapeStops"/>: the work may hold the editor, when the button cannot
+        /// be pressed, and Escape held down stops it here (<see cref="UiEscapeStop"/>).
+        /// </summary>
+        internal static string CancelTooltip(bool escapeStops) =>
+            "Stop this work. It can take a moment to end."
+            + (escapeStops ? "\nWhen Unity does not answer and the button cannot be pressed, hold Escape down: it does the same." : "");
+
         // Work in flight as a row of the strip, a job's and a tab's own run alike: the fill, what runs and where
         // it is, the time it took so far, and Cancel in its slot at the right edge.
-        static void DrawWorkRow(Rect rect, string primary, string detail, float fraction, string elapsed, bool cancelable, bool cancelRequested, Action cancel)
+        static void DrawWorkRow(Rect rect, string primary, string detail, float fraction, string elapsed, bool cancelable, bool cancelRequested,
+            string cancelTooltip, Action cancel)
         {
             // Fill — determinate fraction or animated marquee for indeterminate.
             var innerRect = new Rect(rect.x, rect.y + 1, rect.width, rect.height - 1);
@@ -986,8 +952,13 @@ namespace SashaRX.UnityMeshLab
                 var btnRect = new Rect(rect.xMax - kBtnW - kBtnPad,
                                        rect.y + (rect.height - btnH) * 0.5f,
                                        kBtnW, btnH);
-                if (GUI.Button(btnRect, "Cancel", EditorStyles.miniButton))
+                bool pressed = GUI.Button(btnRect, UiContent.Temp(CancelLabel, cancelTooltip), EditorStyles.miniButton);
+                UiLandmarks.Mark(CancelLabel, cancelTooltip, btnRect);
+                if (pressed)
+                {
+                    UiLandmarks.Pressed(CancelLabel);
                     cancel();
+                }
             }
             else if (cancelRequested)
             {
@@ -1562,8 +1533,10 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = Event.current;
                 viewport.PrepareRect(rect, e.type);
-                topologyPreview.Input(viewport, e, items);
+                // The tab first: a click it waits for (a point for the pivot, an element) is its own, also with Pick or Holes of
+                // the bar on. It uses such a click, and those two then leave it; every other click reaches them as before.
                 if (rect.Contains(e.mousePosition)) (ActiveTool as IUvTool3DInput)?.On3DInput(viewport, e);
+                topologyPreview.Input(viewport, e, items);
                 if (inspectMesh && e.type == EventType.MouseDown && e.button == 0 && e.control && rect.Contains(e.mousePosition) &&
                     viewport.TryScreenRay(e.mousePosition, out var origin, out var direction)) {
                     if (inspection.Pick(items, origin, direction, out int item)) { inspectedItem = item; Repaint(); }
@@ -1632,6 +1605,7 @@ namespace SashaRX.UnityMeshLab
 
         void FinishAssetWrite()
         {
+            UpdateSelectedSidecar();   // the write may have made the file Remove Saved UV2 is about, or emptied it
             if (!suspendedPreviewMode.HasValue) return;
             canvas.CurrentPreviewMode = suspendedPreviewMode.Value;
             suspendedPreviewMode = null;
@@ -1757,12 +1731,8 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Error($"[Backup] '{relativePath}' is not a repo-relative Assets path.");
                 return;
             }
-            string fullPath = System.IO.Path.GetFullPath(assetPath);
-            string name = System.IO.Path.GetFileNameWithoutExtension(fullPath);
-            string ext = System.IO.Path.GetExtension(fullPath);
-            string backupPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(fullPath), name + "_main" + ext);
-            int slash = relativePath.LastIndexOf('/');
-            string backupAssetPath = relativePath.Substring(0, slash + 1) + name + "_main" + ext;
+            string backupAssetPath = MainVersionPath(relativePath);
+            string backupPath = System.IO.Path.GetFullPath(backupAssetPath);
             string stagedPath = backupPath + ".tmp";
             string error = null;
             var job = new UiJob("Get version from main")
@@ -1901,9 +1871,9 @@ namespace SashaRX.UnityMeshLab
 
         internal static void NukeAllSidecarsStatic() => NukeAllSidecars();
 
+        // Every sidecar of the project, after one question that says how many there are and what goes with them.
         static void NukeAllSidecars()
         {
-            // Find and delete all sidecar assets
             var sidecarGuids = AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset");
             var sidecarPaths = new List<string>();
             foreach (var guid in sidecarGuids)
@@ -1915,38 +1885,25 @@ namespace SashaRX.UnityMeshLab
 
             if (sidecarPaths.Count == 0)
             {
-                UiDialogs.Ask("Nothing to clean",
-                    "No sidecar assets found in the project.", "OK");
+                UiDialogs.Ask("Delete All Sidecars", "There is no sidecar (_uv2data.asset) in this project: nothing to delete.", "OK");
                 return;
             }
 
+            string files = MeshValidation.Plural(sidecarPaths.Count, "sidecar", "sidecars");
             if (!UiDialogs.Ask("Delete All Sidecars",
-                $"This will delete {sidecarPaths.Count} sidecar asset(s).\n\n" +
-                "Import settings (weldVertices etc.) are left as-is —\n" +
-                "they do not break meshes.\n\nThis cannot be undone.",
+                $"Delete {files} (_uv2data.asset) from this project?\n\n"
+                + "Lost with them: the lightmap UVs and collision that are not saved into the FBX files, and the settings Mesh Lab keeps for each model. "
+                + "The FBX files and their import settings stay as they are.\n\n"
+                + (PostprocessorDefineManager.IsEnabled() ? "Sidecar UV2 Mode stays on: a sidecar is made again when a lightmap UV is saved.\n\n" : "")
+                + "There is no Undo.",
                 "Delete", "Cancel"))
                 return;
 
-            int deleted = 0;
-            foreach (var sp in sidecarPaths)
-            {
-                if (AssetDatabase.DeleteAsset(sp))
-                    deleted++;
-            }
-
-            // Offer to disable persistent sidecar mode if active
-            if (PostprocessorDefineManager.IsEnabled())
-            {
-                if (UiDialogs.Ask("Disable Sidecar Mode?",
-                    "Sidecar UV2 Mode is currently enabled.\n" +
-                    "Disable it to stop persistent UV replay on future reimports?\n" +
-                    "One-shot replay during overwrite/apply will still work.",
-                    "Disable", "Keep Enabled"))
-                    PostprocessorDefineManager.SetEnabled(false);
-            }
-
-            UvtLog.Info($"[Cleanup] Deleted {deleted} sidecar(s).");
-            UiDialogs.Ask("Done", $"Deleted {deleted} sidecar(s).", "OK");
+            var kept = sidecarPaths.Where(path => !AssetDatabase.DeleteAsset(path)).ToList();
+            UvtLog.Info($"[Sidecar] deleted {sidecarPaths.Count - kept.Count} of {files}.");
+            if (kept.Count == 0) return;
+            UvtLog.Warn("[Sidecar] Unity could not delete: " + string.Join(", ", kept));
+            UiDialogs.Ask("Delete All Sidecars", $"{kept.Count} of {files} could not be deleted; the Console lists them. A file may be read-only or locked by version control.", "OK");
         }
 
         void SetPreviewLod(int lodIndex)
@@ -1959,11 +1916,13 @@ namespace SashaRX.UnityMeshLab
             // row already stood on it: before, the row switched only the Scene view there.
             foreach (var tool in tools) (tool as IUvToolPreviewLod)?.OnPreviewLodPicked(clamped);
             if (!changed) {
+                // The level the canvas stands on already, pressed after Auto: the Scene view goes back to it.
+                ctx.HoldSceneLod(clamped);
                 Repaint();
                 return;
             }
             canvas.ClearHoverState();
-            if (ctx.LodGroup != null) ctx.LodGroup.ForceLOD(clamped);
+            ctx.HoldSceneLod(clamped);
             // The canvas still lists the previous LOD's entries: CollectCanvasEntries
             // re-applies the active 3D preview next frame, to the renderers now shown.
             reapplyPreview = true;
@@ -2044,12 +2003,8 @@ namespace SashaRX.UnityMeshLab
 
             canvas.CurrentPreviewMode = newMode;
 
-            // Ensure fill is visible in preview modes
-            if (newMode != UvCanvasView.PreviewMode.Off)
-            {
-                canvas.FillHidden = false;
-                if (canvas.FillAlpha < 0.3f) canvas.FillAlpha = 0.45f;
-            }
+            // The canvas shows by its fill what the preview shows on the model; its strength stays the user's.
+            if (newMode != UvCanvasView.PreviewMode.Off) canvas.FillHidden = false;
 
             switch (newMode)
             {
@@ -2246,7 +2201,7 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
-        // The selection's UV2 sidecar is looked for a few ms an editor tick; Reset UV2 shows once it is found.
+        // The selection's UV2 sidecar is looked for a few ms an editor tick; Remove Saved UV2 shows once it is found.
         IEnumerator<bool> sidecarRead;
 
         void UpdateSelectedSidecar()
@@ -2303,55 +2258,53 @@ namespace SashaRX.UnityMeshLab
             if (selectedSidecarPath != null) Repaint();
         }
 
+        // The button over the canvas and UV2 Transfer's of the same name are one action (SavedUv2Removal).
         void ResetSelectedUv2()
         {
             if (string.IsNullOrEmpty(selectedSidecarPath) || string.IsNullOrEmpty(selectedFbxPath))
                 return;
 
-            if (!UiDialogs.Ask("Reset UV2",
-                $"Delete the lightmap UVs Mesh Lab keeps for '{selectedResetLabel}' beside its FBX, and import the FBX without them?\n" +
-                "The colliders and the tab settings kept in the same file go too. Undo does not bring it back.",
-                "Delete", "Cancel"))
-                return;
+            // Every file of the model shown, else the one found under the selected object.
+            var files = SavedUv2Removal.Files(SidecarStore.FbxPaths(ctx.MeshEntries));
+            if (!files.Contains(selectedFbxPath)) files = SavedUv2Removal.Files(new[] { selectedFbxPath });
+            // Taken away meanwhile, by a pull: the bar only has not heard of it.
+            if (files.Count == 0) { UpdateSelectedSidecar(); return; }
+            string busy = UiJob.BusyReason;
+            if (busy != null) ShowNotification(new GUIContent(busy));
+            else if (SavedUv2Removal.Ask(ctx, files, ctx.UnsavedIn(files)) && !SavedUv2Removal.Start(ctx, files))
+                ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
+        }
 
-            // The sidecar deleted and the FBX reimported without it as a job (ModelReimport): the editor draws around
-            // the import. DeleteAsset needs no project-wide Refresh.
-            var previewWrite = ctx.Assets.PreservePreviewDuringWrite();
-            string fbxPath = selectedFbxPath, label = selectedResetLabel;
-            bool started = ModelReimport.Start("Reset UV2", new[] { fbxPath }, BeforeAssetWrite,
-                outcome =>
-                {
-                    try
-                    {
-                        if (outcome == UiJobOutcome.Done) UvtLog.Info($"[Reset] Deleted sidecar for '{label}', reimported FBX");
-                        if (ctx?.LodGroup != null)
-                        {
-                            ctx.Refresh(ctx.LodGroup);
-                            ActiveTool?.OnRefresh(); InvalidateViewportCaches();
-                        }
-                        if (ctx != null)
-                        {
-                            ctx.PostResetColoring = true;
-                            ctx.ShellColorKeyCache.Clear();
-                            ctx.ShellColorKeyCacheDirty = true;
-                        }
-                        UpdateSelectedSidecar();
-                        Repaint();
-                    }
-                    finally { previewWrite?.Dispose(); }
-                },
-                // The sidecar deleted and the importer set in the import's own step: a Cancel before it changes nothing.
-                fbx =>
-                {
-                    SidecarStore.DeleteKeepingCollisionPlacement(new[] { fbx });
-                    var imp = AssetImporter.GetAtPath(fbx) as ModelImporter;
-                    if (imp != null)
-                    {
-                        if (imp.generateSecondaryUV) imp.generateSecondaryUV = false;
-                        if (imp.isReadable) imp.isReadable = false;
-                    }
-                });
-            if (!started) previewWrite?.Dispose();
+        // The saved UV2 went, by the button over the canvas or the tab's own. shown: of the model shown, read again by now.
+        void AfterSavedUv2Removed(bool shown)
+        {
+            if (shown)
+            {
+                if (ActiveTool is UvTransferWorkflow workflow) workflow.AfterSavedUv2Removed();
+                else ActiveTool?.OnRefresh();
+                InvalidateViewportCaches();
+                ctx.PostResetColoring = true;
+                ctx.ShellColorKeyCache.Clear();
+                ctx.ShellColorKeyCacheDirty = true;
+            }
+            UpdateSelectedSidecar();
+            Repaint();
+        }
+
+        // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
+        void DropUnsaved(GameObject next) => DropUnsaved(tool => !WorksOn(tool, next));
+
+        void DropUnsaved(Predicate<IUvTool> goes)
+        {
+            foreach (var tool in tools)
+                if (HeldBy(tool) != null && goes(tool)) ((IUvToolUnsaved)tool).DropUnsaved();
+        }
+
+        // Only the work HeldOnModel names: next takes the shown model's place, and the rest goes on without it.
+        void DropUnsavedOnModel(GameObject next)
+        {
+            var shown = ShownModel;
+            DropUnsaved(tool => GoesWithModel(tool, shown, next));
         }
     }
 }

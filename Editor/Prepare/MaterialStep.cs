@@ -24,13 +24,13 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "Each FBX material without a remap takes the project's material of the same name.";
+        public string Purpose => "Connects each material of the FBX to the project's material with the same name.";
 
         public string SkipReason(PrepareContext context)
         {
             string model = context.Target.ModelPath;
-            if (model == null) return "it is not made from a model: there are no model materials to remap";
-            return AssetImporter.GetAtPath(model) is ModelImporter ? null : "the model has no model importer";
+            if (model == null) return "it is not made from a model: there are no FBX materials to connect";
+            return AssetImporter.GetAtPath(model) is ModelImporter ? null : "the model has no import settings";
         }
 
         public void Plan(PrepareContext context, PrepareReport report) => Run(context, report, false);
@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // Legacy external materials are found by Unity's own search; the importer ignores remaps.
                 report.Add(PrepareLevel.Warning, $"'{path}'", Check,
-                    "the model keeps its materials as external files (legacy location): Unity finds them itself and ignores remaps; switch Location to 'Use Embedded Materials' to remap them");
+                    "the model keeps its materials as external files (legacy location): Unity finds them itself and ignores these links; set Location to 'Use Embedded Materials' in its import settings to connect them");
                 return;
             }
             // A remap whose material is gone (its value null) is no remap, as the importer's inspector reads it.
@@ -59,7 +59,7 @@ namespace SashaRX.UnityMeshLab
             var slots = Slots(importer, path).Where(name => !remapped.Contains(name)).Distinct(StringComparer.Ordinal).ToList();
             if (slots.Count == 0)
             {
-                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, remapped.Count > 0 ? "every material slot is remapped" : "the model has no material slots");
+                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, remapped.Count > 0 ? "every material is connected" : "the model has no materials");
                 return;
             }
             var remaps = new List<(string slot, Material material)>();
@@ -68,7 +68,7 @@ namespace SashaRX.UnityMeshLab
                 var candidates = Nearest(ProjectMaterials(slot), path);
                 if (candidates.Count == 0)
                 {
-                    report.Add(PrepareLevel.Warning, $"'{slot}'", Check, "no project material of that name: the slot keeps the model's own");
+                    report.Add(PrepareLevel.Warning, $"'{slot}'", Check, "the project has no material of that name: the model keeps its own");
                     continue;
                 }
                 var material = AssetDatabase.LoadAssetAtPath<Material>(candidates[0]);

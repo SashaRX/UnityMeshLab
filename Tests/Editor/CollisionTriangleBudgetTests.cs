@@ -81,7 +81,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 new CollisionSimplifiedEstimate.Line { mesh = "Glass", failure = "Mesh has no faces with area" },
             };
             var words = CollisionSimplifiedEstimate.Words(lines, settings);
-            Assert.AreEqual((UiState.Warning, "1,150 triangles in 2 meshes (from 15,000), at most 0.02 units off"), words[0]);
+            Assert.AreEqual((UiState.Warning, "1,150 triangles in 2 meshes (from 15,000), at most 2 cm off"), words[0]);
             StringAssert.StartsWith("1 mesh needs more than 256 triangles", words[1].text);
             Assert.AreEqual((UiState.Ok, "Wall: 12,000 → 250 triangles"), words[2]);
             Assert.AreEqual((UiState.Warning, "Pipe: 3,000 → 900 triangles"), words[3]);

@@ -344,7 +344,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var candidate in candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Outside(candidate)))
             {
                 candidate.status = ProbeCandidateStatus.Context;
-                candidate.check = "A neighbouring zone: takes part in the tetrahedra check in place of its future probes, not part of the result";
+                candidate.check = "A neighbouring room: stands in the check in place of its future probes, not part of the result";
                 report.Context++;
             }
             report.Merged = Merge(geometry, candidates, settings);
@@ -603,7 +603,7 @@ namespace SashaRX.UnityMeshLab
             report.MaxLeak = report.MeanLeak = 0f;
             if (hull == null)
             {
-                report.Notes.Add("Fewer than four probes: no tetrahedra.");
+                report.Notes.Add("Fewer than four probes: Unity blends no light between them.");
                 foreach (var point in report.Points)
                 {
                     point.inside = false;
@@ -704,14 +704,14 @@ namespace SashaRX.UnityMeshLab
                         blocked++;
                         continue;
                     }
-                    ProbeCandidateGenerator.Reject(candidate, $"Redundant: the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
+                    ProbeCandidateGenerator.Reject(candidate, $"Unneeded: the other probes predict its surroundings (error {error:0.000}), coverage and isolation do not get worse");
                     thinned++;
                     removed = true;
                 }
                 first = false;
             }
             if (blocked > 0)
-                report.Notes.Add($"Removing a redundant probe was undone {blocked} times: use points left the hull or went over the threshold of weight from behind a wall.");
+                report.Notes.Add($"A probe that looked unneeded was kept {blocked} times: without it places of the player were outside the probes or took too much light from behind a wall.");
             report.Thinned = thinned;
         }
 

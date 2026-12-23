@@ -40,6 +40,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 text.Append("  - target: {fileID: ").Append(i).Append(", guid: ").Append(guid).Append(", type: 3}\n")
                     .Append("    propertyPath: m_Local").Append(i % 2 == 0 ? "Scale.x" : "Position.y").Append("\n    value: 1\n");
                 if (i % 7 == 0) text.Append("    targetCorrespondingSourceObject: {fileID: -").Append(i).Append(", guid: ").Append(guid).Append(", type: 3}\n");
+                if (i % 14 == 0) text.Append("      insertIndex: -1\n      addedObject: {fileID: ").Append(i + 1).Append("}\n");
                 if (i % 11 == 0) text.Append("m_Mesh: {fileID: ").Append(i * 5).Append(", guid: ").Append(guid).Append("abc, type: 3}\n");
             }
             text.Append("fileID: 9223372036854775808, guid: ").Append(Target).Append("\n");
@@ -53,6 +54,23 @@ namespace SashaRX.UnityMeshLab.Tests
                     CollectionAssert.AreEqual(alone, all.TryGetValue(guid, out var ids) ? ids : new long[0], naming + " " + guid);
                 }
             }
+        }
+
+        [Test]
+        public void WhatStandsByAPointOfItsOwnIsToldFromWhatFollowsTheMesh()
+        {
+            string Added(int to, string guid, int own, bool wrapped = false)
+                => "    - targetCorrespondingSourceObject: {fileID: " + to + ", guid: " + guid + (wrapped ? ",\n        type: 3}\n" : ", type: 3}\n")
+                    + "      insertIndex: -1\n      addedObject: {fileID: " + own + "}\n";
+            string text = "%YAML 1.1\n--- !u!1001 &1\nPrefabInstance:\n    m_AddedGameObjects:\n"
+                + Added(10, Target, 100) + Added(11, Other, 100)
+                + "    m_AddedComponents:\n"
+                + Added(20, Target, 200) + Added(21, Target, 201) + Added(22, Target, 202) + Added(23, Target, 203, wrapped: true) + Added(24, Target, 999)
+                + "--- !u!4 &100 stripped\nTransform:\n--- !u!65 &200\nBoxCollider:\n--- !u!64 &201\nMeshCollider:\n"
+                + "--- !u!114 &202\nMonoBehaviour:\n--- !u!205 &203\nLODGroup:\n";
+            CollectionAssert.AreEqual(new long[] { 10, 20, 23, 24 }, FileIdRebind.IdsIn(FileIdRebind.Naming.AddedAtPoint, text, Target).ToArray(),
+                "a child, a box collider and a LODGroup; not a mesh collider or a script; one the file does not hold counts");
+            CollectionAssert.AreEqual(new long[] { 11 }, FileIdRebind.IdsIn(FileIdRebind.Naming.AddedAtPoint, text, Other).ToArray());
         }
 
         [Test]

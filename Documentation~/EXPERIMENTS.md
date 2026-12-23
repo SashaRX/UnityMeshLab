@@ -4933,7 +4933,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 > Применимо к FBX, прошедшим через десктопный **MeshLab** (https://www.meshlab.net/) перед импортом в Unity. Не путать с пакетом **UnityMeshLab** — это про внешний инструмент.
 >
 > Программная проверка симптомов: `MeshLabArtifactValidator` (`Editor/MeshLabArtifactValidator.cs`),
-> menu **Tools → Mesh Lab → Validators → Check Imported MeshLab Artifacts** (по выделенному GameObject/asset).
+> menu **Tools → Mesh Lab → Check Meshes Edited Outside Unity** (по выделенному GameObject/asset).
 
 ### Filters — что ломает геометрию
 
@@ -4967,7 +4967,7 @@ closure regressions. Reference compilation passes both FBX define variants.
 ### Проверка
 
 Перед импортом FBX из MeshLab в Unity:
-1. Прогнать `Tools → Mesh Lab → Validators → Check Imported MeshLab Artifacts` на корне.
+1. Прогнать `Tools → Mesh Lab → Check Meshes Edited Outside Unity` на корне.
 2. Если warning — пересохранить из MeshLab с правильными настройками.
 3. Если повторяется — отключить проблемный filter и переэкспортировать.
 

@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             else if (DebugAir != null)
                 DrawDebugAir();
             else
-                UiStatus.Note(result.Outdoor != null ? "An open space is not voxelised: there is no grid to show. The numbers below are of the run."
+                UiStatus.Note(result.Outdoor != null ? "The open ground is not voxelised: there is no grid to show. The numbers below are of the run."
                     : "The rooms were calculated one at a time: there is no one voxel grid to show. The numbers below are of the whole run.");
             DrawDebugNumbers();
         }

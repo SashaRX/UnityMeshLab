@@ -27,7 +27,8 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "The model is checked against the recipe's requirements; an error blocks Apply.";
+        public string Purpose => "Checks the model against the recipe's requirements and changes nothing. An error stops Apply, "
+            + "unless a later step can fix it: then the model is checked again after that step.";
 
         public string SkipReason(PrepareContext context) => null;
 

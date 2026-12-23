@@ -80,6 +80,10 @@ namespace SashaRX.UnityMeshLab.Tests
             var several = new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1, "A (L)", "A (1) (L)"), Row("Assets/B.fbx", 1) });
             StringAssert.Contains("2 FBX files", several.Summary);
             StringAssert.Contains("placed several times", several.Summary);
+
+            // A colour variant may have only its prefab there.
+            var prefab = new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1), Row("Assets/A_Red.prefab", 1) });
+            StringAssert.Contains("replaces 2 files on disk", prefab.Summary);
         }
 
         [Test]
@@ -111,12 +115,30 @@ namespace SashaRX.UnityMeshLab.Tests
             FbxOverwritePrompt.Answer = choice => { offered = choice; return choice.Selected(); };
             var files = new[] { ("Assets/A.fbx", 1), ("Assets/B.fbx", 1) };
             var picked = FbxOverwritePrompt.Ask("Overwrite FBX", "normals", files, partial: false);
-            Assert.IsFalse(offered.Partial);
+            Assert.IsFalse(offered.Picks);
             CollectionAssert.AreEquivalent(new[] { "Assets/A.fbx", "Assets/B.fbx" }, picked);
 
             // An answer of some files only is no answer a whole save can take: it saves none.
             FbxOverwritePrompt.Answer = _ => new HashSet<string> { "Assets/A.fbx" };
             Assert.IsEmpty(FbxOverwritePrompt.Ask("Overwrite FBX", "normals", files, partial: false));
+        }
+
+        [Test]
+        public void OneFileAloneIsNoPick()
+        {
+            Assert.IsFalse(new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1) }).Picks, "Save Selected (1) beside Save All (1) would say one thing twice");
+            Assert.IsTrue(new FbxOverwriteChoice(new[] { Row("Assets/A.fbx", 1), Row("Assets/B.fbx", 1) }).Picks);
+        }
+
+        [Test]
+        public void WhatASaveTakesOutOfTheFileReachesTheQuestion()
+        {
+            FbxOverwriteChoice offered = null;
+            FbxOverwritePrompt.Answer = choice => { offered = choice; return null; };
+            FbxOverwritePrompt.Ask("Overwrite FBX", "one mesh", new[] { ("Assets/A.fbx", -1) }, loses: "Removed from the file: 2 LOD levels.");
+            Assert.AreEqual("Removed from the file: 2 LOD levels.", offered.Loses);
+            FbxOverwritePrompt.Ask("Overwrite FBX", "UV2", new[] { ("Assets/A.fbx", 1) });
+            Assert.IsNull(offered.Loses, "A save that takes nothing out says nothing");
         }
 
         [Test]

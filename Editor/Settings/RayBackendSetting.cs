@@ -1,10 +1,9 @@
 // RayBackendSetting.cs — the per-user switch between the Embree ray plugin (meshlab-rays) and the C# triangle tree, in
-// Project Settings ▸ Mesh Lab ▸ Ray Queries. On by default; off, every tree built after it is a TriangleBvh (and
+// Project Settings ▸ Mesh Lab ▸ Debug. On by default; off, every tree built after it is a TriangleBvh (and
 // Visibility / Light Probes take their Burst path where com.unity.burst is in the project). A tree already built keeps
 // its path until it is built again.
 
 using UnityEditor;
-using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -26,24 +25,23 @@ namespace SashaRX.UnityMeshLab
         [InitializeOnLoadMethod]
         static void Apply() => TriangleRays.UseNative = UseEmbree;
 
-        /// <summary>The settings block: the switch and what answers the rays on this machine now.</summary>
+        /// <summary>The setting on the page's Debug part: the switch, and what answers the rays on this computer now.</summary>
         internal static void Draw()
         {
-            EditorGUILayout.LabelField("Ray Queries (per-user)", EditorStyles.boldLabel);
-            bool use = EditorGUILayout.Toggle(new GUIContent("Use Embree",
-                "Rays and nearest-point queries (Visibility, Light Probes, Vertex AO, scene shadows) in the meshlab-rays " +
-                "plugin (Intel Embree), 7–16× faster on rays. Off: the C# tree, or Burst where the tool has it. " +
-                "Trees already built keep their path until they are built again."), UseEmbree);
+            bool use = UiFields.Check("Fast Ray Queries",
+                "Finds what is hidden, what is near and what casts a shadow (Visibility, Light Probes, ambient occlusion, the 3D view's shadows) with a library made for it, "
+                + "7 to 16 times faster (Intel Embree). Turn it off only to compare the results. What is already loaded keeps its way until it is loaded again. "
+                + "Yours alone, on this computer.", UseEmbree);
             if (use != UseEmbree) UseEmbree = use;
-            EditorGUILayout.LabelField(" ", Status(use), EditorStyles.miniLabel);
+            UiStatus.Note(Status(use));
         }
 
         static string Status(bool use)
         {
-            if (!use) return "Off: the C# tree answers (Burst where the tool has it).";
+            if (!use) return "Off: Mesh Lab's own, slower way is used.";
             return TriangleRays.NativeAvailable
-                ? "Embree answers: the plugin is loaded."
-                : "The plugin does not load on this machine (macOS, or missing / another version): the C# tree answers.";
+                ? "The library is loaded on this computer."
+                : "The library does not load on this computer (macOS, or its file is missing or of another version): the slower way is used.";
         }
     }
 }

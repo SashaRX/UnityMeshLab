@@ -911,7 +911,7 @@ namespace SashaRX.UnityMeshLab.Tests
             step.renames.Add(("Crate[0]", "Box"));
             var outcome = FbxNodeRename.ApplyHierarchy(model, new[] { step }, new[] { ".", "Wrong[0]" });
             Assert.IsFalse(outcome.Done);
-            StringAssert.Contains("hierarchy changed", outcome.refusal);
+            StringAssert.Contains("the model changed", outcome.refusal);
             CollectionAssert.AreEqual(before, File.ReadAllBytes(model));
         }
 
@@ -1552,19 +1552,19 @@ namespace SashaRX.UnityMeshLab.Tests
             var before = Deep(Model.transform, "Pair_LOD0");
             var worldBefore = before.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => before.TransformPoint(v)).ToList();
 
-            StringAssert.Contains("one element", FbxNodeRename.SplitElements(model, "Crate[0]").refusal);
+            StringAssert.Contains("one piece", FbxNodeRename.SplitElements(model, "Crate[0]").refusal);
             var outcome = FbxNodeRename.SplitElements(model, "Pair_LOD0[0]");
             Assert.IsTrue(outcome.Done, outcome.refusal);
 
             var pair = Deep(Model.transform, "Pair_LOD0");
             Assert.IsNull(pair.GetComponent<MeshFilter>(), "the node stays, without its mesh");
             var parts = new[] { "Pair_Part1_LOD0", "Pair_Part2_LOD0" }.Select(n => Deep(pair, n)).ToList();
-            Assert.IsTrue(parts.All(p => p != null && p.parent == pair), "one child per element, the LOD suffix last");
+            Assert.IsTrue(parts.All(p => p != null && p.parent == pair), "one child per piece, the LOD suffix last");
             var worldAfter = parts.SelectMany(p => p.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => p.TransformPoint(v))).ToList();
             Assert.AreEqual(worldBefore.Count, worldAfter.Count);
             foreach (var v in worldBefore)
                 Assert.That(worldAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-4f), "every point stays where it was");
-            Assert.AreEqual(4, parts[0].GetComponent<MeshFilter>().sharedMesh.vertexCount, "each part holds its own element");
+            Assert.AreEqual(4, parts[0].GetComponent<MeshFilter>().sharedMesh.vertexCount, "each part holds its own piece");
         }
 
         // The mesh's sizes, smallest first, over the smallest: a box square with its node shows 1 : 2 : 4.

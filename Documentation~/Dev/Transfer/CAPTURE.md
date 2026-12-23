@@ -8,15 +8,18 @@ It does not save mesh assets, sidecars or FBX files.
 ## Capture the failing run
 
 1. Open Mesh Lab and select the LODGroup. Keep the settings that produce the issue.
-2. Enable **Capture next Full Pipeline / Transfer run** in Diagnostics, or invoke
+2. Enable **Capture the next UV2 run** in the Diagnostics tab, or invoke
    **Tools > Mesh Lab > Diagnostics > Capture Next Transfer Run**.
-3. Run Full Pipeline. Alternatively, **Run Captured Full Pipeline** uses the current
+3. Run Full Pipeline. Alternatively, **Run UV2 Transfer and Capture It** in the tab
+   (**Run Captured Full Pipeline** in the menu) uses the current
    UV Transfer workflow and settings. To isolate matching against an already packed
    source, arm capture and run Transfer only.
-4. The Console prints the capture directory. Preserve the whole directory, including
+4. The tab says how the capture ended, with **Show File**; the Console prints the
+   directory too. Preserve the whole directory, including
    `manifest.json`, `meshes/` and `details/`. The manifest alone cannot replay.
 
-**Capture Current Transfer State** exports the current working state for inspection.
+**Capture Current Transfer State** (**Capture the Model As It Is Now** in the tab)
+exports the current working state for inspection.
 It cannot recover historical matching hints or earlier pipeline stages; this snapshot
 has no replayable transfer pairs. Use next-run capture for a reproducible case.
 
@@ -72,7 +75,8 @@ Invalid checksums, unsafe blob names, unsupported formats and missing inputs are
 rejected. A current-state snapshot requires a new captured run before Replay works.
 
 All menu entry points are callable through Unity MCP `execute_menu_item` with the
-same complete menu path. No MCP-specific assembly dependency is required.
+same complete menu path. They work only with **Project Settings > Mesh Lab > Show
+Debug UI** on. No MCP-specific assembly dependency is required.
 
 ## Rectangular source textures
 

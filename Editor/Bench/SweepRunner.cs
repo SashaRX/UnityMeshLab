@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
@@ -199,9 +200,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The sweep of <paramref name="sm"/> on <paramref name="host"/> as a job, not started (<see cref="Cells"/>): the
         /// editor draws between the pipeline's steps and Cancel stops it once the cell in flight has. Null when the
-        /// matrix is invalid (said in a dialog) or another job runs.
+        /// matrix is invalid (said in a dialog) or another job runs. It writes into <paramref name="folder"/>
+        /// (<see cref="NewFolder"/>; null: one of its own) and hands <paramref name="over"/> the cells that gave a result.
         /// </summary>
-        internal static UiJob Job(ISweepHost host, TestSuiteAsset.SweepMatrix sm)
+        internal static UiJob Job(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string folder = null, Action<int> over = null)
         {
             var ctx = host?.Context;
             if (ctx == null || ctx.LodGroup == null || sm == null) return null;
@@ -218,8 +220,11 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             return new UiJob($"Pipeline Sweep ({total} cells)")
-                .InSlices("Running the cells", () => Cells(host, sm, null, new InFlight(), null));
+                .InSlices("Running the cells", () => Cells(host, sm, folder, new InFlight(), over));
         }
+
+        /// <summary>The folder of a sweep started now, not made yet: `BenchmarkReports/sweep_&lt;stamp&gt;`.</summary>
+        internal static string NewFolder() => Path.Combine(ReportsRoot(), $"sweep_{Stamp()}");
 
         /// <summary>
         /// The sweep as the steps of a job's sliced stage: the pipeline once per cell of <paramref name="sm"/> on
@@ -228,7 +233,7 @@ namespace SashaRX.UnityMeshLab
         /// the aggregate (summary.csv, winner.json, index.html) is rewritten after every cell so a crash leaves usable
         /// reports, and the manifest and archive are written at the end. The context's settings and the host's
         /// symmetry mode are restored whatever happens; stopped while a pipeline runs, it is asked to stop and the
-        /// restore waits for it (<paramref name="inFlight"/> holds the run). <paramref name="over"/> gets the cells completed.
+        /// restore waits for it (<paramref name="inFlight"/> holds the run). <paramref name="over"/> gets the cells that gave a result.
         /// </summary>
         internal static IEnumerator<float> Cells(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string sweepDirOverride,
             InFlight inFlight, Action<int> over)
@@ -242,21 +247,35 @@ namespace SashaRX.UnityMeshLab
             }
             var axes = Resolve(sm, ctx, host.SymmetrySplitMode);
 
-            // Snapshot everything a cell writes — restored unconditionally below.
-            int origRes = ctx.AtlasResolution, origPad = ctx.ShellPaddingPx, origBdr = ctx.BorderPaddingPx;
-            bool origArapOn = ctx.ReparameterizeStretchedShells;
-            int origArapIters = ctx.ArapIterations, origOversample = ctx.InternalOversample;
-            float origStretch = ctx.StretchThreshold;
+            // Every setting of the pipeline as it stands: the same in each cell but for the matrix's axes, and put back
+            // unconditionally below.
+            var settings = UvTransferPipelineSettings.Of(ctx);
             var origSymMode = host.SymmetrySplitMode;
-            // The sweep iterates explicit resolutions; AutoFromTexelDensity would overwrite
-            // ctx.AtlasResolution every cell and collapse that axis.
-            var origResMode = ctx.RepackResolutionMode;
-            ctx.RepackResolutionMode = ResolutionMode.Manual;
+            bool shareLod0 = ctx.LodsShareLod0Lightmap;
+            int sourceLod = ctx.SourceLodIndex;
+            void PutSettings()
+            {
+                settings.ApplyTo(ctx);
+                ctx.LodsShareLod0Lightmap = shareLod0;
+                ctx.SourceLodIndex = sourceLod;
+            }
+            void Hold(in Cell cell)
+            {
+                PutSettings();
+                Apply(ctx, host, cell);
+                // The sweep iterates explicit resolutions; AutoFromTexelDensity would overwrite
+                // ctx.AtlasResolution every cell and collapse that axis.
+                ctx.RepackResolutionMode = ResolutionMode.Manual;
+            }
+            // A capture asked for the user's next run is not taken by the sweep's.
+            bool captureNext = ctx.CaptureNextTransfer;
+            ctx.CaptureNextTransfer = false;
+            ctx.SettingsLent = true;
 
             var writtenCsvPaths = new List<string>(total);
             var cellConfigs = new List<BenchmarkSweep.CellConfig>(total);
 
-            string sweepDir = !string.IsNullOrEmpty(sweepDirOverride) ? sweepDirOverride : Path.Combine(ReportsRoot(), $"sweep_{Stamp()}");
+            string sweepDir = !string.IsNullOrEmpty(sweepDirOverride) ? sweepDirOverride : NewFolder();
             try { Directory.CreateDirectory(sweepDir); }
             catch (Exception ex)
             {
@@ -278,7 +297,7 @@ namespace SashaRX.UnityMeshLab
                     if (UvProgress.CancelRequested) { cancelled = true; break; }
                     UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] cell {done + 1}/{total} {cell}: GC heap {GC.GetTotalMemory(false) / (1024 * 1024)} MB");
 
-                    Apply(ctx, host, cell);
+                    Hold(cell);
                     if (sm.resetBetweenRuns) host.ResetWorkingCopies();
 
                     string csvBefore = BenchmarkRecorder.LastWrittenCsvPath;
@@ -296,6 +315,9 @@ namespace SashaRX.UnityMeshLab
                             UiJob.PassCancelOn();
                             // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
                             UiJob.RestOfFrame();
+                            // The sweep goes on behind other tabs, which share the context, and the pipeline reads the
+                            // settings stage by stage.
+                            Hold(cell);
                             yield return share;
                         }
                     }
@@ -327,10 +349,9 @@ namespace SashaRX.UnityMeshLab
                 void Restore()
                 {
                     BenchmarkRecorder.OutputDirectoryOverride = prevRecorderOverride;
-                    ctx.AtlasResolution = origRes; ctx.ShellPaddingPx = origPad; ctx.BorderPaddingPx = origBdr;
-                    ctx.ReparameterizeStretchedShells = origArapOn; ctx.ArapIterations = origArapIters;
-                    ctx.StretchThreshold = origStretch; ctx.InternalOversample = origOversample;
-                    ctx.RepackResolutionMode = origResMode;
+                    PutSettings();
+                    ctx.CaptureNextTransfer = captureNext;
+                    ctx.SettingsLent = false;
                     host.SymmetrySplitMode = origSymMode;
                     SymmetrySplitShells.CurrentThresholdMode = origSymMode;
                     bool stopped = cancelled || !finished;
@@ -343,7 +364,7 @@ namespace SashaRX.UnityMeshLab
                     }
                     if (!string.IsNullOrEmpty(sweepDir) && Directory.Exists(sweepDir))
                         WriteManifestAndArchive(sweepDir, sm, ctx.LodGroup != null ? ctx.LodGroup.name : "standalone", writtenCsvPaths.Count);
-                    over?.Invoke(done);
+                    over?.Invoke(writtenCsvPaths.Count(path => path != null));
                 }
                 if (inFlight.Running)
                 {

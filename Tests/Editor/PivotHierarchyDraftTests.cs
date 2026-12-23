@@ -336,7 +336,85 @@ namespace SashaRX.UnityMeshLab.Tests
             int group = empty.AddEmpty(0, "Group");
             Assert.IsNull(empty.Move(2, group));
             Assert.IsNull(empty.Delete(group, false));
-            Assert.AreEqual("remove 'Body[0]/Door[0]'", Describe(empty.Steps(out _)), "a new empty deleted is never added");
+            Assert.AreEqual("move 'Body[0]/Door[0]' under '.'", Describe(empty.Steps(out _)),
+                "a new empty deleted is never added, and the model's node put into it stays in the file");
+        }
+
+        [Test]
+        public void ADeletedNodeComesBackWithWhatHungBelowIt()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Rename(2, "Door_L"));
+            Assert.IsNull(draft.Delete(1, false));
+            var deleted = draft.Deleted();
+            Assert.AreEqual(1, deleted.Count, "Body alone is listed: Door comes back with it");
+            Assert.AreEqual("Body", deleted[0].item.name);
+            Assert.AreEqual(2, deleted[0].count);
+            StringAssert.Contains("restore that one", draft.Restore(2));
+            Assert.IsNull(draft.Restore(1));
+            Assert.AreEqual("Car,Body,Door_L,Wheel,Wheel", string.Join(",", draft.Walk().Select(w => w.item.name)), "where it stood, the new name kept");
+            Assert.AreEqual(0, draft.DeletedCount);
+            Assert.AreEqual("rename 'Body[0]/Door[0]' -> 'Door_L'", Describe(draft.Steps(out _)));
+            StringAssert.Contains("no such deleted node", draft.Restore(1));
+        }
+
+        [Test]
+        public void ANodeMovedOutBeforeTheDeleteStaysWhereItIsWhenTheParentComesBack()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Move(2, 0));
+            Assert.IsNull(draft.Delete(1, false));
+            Assert.AreEqual(1, draft.Deleted()[0].count);
+            Assert.IsNull(draft.Restore(1));
+            Assert.AreEqual(0, draft.Items[2].parent);
+            Assert.AreEqual("move 'Body[0]/Door[0]' under '.'", Describe(draft.Steps(out _)));
+        }
+
+        [Test]
+        public void ANameTakenMeanwhileStopsTheRestoreButTheModelsOwnTwinsDoNot()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Delete(3, false));
+            Assert.IsNull(draft.Restore(3), "the file holds two wheels of one name");
+            Assert.IsFalse(draft.Changed);
+
+            Assert.IsNull(draft.Delete(1, false));
+            draft.AddEmpty(0, "Body");
+            StringAssert.Contains("has a child named 'Body' already", draft.Restore(1));
+            Assert.AreEqual(2, draft.DeletedCount, "nothing came back");
+        }
+
+        [Test]
+        public void ASavedDraftIsTheSameDraftAgain()
+        {
+            var draft = Car();
+            int group = draft.AddEmpty(0, "Wheels");
+            draft.Remove(draft.AddEmpty(0));
+            Assert.IsNull(draft.Rename(3, "Wheel_L"));
+            Assert.IsNull(draft.Move(3, group));
+            Assert.IsNull(draft.Delete(2, false));
+            string json = UnityEngine.JsonUtility.ToJson(draft.Save());
+            var again = PivotHierarchyDraft.Load(CarNodes(), UnityEngine.JsonUtility.FromJson<PivotHierarchyDraft.Saved>(json));
+            Assert.IsNotNull(again);
+            Assert.AreEqual(draft.ChangeCount, again.ChangeCount);
+            Assert.AreEqual(Describe(draft.Steps(out _)), Describe(again.Steps(out _)));
+            Assert.AreEqual(draft.Items.Count, again.Items.Count, "the ids stand");
+            Assert.IsNull(again.Restore(2));
+            Assert.IsNull(again.Remove(group));
+        }
+
+        [Test]
+        public void ADraftOfAnotherTreeIsNotLoaded()
+        {
+            var draft = Car();
+            Assert.IsNull(draft.Rename(1, "Hull"));
+            var saved = draft.Save();
+            Assert.IsNull(PivotHierarchyDraft.Load(CarNodes(), null));
+            var larger = CarNodes();
+            larger.Add(("Spare", 0, true));
+            Assert.IsNull(PivotHierarchyDraft.Load(larger, saved));
+            saved.order[1] = 0;
+            Assert.IsNull(PivotHierarchyDraft.Load(CarNodes(), saved), "a node twice in the tree");
         }
     }
 }

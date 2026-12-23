@@ -12,12 +12,19 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class CleanupScene
     {
-        internal struct Issue
+        internal struct Issue : ICleanupFinding
         {
             public enum Kind { OrphanedLod, LodGroupMismatch, MissingLod0Suffix, RootHasMesh, MissingCollider, InvalidRootName, InvalidChars }
             public Kind kind;
             public GameObject gameObject;
             public string description;
+            /// <summary>What Fix does about it; null when no fix exists (<see cref="ICleanupFinding.Repair"/>).</summary>
+            public string repair;
+
+            public string Description => description;
+            public string Key => kind + ":" + CleanupFindings.KeyOf(gameObject);
+            public string Repair => repair;
+            public bool LeftOut { get; set; }
         }
 
         /// <summary>
@@ -58,6 +65,9 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // The parts the LODGroup shows: only a further LOD of one of those is a leftover.
+            var shownParts = LodHierarchy.PartsShown(lodGroup);
+
             // Check for orphaned LOD objects
             for (int i = 0; hasLodGroup && i < root.childCount; i++)
             {
@@ -66,7 +76,8 @@ namespace SashaRX.UnityMeshLab
                 if (referenced.Contains(child.gameObject)) continue;
 
                 // Must have a Renderer to be considered orphaned LOD
-                if (child.GetComponent<Renderer>() == null) continue;
+                var childRenderer = child.GetComponent<Renderer>();
+                if (childRenderer == null) continue;
 
                 // Check if name has LOD suffix
                 bool hasLodSuffix = MeshNaming.HasLodSuffix(child.name);
@@ -76,86 +87,53 @@ namespace SashaRX.UnityMeshLab
 
                 if (hasLodSuffix || orphanedFromPrefab)
                 {
+                    bool drawn = childRenderer.enabled && child.gameObject.activeInHierarchy;
+                    // A part the LODGroup shows nothing of was left out of it on purpose (a LODGroup made by the names leaves
+                    // out a part with fewer LODs) or forgotten: this may be all there is of it, so Fix never deletes it.
+                    bool leftover = orphanedFromPrefab || shownParts.Contains(LodHierarchy.PartOf(child, root));
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.OrphanedLod,
                         gameObject = child.gameObject,
-                        description = $"{child.name}: not referenced by LODGroup" +
-                            (orphanedFromPrefab ? " (not in FBX prefab)" : "")
+                        description = $"{child.name}: in no level of the LODGroup, " +
+                            (drawn ? "so it is drawn at every distance" : "and turned off") +
+                            (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
+                        repair = leftover ? "deletes it" : null,
+                        LeftOut = leftover && IsMissingLod(child, root, referenced),
                     });
                 }
             }
 
-            // Check if LODGroup can be rebuilt from hierarchy naming
-            var lodChildren = new Dictionary<int, List<Renderer>>();
-            for (int i = 0; hasLodGroup && i < root.childCount; i++)
+            // Whether the _LOD names would fill the levels otherwise. What the LODGroup shows without a number in its
+            // name, the root's own mesh as LOD0 among it, belongs to the level it is in (LodHierarchy.LevelsByName).
+            var byNames = LodHierarchy.LevelsByName(lodGroup, false);
+            if (byNames.Count > 0 && !Matches(lods, byNames))
             {
-                var child = root.GetChild(i);
-                if (colSet.Contains(child.gameObject)) continue;
-
-                if (!MeshHygieneUtility.TryParseLodIndex(child.name, out int lodIdx)) continue;
-                var r = child.GetComponent<Renderer>();
-                if (r == null) continue;
-
-                if (!lodChildren.ContainsKey(lodIdx))
-                    lodChildren[lodIdx] = new List<Renderer>();
-                lodChildren[lodIdx].Add(r);
+                issues.Add(new Issue
+                {
+                    kind = Issue.Kind.LodGroupMismatch,
+                    gameObject = lodGroup.gameObject,
+                    description = $"{lodGroup.name}: the LODGroup's levels are not what the _LOD names say ({LevelCount(byNames.Count)} by the names)",
+                    repair = byNames.Count == lods.Length
+                        ? "fills the levels by the names, the distances stay"
+                        : "fills the levels by the names and sets new distances",
+                });
             }
 
-            if (lodChildren.Count > 0)
+            // LOD0 without the _LOD0 suffix beside other levels that have theirs. Not the root: its name is the whole
+            // model's, and its own mesh as LOD0 is a layout of its own.
+            if (byNames.Count > 0 && lods.Length > 1 && lods[0].renderers != null)
             {
-                // Compare with current LODGroup
-                bool mismatch = false;
-                if (lodChildren.Count != lods.Length)
-                    mismatch = true;
-                else
+                foreach (var r in lods[0].renderers)
                 {
-                    foreach (var kvp in lodChildren)
-                    {
-                        if (kvp.Key >= lods.Length) { mismatch = true; break; }
-                        var lodRenderers = lods[kvp.Key].renderers;
-                        if (lodRenderers == null) { mismatch = true; break; }
-                        var currentSet = new HashSet<Renderer>(lodRenderers.Where(r => r != null));
-                        foreach (var r in kvp.Value)
-                        {
-                            if (!currentSet.Contains(r)) { mismatch = true; break; }
-                        }
-                        if (mismatch) break;
-                    }
-                }
-
-                if (mismatch)
-                {
+                    if (r == null || r.transform == root || MeshNaming.HasLodSuffix(r.name)) continue;
                     issues.Add(new Issue
                     {
-                        kind = Issue.Kind.LodGroupMismatch,
-                        gameObject = lodGroup.gameObject,
-                        description = $"LODGroup can be rebuilt from hierarchy ({lodChildren.Count} LOD level(s) detected)"
+                        kind = Issue.Kind.MissingLod0Suffix,
+                        gameObject = r.gameObject,
+                        description = $"{r.name}: in LOD0 without _LOD0 in its name",
+                        repair = $"renames it to {r.name}_LOD0",
                     });
-                }
-            }
-
-            // Check for LOD0 renderers without _LOD0 suffix
-            // (only if other LODs exist with _LOD1, _LOD2 etc.)
-            if (lodChildren.Count > 0)
-            {
-                var currentLods = lodGroup.GetLODs();
-                if (currentLods.Length > 1 && currentLods[0].renderers != null)
-                {
-                    foreach (var r in currentLods[0].renderers)
-                    {
-                        if (r == null) continue;
-                        bool hasLodSuffix = MeshNaming.HasLodSuffix(r.name);
-                        if (!hasLodSuffix)
-                        {
-                            issues.Add(new Issue
-                            {
-                                kind = Issue.Kind.MissingLod0Suffix,
-                                gameObject = r.gameObject,
-                                description = $"{r.name}: LOD0 renderer missing _LOD0 suffix"
-                            });
-                        }
-                    }
                 }
             }
 
@@ -171,7 +149,9 @@ namespace SashaRX.UnityMeshLab
                 {
                     kind = Issue.Kind.RootHasMesh,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: root has mesh — should be empty pivot with LODGroup only"
+                    description = $"{root.name}: the object with the LODGroup draws a mesh itself, which no level hides",
+                    // Only a MeshFilter's mesh can move: a skinned one belongs to its bones.
+                    repair = rootMf != null && rootMf.sharedMesh != null ? "moves the mesh to a new child with _LOD0 in its name, shown at LOD0 alone, and fills the levels by the names" : null,
                 });
             }
 
@@ -183,62 +163,91 @@ namespace SashaRX.UnityMeshLab
                 {
                     kind = Issue.Kind.MissingCollider,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: has collision mesh but no collider"
+                    description = $"{root.name}: has a collision mesh and no collider",
+                    repair = "adds a MeshCollider",
                 });
             }
 
             // Check if root name has _LOD/_COL/_Collider suffix (should be clean base name)
             if (hasLodGroup && MeshHygieneUtility.HasLodOrColSuffix(root.name))
             {
+                string baseName = MeshNaming.GroupKey(root.name);
                 issues.Add(new Issue
                 {
                     kind = Issue.Kind.InvalidRootName,
                     gameObject = root.gameObject,
-                    description = $"{root.name}: root name has LOD/COL suffix — should be base name"
+                    description = $"{root.name}: the whole model has the name of one level or of a collision mesh",
+                    repair = string.IsNullOrEmpty(baseName) || baseName == root.name ? null : $"renames it to {baseName}",
                 });
             }
 
-            // Check root + direct children for invalid characters (dots, cyrillic, etc.)
-            if (MeshHygieneUtility.HasInvalidChars(root.name))
-            {
-                issues.Add(new Issue
-                {
-                    kind = Issue.Kind.InvalidChars,
-                    gameObject = root.gameObject,
-                    description = $"{root.name}: name contains invalid characters (dots, cyrillic, etc.)"
-                });
-            }
-            for (int i = 0; i < root.childCount; i++)
-            {
-                var child = root.GetChild(i);
-                if (MeshHygieneUtility.HasInvalidChars(child.name))
-                {
-                    issues.Add(new Issue
-                    {
-                        kind = Issue.Kind.InvalidChars,
-                        gameObject = child.gameObject,
-                        description = $"{child.name}: name contains invalid characters"
-                    });
-                }
-            }        }
+            // Check root + direct children for characters an FBX node or an asset file may not keep
+            CheckName(root.gameObject, issues);
+            for (int i = 0; i < root.childCount; i++) CheckName(root.GetChild(i).gameObject, issues);
+        }
 
-        /// <summary>Whether <paramref name="lodGroup"/> holds, level by level, the renderers its children's _LOD{n} names give it.</summary>
+        // An object in no level that is a LOD of its part the LODGroup shows no mesh for (one without a number is LOD0): the
+        // LODGroup's own line puts it into its level, so deleting it waits for the user's tick.
+        static bool IsMissingLod(Transform child, Transform root, HashSet<GameObject> referenced)
+        {
+            int level = MeshNaming.LodIndex(child.name);
+            var part = LodHierarchy.PartOf(child, root);
+            return level >= 0 && !referenced.Any(go => Mathf.Max(0, MeshNaming.LodIndex(go.name)) == level
+                && LodHierarchy.SamePart.Equals(LodHierarchy.PartOf(go.transform, root), part));
+        }
+
+        static void CheckName(GameObject go, List<Issue> issues)
+        {
+            if (!MeshHygieneUtility.HasInvalidChars(WithoutCopyNumber(go.name))) return;
+            issues.Add(new Issue
+            {
+                kind = Issue.Kind.InvalidChars,
+                gameObject = go,
+                description = $"{go.name}: the name has characters other than A–Z, a–z, 0–9 and _",
+                repair = $"renames it to {MeshHygieneUtility.SanitizeNodeName(go.name)}",
+            });
+        }
+
+        /// <summary>
+        /// The name without the number Unity gives a copy ("Crate (1)" → "Crate"): every second object placed in a scene
+        /// has one, and it is no fault of the model.
+        /// </summary>
+        internal static string WithoutCopyNumber(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name[name.Length - 1] != ')') return name;
+            int open = name.LastIndexOf(" (", StringComparison.Ordinal);
+            if (open <= 0 || open + 2 >= name.Length - 1) return name;
+            for (int i = open + 2; i < name.Length - 1; i++)
+                if (name[i] < '0' || name[i] > '9') return name;
+            return name.Substring(0, open);
+        }
+
+        static string LevelCount(int levels) => levels == 1 ? "1 level" : levels + " levels";
+
+        /// <summary>
+        /// Whether <paramref name="lodGroup"/> holds, level by level, the renderers the _LOD{n} names of its children give it
+        /// and nothing more than belongs there (<see cref="LodHierarchy.LevelsByName"/>); true when nothing is named.
+        /// </summary>
         internal static bool LodsMatchNames(LODGroup lodGroup)
         {
             if (lodGroup == null) return true;
-            var byName = LodHierarchy.CollectByName(lodGroup.transform, false);
-            var lods = lodGroup.GetLODs();
-            int levels = byName.Count == 0 ? 0 : byName.Keys.Max() + 1;
-            int used = lods.Length;
-            while (used > 0 && (lods[used - 1].renderers == null || lods[used - 1].renderers.All(r => r == null))) used--;
-            if (levels != used) return false;
-            for (int i = 0; i < levels; i++)
+            var byNames = LodHierarchy.LevelsByName(lodGroup, false);
+            return byNames.Count == 0 || Matches(lodGroup.GetLODs(), byNames);
+        }
+
+        // Levels left empty after the last one used are no difference: they show nothing. A number no object has may be an
+        // empty level of the group or none at all (a LODGroup made by the names closes the gaps up).
+        static bool Matches(LOD[] lods, SortedDictionary<int, List<Renderer>> byNames)
+        {
+            var shown = lods.Select(lod => new HashSet<Renderer>((lod.renderers ?? Array.Empty<Renderer>()).Where(r => r != null))).ToList();
+            while (shown.Count > 0 && shown[shown.Count - 1].Count == 0) shown.RemoveAt(shown.Count - 1);
+            bool Same(IEnumerable<IEnumerable<Renderer>> levels)
             {
-                var expected = byName.TryGetValue(i, out var list) ? new HashSet<Renderer>(list) : new HashSet<Renderer>();
-                var actual = new HashSet<Renderer>((lods[i].renderers ?? Array.Empty<Renderer>()).Where(r => r != null));
-                if (!expected.SetEquals(actual)) return false;
+                var expected = levels.ToList();
+                return expected.Count == shown.Count && !expected.Where((level, i) => !shown[i].SetEquals(level)).Any();
             }
-            return true;
+            return Same(byNames.Values)
+                || Same(Enumerable.Range(0, byNames.Keys.Max() + 1).Select(i => byNames.TryGetValue(i, out var level) ? level : Enumerable.Empty<Renderer>()));
         }
 
         /// <summary>Whether <paramref name="lodGroup"/> shows a renderer on <paramref name="go"/> or under it.</summary>
@@ -257,7 +266,7 @@ namespace SashaRX.UnityMeshLab
         {
             var at = new SceneFixTargets(sceneIssues, map);
             bool changed = false;
-            changed |= Rename(at.Of(Issue.Kind.InvalidChars), MeshHygieneUtility.SanitizeName, "Sanitize Name", "Sanitized");
+            changed |= Rename(at.Of(Issue.Kind.InvalidChars), MeshHygieneUtility.SanitizeNodeName, "Sanitize Name", "Sanitized");
             changed |= Rename(at.Of(Issue.Kind.InvalidRootName), MeshNaming.GroupKey, "Strip Root Suffix", "Cleaned root name");
             changed |= RemoveOrphans(at.Pairs(Issue.Kind.OrphanedLod), lodGroup);
             var movedRoots = MoveRootMeshes(at.Of(Issue.Kind.RootHasMesh), lodGroup);
@@ -383,8 +392,8 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn($"Skipped root mesh move for '{go.name}': the level written to has no mesh on its root.");
                     continue;
                 }
-                int lodCount = LodHierarchy.MoveRootMeshToChild(go);
-                UvtLog.Info($"Moved root mesh to child, sorted {lodCount} LOD(s) by polycount.");
+                var child = LodHierarchy.MoveRootMeshToChild(go);
+                UvtLog.Info($"Moved the mesh of '{go.name}' to its new child {child.name}.");
                 moved.Add(go);
             }
             return moved;
@@ -415,11 +424,11 @@ namespace SashaRX.UnityMeshLab
             return changed;
         }
 
-        // Direct children named _LOD{n}: one slot per index up to the highest (gaps stay
-        // empty), halving transitions.
+        // Direct children named _LOD{n}, with what the levels show already: a level per index an object has, the
+        // distances kept while the level count is the same, else new ones (LodHierarchy.Transition).
         static void RebuildLodGroupFromHierarchy(LODGroup lodGroup)
         {
-            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepEmptySlots: true, LodHierarchy.Transitions.Halving);
+            int levels = LodHierarchy.RebuildFromNames(lodGroup, recursive: false, keepDistances: true);
             if (levels > 0) UvtLog.Info($"Rebuilt LODGroup with {levels} LOD level(s).");
         }
     }

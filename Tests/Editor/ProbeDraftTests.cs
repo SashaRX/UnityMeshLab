@@ -553,6 +553,38 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(draft.probes.Select(probe => probe.position), World(draft.writeTarget));
         }
 
+        // The window leaves the model it shows alone after a step that was the draft's (IUvToolUndo).
+        [Test]
+        public void TheDraftKnowsItsOwnUndoSteps()
+        {
+            var draft = Draft();
+            var other = new GameObject("Lamp");
+            _created.Add(other);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(draft, "Add a probe");
+            draft.Add(Vector3.up, null);
+            draft.Edited();
+            Undo.FlushUndoRecordObjects();
+            Undo.IncrementCurrentGroup();
+            draft.Write("Probes_Test", out var written);
+            _created.Add(written.gameObject);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(other.transform, "Move a lamp");
+            other.transform.position = Vector3.right;
+            Undo.FlushUndoRecordObjects();
+            Assert.IsFalse(draft.TookUndo(), "nothing undone yet");
+
+            Undo.PerformUndo();
+            Assert.IsFalse(draft.TookUndo(), "the lamp's step");
+            Undo.PerformUndo();
+            Assert.IsTrue(draft.TookUndo(), "the write");
+            Assert.IsFalse(draft.TookUndo(), "answered once a step");
+            Undo.PerformUndo();
+            Assert.IsTrue(draft.TookUndo(), "the probe added");
+            Undo.PerformRedo();
+            Assert.IsTrue(draft.TookUndo(), "and put back");
+        }
+
         [Test]
         public void AnExistingGroupTakesTheDraftInItsOwnSpace()
         {
@@ -571,6 +603,33 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Undo.PerformUndo();
             Assert.AreEqual(2, group.probePositions.Length);
+        }
+
+        // A group opened and not changed asks for no write: the bake made of it stands.
+        [Test]
+        public void AGroupThatHoldsTheDraftsProbesIsKnownFromOneThatDoesNot()
+        {
+            var group = Group("Probes_Old", new Vector3(100f, 0f, 0f), new[] { Vector3.zero, Vector3.up });
+            var draft = Draft();
+            Assert.IsFalse(draft.IsHeldBy(null));
+            Assert.IsFalse(draft.IsHeldBy(group));
+            draft.Import(group);
+            Assert.IsTrue(draft.IsHeldBy(group));
+            draft.Move(new[] { 1 }, Vector3.right * .01f);
+            Assert.IsFalse(draft.IsHeldBy(group), "a probe a centimetre away is an edit to write");
+            draft.Write(null, out _);
+            Assert.IsTrue(draft.IsHeldBy(group));
+            draft.Add(new Vector3(100f, 2f, 0f), null);
+            Assert.IsFalse(draft.IsHeldBy(group));
+        }
+
+        [Test]
+        public void AWriteSaysThatTheSceneIsToBeSavedAndBaked()
+        {
+            string words = ProbeDraft.WrittenWords(12, "Hall", 0f);
+            Assert.AreEqual("12 probes written to Hall. Save the scene (Ctrl+S), then bake the lighting: the probes hold no light until then.", words);
+            StringAssert.StartsWith("1 probe written to Hall.", ProbeDraft.WrittenWords(1, "Hall", .0005f));
+            StringAssert.Contains("20 mm from its place", ProbeDraft.WrittenWords(12, "Hall", .02f), "probes that moved in the group are told");
         }
 
         [Test]

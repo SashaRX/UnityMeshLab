@@ -39,6 +39,7 @@ namespace SashaRX.UnityMeshLab
         {
             UiStatus.Note("A red ✗ is an error (it breaks the model in the game, the bake or the import), a yellow ! an observation " +
                 "(worth a look, no defect). Fix appears where a safe automatic fix exists; the other rows only check and show.");
+            UiStatus.Note("A fix changes a copy of the mesh in this editor session; Overwrite FBX below writes it to the file. Only FBX geometry changes the file at once.");
             foreach (var check in AllMeshChecks)
                 DrawMeshCheckRow(check);
             DrawMeshCheckNotes();
@@ -58,13 +59,17 @@ namespace SashaRX.UnityMeshLab
                 Found = issues ? 1 : 0,
                 Level = level,
                 Status = issues ? StatusText(check) : null,
+                NothingRead = NothingRead,
                 StatusTooltip = issues ? LevelTip(level) + RowTooltip(check) : null,
                 Shows = Draws(check),
                 Shown = shownCheck == check,
+                ShowNote = ctx != null && ctx.LodCount > 1 ? RowShowNote : null,
                 // Capture this when drawing the button: a later check may find new issues, but that must
                 // not turn a click labelled Check into permission to edit the mesh.
                 Fixable = OffersFix(check),
                 FixTooltip = FixTooltip(check),
+                FixLabel = check == MeshCheck.FbxFile ? "Fix in FBX…" : null,
+                FixOverwrites = check == MeshCheck.FbxFile,
             };
         }
 
@@ -72,6 +77,7 @@ namespace SashaRX.UnityMeshLab
         {
             var row = MeshRow(check);
             var press = UiCheckRow.Draw(row, UiJob.BusyReason);
+            DrawMeshLines(check);
             if (press == UiCheckPress.None) return;
             // After this event: the row's data changes between two GUI events, never between the
             // layout and the drawing of one.
@@ -81,8 +87,9 @@ namespace SashaRX.UnityMeshLab
                 if (meshReport != report) return;
                 switch (press)
                 {
-                    case UiCheckPress.Show: SetShownCheck(check); break;
+                    case UiCheckPress.Show: ShowCheck(check); break;
                     case UiCheckPress.Hide: SetShownCheck(null); break;
+                    case UiCheckPress.Fix when check == MeshCheck.FbxFile: AskThenFixFbxFiles(); break;
                     default: StartMeshRow(check, press == UiCheckPress.Fix); break;
                 }
             });
@@ -148,13 +155,13 @@ namespace SashaRX.UnityMeshLab
 
         static string FixTooltip(MeshCheck check) => check switch
         {
-            MeshCheck.Weld => "Weld these meshes, then check this row again.",
-            MeshCheck.EmptyChannels => "Strip the empty UV channels, then check this row again.",
-            MeshCheck.Degenerate => "Remove the degenerate triangles, then check this row again.",
-            MeshCheck.Duplicates => "Remove the duplicate faces, then check this row again.",
-            MeshCheck.Unused => "Remove the unused vertices, then check this row again.",
-            MeshCheck.FbxFile => "Remove them from the FBX now and import it again: what stays keeps its polygons, corners, UVs, normals, "
-                + "smoothing and weights as the file has them, nothing is triangulated. The file is rewritten: Ctrl+Z does not bring it back.",
+            MeshCheck.Weld => "Joins these vertices on the model's copies of the meshes, then checks this row again. One Undo step.",
+            MeshCheck.EmptyChannels => "Takes the empty UV channels off the model's copies of the meshes, then checks this row again. One Undo step.",
+            MeshCheck.Degenerate => "Removes these faces from the model's copies of the meshes, then checks this row again. One Undo step.",
+            MeshCheck.Duplicates => "Removes the copies of these faces from the model's copies of the meshes, then checks this row again. One Undo step.",
+            MeshCheck.Unused => "Removes these vertices from the model's copies of the meshes, then checks this row again. One Undo step.",
+            MeshCheck.FbxFile => "Asks which files to write, then removes these faults from them and imports them again. What stays keeps its polygons, UVs, "
+                + "normals, smoothing and weights. Ctrl+Z does not bring the old file back.",
             _ => DefectFixTooltip(check),
         };
 
@@ -225,7 +232,7 @@ namespace SashaRX.UnityMeshLab
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Unused => meshReport.unusedVertEntries.Any(u => !u.hasBlendShapes),
-                MeshCheck.FbxFile => meshReport.fbxFindings.Count > 0,
+                MeshCheck.FbxFile => WritesFbx && meshReport.fbxFindings.Count > 0,
                 // The other defect rows only report: their repair is the DCC's.
                 MeshCheck.Normals or MeshCheck.EmptySubmeshes => Defects(check).Any(d => d.fixable),
                 _ => false,
@@ -512,6 +519,7 @@ namespace SashaRX.UnityMeshLab
                     meshReport.lods[i] = l;
                 }
             }
+            WantWhatTheModelHas();
         }
 
         // ── Highlight in the 3D and UV previews ──
@@ -531,6 +539,15 @@ namespace SashaRX.UnityMeshLab
             shownCheck = check;
             RebuildShownShapes();
             requestRepaint?.Invoke();
+        }
+
+        // A row's Show: the previews turn to a mesh with these problems when the one they show has none.
+        void ShowCheck(MeshCheck check)
+        {
+            SetShownCheck(check);
+            var isolated = IsolatedGroupKey();
+            if (shownShapes.Count > 0 && !shownShapes.Any(shown => Previewed(shown.entry, isolated)))
+                TurnPreviewsTo(shownShapes[0].entry);
         }
 
         void ClearShownCheck()

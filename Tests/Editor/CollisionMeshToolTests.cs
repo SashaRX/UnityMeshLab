@@ -22,11 +22,18 @@ namespace SashaRX.UnityMeshLab.Tests
         static void Call(object target, string name) => target.GetType().GetMethod(name, Private).Invoke(target, null);
         static T Field<T>(object target, string name) => (T)target.GetType().GetField(name, Private).GetValue(target);
 
+        CollisionTabPreferences preferences;
+
+        [SetUp]
+        public void SetUp() => preferences = new CollisionTabPreferences();
+
         [TearDown]
         public void Cleanup()
         {
             tool?.OnWindowClosing();
             tool = null;
+            preferences?.Dispose();
+            preferences = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
             foreach (var path in assets) AssetDatabase.DeleteAsset(path);
@@ -66,6 +73,8 @@ namespace SashaRX.UnityMeshLab.Tests
             ctx.MeshEntries.Add(new MeshEntry { renderer = renderer, originalMesh = Tetrahedron(), include = true, lodIndex = 0 });
             tool = new CollisionMeshTool();
             tool.OnActivate(ctx, null);
+            // The collision alone, as surfaces: what most tests here look at.
+            typeof(CollisionMeshTool).GetField("previewSource", Private).SetValue(tool, false);
             var mode = typeof(CollisionMeshTool).GetField("generatedMode", Private);
             mode.SetValue(tool, Enum.ToObject(mode.FieldType, convex ? 1 : 0));
             var info = typeof(CollisionMeshTool).GetNestedType("GeneratedCollisionInfo", BindingFlags.NonPublic);

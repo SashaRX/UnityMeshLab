@@ -108,6 +108,8 @@ namespace SashaRX.UnityMeshLab
             internal int[] indices;
             internal int originalFaces, weldedVertices, loops, addedFaces, contactTests, localPatches, planeRechecks;
             internal int remainingBoundaryEdges;
+            /// <summary>The loops that were closed; the others were refused or not picked.</summary>
+            internal int closedLoops;
             internal string selection;
             internal int[] facePatches;
             internal int[] faceElements;
@@ -122,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<int> patchEnds = new List<int>();
             internal string Description => $"welded {weldedVertices} vertices; {loops} boundary loops; selection {selection}; added {addedFaces} faces; " +
                 $"{localPatches} local patches; {planeRechecks} fresh plane checks; {contactTests} exact contact tests; " +
-                (externalContacts?.faceElements != null ? $"{externalContacts.excludedElementPairs} pairs with other elements excluded from contact audit" :
+                (externalContacts?.faceElements != null ? $"{externalContacts.excludedElementPairs} pairs with other pieces excluded from contact audit" :
                     $"{externalContacts?.count ?? 0} non-blocking contacts with other source meshes") + $"; {loopFailures.Count} refused loops" +
                 $"; {bridgeCapFallbacks.Count} Bridge-to-Cap attempts; {surfaceCapFallbacks.Count} automatic Surface Caps" +
                 (selectionWarning == null ? "" : "; " + selectionWarning);
@@ -173,7 +175,7 @@ namespace SashaRX.UnityMeshLab
             // reinterpret an invalid three-entry selection as a different pair.
             if (mode == RemeshClosureMode.Bridge && result.selectionWarning != null) {
                 chosen.Clear();
-                result.selectionWarning += " Bridge was not attempted: select exactly two unique available loop numbers.";
+                result.selectionWarning += " Nothing was joined: Join two holes needs exactly two hole numbers that exist.";
             }
             var exact = new RemeshCapIntersection.Q[pWeld.Length][];
             for (int i = 0; i < exact.Length; ++i) exact[i] = RemeshCapIntersection.Point(pWeld[i]);
@@ -314,6 +316,7 @@ namespace SashaRX.UnityMeshLab
             if (!after.Valid || after.boundary.Count != topology.boundary.Count - removedEdges)
                 throw Refuse("assembled Cap topology: " + after.Description);
             result.remainingBoundaryEdges = after.boundary.Count;
+            result.closedLoops = closedLoops.Count;
             if (elementScopedContacts) result.faceElements = ElementIds(after, token);
             result.positions = pWeld; result.indices = allIndices; result.addedFaces = (allIndices.Length - iWeld.Length) / 3;
             result.facePatches = new int[allIndices.Length / 3];
@@ -512,8 +515,8 @@ namespace SashaRX.UnityMeshLab
                     invalid.Add("'" + part.Trim() + "'");
                 }
             }
-            if (invalid.Count > 0) warning = $"Invalid or repeated closure loop entries: {string.Join(", ", invalid)}. " +
-                $"Available loop numbers: 0..{count - 1}. Invalid entries were skipped; no other contours were selected automatically.";
+            if (invalid.Count > 0) warning = $"Hole numbers that do not exist or stand twice: {string.Join(", ", invalid)}. " +
+                $"This mesh's holes are numbered 0..{count - 1}. These entries were skipped; no other hole was picked instead.";
             return result;
         }
 

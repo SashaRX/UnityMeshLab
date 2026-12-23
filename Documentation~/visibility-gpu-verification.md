@@ -81,26 +81,28 @@ object can still differ between GPU and full ray modes.
 
 ## Turning renderers off
 
-Completing negative verification during analysis gives both **Turn Off
-Listed Renderers** and the row **Off** action the same basis: a GPU miss alone,
-or 256 blocked near eyes, cannot establish `Hidden`. A second full pass at
-the button would repeat work for an unchanged captured scene.
+Completing negative verification during analysis gives both **Turn Off Never
+Seen** and the row **Off** action the same basis: a GPU miss alone, or 256
+blocked near eyes, cannot establish `Hidden`. A second full pass at the button
+would repeat work for an unchanged captured scene.
 
-The mutation boundary also rejects a stale result or a calculation still in
-flight, including a completed task whose result has not yet been published.
-Cancellation or a worker failure must not make partial output eligible for
-disabling. Five `VisibilityTurnOffTests` cases cover stale/busy rejection,
-that unpublished completion, turning renderers back on and Undo across a
-target's renderers. Existing Undo and prefab-override recording are preserved.
+The mutation boundary also rejects a stale result (until the user takes it with
+**Use It Anyway**) or a calculation still in flight, including a completed task
+whose result has not yet been published. Cancellation or a worker failure must
+not make partial output eligible for disabling. `VisibilityTurnOffTests` cover
+stale/busy rejection, that unpublished completion, turning renderers back on and
+Undo across a target's renderers. Existing Undo and prefab-override recording
+are preserved.
 
 This remains a sampled model: it checks the generated eyes and sampled
 surface points, the captured occluders, the configured maximum distance and
 back-face rules. It does not prove that an unsampled piece of an object is
 invisible from every possible player position. `MostlyHidden` is explicitly
-a potentially visible result; the existing filters can include it, or even
-`Visible`, in an intentional manual disable operation.
-The confirmation dialog now reports the counts of `Never seen`,
-`Mostly hidden` and `Visible` objects, so that manual intent is explicit.
+a potentially visible result: **Turn Off Never Seen** takes such objects only
+with **Mostly hidden too** on, and the question before it says how many of them
+there are. The row **Off** action turns off any object, whatever its state; one
+the player sees puts the result out of date, since what stood behind it can come
+into view.
 
 A deferred alternative would keep GPU misses provisional and fully verify
 only selected targets before disabling. That needs explicit incomplete

@@ -211,7 +211,7 @@ namespace SashaRX.UnityMeshLab
             // An import a click ran in its own call is named in the log (never one of a job's steps).
             UiHoldMeter.Imported(modelPath);
             // A model new to the project may be prepared by its recipe once the import is over
-            // (PrepareOnImport: only for a recipe with Run on Import on; nothing else here changes).
+            // (PrepareOnImport: only for a recipe with Run on First Import on; nothing else here changes).
             PrepareOnImport.Imported(modelPath, assetImporter.importSettingsMissing);
             animatedPaths.TryGetValue(modelPath, out var animated);
             animatedPaths.Remove(modelPath);

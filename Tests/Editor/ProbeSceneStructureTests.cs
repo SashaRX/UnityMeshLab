@@ -1015,15 +1015,15 @@ namespace SashaRX.UnityMeshLab.Tests
             Room(nodes, "Annex", level, new Vector3(20f, 0f, 0f));
             var report = ProbeSceneStructure.Analyse(nodes, Settings());
 
-            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (not calculated: no Rooms area reads the structure). "
+            Assert.AreEqual("3 rooms: 2 named by Scene Rules and the areas, 1 read from the hierarchy (not calculated: Rooms from the hierarchy is off in step 2). "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false));
-            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure (calculated as rooms from the next calculation). "
+            Assert.AreEqual("3 rooms: 2 named by Scene Rules and the areas, 1 read from the hierarchy (calculated as rooms from the next calculation). "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: false, takenAtCalculation: true));
             Assert.IsTrue(report.Problems.Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed), "Annex is read as a room the rules do not name");
             Assert.IsTrue(LightProbesTool.StructureProblemsShown(report, calculated: false).Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed));
             Assert.IsFalse(LightProbesTool.StructureProblemsShown(report, calculated: true).Any(problem => problem.kind == ProbeStructureProblemKind.Unnamed),
                 "Calculated as a room, Annex does not get the open space's probes only: the warning would say it does");
-            Assert.AreEqual("3 rooms: 2 named by the rules and the areas, 1 read from the structure. "
+            Assert.AreEqual("3 rooms: 2 named by Scene Rules and the areas, 1 read from the hierarchy. "
                 + "1 object holds rooms (a level, a building, a floor).", LightProbesTool.StructureSummary(report, taken: true));
 
             CollectionAssert.AreEqual(new[] { "Under the rooms: StaticModules (walls and floors, in 3 rooms)." }, LightProbesTool.StructureNotes(report, "Area_"));
@@ -1517,7 +1517,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var scene = level.scene;
             var set = new ProbeAreaSet { scenePath = scene.path };
             set.areas.Add(new ProbeArea { name = "By structure", kind = ProbeAreaKind.Rooms, structure = true });
-            Assert.AreEqual("structure", LightProbesTool.AreaHolds(set.areas[0]));
+            Assert.AreEqual("rooms from the hierarchy", LightProbesTool.AreaHolds(set.areas[0]));
 
             var scope = set.Resolve(scene);
 

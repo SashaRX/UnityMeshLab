@@ -104,6 +104,9 @@ namespace SashaRX.UnityMeshLab
         /// gizmos and the problem marks draw in, so a room's outline is never read as one of them.</summary>
         internal static Color FoundRoom(int index) => Color.HSVToRGB(.12f + index * .61803398875f % 1f * .36f, .75f, 1f);
 
+        /// <summary>The floor of a found room under its outline, in the outline's colour: faint, stronger for the picked room.</summary>
+        internal static Color FoundRoomFloor(Color outline, bool picked) => new Color(outline.r, outline.g, outline.b, picked ? .3f : .12f * outline.a);
+
         /// <summary>A LightProbeGroup of the scene, by its place in the list: neighbours in the list are far apart in hue.</summary>
         internal static Color Group(int index) => Color.HSVToRGB(index * .61803398875f % 1f, .65f, 1f);
 

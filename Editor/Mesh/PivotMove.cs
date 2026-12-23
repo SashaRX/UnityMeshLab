@@ -63,8 +63,6 @@ namespace SashaRX.UnityMeshLab
         /// puts the model's meshes back with Undo.
         /// </summary>
         public readonly List<MeshFilter> swapped = new List<MeshFilter>();
-        /// <summary>What the user should know before writing: nodes that do not move with the meshes.</summary>
-        public readonly List<string> notes = new List<string>();
         public int triangles;
     }
 
@@ -112,7 +110,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (EditorUtility.IsPersistent(selected))
             {
-                why = "The pivot is moved on an instance of the model in a scene: drag the model into a scene and select it there";
+                why = $"'{selected.name}' is selected in the Project window: drag it into a scene and select it there";
                 return null;
             }
             var root = PrefabUtility.GetOutermostPrefabInstanceRoot(selected);
@@ -129,8 +127,8 @@ namespace SashaRX.UnityMeshLab
                 return t;
             }
             why = root == null
-                ? $"'{selected.name}' is not an instance of an FBX model (it has no prefab source)"
-                : $"'{root.name}' is not an instance of an FBX model";
+                ? $"'{selected.name}' does not come from an FBX file (a plain or an unpacked object)"
+                : $"'{root.name}' is a prefab that does not come from an FBX file itself: select the model inside it";
             return null;
         }
 
@@ -157,12 +155,7 @@ namespace SashaRX.UnityMeshLab
                     target.editBlockedBy ??= target.blockedBy;
                     continue;
                 }
-                if (mesh == null)
-                {
-                    if (node != root && node.childCount == 0)
-                        target.notes.Add($"'{node.name}' has no mesh: it keeps its place against the root, so in the scene it moves with the pivot");
-                    continue;
-                }
+                if (mesh == null) continue;
                 var rootFromNode = root.worldToLocalMatrix * node.localToWorldMatrix;
                 target.meshes.Add((node.name, mesh, rootFromNode));
                 target.meshNodes.Add(node);
@@ -192,7 +185,7 @@ namespace SashaRX.UnityMeshLab
             target.bounds = bounds;
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.swapped.AddRange(PivotConsumers.Swapped(instance, model));
-            target.blockedBy ??= StageBlock() ?? SidecarBlock(fbxPath) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
+            target.blockedBy ??= StageBlock() ?? SidecarStore.KeptFor(SidecarStore.Load(fbxPath)) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
             return target;
         }
 
@@ -348,19 +341,6 @@ namespace SashaRX.UnityMeshLab
             return (int)Math.Min(int.MaxValue, count);
         }
 
-        // The sidecar keeps positions of the model's meshes (the UV2 it replays, collision made from
-        // them): those would no longer match points that moved.
-        static string SidecarBlock(string fbxPath)
-        {
-            var data = SidecarStore.Load(fbxPath);
-            if (data == null) return null;
-            if (data.entries != null && data.entries.Count > 0)
-                return $"'{System.IO.Path.GetFileName(SidecarStore.PathFor(fbxPath))}' holds UV2 for {data.entries.Count} mesh(es) by their points: save the UV2 into the FBX (or clear the sidecar) first";
-            if (data.collisionEntries != null && data.collisionEntries.Count > 0)
-                return $"'{System.IO.Path.GetFileName(SidecarStore.PathFor(fbxPath))}' holds collision made from the meshes where they are now: write it into the FBX first";
-            return null;
-        }
-
         // The selected instance must take the move as the model does: its meshes the model's, placed as
         // in the model (the write checks every other instance the same way).
         static string SceneEditBlock(Transform instance, GameObject model) => PivotConsumers.Mismatch(instance, model);
@@ -369,7 +349,7 @@ namespace SashaRX.UnityMeshLab
         // the saved prefab assets hold: an instance there, unsaved, would not be kept in place.
         internal static string StageBlock()
             => PrefabStageUtility.GetCurrentPrefabStage() != null
-                ? "Prefab Mode is open: save and close it first, then move the pivot from a scene"
+                ? "A prefab is open for editing (Prefab Mode): save and close it first, then work from a scene"
                 : null;
 
         // One mesh on several nodes moves under each of them by one shift: only where they stand alike.
@@ -399,7 +379,7 @@ namespace SashaRX.UnityMeshLab
         {
             foreach (var (_, mesh, _) in target.meshes)
                 if (mesh != null && EditorUtility.IsDirty(mesh))
-                    return $"'{mesh.name}' has changes not saved into the FBX (an Apply to Mesh): save or revert them first";
+                    return $"'{mesh.name}' has changes from another tab that are not in the FBX yet: press Overwrite FBX below first (or take them back in that tab)";
             return null;
         }
 
@@ -526,6 +506,98 @@ namespace SashaRX.UnityMeshLab
             for (int at = 0; at < 3; at++)
                 if (Mathf.Abs(Along(bounds, axis, at) - value) <= tolerance) return at;
             return -1;
+        }
+
+        // ── The box's side that faces down ──
+
+        /// <summary>A box along the node's own axes in the form the least box has.</summary>
+        internal static MeshGeometry.OrientedBounds AlongAxes(Bounds bounds) => new MeshGeometry.OrientedBounds
+        {
+            axes = new[] { Vector3.right, Vector3.up, Vector3.forward }, min = bounds.min, max = bounds.max,
+        };
+
+        /// <summary>
+        /// The side of a box that faces <paramref name="direction"/> best where <paramref name="placed"/> puts it: twice its
+        /// axis, plus one for the side at the axis's maximum. <paramref name="facing"/>: how well, 1 for straight.
+        /// </summary>
+        internal static int SideFacing(MeshGeometry.OrientedBounds box, Matrix4x4 placed, Vector3 direction, out float facing)
+        {
+            // A side's normal goes by the inverse transpose: on a node scaled differently along its axes a side does not
+            // turn as an edge does.
+            var normals = Mathf.Abs(placed.determinant) > 1e-12f ? placed.inverse.transpose : placed;
+            int best = 2;
+            facing = float.MinValue;
+            direction = direction.normalized;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float along = Vector3.Dot(normals.MultiplyVector(box.axes[axis]).normalized, direction);
+                for (int end = 0; end < 2; end++)
+                {
+                    float at = end == 0 ? -along : along;
+                    if (at <= facing + 1e-5f) continue;
+                    facing = at;
+                    best = axis * 2 + end;
+                }
+            }
+            return best;
+        }
+
+        /// <summary>How straight a side must face the floor of the scene for the object to count as standing on it.</summary>
+        const float StandsStraight = .985f;
+
+        /// <summary>
+        /// The side of a box the object stands on: the one facing down in the scene where <paramref name="inScene"/> puts it,
+        /// or, where it is tilted there, the one facing down as the model stands in its own file (<paramref name="inModel"/>).
+        /// </summary>
+        internal static int BottomSide(MeshGeometry.OrientedBounds box, Matrix4x4 inScene, Matrix4x4 inModel)
+        {
+            int side = SideFacing(box, inScene, Vector3.down, out float facing);
+            return facing >= StandsStraight ? side : SideFacing(box, inModel, Vector3.down, out _);
+        }
+
+        /// <summary>The middle of a side (<see cref="SideFacing"/>), in the space the box is in.</summary>
+        internal static Vector3 SideCentre(MeshGeometry.OrientedBounds box, int side)
+        {
+            var at = (box.min + box.max) * .5f;
+            int axis = side / 2;
+            at[axis] = side % 2 == 0 ? box.min[axis] : box.max[axis];
+            return box.Point(at);
+        }
+
+        // ── A node's space in metres ──
+
+        /// <summary>
+        /// How many metres of the scene one unit is along each axis of a node <paramref name="placed"/> puts there (100 along
+        /// each is common for a file from Blender); 1 along an axis scaled to nothing.
+        /// </summary>
+        internal static Vector3 MetresPerUnit(Matrix4x4 placed)
+        {
+            var metres = Vector3.one;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float length = ((Vector3)placed.GetColumn(axis)).magnitude;
+                if (length > 1e-9f) metres[axis] = length;
+            }
+            return metres;
+        }
+
+        /// <summary>A point of a node's space, in metres of the scene along the node's axes.</summary>
+        internal static Vector3 ToMetres(Vector3 inNode, Vector3 metresPerUnit) => Vector3.Scale(inNode, metresPerUnit);
+
+        /// <summary>Metres along a node's axes as a point of its space.</summary>
+        internal static Vector3 FromMetres(Vector3 metres, Vector3 metresPerUnit)
+            => new Vector3(metres.x / metresPerUnit.x, metres.y / metresPerUnit.y, metres.z / metresPerUnit.z);
+
+        /// <summary>
+        /// What goes with the model's own pivot when it moves: the meshes stay, the nodes below the root keep their places
+        /// against it, so their pivots shift. Null for a model of one node.
+        /// </summary>
+        internal static string MovesAlong(int parts, int empties)
+        {
+            if (parts + empties <= 0) return null;
+            string what = parts > 0 && empties > 0 ? $"The pivots of its {parts} part(s) and {empties} empty node(s) move"
+                : parts > 0 ? $"The pivots of its {parts} part(s) move" : $"Its {empties} empty node(s) move";
+            return what + " with it: a door turns about another line, an attachment point stands elsewhere. To move one part's pivot alone, pick the part.";
         }
 
         /// <summary>
@@ -797,6 +869,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static string Format(Vector3 v) => $"({v.x:0.####}, {v.y:0.####}, {v.z:0.####})";
+
+        /// <summary>A size or a move in metres, to the millimetre.</summary>
+        internal static string Metres(Vector3 v) => $"{v.x:0.###} × {v.y:0.###} × {v.z:0.###} m";
     }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -805,7 +880,8 @@ namespace SashaRX.UnityMeshLab
     /// <see cref="Checking"/> (the blocks and each mesh's shift), <see cref="Scanning"/> (the instances in
     /// the scenes and the prefabs, a few a frame), <see cref="Writing"/> (the FBX edited in steps; its save
     /// with the import is the last of them and cannot be split), <see cref="Applying"/> (the instances kept
-    /// in place, a prefab asset a step). Each step does nothing once one before it ended the write (<see cref="Over"/>).
+    /// in place, a prefab asset a step). Between them <see cref="Closed"/> takes the scenes that are not open and <see cref="KeepFiles"/>
+    /// copies what the write changes. Each step does nothing once one before it ended the write (<see cref="Over"/>).
     /// Once the file is written its instances must follow: a job cancelled then calls
     /// <see cref="FinishApplying"/>, which does the rest at once.
     /// </summary>
@@ -822,6 +898,13 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<float> applying;
         FbxWriteOutcome outcome;
         bool relinkFailed;
+        // The files the write changes as they were before it, and those files, gathered once the instances are known.
+        FileBackup backup;
+        bool filesKept;
+        readonly List<string> toKeep = new List<string>();
+        readonly List<string> keepNotes = new List<string>();
+        // The scenes not open that place the model, named in the result: their copies are not kept in place.
+        IReadOnlyList<string> leftBehind = Array.Empty<string>();
         bool watching, changedMeanwhile;
         // While the file is written: a change of an asset counts unless it is one of the write's temporary copies.
         bool writingFile;
@@ -831,6 +914,8 @@ namespace SashaRX.UnityMeshLab
         internal UiState State { get; private set; } = UiState.Error;
         /// <summary>Whether the file was replaced: the pivot is moved, even when what followed failed.</summary>
         internal bool Committed { get; private set; }
+        /// <summary>Where the files the write changed are kept as they were before it; null before <see cref="Dispose"/>, or when nothing was written.</summary>
+        internal string BackupFolder { get; private set; }
         const string LogPrefix = "[Pivot] ";
 
         internal bool Over => Line != null;
@@ -848,7 +933,80 @@ namespace SashaRX.UnityMeshLab
         {
             Watch(false);
             plan.Dispose();
+            CloseBackup();
         }
+
+        // ── The way back ──
+
+        // What the write changes on disk: the FBX, the sidecar beside it, the prefab assets set back in place. The file of an
+        // open scene with instances in it is not written by it, but the scene is changed and will be saved: its file as it
+        // stands now goes with the others. Main thread: the instances name their scenes.
+        void GatherFiles()
+        {
+            backup = FileBackup.Detached(part != null ? $"pivot of '{part.name}' moved in '{target.fbxPath}'" : $"pivot moved in '{target.fbxPath}'", target.fbxPath);
+            toKeep.Add(target.fbxPath);
+            string sidecar = SidecarStore.PathFor(target.fbxPath);
+            if (System.IO.File.Exists(sidecar)) toKeep.Add(sidecar);
+            toKeep.AddRange(consumers.PrefabFiles);
+            foreach (string scene in consumers.SceneFiles())
+            {
+                toKeep.Add(scene);
+                keepNotes.Add($"'{scene}' was open: its instances of the model were moved in the scene, which this write does not save");
+            }
+        }
+
+        /// <summary>
+        /// Copies the files the write changes, once, before any of them is written: Undo brings back only the scenes. A
+        /// worker's stage (a level's scene is large).
+        /// </summary>
+        internal void KeepFiles(System.Threading.CancellationToken token)
+        {
+            if (Over || filesKept || backup == null) return;
+            filesKept = true;
+            foreach (string path in toKeep)
+            {
+                token.ThrowIfCancellationRequested();
+                backup.Add(path);
+            }
+        }
+
+        void CloseBackup()
+        {
+            if (backup == null) return;
+            if (!Committed) backup.Discard();
+            else
+            {
+                foreach (string note in keepNotes) backup.AddNote(note);
+                if (leftBehind.Count > 0) backup.AddNote("not open, so the copies they place, or what they add to them, stand off by the move: " + string.Join(", ", leftBehind));
+                if (ClosedUnread) backup.AddNote("scenes that were not open were not looked for: the project does not save them as text");
+                if (Line != null) backup.AddNote(Line);
+                backup.Dispose();
+                if (backup.Any) BackupFolder = backup.Folder;
+            }
+            backup = null;
+        }
+
+        // ── Scenes that are not open ──
+
+        /// <summary>
+        /// The scenes <paramref name="found"/> that are not open and place the model: with <paramref name="goOn"/> the write
+        /// goes on and its result names them; else it ends here with nothing written, and <see cref="Waits"/> holds them.
+        /// </summary>
+        internal void Closed(IReadOnlyList<string> found, bool goOn)
+        {
+            if (Over || found == null || found.Count == 0) return;
+            leftBehind = found;
+            if (goOn) return;
+            Waits = found;
+            End($"Not written yet: {found.Count} scene(s) that are not open place this model or add something to it, which would stand off by the move: " +
+                $"{PivotClosedScenes.Names(found)}. Open them beside this scene, so that they are set right too, or move the pivot anyway.", UiState.Warning);
+        }
+
+        /// <summary>The scenes that are not open could not be looked for (<see cref="PivotClosedScenes.CanLook"/>): said with the result.</summary>
+        internal bool ClosedUnread { get; set; }
+
+        /// <summary>The scenes the write waits for the user's word about; null when it does not.</summary>
+        internal IReadOnlyList<string> Waits { get; private set; }
 
         // The editor runs between the steps: an object changed while the instances were read (one moved,
         // duplicated, deleted) makes the values read stale, so the file is not written on them.
@@ -988,6 +1146,7 @@ namespace SashaRX.UnityMeshLab
                 // A collision mesh shown by MeshColliders on another node moves with them, not with its node (with
                 // the part, for a part's pivot).
                 foreach (var pair in consumers.MeshOffsets) PivotMove.Reshift(plan, pair.Key, pair.Value);
+                GatherFiles();
                 yield break;
             }
             string why = NotWritten(string.Join("; ", consumers.RefusalLines()));
@@ -1012,9 +1171,11 @@ namespace SashaRX.UnityMeshLab
             if (changedMeanwhile)
             {
                 Watch(false);
-                End(NotWritten("objects changed while its instances were read. Apply again"), UiState.Warning);
+                End(NotWritten("something in the scene or the project changed while its instances were read. Press the button again"), UiState.Warning);
                 yield break;
             }
+            // Kept by a worker's stage before this in a job; at once otherwise.
+            KeepFiles(System.Threading.CancellationToken.None);
             // While the file is written the instances read stay watched, the assets too, but for the write's own
             // temporary copies, whose imports do not count.
             writingFile = true;
@@ -1061,7 +1222,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (stopped)
             {
-                End(NotWritten("objects of an open scene changed while it was written. Apply again"), UiState.Warning);
+                End(NotWritten("something in an open scene changed while it was written. Press the button again"), UiState.Warning);
                 yield break;
             }
             switch (failure)
@@ -1130,19 +1291,32 @@ namespace SashaRX.UnityMeshLab
         {
             var (scene, prefabs, added, unsaved) = consumers.Applied;
             string line = (part != null
-                    ? $"'{file}': pivot of '{part.name}' moved by {PivotMove.Format(pivot)}, {plan.nodeMoves.Sum(m => m.kept.Count)} child node(s) kept in place"
-                    : $"'{file}': pivot moved by {PivotMove.Format(pivot)} in {plan.pointShifts.Count} mesh(es)")
-                + (scene > 0 ? $"; {scene} scene object(s) moved to stay in place" : "")
-                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) saved with their instances in place" : "")
-                + (added > 0 ? $"; {added} added object(s) or collider(s) kept where they were" : "")
-                + (consumers.Unpacked > 0 ? $"; {consumers.Unpacked} unpacked object(s) show its meshes and moved with them" : "")
-                + (unsaved.Count > 0 ? $"; prefab asset(s) not saved, their instances moved with the meshes: {string.Join(", ", unsaved)}" : "")
+                    ? $"'{file}': the pivot of '{part.name}' moved by {Moved()}" + Count(plan.nodeMoves.Sum(m => m.kept.Count), "child object(s) kept in place")
+                    : $"'{file}': the model's pivot moved by {Moved()} in {plan.pointShifts.Count} mesh(es)")
+                + Count(scene, "object(s) in the open scenes set back in place: save the scenes (Ctrl+S)")
+                + Count(prefabs, "prefab(s) saved with the model in place")
+                + Count(added, "added object(s) or collider(s) kept where they were")
+                + Count(consumers.Unpacked, "unpacked object(s) show its meshes and moved with them")
+                + (leftBehind.Count > 0 ? $"; in {leftBehind.Count} scene(s) that are not open the model's copies, or what was added to them, stand off by the move: {PivotClosedScenes.Names(leftBehind)}" : "")
+                + (ClosedUnread ? "; scenes that are not open were not looked for (the project does not save them as text): copies of the model placed in one stand off by the move" : "")
+                + (unsaved.Count > 0 ? $"; prefab(s) that could not be saved, so the model shifted in them: {string.Join(", ", unsaved)}" : "")
                 + (outcome == FbxWriteOutcome.WrittenUnconfigured ? "; its import failed: reimport it once the cause is fixed (see the Console)" : "")
                 + (relinkFailed ? "; some objects may still show the meshes from before the import: reselect the model or reimport it (see the Console)" : "")
                 + (consumers.notes.Count > 0 ? "; " + string.Join("; ", consumers.notes) : "");
             if (unsaved.Count > 0) UvtLog.Warn(LogPrefix + line + ".");
             else UvtLog.Info(LogPrefix + line + ".");
-            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0 || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
+            End(line, outcome == FbxWriteOutcome.WrittenUnconfigured || relinkFailed || consumers.Unpacked > 0 || unsaved.Count > 0
+                || leftBehind.Count > 0 || ClosedUnread || consumers.notes.Count > 0 ? UiState.Warning : UiState.Ok);
+        }
+
+        static string Count(int n, string what) => n > 0 ? $"; {n} {what}" : "";
+
+        // The move as the tab shows it: metres of the scene along the node's axes.
+        string Moved()
+        {
+            var node = part != null ? target.nodes.FirstOrDefault(n => n.model == part) : null;
+            var placed = target.instance != null ? target.instance.localToWorldMatrix * (node?.shown ?? Matrix4x4.identity) : Matrix4x4.identity;
+            return PivotMove.Format(PivotMove.ToMetres(pivot, PivotMove.MetresPerUnit(placed))) + " m";
         }
     }
 #endif

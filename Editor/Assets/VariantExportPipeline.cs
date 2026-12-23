@@ -1,5 +1,6 @@
-// VariantExportPipeline.cs — bake → FBX export → Prefab Variant for solid color variants.
-// Used by VertexColorBakingTool to produce {baseName}_{suffix}.fbx + matching prefab.
+// VariantExportPipeline.cs — the variants of the Baking tab's Colours: each a layer stack (or one solid colour) worked
+// out over copies of the model's meshes, saved as {baseName}_{suffix}.fbx beside the model's FBX and, for a prefab, as a
+// Prefab Variant showing it.
 
 using System;
 using System.Collections.Generic;
@@ -17,7 +18,7 @@ namespace SashaRX.UnityMeshLab
         {
             public Color  color;
             public string suffix;
-            // The variant's vertex colours as a layer stack (the Vertex Color tab's Layers); null paints color
+            // The variant's vertex colours as a layer stack (the Baking tab's Colours); null paints color
             // over the whole model, as a stack of one solid layer would.
             public VertexColorStack stack;
         }
@@ -46,6 +47,24 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
             return true;
+        }
+
+        /// <summary>The FBX file a variant is written to, beside its source.</summary>
+        internal static string OutputFbxPath(string sourceFbxPath, string suffix)
+        {
+            string dir = System.IO.Path.GetDirectoryName(sourceFbxPath)?.Replace('\\', '/');
+            return $"{dir}/{System.IO.Path.GetFileNameWithoutExtension(sourceFbxPath)}_{suffix}.fbx";
+        }
+
+        /// <summary>
+        /// The Prefab Variant a variant is saved as, beside the prefab it is made from; null when that is no .prefab file
+        /// (the scene shows the model's FBX itself, or no prefab): none is saved then.
+        /// </summary>
+        internal static string OutputPrefabPath(string sourcePrefabPath, string suffix)
+        {
+            if (string.IsNullOrEmpty(sourcePrefabPath) || !sourcePrefabPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return null;
+            string dir = System.IO.Path.GetDirectoryName(sourcePrefabPath)?.Replace('\\', '/');
+            return $"{dir}/{System.IO.Path.GetFileNameWithoutExtension(sourcePrefabPath)}_{suffix}.prefab";
         }
 
         // The meshes a variant paints: every mesh variant of an included, non-collision
@@ -618,20 +637,9 @@ namespace SashaRX.UnityMeshLab
                 return false;
             }
 
-            string prefabDir = null, prefabBase = null;
-            if (sourcePrefab != null)
-            {
-                string prefabSrcPath = AssetDatabase.GetAssetPath(sourcePrefab);
-                if (!string.IsNullOrEmpty(prefabSrcPath) &&
-                    prefabSrcPath.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                {
-                    prefabDir = System.IO.Path.GetDirectoryName(prefabSrcPath)?.Replace('\\', '/');
-                    prefabBase = System.IO.Path.GetFileNameWithoutExtension(prefabSrcPath);
-                }
-            }
-
-            string MakeFbx(string s) => $"{fbxDir}/{fbxBase}_{s}.fbx";
-            string MakePrefab(string s) => prefabBase == null ? null : $"{prefabDir}/{prefabBase}_{s}.prefab";
+            string prefabSrcPath = sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null;
+            string MakeFbx(string s) => OutputFbxPath(sourceFbxPath, s);
+            string MakePrefab(string s) => OutputPrefabPath(prefabSrcPath, s);
 
             string finalSuffix = suffix;
             if (policy == ConflictPolicy.Cancel)
@@ -670,7 +678,7 @@ namespace SashaRX.UnityMeshLab
                     attempt++;
                 }
             }
-            // Overwrite: nothing to check; caller accepted clobber.
+            // Overwrite: nothing to check; the caller asked the user about the files there, the prefab's too.
 
             outFbxPath = MakeFbx(finalSuffix);
             outPrefabPath = MakePrefab(finalSuffix);

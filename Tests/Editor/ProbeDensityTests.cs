@@ -39,6 +39,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(own.MergeDistance, settings.Structure.MergeDistance, "two probes this close are still one");
         }
 
+        // The density stands above Fine-tuning: another one marks nothing in the fold as changed, and the fold's Defaults leave it.
+        // The older way of placing the probes is in the fold with its own numbers, and goes back whole.
+        [Test]
+        public void TheDensityIsNotAPartOfFineTuning()
+        {
+            var stateType = typeof(LightProbesTool).GetNestedType("State", BindingFlags.NonPublic);
+            object state = System.Activator.CreateInstance(stateType, true);
+            void Set(string name, object value) => stateType.GetField(name).SetValue(state, value);
+            object Read(string name) => stateType.GetField(name).GetValue(state);
+            bool IsDefault() => (bool)stateType.GetMethod("TuningIsDefault").Invoke(state, null);
+            var dense = ProbeDensity.Presets[2];
+            Set("outdoorTarget", dense.Target);
+            Set("outdoorRoundSpacing", dense.Rounds);
+            Set("outdoorSunGapSpacing", dense.Crossings);
+            Assert.IsTrue(IsDefault());
+
+            Set("outdoorStructure", false);
+            Set("outdoorBudget", 500);
+            Assert.IsFalse(IsDefault());
+            stateType.GetMethod("ResetTuning").Invoke(state, null);
+            Assert.IsTrue(IsDefault());
+            Assert.IsTrue((bool)Read("outdoorStructure"));
+            Assert.AreEqual(0, Read("outdoorBudget"));
+            Assert.AreEqual(dense.Target, Read("outdoorTarget"), "Dense stays Dense");
+            Assert.AreEqual(dense.Rounds, Read("outdoorRoundSpacing"));
+
+            Set("outdoorTarget", 5f);
+            stateType.GetMethod("ResetTuning").Invoke(state, null);
+            Assert.AreEqual(ProbeDensity.Presets[ProbeDensity.Balanced].Target, Read("outdoorTarget"), "a number of no density was set by hand in the fold");
+        }
+
         [Test]
         public void NumbersSetByHandForTheRoundsMeanBalancedToTheStructure()
         {

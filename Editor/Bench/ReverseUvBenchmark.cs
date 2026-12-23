@@ -27,7 +27,9 @@ namespace SashaRX.UnityMeshLab
             public List<Trial> trials = new List<Trial>();
         }
 
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Reverse UV — benchmark last capture")]
+        internal const string MenuPath = DiagnosticsMenu.Root + "Benchmark Reverse UV - Last Capture";
+
+        [MenuItem(MenuPath, false, DiagnosticsMenu.Compare + 3)]
         static void RunLastCapture() => _ = RunLastCaptureAsync();
 
         static async Task RunLastCaptureAsync()
@@ -36,12 +38,19 @@ namespace SashaRX.UnityMeshLab
             UvProgress.Begin("Reverse UV frozen benchmark");
             try
             {
-                var summary = await Run(TransferCaseCapture.LastManifest, Path.Combine(SweepRunner.ReportsRoot(),
-                    "reverse_bench_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff")));
+                string folder = Path.Combine(SweepRunner.ReportsRoot(), "reverse_bench_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff"));
+                var summary = await Run(TransferCaseCapture.LastManifest, folder);
                 UvtLog.Info($"[ReverseUV] Benchmark: {summary.accepted} accepted, {summary.refused} refused.");
+                DiagnosticResults.Tell(DiagnosticGroup.Capture, summary.refused == 0 ? UiState.Ok : UiState.Warning,
+                    $"Reverse UV on the last capture: {summary.accepted} accepted, {summary.refused} refused.", Path.Combine(folder, "summary.json"));
                 UvProgress.End();
             }
-            catch (Exception ex) { UvtLog.Error("[ReverseUV] " + ex.Message); UvProgress.Fail(ex.Message); }
+            catch (Exception ex)
+            {
+                UvtLog.Error("[ReverseUV] " + ex.Message);
+                DiagnosticResults.Failed(DiagnosticGroup.Capture, "Reverse UV was not measured", ex.Message);
+                UvProgress.Fail(ex.Message);
+            }
         }
 
         internal static async Task<Summary> Run(string manifestPath, string outputDirectory)

@@ -1,4 +1,4 @@
-// ModelUv2.cs — a model's lightmap UV made by UV2 Transfer's Full Pipeline and applied with no tab shown: what the
+// ModelUv2.cs — a model's lightmap UV made as UV2 Transfer's Make Lightmap UVs makes it, and applied with no tab shown: what the
 // making came to, and whether a model has it already. The making is UvTransferWorkflow.MakeForModel
 // (UvTransferWorkflow.Batch.cs), which the Prepare chain's UV2 step runs.
 

@@ -20,43 +20,51 @@ namespace SashaRX.UnityMeshLab
     {
         static readonly Dictionary<string, PrepareHint> Hints = new Dictionary<string, PrepareHint>
         {
-            ["Lightmap UV"] = new PrepareHint(
-                "In the lightmap atlas the texels past the unit square belong to another object, so light bleeds across. "
-                + "The Fix step clamps a small overshoot; a larger one needs a repack (UV2 Transfer with Repack) or a fix in the DCC."),
-            ["Degenerate faces"] = new PrepareHint(
-                "A face without area has no normal and no UV area: it breaks lightmap UVs, tangents and collision cooking. "
-                + "The Fix step removes it from a collision mesh, in the FBX; on a render mesh remove it in Cleanup or the DCC."),
-            ["Tiny faces"] = new PrepareHint(
+            [ModelRequirements.NoLightmapUvCheck] = new PrepareHint(
+                "Baked light needs a UV of its own, with no overlaps. Make it in UV2 Transfer, turn on the recipe's step 6 UV2, "
+                + "or tick Generate Lightmap UVs in the model's import settings."),
+            [ModelRequirements.LightmapUvCheck] = new PrepareHint(
+                "In the lightmap the texels past the edge belong to another object, so light bleeds across. "
+                + "The Fix step moves a small overshoot onto the edge; a larger one needs a new layout: Make Lightmap UVs in UV2 Transfer, or a fix in the 3D program."),
+            [ModelRequirements.DegenerateFacesCheck] = new PrepareHint(
+                "A face without area has no normal and no UV area: it breaks lightmap UVs, tangents and collision. "
+                + "The Fix step removes it from a collision mesh, in the FBX; on a render mesh remove it in Cleanup or in the 3D program."),
+            [ModelRequirements.TinyFacesCheck] = new PrepareHint(
                 "A face this small renders as noise and gets no lightmap texel; usually a leftover of a boolean or a bevel. Merge or remove it."),
-            ["Short edges"] = new PrepareHint(
-                "An edge this short is usually two vertices meant to be one. Weld them in Cleanup or the DCC."),
-            ["Unused vertices"] = new PrepareHint(
+            [ModelRequirements.ShortEdgesCheck] = new PrepareHint(
+                "An edge this short is usually two vertices meant to be one. Weld them in Cleanup or in the 3D program."),
+            [ModelRequirements.UnusedVerticesCheck] = new PrepareHint(
                 "Vertices no face uses only add to the mesh's size and bounds. Cleanup removes them."),
-            ["Non-manifold edges"] = new PrepareHint(
-                "More than two faces share the edge: an inner face or a doubled surface, which LOD generation and unwrapping handle badly. Remove the inner faces in the DCC."),
-            ["Flipped normals"] = new PrepareHint(
-                "The faces' normals point into the surface, so they are lit from behind and culled from the front. Flip the faces or recalculate the normals in the DCC."),
-            ["Concave faces"] = new PrepareHint(
-                "A concave polygon is triangulated by each tool its own way, so the surface and its shading differ between the DCC and Unity. Triangulate it in the DCC."),
-            ["Channels"] = new PrepareHint(
-                "A static prop is lit and textured through these channels. Export them from the DCC, or let the importer generate them (the recipe's preset)."),
-            ["Finite values"] = new PrepareHint(
-                "NaN or infinity in a vertex breaks bounds, lighting and collision. Re-export the mesh; Cleanup can drop the faces on such vertices."),
-            ["Vertex limit"] = new PrepareHint(
+            [ModelRequirements.NonManifoldEdgesCheck] = new PrepareHint(
+                "More than two faces share the edge: an inner face or a doubled surface, which LODs and lightmap UVs come out badly from. Remove the inner faces in the 3D program."),
+            [ModelRequirements.FlippedNormalsCheck] = new PrepareHint(
+                "The faces' normals point into the surface, so they are lit from behind and hidden from the front. Flip the faces or recalculate the normals in the 3D program."),
+            [ModelRequirements.ConcaveFacesCheck] = new PrepareHint(
+                "Each program cuts a concave polygon into triangles its own way, so the surface and its shading differ between the 3D program and Unity. Triangulate it before the export."),
+            [ModelRequirements.ChannelsCheck] = new PrepareHint(
+                "The texture UV, normals and tangents a static object is lit and textured through. Export them from the 3D program (Blender, Maya…), "
+                + "or have Unity calculate the normals and tangents in the model's import settings."),
+            [ModelRequirements.FiniteValuesCheck] = new PrepareHint(
+                "A broken number (NaN or infinity) in a vertex breaks bounds, lighting and collision. Export the mesh again; Cleanup can drop the faces on such vertices."),
+            [ModelRequirements.VertexLimitCheck] = new PrepareHint(
                 "Past 65535 vertices the mesh needs 32-bit indices, which some platforms lack. Split the mesh or reduce it."),
-            ["LOD chain"] = new PrepareHint(
-                "Parts are paired into LOD levels by name: a part whose name differs between levels (a typo, a stray prefix) reads as two parts, each missing a level. "
-                + "Rename the nodes alike, or generate the missing level."),
-            ["LOD triangles"] = new PrepareHint(
-                "A LOD that keeps its triangles costs a draw-call switch for nothing. Reduce it further, or drop the level."),
-            ["Names"] = new PrepareHint("Steps find nodes by name; give each sibling its own."),
-            ["Import scale"] = new PrepareHint("A scaled import hides a file in the wrong units; the recipe's preset sets Scale Factor 1 and Convert Units."),
-            ["Units"] = new PrepareHint("The file is not in metres: export it from the DCC in metres, so that every model shares one scale."),
-            ["Node scale"] = new PrepareHint(
-                "A scaled node skews colliders, lightmap density and anything placed under it; a negative scale mirrors the mesh. Apply (freeze) the transforms in the DCC."),
-            ["Size"] = new PrepareHint("A model this small or large is usually in the wrong units. Check the export scale."),
-            ["Smoothing groups"] = new PrepareHint(
-                "Without smoothing groups the importer cannot tell hard edges from soft ones. Export the FBX with smoothing groups on."),
+            [ModelRequirements.LodChainCheck] = new PrepareHint(
+                "Parts are paired into LODs by name: a part whose name differs between LODs (a typo, a stray prefix) reads as two parts, each missing a LOD. "
+                + "Rename the objects alike, or make the missing LOD."),
+            [ModelRequirements.LodTrianglesCheck] = new PrepareHint(
+                "A LOD with as many triangles as the one before it saves nothing: usually the wrong mesh under its name. Reduce it, or drop it."),
+            [ModelRequirements.LodRatioCheck] = new PrepareHint(
+                "A LOD that keeps most of its triangles costs a switch for nothing. Reduce it further, or drop it."),
+            [ModelRequirements.NamesCheck] = new PrepareHint("Mesh Lab pairs objects by name; give each object under one parent its own."),
+            [ModelRequirements.ImportScaleCheck] = new PrepareHint(
+                "A scaled import hides a file in the wrong units. Set Scale Factor 1 and Convert Units in the model's import settings, or in the recipe's preset (step 3)."),
+            [ModelRequirements.UnitsCheck] = new PrepareHint(
+                "Unity converts the units, so the model has the right size; files in metres keep one scale across all models. Set the units in the 3D program's export."),
+            [ModelRequirements.NodeScaleCheck] = new PrepareHint(
+                "A scaled object skews colliders, lightmap density and anything placed under it; a negative scale mirrors the mesh. Apply (freeze) the transforms in the 3D program."),
+            [ModelRequirements.SizeCheck] = new PrepareHint("A model this small or large is usually in the wrong units. Check the export scale."),
+            [ModelRequirements.SmoothingCheck] = new PrepareHint(
+                "Unity needs them only when it calculates the normals itself: without them it cannot tell hard edges from soft ones. Turn smoothing groups on in the 3D program's FBX export."),
         };
 
         /// <summary>The hint of a report line's check; false when there is none.</summary>

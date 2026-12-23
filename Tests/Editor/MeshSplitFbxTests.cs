@@ -237,7 +237,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // A prefab asset of the model with a LODGroup over its renderers: an instance of it (a
-        // variant, as Prefab Builder makes), or an unpacked copy.
+        // variant, as LOD Setup makes), or an unpacked copy.
         string PrefabOf(string path, bool unpack, string name)
         {
             var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));

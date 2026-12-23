@@ -264,7 +264,7 @@ Each node also records `sourceFaces` (output face to pre-cleanup input face) and
 resolve the parent's `sourceFaces` map to find its pre-cleanup face. These refer
 to the input working mesh, whose face order may differ from the imported FBX.
 
-**Tools → Mesh Lab → Diagnostics → Reverse UV — benchmark last capture** replays
+**Tools → Mesh Lab → Diagnostics → Benchmark Reverse UV - Last Capture** replays
 the last frozen transfer capture in both overlap modes. A forward capture's target
 becomes the coarse seed; its source becomes the fine target. The seed is prepared
 from geometry. Trials use clones and do not modify scene or FBX assets. The summary

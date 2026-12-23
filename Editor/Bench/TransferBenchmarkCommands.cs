@@ -9,16 +9,18 @@ namespace SashaRX.UnityMeshLab
     /// <summary>Public only for Unity -executeMethod. No dependency on Unity MCP assemblies.</summary>
     public static class TransferBenchmarkCommands
     {
-        const string Menu = "Tools/Mesh Lab/Diagnostics/";
+        internal const string SyntheticPath = DiagnosticsMenu.Root + "Benchmark Transfer - Synthetic Corpus";
+        internal const string LastCapturePath = DiagnosticsMenu.Root + "Benchmark Transfer - Last Capture";
+        internal const string ConfigFilePath = DiagnosticsMenu.Root + "Benchmark Transfer - Config File";
         static bool running;
 
-        [MenuItem(Menu + "Benchmark Transfer - Synthetic Corpus")]
+        [MenuItem(SyntheticPath, false, DiagnosticsMenu.Compare)]
         public static void Synthetic() => _ = Run(new TransferBenchmark.Config(), false);
 
-        [MenuItem(Menu + "Benchmark Transfer - Last Capture")]
+        [MenuItem(LastCapturePath, false, DiagnosticsMenu.Compare + 1)]
         public static void LastCapture() => _ = Run(new TransferBenchmark.Config { captures = new[] { TransferCaseCapture.LastManifest }, includeSynthetic = false }, false);
 
-        [MenuItem(Menu + "Benchmark Transfer - Config File")]
+        [MenuItem(ConfigFilePath, false, DiagnosticsMenu.Compare + 2)]
         public static void ConfigFile()
         {
             string path = UiDialogs.OpenFile("UV transfer benchmark config", SweepRunner.ReportsRoot(), "json");
@@ -58,7 +60,7 @@ namespace SashaRX.UnityMeshLab
                 await Run(config, exit);
             }
             catch (Exception error) {
-                UvtLog.Error(UvtLog.Category.Benchmark, "[TransferBenchmark] " + error);
+                Failed(error);
                 if (exit) EditorApplication.Exit(2);
             }
         }
@@ -70,13 +72,32 @@ namespace SashaRX.UnityMeshLab
             running = true;
             try {
                 var report = await TransferBenchmark.Run(config);
+                var (state, words) = Told(report);
+                DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(report.folder, "comparison.json"));
                 if (exit) EditorApplication.Exit(report.complete ? 0 : 2);
             }
             catch (Exception error) {
-                UvtLog.Error(UvtLog.Category.Benchmark, "[TransferBenchmark] " + error);
+                Failed(error);
                 if (exit) EditorApplication.Exit(2);
             }
             finally { running = false; }
+        }
+
+        static void Failed(Exception error)
+        {
+            UvtLog.Error(UvtLog.Category.Benchmark, "[TransferBenchmark] " + error);
+            DiagnosticResults.Failed(DiagnosticGroup.Capture, "The transfer methods were not compared", error.Message);
+        }
+
+        /// <summary>How far a comparison got, for the Diagnostics tab.</summary>
+        internal static (UiState state, string words) Told(TransferBenchmark.Report report)
+        {
+            if (!string.IsNullOrEmpty(report.error))
+                return (UiState.Error, "The comparison of transfer methods failed: " + DiagnosticResults.FirstLine(report.error));
+            string count = DiagnosticResults.Count(report.completedCases, report.requestedCases, "case", "cases", report.cancelled);
+            return report.complete || report.cancelled
+                ? (report.complete ? UiState.Ok : UiState.Warning, "Transfer methods compared: " + count + ".")
+                : (UiState.Warning, "Transfer methods compared: " + count + "; some runs failed or did not repeat.");
         }
     }
 }

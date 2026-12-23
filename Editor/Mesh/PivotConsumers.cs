@@ -52,6 +52,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether any instance could not be kept in place.</summary>
         internal bool Refused => refusals.Count > 0;
 
+        /// <summary>The prefab assets <see cref="Applying"/> may save, once <see cref="Scanning"/> is over.</summary>
+        internal IEnumerable<string> PrefabFiles => prefabs.Select(p => p.Key);
+
+        /// <summary>The files of the open scenes with an object to set back in place. Main thread.</summary>
+        internal List<string> SceneFiles() => scene.Select(e => e.target).OfType<Component>().Where(c => c != null)
+            .Select(c => c.gameObject.scene.path).Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.Ordinal).ToList();
+
         // A collision mesh whose MeshColliders stand on another node than its own: its points take the shift
         // that keeps them with those colliders (in its own space), not its node's.
         readonly Dictionary<Mesh, Vector3> colliderOffsets = new Dictionary<Mesh, Vector3>();

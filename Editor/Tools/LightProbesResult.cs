@@ -16,7 +16,8 @@ namespace SashaRX.UnityMeshLab
         // The folds of the result, kept per project. The places to look at start open: a fold nobody opened hides what the
         // calculation found. Its notes start open where the result has the pane to itself (the open space), and closed over
         // the room list, which they would push out of sight.
-        const string ProblemsFold = "LightProbes.Problems", NotesFold = "LightProbes.Notes", OutdoorNotesFold = "LightProbes.OpenSpaceNotes";
+        const string ProblemsFold = "LightProbes.Problems", NotesFold = "LightProbes.Notes", OutdoorNotesFold = "LightProbes.OpenSpaceNotes",
+            ResultRoomsFold = "LightProbes.ResultRooms";
 
         void DrawResultPanel()
         {
@@ -42,9 +43,17 @@ namespace SashaRX.UnityMeshLab
                     DrawClassLegend();
                     GUILayout.FlexibleSpace();
                 }
+            DrawShown();
+            if (hierarchyRooms != null)
+                UiStatus.Line(UiState.Ok, hierarchyRooms, "Rooms no name and no area lists: the hierarchy shows them, by what they hold and how they are nested");
+            if (hierarchyRoomsLeft != null)
+                UiStatus.Line(UiState.Skipped, hierarchyRoomsLeft);
             UiFlow.Toolbars(UiColumns.ResultWidth, DrawResultActions, DrawResultLayers);
-            if (SurfaceOf(result) != null)
-                UiSection.Draw("Rooms in the geometry", DrawFoundRooms, FoundRoomsHelp);
+            // An addition for a calculation made without Rooms from the geometry (a street alone, the switch off): with it on,
+            // Calculate looked for these rooms before it started.
+            if (SurfaceOf(result) != null && !state.roomsFromGeometry)
+                UiSection.FoldBox(ResultRoomsFold, "Rooms in this open ground (optional)", () => FoundRooms != null ? RoomCount(FoundRooms.Count) : "not looked at",
+                    DrawFoundRooms, openByDefault: false);
             UiSection.Gap();
             DrawQuality();
             DrawProblems();
@@ -119,8 +128,8 @@ namespace SashaRX.UnityMeshLab
         // What follows a calculation: its probes into the draft, or the whole of it into a file.
         void DrawResultActions()
         {
-            if (UiActions.Button("Take Result into the Draft ›", "The calculated probes go into the draft, where they are edited and written to a "
-                    + "LightProbeGroup. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
+            if (UiActions.Button("Take Result", "The calculated probes go into the draft, where they are edited and written to a Light Probe Group, and the Draft "
+                    + "step opens. Your edits in the draft are kept.", UiRole.Neutral, TakeBlockedBy(), GUILayout.ExpandWidth(false)))
                 Later(TakeResultIntoDraft);
             if (UiActions.Button("Save Report", "Write the calculation as a text file under Library/: what was asked for, the numbers, the places a room is "
                     + "not enclosed with the objects next to them, the openings the player cannot pass, every probe with its reason",
@@ -133,7 +142,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (CanTakeResult)
                 return null;
-            if (run != null)
+            if (Calculating)
                 return RunningReason;
             if (result == null)
                 return "No calculation yet: Calculate in step 2.";
@@ -149,7 +158,7 @@ namespace SashaRX.UnityMeshLab
         // What the Scene view draws over the result's probes.
         void DrawResultLayers()
         {
-            bool changed = UiActions.Chip(ref state.showLinks, "Links", "Yellow lines: the probes Unity blends light between, as a LightProbeGroup shows them");
+            bool changed = UiActions.Chip(ref state.showLinks, "Links", "Yellow lines: the probes Unity blends light between, as a Light Probe Group shows them");
             var reference = result.Reference;
             using (new EditorGUI.DisabledScope(reference.InScope == 0))
                 changed |= UiActions.Chip(ref state.compareReference,
@@ -211,7 +220,7 @@ namespace SashaRX.UnityMeshLab
             if (result.Quality == null)
                 return;
             UiStatus.Line(ProbeResultSummary.QualityClean(result.Quality) ? UiState.Ok : UiState.Warning, ProbeResultSummary.Quality(result.Quality),
-                "One measure for every way of placing the probes: the probes of the rooms and of the open space together, tetrahedralized as Unity will, "
+                "One measure for every way of placing the probes: the probes of the rooms and of the open ground together, joined as Unity will, "
                 + "against the places of the player in the calculated rooms and on the open ground and the objects lit by the probes. Save Report "
                 + "lists the places room by room and the objects.");
         }
@@ -220,7 +229,7 @@ namespace SashaRX.UnityMeshLab
         void DrawProblems()
         {
             // What the check leaves out is said first; the places it measured follow, the open space's too.
-            UiStatus.Note(ProbeResultSummary.Unchecked(result));
+            UiStatus.Note(OnScreen(ProbeResultSummary.Unchecked(result)));
             if (result.Outdoor != null && result.Layout.Points.Count == 0)
                 return;
             if (problems.Count == 0 && roomNotes.Count == 0)
@@ -232,7 +241,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             UiStatus.Note("Orange dots in the scene are outside the probes (an object there is lit worse), red ones have light from behind a wall mixed in.");
             foreach (var (room, note) in roomNotes)
-                UiStatus.Line(UiState.Warning, $"{room}: {note}", note);
+                UiStatus.Line(UiState.Warning, OnScreen($"{room}: {note}"), OnScreen(note));
             foreach (var room in problems)
             {
                 var parts = new List<string>();
@@ -240,7 +249,7 @@ namespace SashaRX.UnityMeshLab
                     parts.Add($"outside the probes {room.Outside}");
                 if (room.Leaking > 0)
                     parts.Add($"light from behind a wall {room.Leaking} (up to {room.MaxLeak:0.00})");
-                StepRow("problem/" + room.Room, $"{room.Room}: {string.Join(", ", parts)}", room.Places);
+                StepRow("problem/" + room.Room, $"{OnScreen(room.Room)}: {string.Join(", ", parts)}", room.Places);
             }
         }
 
@@ -252,6 +261,9 @@ namespace SashaRX.UnityMeshLab
             return roomNotes.Count > 0 ? summary + $"; remarks on {MeshValidation.Plural(roomNotes.Count, "room", "rooms")}" : summary;
         }
 
+        // The calculation and its report file say "open space"; on screen the ground outside the rooms has one name.
+        internal static string OnScreen(string words) => words?.Replace("Open space", "Open ground").Replace("Open Space", "the open ground").Replace("open space", "open ground");
+
         // What the layout says about the run in words (the lines come from the calculation).
         void DrawNotes()
         {
@@ -262,7 +274,7 @@ namespace SashaRX.UnityMeshLab
             if (!UiSection.Fold(outdoor ? OutdoorNotesFold : NotesFold, "Notes of the calculation", outdoor, notes.Count.ToString()))
                 return;
             foreach (string note in notes)
-                UiStatus.Note(note);
+                UiStatus.Note(OnScreen(note));
         }
 
         // The probe clicked in the Scene view: what it is for, why it stands there and what checked it.

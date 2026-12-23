@@ -36,7 +36,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class HierarchicalDiag
     {
-        const string MenuPath = "Tools/Mesh Lab/Diagnostics/Hierarchical Containment Probe";
+        internal const string MenuPath = DiagnosticsMenu.Root + "Hierarchical Probe (Hierarchy Selection)";
 
         // θ thresholds in degrees. ~71% area is retained under orthographic
         // projection at θ=45°, ~50% at θ=60°. Below 30° projection is near
@@ -58,35 +58,36 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(MenuPath, true)]
         static bool Validate()
         {
-            // Diagnostic surface — hidden unless debug UI is enabled, matching
-            // the gating applied to the benchmark/sweep entry points.
             if (!DebugUi.Enabled) return false;
             var go = Selection.activeGameObject;
             return go != null && go.GetComponentInParent<LODGroup>() != null;
         }
 
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, DiagnosticsMenu.Reports + 2)]
         static void RunProbe()
         {
             var lg = Selection.activeGameObject?.GetComponentInParent<LODGroup>();
-            if (lg == null)
-            {
-                UiDialogs.Ask("Hierarchical Containment Probe",
-                    "Select a GameObject under a LODGroup first.", "OK");
-                return;
-            }
+            if (lg == null) return;
+            var (path, error) = ProbeAndTell(lg);
+            UiDialogs.Ask("Hierarchical Probe", error == null
+                ? $"Done. The Console has the summary, this file every face:\n{path}"
+                : "The probe failed:\n" + error, "OK");
+        }
+
+        /// <summary>The probe of one LODGroup with its end told in the Diagnostics tab: the CSV it wrote, or why there is none.</summary>
+        internal static (string path, string error) ProbeAndTell(LODGroup lg)
+        {
             try
             {
                 string path = ProbeLodGroup(lg);
-                UiDialogs.Ask("Hierarchical Containment Probe",
-                    $"Probe complete.\n\nCSV: {path}\n\nSee console for summary.", "OK");
+                DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, "Hierarchical probe of " + lg.name + ": done. The Console has the summary.", path);
+                return (path, null);
             }
             catch (System.Exception ex)
             {
-                UvtLog.Error(UvtLog.Category.Benchmark,
-                    $"[HierDiag] Probe failed: {ex.Message}\n{ex.StackTrace}");
-                UiDialogs.Ask("Hierarchical Containment Probe",
-                    $"Probe failed:\n{ex.Message}", "OK");
+                UvtLog.Error(UvtLog.Category.Benchmark, $"[HierDiag] Probe failed: {ex.Message}\n{ex.StackTrace}");
+                DiagnosticResults.Failed(DiagnosticGroup.Reports, "The hierarchical probe failed", ex.Message);
+                return (null, ex.Message);
             }
         }
 

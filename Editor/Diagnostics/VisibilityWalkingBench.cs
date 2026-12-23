@@ -29,12 +29,12 @@ namespace SashaRX.UnityMeshLab
     {
         const string DefaultOut = "Library/MeshLab/VisibilityWalkingBench.json";
 
-        const string MenuPath = "Tools/Mesh Lab/Diagnostics/Visibility Walking Timing";
+        const string MenuPath = DiagnosticsMenu.Root + "Visibility Walking Timing";
 
         [MenuItem(MenuPath, validate = true)]
-        static bool CanRunHere() => UiJob.BusyReason == null;
+        static bool CanRunHere() => DebugUi.Enabled && UiJob.BusyReason == null;
 
-        [MenuItem(MenuPath)]
+        [MenuItem(MenuPath, false, DiagnosticsMenu.Timing + 1)]
         static void RunHere()
         {
             if (UiJob.BusyReason != null)

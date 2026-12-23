@@ -111,6 +111,32 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASelectionOfOnlySkinnedMeshesIsKnownForWhatItIs()
+        {
+            var root = Part("Hero", null, false);
+            Part("Body", root.transform, false).AddComponent<SkinnedMeshRenderer>();
+            var tool = new VertexColorBakingTool();
+            var before = Selection.activeGameObject;
+            try
+            {
+                Selection.activeGameObject = root;
+                Call(tool, "LookForSkinned");
+                Assert.AreEqual("Hero", Get<string>(tool, "skinnedOnly"));
+                Part("Sword", root.transform);
+                Call(tool, "LookForSkinned");
+                Assert.IsNull(Get<string>(tool, "skinnedOnly"), "It has a mesh without bones");
+
+                Set(tool, "hierarchyMode", true);
+                RunToEnd(tool.ReadHierarchySteps(root));
+                Assert.IsNull(Get<string>(tool, "skinnedOnly"), "The sword is listed");
+                root.transform.Find("Sword").gameObject.SetActive(false);
+                RunToEnd(tool.ReadHierarchySteps(root));
+                Assert.AreEqual("Hero", Get<string>(tool, "skinnedOnly"));
+            }
+            finally { Selection.activeGameObject = before; }
+        }
+
+        [Test]
         public void IncludeTicksChangedWhileTheRootIsReadAreKept()
         {
             var root = Part("Root", null, false);

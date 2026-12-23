@@ -13,13 +13,13 @@ namespace SashaRX.UnityMeshLab
             public string toolId;
             // The tab last used in each group of the first row (HubTabGroups): what a press on the group opens.
             public string[] groupTabs = Array.Empty<string>();
-            public float leftWidth = 300, rightWidth = 360;
+            public float leftWidth = UiTheme.SidebarWidth, rightWidth = 360;
             public Vector2 leftScroll, rightScroll, tabsScroll, inspectScroll;
             public bool canvas3D;
             // The tabs whose canvas the user turned, by the way it was left.
             public string[] tabsIn3D = Array.Empty<string>(), tabsInUv = Array.Empty<string>();
             public bool inspect;
-            public int projection, uvChannel = 1, checkerUvChannel = 1;
+            public int projection, uvChannel = 1;
             public bool checkerColor, checkerR = true, checkerG = true;
             public float zoom = 1, fillAlpha = .25f, exposure = 1;
             public Vector2 pan;
@@ -36,6 +36,13 @@ namespace SashaRX.UnityMeshLab
             public Color background = new Color(.16f, .19f, .24f, 1);
         }
 
+        // The sidebar's default before it was widened to hold its longest choices, saved with every window closed since.
+        const float FormerSidebarWidth = 300f;
+
+        /// <summary>The sidebar's width as it was saved; one never dragged takes the default of now.</summary>
+        internal static float SidebarWidthOf(float saved) =>
+            MeshLabWindowPreferences.Clamp(Mathf.Approximately(saved, FormerSidebarWidth) ? UiTheme.SidebarWidth : saved, 220f, 900f, UiTheme.SidebarWidth);
+
         void RestoreWindowSettings()
         {
             var state = MeshLabWindowPreferences.Load<WindowSettings>("Hub");
@@ -45,7 +52,7 @@ namespace SashaRX.UnityMeshLab
             foreach (string id in state.tabsIn3D ?? Array.Empty<string>()) canvasOfTab[id] = true;
             foreach (string id in state.tabsInUv ?? Array.Empty<string>()) canvasOfTab[id] = false;
             SelectToolById(string.IsNullOrEmpty(pendingToolId) ? state.toolId : pendingToolId);
-            sideW = MeshLabWindowPreferences.Clamp(state.leftWidth, 220, 900, 300);
+            sideW = SidebarWidthOf(state.leftWidth);
             rightSideW = MeshLabWindowPreferences.Clamp(state.rightWidth, 220, 700, 360);
             sideScroll = state.leftScroll; rightSideScroll = state.rightScroll;
             toolTabsScroll = state.tabsScroll; inspectionScroll = state.inspectScroll;
@@ -56,8 +63,7 @@ namespace SashaRX.UnityMeshLab
             if (shown != null && state.canvas3D != CanvasOfTab(shown) && shown == state.toolId) canvasOfTab[shown] = state.canvas3D;
             inspectMesh = state.inspect;
             planarProjection = Mathf.Clamp(state.projection, 0, 3);
-            ctx.PreviewUvChannel = preferredUvChannel = Mathf.Clamp(state.uvChannel, 0, 3);
-            _checkerUvChannel = Mathf.Clamp(state.checkerUvChannel, 0, 3);
+            ctx.PreviewUvChannel = preferredUvChannel = Mathf.Clamp(state.uvChannel, 0, 7);
             _checkerColorMode = state.checkerColor; _checkerShowR = state.checkerR; _checkerShowG = state.checkerG;
             canvas.Zoom = MeshLabWindowPreferences.Clamp(state.zoom, .01f, 20, 1);
             canvas.Pan = state.pan;
@@ -88,7 +94,7 @@ namespace SashaRX.UnityMeshLab
                 tabsScroll = toolTabsScroll, inspectScroll = inspectionScroll,
                 canvas3D = canvas3D, tabsIn3D = TabsLeftIn(true), tabsInUv = TabsLeftIn(false), inspect = inspectMesh, projection = planarProjection,
                 // The channel the user picked, not a LOD's temporary fallback to one it has.
-                uvChannel = preferredUvChannel, checkerUvChannel = _checkerUvChannel,
+                uvChannel = preferredUvChannel,
                 checkerColor = _checkerColorMode, checkerR = _checkerShowR, checkerG = _checkerShowG,
                 zoom = canvas.Zoom, pan = canvas.Pan, fillAlpha = canvas.FillAlpha, exposure = canvas.LmExposure,
                 uvWire = canvas.ShowWireframe, uvBorder = canvas.ShowBorder,

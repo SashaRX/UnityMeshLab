@@ -313,6 +313,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var lods = context.LodGroup.GetLODs();
             Assert.That(lods[0].renderers[0].name, Is.EqualTo("Barrier_LOD0"));
             Assert.That(lods[1].renderers[0].name, Is.EqualTo("Barrier_LOD1"));
+            Assert.That(result.renamed, Is.EqualTo(new[] { ("Barrier", "Barrier_LOD0") }), "the result says which object got another name");
         }
 
         internal static Mesh ToMesh(LodSurface surface)

@@ -22,9 +22,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// <paramref name="title"/> names what is missing ("No LODGroup selected"),
         /// <paramref name="hint"/> the way to it ("Select a model in the Hierarchy or drag
-        /// one here"). True when the action button was pressed.
+        /// one here"). True when the action button was pressed; <paramref name="blockedBy"/> is why it is off now.
         /// </summary>
-        internal static bool Draw(string title, string hint, string actionLabel = null, string actionTooltip = null)
+        internal static bool Draw(string title, string hint, string actionLabel = null, string actionTooltip = null,
+            string blockedBy = null)
         {
             bool pressed = false;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -34,7 +35,7 @@ namespace SashaRX.UnityMeshLab
                 if (!string.IsNullOrEmpty(actionLabel))
                 {
                     EditorGUILayout.Space(UiTheme.RowGap);
-                    pressed = UiActions.Button(actionLabel, actionTooltip);
+                    pressed = UiActions.Button(actionLabel, actionTooltip, blockedBy: blockedBy);
                 }
             }
             return pressed;

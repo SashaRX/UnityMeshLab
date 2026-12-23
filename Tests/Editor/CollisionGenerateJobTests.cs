@@ -20,8 +20,14 @@ namespace SashaRX.UnityMeshLab.Tests
         readonly List<Object> owned = new List<Object>();
         CollisionMeshTool tool;
 
+        CollisionTabPreferences preferences;
+
         [SetUp]
-        public void SetUp() => Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+        public void SetUp()
+        {
+            preferences = new CollisionTabPreferences();
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+        }
 
         [TearDown]
         public void TearDown()
@@ -33,6 +39,8 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             tool?.OnWindowClosing();
             tool = null;
+            preferences?.Dispose();
+            preferences = null;
             foreach (var obj in owned) if (obj) Object.DestroyImmediate(obj);
             owned.Clear();
         }
@@ -513,7 +521,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             Assert.AreEqual(1, Generated.Count);
             Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
-            StringAssert.Contains("Static", Report[0].error);
+            StringAssert.Contains("Stands Still", Report[0].error);
             Assert.AreEqual(CollisionReport.Built.Shape, Report[1].built, Report[1].error);
         }
 
@@ -597,7 +605,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade);
             Assert.AreEqual(1, tool.HandMadeReport.Count);
             Assert.IsFalse(tool.HandMadeReport[0].stays);
-            StringAssert.Contains("'Block0_COL', made by hand, leaves the FBX", CollisionReport.Text(Report, tool.HandMadeReport));
+            StringAssert.Contains("'Block0_COL', already in the model, leaves the FBX", CollisionReport.Text(Report, tool.HandMadeReport));
 
             // None: the part has no collision, the one made by hand neither.
             CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.None;
@@ -605,7 +613,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.ReplacedHandMade, "None takes the one made by hand out too");
             Assert.AreEqual(1, tool.HandMadeReport.Count);
             Assert.IsFalse(tool.HandMadeReport[0].stays);
-            Assert.IsTrue(tool.CanExportFbx, "a result that only takes collision away is saved");
+            Assert.IsTrue(tool.ResultStands, "a result that only takes collision away is saved");
         }
 
         [Test]
@@ -755,9 +763,17 @@ namespace SashaRX.UnityMeshLab.Tests
             PreviewToEnd();
             Assert.IsNotNull(tool.PreviewOn(Block(0)));
             tool.OnRefresh();
-            Assert.IsNull(tool.PreviewOn(Block(0)), "another model: what was made for the old one goes");
+            Assert.IsNotNull(tool.PreviewOn(Block(0)), "the same meshes read again (an Undo elsewhere, a click on the model): what was made of them stays");
+            Assert.AreEqual(2, Generated.Count);
+
+            var other = Object.Instantiate(Ctx.MeshEntries[0].originalMesh);
+            owned.Add(other);
+            Ctx.MeshEntries[0].originalMesh = other;
+            tool.OnRefresh();
+            Assert.IsNull(tool.PreviewOn(Block(0)), "other meshes: what was made for the old ones goes");
             Assert.IsFalse(tool.PreviewBusy);
             Assert.IsEmpty(tool.ShownMethods);
+            Assert.IsEmpty(Generated);
         }
 
         [Test]
@@ -875,11 +891,11 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             Model(1);
             Parts(CollisionPlan.Method.None);
-            Assert.IsFalse(tool.CanExportFbx, "nothing was generated yet");
+            Assert.IsFalse(tool.ResultStands, "nothing was generated yet");
             RunToEnd(tool.GenerateJob());
             Assert.IsEmpty(Generated);
             Assert.AreEqual(1, tool.ClearedSources);
-            Assert.IsTrue(tool.CanExportFbx, "what was saved for the part goes with the save, though no mesh was made");
+            Assert.IsTrue(tool.ResultStands, "what was saved for the part goes with the save, though no mesh was made");
         }
 
         [Test]
@@ -891,7 +907,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             Assert.IsEmpty(Generated);
             Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
-            StringAssert.Contains("made by hand", Report[0].error);
+            StringAssert.Contains("no collision mesh for this part", Report[0].error);
         }
 
         List<CollisionReport.Node> Report => (List<CollisionReport.Node>)typeof(CollisionMeshTool).GetField("lastReport", Private).GetValue(tool);
@@ -1003,7 +1019,7 @@ namespace SashaRX.UnityMeshLab.Tests
             RunToEnd(tool.GenerateJob());
             typeof(CollisionMeshTool).GetMethod("StartGenerate", Private).Invoke(tool, null);
             Assert.IsTrue(tool.Busy);
-            Assert.IsFalse(tool.CanExportFbx, "no save while a generation is in flight");
+            Assert.IsFalse(tool.ResultStands, "no save while a generation is in flight");
         }
     }
 }
