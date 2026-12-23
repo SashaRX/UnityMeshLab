@@ -1,0 +1,262 @@
+// The Foliage Normals tab as its user meets it: which materials are taken as leaves, a result kept
+// through a change of settings, what is said of a save, and a failure in the names of the fields.
+using System;
+using System.Collections;
+using System.Linq;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+using Regex = System.Text.RegularExpressions.Regex;
+using Stage = SashaRX.UnityMeshLab.FoliageNormalsPipeline.Stage;
+
+namespace SashaRX.UnityMeshLab.Tests
+{
+    public class FoliageNormalsTabTests
+    {
+        // ── Which materials are leaves ──
+
+        [TestCase("M_Oak_Leaves", false, true)]
+        [TestCase("OakLeaf_01", false, true)]
+        [TestCase("pine_needles", true, true)]
+        [TestCase("M_Oak_Bark", false, false)]
+        [TestCase("Trunk", true, false)]
+        [TestCase("M_Oak_Branch", true, true)]
+        [TestCase("M_Oak_Branch", false, false)]
+        [TestCase("Bark_and_Leaves", true, true)]
+        [TestCase("Bark_and_Leaves", false, false)]
+        [TestCase("Material #25", false, false)]
+        [TestCase(null, true, true)]
+        public void ANameDecidesAndElseTheCutout(string name, bool cutout, bool leaves) =>
+            Assert.AreEqual(leaves, FoliageLeafMaterials.Likely(name, cutout));
+
+        [Test]
+        public void TheOnlyMaterialOfAPlantIsItsLeaves()
+        {
+            var material = new Material(Shader.Find("Standard")) { name = "Bush" };
+            try
+            {
+                CollectionAssert.AreEqual(new[] { material }, FoliageLeafMaterials.Guess(new[] { material }));
+                Assert.IsEmpty(FoliageLeafMaterials.Guess(new[] { material, material }), "Of several, one that says nothing is not guessed.");
+            }
+            finally { Object.DestroyImmediate(material); }
+        }
+
+        [Test]
+        public void ANewPlantHasItsLikelyLeavesTickedAndNoneTickedIsSaid()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            var leaves = new Material(Shader.Find("Standard")) { name = "Oak_Leaves" };
+            var bark = new Material(Shader.Find("Standard")) { name = "Oak_Bark" };
+            try
+            {
+                leaf.renderer.sharedMaterials = new[] { bark, leaves };
+                tool.SetRoot(leaf.root);
+                Assert.IsNull(tool.NothingTicked, "The whole model is taken until the user says otherwise.");
+                Assert.IsEmpty(tool.settings.materials);
+                tool.settings.selection = FoliageFaceSelection.SelectedMaterials;
+                Assert.AreEqual("Tick at least one leaf material.", tool.NothingTicked);
+                tool.SetRoot(leaf.root);
+                CollectionAssert.AreEqual(new[] { leaves }, tool.settings.materials);
+                Assert.IsNull(tool.NothingTicked);
+                tool.settings.selection = FoliageFaceSelection.SelectedSubmeshIndices;
+                tool.settings.submeshes = new[] { 7 };
+                Assert.AreEqual("Tick at least one leaf submesh.", tool.NothingTicked, "A submesh this plant does not have is no choice.");
+                tool.settings.submeshes = new[] { 1 };
+                Assert.IsNull(tool.NothingTicked);
+                tool.settings.filterRenderers = true;
+                Assert.AreEqual("Tick at least one object under Read the Leaves.", tool.NothingTicked);
+            }
+            finally { Object.DestroyImmediate(leaves); Object.DestroyImmediate(bark); }
+        }
+
+        // ── A result and the settings ──
+
+        [UnityTest]
+        public IEnumerator AChangedSettingKeepsTheResultMarkedAndOutOfTheScene()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.SetRoot(leaf.root);
+            Assert.IsNull(tool.Unsaved);
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+            Assert.AreEqual("the new leaf normals", tool.Unsaved);
+            Assert.IsFalse(string.Join("\n", tool.Numbers()).ToLowerInvariant().Contains("proxy"), "The numbers speak of the shape.");
+
+            float blend = tool.settings.transferBlend;
+            tool.settings.transferBlend = .25f;
+            tool.SettingsChanged();
+            Assert.AreEqual(Stage.Transfer, tool.StaleStage);
+            Assert.IsTrue(tool.pipeline.Has(Stage.Transfer), "The result stays to look at.");
+            Assert.IsFalse(tool.CanApplyPreview);
+            Assert.IsFalse(tool.CanExportFbx);
+            Assert.AreEqual(UiState.Ok, tool.StageRow(Stage.Envelope, null).State);
+            Assert.AreEqual(UiState.Stale, tool.StageRow(Stage.Transfer, null).State);
+            Assert.AreEqual("the new leaf normals", tool.Unsaved);
+            LogAssert.Expect(LogType.Error, new Regex("Settings changed: press Make Leaf Normals first"));
+            tool.ApplyToScene();
+            Assert.AreSame(leaf.mesh, leaf.root.GetComponent<MeshFilter>().sharedMesh);
+
+            tool.settings.transferBlend = blend;
+            tool.SettingsChanged();
+            Assert.IsNull(tool.StaleStage);
+            Assert.IsTrue(tool.CanApplyPreview, "The value set back makes the result current again.");
+
+            tool.settings.proxySegments = 32;
+            tool.SettingsChanged();
+            Assert.AreEqual(UiState.Stale, tool.StageRow(Stage.Envelope, null).State);
+            Assert.AreEqual(UiState.Stale, tool.StageRow(Stage.Transfer, null).State, "What was made from a stale stage is stale.");
+            task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsTrue(tool.CanApplyPreview, tool.pipeline.Status);
+        }
+
+        [UnityTest]
+        public IEnumerator ASavePromisedNowhereIsSaidBeforeTheRunAndTheSceneIsTheLastPlace()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            Assert.AreEqual("Select a plant first.", tool.SaveBlockedBy);
+            tool.SetRoot(leaf.root);
+            // The fixture's mesh is in no file: with the exporter there that is known at once.
+            string before = FoliageFbxExport.Available ? "is a copy in this scene" : "No result yet: press Make Leaf Normals.";
+            Assert.That(tool.SaveBlockedBy, Does.Contain(before));
+            Assert.That(FoliageFbxExport.Problem(leaf.mesh, false), Does.Contain("is a copy in this scene"));
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsFalse(tool.CanExportFbx);
+            Assert.AreEqual("the new leaf normals", tool.Unsaved);
+            tool.ApplyToScene();
+            var applied = leaf.root.GetComponent<MeshFilter>().sharedMesh;
+            try
+            {
+                Assert.AreNotSame(leaf.mesh, applied);
+                Assert.IsNull(tool.Unsaved, "No file can take the result: on the scene object it is kept.");
+            }
+            finally
+            {
+                leaf.root.GetComponent<MeshFilter>().sharedMesh = leaf.mesh;
+                UnityEditor.Undo.ClearAll();
+                Object.DestroyImmediate(applied);
+            }
+        }
+
+        [Test]
+        public void TheStagesGoBackToTheirDefaultsWithoutThePlantsChoices()
+        {
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.ResetStages();
+            tool.settings.voxelResolution = 96;
+            tool.settings.normalSource = FoliageNormalSource.VoxelEnvelope;
+            tool.settings.maximumProxyTriangles = 1234; // fitted by a run: no choice of the user's
+            tool.SettingsChanged();
+            Assert.IsTrue(tool.StagesAreDefault);
+            tool.settings.sampleRadiusVariation = .9f;
+            tool.SettingsChanged();
+            Assert.IsFalse(tool.StagesAreDefault);
+            tool.ResetStages();
+            tool.SettingsChanged();
+            Assert.IsTrue(tool.StagesAreDefault);
+            Assert.AreEqual(96, tool.settings.voxelResolution);
+            Assert.AreEqual(2000, tool.settings.maximumPrimitiveCount);
+        }
+
+        // ── A failure in the user's words ──
+
+        static readonly (Action<FoliageNormalsSettings> set, string label)[] OutOfRange =
+        {
+            (s => s.maxTransferDistance = -1, "Farthest distance"),
+            (s => s.transferBlend = 2, "Blend"),
+            (s => { s.relaxTransferredNormals = true; s.normalRelaxStrength = 2; }, "Soften strength"),
+            (s => { s.normalSource = FoliageNormalSource.Sphere; s.proxyRadiusScale = 0; }, "Size, times"),
+            (s => { s.normalSource = FoliageNormalSource.Sphere; s.autoFitProxy = false; s.proxyRadius = 0; }, "Radius"),
+            (s => { s.sampleByCount = false; s.sampleSpacing = 0; }, "Spacing"),
+            (s => s.radiusMultiplier = 0, "Sphere size"),
+            (s => s.sampleRadiusVariation = 2, "Size variation"),
+            (s => { s.sampleByCount = false; s.dedupSpacingFraction = 0; }, "Merge closer than"),
+            (s => s.smoothingStrength = 2, "Strength"),
+            (s => s.lambda = 2, "Shrink step"),
+            (s => s.mu = 2, "Grow step"),
+            (s => s.remeshEdgeLength = -1, "Triangle size"),
+            (s => s.remeshRelaxation = 2, "Slide"),
+        };
+
+        [Test]
+        public void AFieldOutOfRangeIsNamedAsOnTheScreen()
+        {
+            foreach (var (set, label) in OutOfRange)
+            {
+                var settings = new FoliageNormalsSettings();
+                set(settings);
+                var error = Assert.Throws<ArgumentException>(() => settings.Validate(), label);
+                Assert.That(FoliageNormalsWords.Failure(error.Message), Does.StartWith(label + " must be between "));
+            }
+            var steps = new FoliageNormalsSettings { lambda = .5f, mu = -.1f };
+            var reversed = Assert.Throws<ArgumentException>(() => steps.Validate());
+            Assert.That(FoliageNormalsWords.Failure(reversed.Message), Does.StartWith("Grow step must be at least as large as Shrink step"));
+        }
+
+        [TestCase("Source changed during capture. Recapture.", "press Make Leaf Normals again")]
+        [TestCase("Source mesh, materials or transforms changed. Recapture.", "Press Make Leaf Normals again")]
+        [TestCase("No selected static foliage triangles. Check renderer/material/submesh filters.", "Leaves are")]
+        [TestCase("Primitive geometry budget exceeded (2,000 spheres, 1 vertices, 1 triangles, 1.0 MiB). Increase spacing or reduce subdivision.", "Sphere count")]
+        [TestCase("Primitive budget cannot cover every island's minimum samples: 9 islands × 1 require 9; budget is 3. Use primitive count mode or increase the budget.", "Set by count")]
+        [TestCase("Proxy component lost more than half its volume. Reduce smoothing strength/iterations.", "Softness")]
+        [TestCase("Proxy remesh triangle budget exceeded (4; working adjacency is approximately 1 KiB/triangle). Increase target edge length or reduce voxel resolution.", "Triangle size")]
+        [TestCase("Proxy remeshing produced invalid normals.", "Even Out the Shape")]
+        [TestCase("No normals transferred. Increase maximum transfer distance.", "Farthest distance")]
+        [TestCase("Ambiguous foliage LOD siblings for Oak_LOD1. Use distinct mesh family names.", "The LODs of 'Oak_LOD1'")]
+        [TestCase("Cannot match selected submeshes from Oak_LOD0 to Oak_LOD1: selected and excluded faces need distinct material references.", "ticked in 'Oak_LOD0' cannot be found in 'Oak_LOD1'")]
+        public void AFailureNamesTheControlThatHelps(string thrown, string words)
+        {
+            string said = FoliageNormalsWords.Failure(thrown);
+            Assert.That(said, Does.Contain(words).IgnoreCase);
+            foreach (string inside in new[] { "proxy", "primitive", "island", "renderer", "recapture" })
+                Assert.That(said.ToLowerInvariant(), Does.Not.Contain(inside));
+        }
+
+        [Test]
+        public void AnUnknownFailureIsShownAsItIs()
+        {
+            Assert.AreEqual("The disk is full.", FoliageNormalsWords.Failure("The disk is full."));
+            Assert.IsNull(FoliageNormalsWords.Failure(null));
+            Assert.AreEqual("3 LODs", FoliageNormalsWords.Levels(3, 6));
+            Assert.AreEqual("1 mesh", FoliageNormalsWords.Levels(0, 1));
+        }
+
+        [UnityTest]
+        public IEnumerator AFailedRunMarksItsStageAndACancelIsNoFailure()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture();
+            using var fixture = new FoliageNormalsPreviewTests.ToolFixture();
+            var tool = fixture.tool;
+            tool.SetRoot(leaf.root);
+            tool.settings.proxyRadiusScale = 3; // the shape well away from every leaf
+            tool.settings.maxTransferDistance = 1e-6f;
+            LogAssert.Expect(LogType.Error, new Regex("No normals transferred"));
+            var task = tool.Run(Stage.Transfer);
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.AreEqual(Stage.Transfer, tool.pipeline.FailedStage);
+            Assert.AreEqual(UiState.Error, tool.StageRow(Stage.Transfer, null).State);
+            Assert.AreEqual(UiState.Ok, tool.StageRow(Stage.Envelope, null).State);
+            Assert.IsNull(tool.Unsaved, "The shape a failed run left holds nothing back.");
+
+            tool.settings.maxTransferDistance = 0;
+            tool.settings.proxySegments = 32;
+            task = tool.Run(Stage.Transfer);
+            tool.pipeline.Cancel();
+            yield return FoliageNormalsToolTests.Await(task);
+            Assert.IsNull(tool.pipeline.Failure);
+            Assert.IsNull(tool.pipeline.FailedStage);
+            Assert.IsTrue(tool.pipeline.WasCancelled);
+            Assert.IsNull(tool.Unsaved);
+        }
+    }
+}

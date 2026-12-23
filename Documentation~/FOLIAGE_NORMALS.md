@@ -1,22 +1,43 @@
 # Foliage Normals
 
-Open **Tools → Mesh Lab → Open Mesh Lab → Foliage Normals**. Select a scene root,
-choose foliage renderers/materials/submeshes, and press **One Click: Build + Transfer**.
-The tool builds a smooth volume around leaf cards and assigns explicit normals from
-that volume to mesh clones. No scene objects are created for the spheres.
+Open **Tools → Mesh Lab → Open Mesh Lab → Foliage Normals**, select a tree, a bush or
+a clump of grass in the Hierarchy, tick which of its materials are leaves and press
+**Make Leaf Normals**. The tool builds a smooth shape around the leaf cards and gives
+each leaf the direction of that shape, on copies of the meshes. Nothing is created in
+the scene, and nothing is saved until **Overwrite FBX**, **Export New FBX** or **Apply
+to Scene** is pressed.
 
-Use **Build Proxy**, **Smooth / rebuild**, **Remesh / rebuild** and **Transfer normals** for individual
-stages. Every button runs any missing/stale prerequisites. A settings change clears
-only its stage and subsequent results. **Clear Preview** releases the captured and
-generated preview meshes. **Apply to Scene** and **Save Mesh Asset** become available
-only after a successful transfer with at least one transferred vertex.
+On the screen the shape is the *shape*; in the code and below it is the *proxy* (for
+**Wrapped Around the Leaves**, the voxel envelope), its spheres are *primitives* or
+*samples*, and separate pieces are *islands* or *components*.
 
-Enable **Relax transferred normals** in **Transfer** to smooth the final directions
-after projection and blend, separately from proxy smoothing. **Normal relax iterations**
-(0–100, default 3) and **Normal relax strength** (0–1, default 0.5) control this optional
-step; it is disabled by default. Press **Transfer + relax normals** after changing them.
-The existing proxy is reused, and every run starts from the projected result, so
-repeating the action does not accumulate relaxation.
+| Stage on the screen | Stage in the code |
+|---|---|
+| Read the Leaves | Capture |
+| Spheres | Scatter |
+| Shape | Envelope |
+| Smooth the Shape | Smooth |
+| Even Out the Shape | Remesh |
+| Leaf Normals | Transfer |
+
+The stages stand closed under the result. **Make Leaf Normals** runs those that have no
+result yet or whose settings changed; the button inside a stage runs up to that stage
+and shows what it made. A changed setting keeps the result, marked "(settings
+changed)": it can still be looked at, cannot be applied or saved, and is current again
+when the setting is put back. An object whose meshes, materials or place changed drops
+the result: it fits nothing any more. **Drop Result** releases everything that was
+read and made.
+
+**Leaves are** decides which faces take part. The Whole Model takes every material and
+says so when there are several, since the trunk would be lit like leaves; **Likely
+Leaves Only** ticks the materials whose name says leaves and those drawn as cutouts
+(`FoliageLeafMaterials`). The 3D view paints what is taken.
+
+Enable **Soften further** in **Leaf Normals** to smooth the final directions after
+projection and blend, separately from smoothing the shape. **Soften passes** (0–100,
+default 3) and **Soften strength** (0–1, default 0.5) control this optional step; it is
+off by default. The shape is reused, and every run starts from the projected result, so
+repeating it does not accumulate.
 
 Relaxation averages unit directions along connected selected triangle edges in
 capture space, independently in every selected LOD. Disconnected leaf cards and
@@ -24,28 +45,28 @@ vertex splits remain separate. Missed vertices and excluded faces do not supply
 neighbour directions and retain their original normals; selected/excluded boundary
 copies continue to protect the excluded side. Geometry and other channels stay
 unchanged. Original-hemisphere alignment remains active when enabled, and tangents
-are regenerated after relaxation when requested. Preview, Apply, both mesh-save
-paths and FBX output use this same final result. Zero strength, zero iterations or
+are regenerated after relaxation when requested. The 3D view, Apply and the FBX
+output use this same final result. Zero strength, zero iterations or
 zero transfer blend preserve the unrelaxed output exactly.
 
 ## Normal source: voxel envelope, sphere or hemisphere
 
-**Proxy shape** chooses the source surface for the same nearest-triangle normal
-transfer. **Voxel Envelope** scatters overlapping spheres, voxelizes their union
+**Shape** chooses the source surface for the same nearest-triangle normal
+transfer. **Wrapped Around the Leaves** (the voxel envelope) scatters overlapping spheres, voxelizes their union
 and applies Taubin smoothing followed by isotropic surface remeshing as described below. **Sphere** and **Hemisphere**
 directly generate an indexed surface with smooth surface vertex normals; scatter,
 native voxelization, geometry smoothing and isotropic remeshing are skipped. They require no native
 remesher, and CPU/GPU projection, blend, distance limits, boundary splits,
-preview, Undo and asset saving use the common transfer/output stages.
+preview, Undo and saving use the common transfer/output stages.
 
-Enable **Auto fit** and choose **Fit to**. **Selected Foliage** (the default, also
+Turn **Fit to the plant** on and choose **Fit around**. **The Leaves** (the default, also
 retained by older saved settings) uses only selected triangle vertices.
 A sphere is centered on their capture bounds and its radius is the greatest
 distance from that center to a selected vertex. A hemisphere's axis defaults to
 root-local +Y; its center lies on the lowest selected point's plane along that
 axis, with radius equal to the greatest selected distance from that center.
 
-**Object Bounding Box** fits the shape to the full vertex bounds of the meshes
+**The Whole Object** fits the shape to the full vertex bounds of the meshes
 used to build the proxy, including their excluded submeshes. Renderer filters
 still choose those meshes; unrelated renderers and transfer-only LODs do not
 enlarge the box. With LOD0-only construction, all selected LODs receive normals
@@ -60,21 +81,21 @@ dimension, at least 0.000001 capture units, increased when the fitted center
 requires more float precision) to keep the transfer surface valid; a zero-size
 box is rejected.
 
-**Rotation (root local)** rotates the hemisphere and its fitting axis. It has an
+**Rotation** (root local) rotates the hemisphere and its fitting axis. It has an
 open equator, with **no flat base cap**, so bottom faces cannot supply downward
 cap normals. This intentional boundary is validated separately from the closed
 voxel envelope. Points below the equator project to the curved surface or rim.
 
-**Center offset** moves the automatic center before selected-vertex radius
+**Centre** moves the automatic center before selected-vertex radius
 fitting; for object-bounds fitting it translates the already fitted shape.
-**Size multiplier** scales the fitted radii. Disable auto fit to enter an
-absolute root-local center and radius in capture units. **Segments** controls
+**Size, times** scales the fitted radii. Turn the fit off to enter an
+absolute root-local center and radius in capture units. **Roundness** controls
 surface resolution (16–128 in multiples of four, default 64). Spheres have one
 vertex per pole and shared ring vertices; hemispheres share their equator ring.
 Normals are smooth surface normals, then interpolated at the nearest proxy triangle like all
 other source modes; the final normal is not calculated directly from the target
 position. Manual sphere/hemisphere settings affect Envelope and downstream
-stages; changing source mode clears Scatter and downstream while keeping Capture.
+stages; after a change of source mode Scatter and downstream run again, Capture is kept.
 Unused scatter/smoothing/remesh settings do not rebuild a sphere or hemisphere.
 
 ## Capture and coordinate spaces
@@ -108,7 +129,7 @@ Editor MeshData capture to preserve attribute formats, vertex streams, index
 buffers and submesh descriptors without toggling the source importer. Unreadable deforming
 meshes whose full skin/blend shape streams cannot be preserved are rejected.
 Normals must use Float32 with three components; packed normal formats and other
-normal dimensions are rejected before capture so Apply/Save cannot silently
+normal dimensions are rejected before capture so Apply or a save cannot silently
 change their storage layout. Tangent regeneration requires any existing tangent
 channel to use Float32 with four components. Disable **Recalculate tangents** to
 retain a packed tangent channel. Regeneration runs on an owned scratch mesh,
@@ -121,15 +142,15 @@ and selected submesh numbers. Disabled/inactive renderers, collision names from
 selects its corresponding mesh in every LOD of the same LODGroup, or its named
 LOD siblings under the same parent. Other mesh families remain untouched, even
 when renderer arrays have different ordering between LOD levels. Selecting an
-individual LOD object as Root also includes its corresponding sibling levels.
+individual LOD object as the plant also includes its corresponding sibling levels.
 Renderer names identify a mesh family only when they are unique within the
 selected level. If those names repeat, distinct source mesh names can identify
 the matching parts without including a neighbouring mesh.
-With Choose renderers disabled, all eligible mesh families are used. When enabled,
+With **Choose objects** off, all eligible mesh families are used. When enabled,
 an empty selection is an error and cannot silently process all renderers.
-**LOD0 proxy source** limits proxy construction to the lowest available LOD of
-each selected family; normal transfer, Apply and both Save actions include every
-matching LOD. Turning it off also includes the other LODs in proxy construction.
+**Shape from LOD0 only** builds the shape from the most detailed level there is of each
+selected family; off, from the leaves of every level together. The new normals, Apply
+and the saves include every matching LOD either way.
 Selected submesh numbers refer to the lowest selected renderer in each family.
 Their material references identify the corresponding submeshes in other LODs,
 so reordered material slots do not change excluded geometry. A missing selected
@@ -137,8 +158,8 @@ material leaves that LOD untouched. Ambiguous mesh names or selected/excluded
 submeshes sharing a material are rejected rather than widening the selection.
 Separate one-submesh LOD meshes and instances sharing the exact same source mesh
 can retain the selected index without material matching.
-**Preview LOD** displays one level at a time; switching it does not limit Apply or
-Save, which always use the complete captured selection across all matching LODs.
+**LOD** under **3D View** displays one level at a time; switching it does not limit Apply
+or a save, which always use the complete captured selection across all matching LODs.
 SkinnedMeshRenderer is not a write-back target.
 
 ## Surface sampling
@@ -175,8 +196,9 @@ subset of the remaining samples. Counts, surface area, skipped degenerates and
 exact nearest-neighbour min/mean/max are reported. Neighbour diagnostics reuse
 `TriangleBvh` with point triangles and self-face exclusion.
 
-Defaults: spacing 5% of selected capture diagonal, radius = spacing, one sample per
-island, source vertices on, centroids off, seed 1729, primitive budget 20,000.
+The tab starts with **Set by count** on: 2,000 spheres spread by area. Off, the
+defaults are spacing 5% of selected capture diagonal, radius = spacing, one sample per
+island, source vertices on, centroids off, seed 1729, and **Most spheres** as the budget.
 Scatter refuses more than one million candidates. The hard primitive cap is
 50,000; actual geometry also has a two-million-triangle/128 MiB input budget.
 Increase spacing or reduce sphere subdivision if the geometry budget is exceeded.
@@ -194,8 +216,8 @@ native bridge owns and releases native handles, including after cancellation.
 
 The reference semantics are `d(p) = min_i(length(p-center_i)-radius_i)`, surface
 `d(p)=0`. This implementation voxelizes tessellated spheres, approximating the
-union. It does **not** retain a dense signed-distance grid or SDF asset. The UI
-calls the result **Voxel Envelope / Volume Proxy**. Subdivision 0 has visible
+union. It does **not** retain a dense signed-distance grid or SDF asset. Subdivision
+(**Sphere roundness**) 0 has visible
 icosahedral approximation error; subdivision 1 is the default. Voxel bounds are
 validated against the actual primitive union within 1.5 voxel cells. Reference
 EditMode tests additionally compare subdivision-1 spheres with analytic union
@@ -211,8 +233,8 @@ indexed proxy. No secondary voxelizer is used.
 ## Smoothing
 
 Taubin geometry smoothing builds sorted vertex adjacency and alternates positive
-lambda and negative mu Laplacian passes. Defaults are lambda=0.5, mu=-0.53,
-strength=1 and five iterations. Topology/indices remain unchanged. Finite geometry,
+lambda and negative mu Laplacian passes. Defaults are lambda=0.5 (**Shrink step**),
+mu=-0.53 (**Grow step**), strength=1 and five iterations (**Softness**). Topology/indices remain unchanged. Finite geometry,
 degeneracy, closed topology and outward component volume are validated afterward.
 The operation fails if any connected component's volume drops below half its
 original volume or grows above 150% of it, even when a larger component keeps the
@@ -227,8 +249,8 @@ introduced.
 
 ## Uniform triangle proxy remeshing
 
-**Uniform triangles** is enabled by default for the voxel envelope. The separate
-Remesh stage runs **after Taubin smoothing and before normal transfer**, on the
+**Even Out the Shape** is on by default for the voxel envelope. The separate
+stage runs **after Taubin smoothing and before normal transfer**, on the
 proxy alone. It changes proxy topology; source leaf-card geometry is untouched.
 `IFoliageProxyRemesher` uses the original managed `FoliageProxyRemesher`
 implementation of incremental isotropic surface remeshing. No libigl/CGAL code,
@@ -253,23 +275,21 @@ faces per edit; recycled face and vertex slots bound working storage. All array
 processing occurs in Task.Run, with cancellation checks throughout each pass.
 No temporary Unity objects or compute buffers are allocated by this stage.
 
-**Edge length (0 = auto)** is in root-local capture units; zero uses the smoothed
-proxy's mean unique-edge length. Defaults: five iterations, relaxation 0.5,
-100,000-triangle budget (hard cap 200,000). **Proxy triangle budget** is configured
-in Envelope and also applies when Uniform triangles is disabled. The voxel result
+**Triangle size** (0: automatic) is in root-local capture units; zero uses the smoothed
+proxy's mean unique-edge length. Defaults: five passes, relaxation (**Slide**) 0.5. The
+triangle limit is in **Shape**: automatic (up to 2,000,000) or a **Triangle limit** of
+the user's, and also applies when evening out is off. The voxel result
 is checked before publishing its preview, and smoothing checks it before building
-adjacency. Changing this budget clears Envelope and downstream results. Remeshing
-checks input and estimated ideal triangle counts before creating mutable adjacency;
-each split checks the budget again. Working adjacency costs approximately 1 KiB
-per triangle, varying with valence and allocator overhead. An oversized Envelope stops
-before preview and smoothing, reports its actual triangle count and keeps the chosen
-voxel resolution. **Set budget to ... and rebuild** explicitly raises the budget to
-that count (up to 200,000) and rebuilds using the cached samples. Alternatively,
-reduce **Voxel resolution**. The manifold occupancy fallback can produce more
-triangles than the initial rejected voxel surface at the same resolution. Changing
-remesh target edge length cannot fix an Envelope budget refusal; it only helps
+adjacency. Remeshing checks input and estimated ideal triangle counts before creating
+mutable adjacency; each split checks the budget again. Working adjacency costs
+approximately 1 KiB per triangle, varying with valence and allocator overhead. An
+oversized Envelope stops before preview and smoothing, reports its actual triangle count
+and keeps **Detail**. **Raise the Limit and Go On** sets the limit to that count and
+goes on from the cached samples. Alternatively, lower **Detail**. The manifold occupancy
+fallback can produce more triangles than the initial rejected voxel surface at the same
+resolution. Changing the target edge length cannot fix an Envelope budget refusal; it only helps
 when the later remesh stage exceeds its budget. Source modes Sphere/Hemisphere keep their
-radial normals and bypass this stage. Disabling Uniform triangles passes the
+radial normals and bypass this stage. Turned off, the stage passes the
 smoothed proxy through unchanged.
 
 `RemeshTopology.Inspect` verifies the final closed manifold and component/Euler
@@ -287,9 +307,9 @@ of variation (standard deviation / mean), minimum angle and mean triangle shape
 `q = 2√3 * |cross(b-a,c-a)| / (|a-b|²+|b-c|²+|c-a|²)` (equilateral = 1).
 They also report split/collapse/flip/rejection counts, projection deviation and
 total and worst-component volume change. The target is approximately uniform
-triangles; tight curvature and topology constraints can retain short edges. Inspect **Smoothed Proxy**
-versus **Transfer Proxy**, with **Show proxy edges**, and tune h/iterations.
-Changing remesh parameters invalidates Remesh and Transfer only, preserving
+triangles; tight curvature and topology constraints can retain short edges. Compare
+**Smoothed Shape** with **Final Shape** in **Show stage**, with **Shape edges** on, and tune
+h/iterations. Changed remesh parameters run Remesh and Transfer again, not
 Capture, Scatter, Envelope and Smooth.
 
 ## Normal Thief transfer
@@ -342,67 +362,55 @@ Target normals are never regenerated with RecalculateNormals.
 
 ## Preview, apply and assets
 
-**Follow selection** updates the Root and preview when a different tree is selected
-in the Hierarchy; choosing a LOD child resolves its LODGroup. Disable it to keep a
-manually assigned root. A source change cancels an active calculation, waits for
-its cleanup, and then displays the latest selected tree. Selecting a light, camera
-or project asset keeps the current tree. Preview works before Capture.
+**Follow selection** takes the plant selected in the Hierarchy; choosing a LOD child
+resolves its LODGroup. A plant whose new normals are not saved, or are being made, stays:
+the window says so under its tabs and offers to work on the selected one instead
+(`IUvToolUnsaved`). Selecting never cancels a run or drops a result. Selecting a light,
+camera or project asset keeps the current plant.
 
-**Selection Mask** paints the exact selected faces green when they supply the proxy,
-amber when they only receive transferred normals in another LOD, and grey when
-excluded. This includes excluded renderers for context; shared vertices on a
-selected/excluded submesh boundary do not blend the mask colours. Mask colours
-remain visible with any shared viewport shading mode. **Preview LOD** can inspect
-this selection before building the proxy.
+**Leaves** in **Show stage** (the view a new plant opens with) paints the selected faces
+green when they supply the shape, amber when they only receive normals in another LOD,
+and grey when they are not leaves. This includes excluded renderers for context; shared
+vertices on a selected/excluded submesh boundary do not blend the colours. They
+remain visible with any shared viewport shading mode.
 
-The shared `MeshViewport3D` also supports source cards, primitive sample points,
-voxel proxy, smoothed proxy, remeshed transfer proxy and transferred cards.
-After **Scatter samples**, **Primitive Samples** immediately overlays translucent
-spheres on the main mesh at the computed radius, with green sample centres. The
-panel reports radius in capture units and the number of visible spheres. **Sphere
-opacity**, **Sphere surface** and **Show sphere edges** control this display; edges
-are off by default. Up to 4,096 evenly distributed spheres are cached per Scatter
-result, while all primitives still participate in building the envelope. The
-preview is rebuilt when Scatter inputs change and released with that result.
-**Proxy + mesh** also shows these spheres before an envelope is available.
-
-**Proxy + mesh** overlays the latest available proxy as a translucent cyan surface
-(default opacity 25%) with optional edges. **Proxy opacity** changes only the proxy;
-the main mesh retains its materials and chosen shading. Disable **Proxy surface**
-for wire-only display, or **Show proxy edges** for a surface-only overlay. The proxy
-stays out of mesh inspection picking and UV overlays. **Before** / **After** switch
-original and transferred normals in the same position without moving the camera;
-the proxy remains visible when switching in the combined mode. **Side by side**
-shows original on the left and transferred on the right. Choose **Normals** shading
-in the shared 3D toolbar for direction colours, or enable **Normal directions** for
-cyan original / yellow transferred arrows on selected vertices. Arrow length is
-adjustable; side-by-side mode draws both sets. Primitive points are bounded to
-4,096 per frame. **Show proxy edges** uses cached wire drawing for the three solid
-proxy previews and the combined view. Source copies and selection paint are cached between changes,
-prepared outside GUI repaint, and released on source changes or deactivation.
-Transient meshes use HideAndDontSave and never replace scene meshes during preview.
+The shared `MeshViewport3D` also shows the spheres, the shape after each stage and the
+model with the shape over it. **Before**, **After** and **Side by Side** stand under the
+main button; they switch original and new normals without moving the camera. **Spheres**
+overlays translucent spheres on the model at the computed radius; up to 4,096 evenly
+distributed ones are cached per Scatter result, while all of them take part in building
+the envelope. **Model with the Shape** overlays the latest shape as a translucent cyan
+surface (**See-through surface**, **Opacity**, default 25%) with optional edges; the model
+keeps its materials and chosen shading, and the shape stays out of mesh inspection picking
+and UV overlays. Choose **Normals** shading in the shared 3D toolbar for direction
+colours, or **Normal directions** for cyan original / yellow new lines on the leaves'
+vertices. Source copies and selection paint are cached between changes, prepared outside
+GUI repaint, and released on source changes or deactivation. Transient meshes use
+HideAndDontSave and never replace scene meshes during preview.
 
 Apply checks captured Mesh references, a content fingerprint of all vertex streams
 and indices, bounds and import settings, matrices, material assignments and the
 current eligible renderer set. UI availability caches this expensive check until
 a pipeline, hierarchy, project, Undo or relevant vertex-channel change event;
-Apply and both Save actions always perform their own fresh check. In-place mesh edits, Undo or reimports require
-recapture before applying or saving. Renderers with additional vertex streams are
+Apply and both saves always perform their own fresh check. In-place mesh edits, Undo or reimports drop
+what was read: press **Make Leaf Normals** again before applying or saving. Renderers with additional vertex streams are
 refused before capture because those attributes can override the result or become
 incompatible with boundary copies. Apply creates scene-owned result clones and records renderer and
 MeshFilter changes in one Undo group. Prefab instance overrides are recorded.
 Clearing previews or rebuilding cannot destroy applied meshes; Undo/Redo owns
 their scene lifetime. The hub restores only its owned temporary mesh swaps, so
 Undo/Redo, switching selection and closing Mesh Lab preserve applied scene meshes.
-Apply is disabled in Prefab Mode: save a persistent Mesh Asset or Separate FBX and
-assign that asset to the prefab instead. This prevents saving a transient mesh
-reference in a prefab. **Save Mesh Asset** reserves unique output paths before its
-asset-editing batch, including when several renderers share one source mesh, and writes separate `_FoliageNormals.asset` meshes under an
-Assets folder. **Save Separate FBX** writes one unique `_FoliageNormals.fbx` per
-source model into the chosen Assets folder. It requires Unity FBX Exporter
-(`com.unity.formats.fbx`); the button is disabled with an installation hint when
-that optional package is absent. Original FBX files and their importer settings
-are never overwritten. Saving does not assign new meshes or change the scene.
+Apply is disabled in Prefab Mode: a prefab cannot hold a mesh that is in no file. Save
+into the FBX instead.
+
+The two FBX buttons at the bottom of the window save the result; **Apply to Scene** is
+not needed for them. **Overwrite FBX** writes the leaves' normals and tangents into the
+model's own FBX, for every scene and prefab that uses it, all files or none. **Export New
+FBX** writes one unique `_FoliageNormals.fbx` per source model into the chosen folder under
+Assets and leaves the scene as it is. Both require Unity FBX Exporter
+(`com.unity.formats.fbx`). What an import setting would refuse at the end
+(`FoliageFbxExport.Problem`) is said as soon as the plant is selected, and the outcome of
+every apply and save stands above the box that offers them.
 
 FBX saving delegates to the existing `FbxExport.WriteChannels` / `FbxChannelWrite`
 document writer with **Normals | Tangents** intent. The SDK loads the source
@@ -423,10 +431,10 @@ MikkTSpace and legacy calculations remain calculated. It never switches excluded
 faces from calculated shading to a stored FBX frame. **Tangents = None** remains
 supported for normal-only results. A result containing regenerated tangents is
 refused with that source setting because the new importer would discard them;
-disable **Recalculate tangents** and rebuild, or enable source tangent import and
-recapture. Only the new importer is configured. A source using calculated normals is refused: switching
+turn **Recalculate tangents** off, or enable source tangent import, and make the
+normals again. Only the new importer is configured. A source using calculated normals is refused: switching
 the variant to imported normals could otherwise change excluded shading. Use an
-FBX source with Normals = Import and recapture; standalone/generated meshes
+FBX source with Normals = Import and make the normals again; standalone/generated meshes
 without an FBX source are also refused. Ambiguous corners, inconsistent edits of
 instances of one FBX mesh and incompatible submesh layouts fail explicitly.
 Shared FBX geometry requires every referencing source node to be captured with
@@ -461,8 +469,10 @@ the worker exits. Failed/cancelled stages clear incomplete downstream outputs.
 Reload/deactivation unregister callbacks and dispose previews; no static pipeline
 state survives reload.
 
-Status shows stage/time, primitive count, proxy triangles/components, transferred
-and missed vertices. Transfer diagnostics include renderers, selected faces and
+The status bar shows stage and time, spheres, the shape's triangles and the leaf
+vertices done; **Numbers** the rest. Why a run stopped stands as an error under the main
+button in the names of the tab's fields (`FoliageNormalsWords`), as it was thrown in the
+log. Transfer diagnostics include renderers, selected faces and
 vertices, misses/percentage, invalid hits, hemisphere flips, duplicated boundary
 vertices, mean/max projection distance, actual CPU/GPU backend, canonical query
 count, and CPU/GPU timings. Timings include asynchronous scheduling/readback costs
@@ -517,7 +527,7 @@ The shared footer **Overwrite FBX** uses the current Foliage transfer result
 without requiring **Apply to Scene** first. It confirms the source files, writes
 only selected normals/tangents in the captured LODs through the channel writer,
 and preserves other channels and hierarchy. **Export New FBX** uses the separate
-Foliage FBX workflow. A missing or stale transfer disables the footer actions;
+Foliage FBX workflow. A missing or stale transfer disables the footer actions, which say why;
 the hub never substitutes unrelated context meshes. Successful overwrite relinks
 imported meshes and clears the old capture, so rebuild before another transfer.
 An import failure after the atomic file commit is reported as a failed operation;

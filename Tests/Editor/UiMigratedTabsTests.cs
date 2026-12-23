@@ -53,6 +53,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/PivotTool.cs",
             "Editor/Tools/PivotTool.Elements.cs",
             "Editor/Tools/FoliageNormalsTool.cs",
+            "Editor/Tools/FoliageNormalsTool.Sidebar.cs",
             "Editor/Tools/RemeshBakeTool.cs",
             // Texture Packer: the tab and the panel it shows.
             "Editor/Tools/TextureChannelPackerTool.cs",
