@@ -205,7 +205,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var applied = Applied(step);
 
             Assert.AreEqual(PrepareLevel.Unchanged, plan.Level, plan.ToString());
-            StringAssert.Contains("has 3 LOD levels", plan.Lines.Single().message);
+            StringAssert.Contains("has 3 LODs", plan.Lines.Single().message);
             Assert.AreEqual(PrepareLevel.Unchanged, applied.Level, applied.ToString());
             CollectionAssert.IsEmpty(making.asked, "nothing is made of a model that has levels");
         }
@@ -219,7 +219,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var plan = new PrepareReport(Model);
             step.Plan(Context(), plan);
             Assert.AreEqual(PrepareLevel.Changed, plan.Level, plan.ToString());
-            StringAssert.Contains("3 levels are made by LOD Gen", plan.Lines.Single().message);
+            StringAssert.Contains("3 LODs are made as LOD Gen does", plan.Lines.Single().message);
             CollectionAssert.IsEmpty(making.asked, "a plan makes nothing");
 
             var applied = Applied(step);
@@ -228,7 +228,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(making.asked[0].sliced, "one call");
             var line = applied.Lines.Single();
             Assert.AreEqual(PrepareLevel.Changed, line.level);
-            StringAssert.Contains("2 LOD levels made by LOD Gen and written into the FBX", line.message);
+            StringAssert.Contains("2 LODs made as LOD Gen does and written into the FBX", line.message);
             StringAssert.Contains("Crate_LOD1: 100 → 40 triangles", line.details[0]);
         }
 
@@ -238,7 +238,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var making = new Making { answer = () => new ModelLods { refusal = "Source mesh 'Crate' has no faces" } };
             var refused = Applied(new LodStep(make: making.Make, levelsOf: _ => 1));
             Assert.AreEqual(PrepareLevel.Warning, refused.Level, refused.ToString());
-            StringAssert.Contains("no levels were written: Source mesh 'Crate' has no faces", refused.Lines.Single().message);
+            StringAssert.Contains("no LODs were written: Source mesh 'Crate' has no faces", refused.Lines.Single().message);
 
             making.answer = () =>
             {

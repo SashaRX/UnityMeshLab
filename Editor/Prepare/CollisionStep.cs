@@ -54,8 +54,8 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "A model with no collision gets it made and written into its FBX: by the plan saved with it in the Collision tab, "
-            + "else as the recipe's kind of object. A model that has collision is left as it is.";
+        public string Purpose => "Makes collision for a model that has none and writes it into its FBX: as set up for the model in the Collision tab, "
+            + "else as the recipe's Kind of Object. A model with collision stays as it is.";
 
         public string SkipReason(PrepareContext context)
         {
@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
             string has = collisionOf(model);
             if (has != null)
             {
-                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has collision ('{has}'): it is left as it is");
+                report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has collision ('{has}'): it stays as it is");
                 return null;
             }
             var plan = CollisionPresets.PlanFor(savedPlan(model), kind, out bool fromSaved);

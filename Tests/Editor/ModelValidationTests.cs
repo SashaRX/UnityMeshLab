@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEquivalent(new[] {"Channels", "Lightmap UV"}, report.Lines.Select(l => l.check));
             var channels = report.Lines.Single(l => l.check == "Channels");
             Assert.AreEqual(PrepareLevel.Error, channels.level); StringAssert.Contains("missing tangents", channels.message);
-            StringAssert.Contains("1 UV1 vertex lies outside [0,1]", report.Lines.Single(l => l.check == "Lightmap UV").message);
+            StringAssert.Contains("1 vertex of the lightmap UV lies outside [0,1]", report.Lines.Single(l => l.check == "Lightmap UV").message);
             Assert.IsTrue(report.BlocksApply); Assert.AreEqual("2 errors", report.Summary());
         }
 

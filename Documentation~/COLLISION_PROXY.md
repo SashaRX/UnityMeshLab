@@ -568,7 +568,7 @@ its first level. A model with several LOD groups, or with a left-out mesh that i
 node, is refused with the reason and nothing is written: a collider of a part of the model only would
 stand as "the model has collision" from then on.
 
-- Apply from the Prepare tab, Tools ▸ Mesh Lab ▸ Prepare ▸ Apply and a recipe's Run on Import: a job
+- Apply from the Prepare tab, Tools ▸ Mesh Lab ▸ Prepare ▸ Apply and a recipe's Run on First Import: a job
   (`PrepareJob`), a model after another. The meshes are read a mesh a step, the parts are built and the FBX
   is read on workers, and only the write with its import is one step. From the menu and on import the
   progress and Cancel stand in the editor's Background Tasks and in the Mesh Lab window's strip, and each

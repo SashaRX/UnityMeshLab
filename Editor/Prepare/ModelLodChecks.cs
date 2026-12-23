@@ -32,7 +32,7 @@ namespace SashaRX.UnityMeshLab
                 levels[lod] = sum + triangles;
             }
             if (beyond.Count > 0)
-                report.Add(requirements.lodChain, "LODs", "LOD chain",
+                report.Add(requirements.lodChain, "LODs", ModelRequirements.LodChainCheck,
                     $"{string.Join(", ", beyond)}: past the {MeshNaming.MaxLodLevels} levels a LODGroup holds, so no level takes {(beyond.Count == 1 ? "it" : "them")}");
             if (parts.Count == 0) return;
 
@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var part in parts)
             {
                 string chain = ChainFinding(part.Value.Keys.ToList(), deepest);
-                if (chain != null) report.Add(requirements.lodChain, $"'{part.Key}'", "LOD chain", chain);
+                if (chain != null) report.Add(requirements.lodChain, $"'{part.Key}'", ModelRequirements.LodChainCheck, chain);
                 CheckTriangles(part.Key, part.Value, requirements, report);
             }
         }
@@ -66,10 +66,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     int lod = level.Key, triangles = level.Value;
                     if (triangles >= previous)
-                        report.Add(requirements.lodReduction, $"'{part}'", "LOD triangles",
+                        report.Add(requirements.lodReduction, $"'{part}'", ModelRequirements.LodTrianglesCheck,
                             $"LOD{lod} has {triangles} triangles, not fewer than LOD{previousLod}'s {previous}");
                     else if (triangles > requirements.maxLodRatio * previous)
-                        report.Add(requirements.lodRatio, $"'{part}'", "LOD triangles",
+                        report.Add(requirements.lodRatio, $"'{part}'", ModelRequirements.LodTrianglesCheck,
                             $"LOD{lod} keeps {100.0 * triangles / previous:F0}% of LOD{previousLod}'s {previous} triangles (at most {requirements.maxLodRatio * 100f:F0}%)");
                 }
                 previousLod = level.Key; previous = level.Value;
@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
                     duplicates.Add($"'{name.Key}' ×{name.Value} under '{parent.name}'");
             }
             if (duplicates.Count > 0)
-                report.Add(requirements.duplicateNames, $"'{root.name}'", "Names",
+                report.Add(requirements.duplicateNames, $"'{root.name}'", ModelRequirements.NamesCheck,
                     $"sibling nodes share a name: {string.Join(", ", duplicates)}; steps that pair nodes by name cannot tell them apart");
         }
     }

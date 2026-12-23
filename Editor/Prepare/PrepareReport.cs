@@ -63,15 +63,29 @@ namespace SashaRX.UnityMeshLab
 
         internal int Count(PrepareLevel level) => lines.Count(l => l.level == level);
 
-        /// <summary>One line per level count, e.g. "2 errors, 1 warning"; "no findings" without lines.</summary>
-        internal string Summary()
+        /// <summary>
+        /// One line per level count, e.g. "2 errors, 1 warning, 3 changes made"; "no findings" without lines. A change that
+        /// was only planned (<paramref name="made"/> false) says so: "would make 3 changes".
+        /// </summary>
+        internal string Summary(bool made = true)
         {
             int errors = Count(PrepareLevel.Error), warnings = Count(PrepareLevel.Warning), changed = Count(PrepareLevel.Changed);
             var parts = new List<string>();
             if (errors > 0) parts.Add($"{errors} error{(errors == 1 ? "" : "s")}");
             if (warnings > 0) parts.Add($"{warnings} warning{(warnings == 1 ? "" : "s")}");
-            if (changed > 0) parts.Add($"{changed} change{(changed == 1 ? "" : "s")}");
+            if (changed > 0) parts.Add($"{(made ? "" : "would make ")}{changed} change{(changed == 1 ? "" : "s")}{(made ? " made" : "")}");
             return parts.Count == 0 ? "no findings" : string.Join(", ", parts);
+        }
+
+        /// <summary>A line's level as the user reads it: a change that was only planned is "Would change", never "Changed".</summary>
+        internal static string Word(PrepareLevel level, bool made)
+        {
+            switch (level)
+            {
+                case PrepareLevel.Changed: return made ? "Changed" : "Would change";
+                case PrepareLevel.Unchanged: return "Note";
+                default: return level.ToString();
+            }
         }
 
         public override string ToString()

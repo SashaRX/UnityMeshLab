@@ -1,6 +1,6 @@
 // PrepareJob.cs — a prepare run over several targets as a job: one target after another, each through its
 // chain, the editor drawing all along and Cancel stopping at the next step. The Prepare tab runs it as its
-// own job (Targets, the steps of a sliced stage); the Prepare menu items and a recipe's Run on Import, which
+// own job (Targets, the steps of a sliced stage); the Prepare menu items and a recipe's Run on First Import, which
 // have no tab to show a result, start it as a job of its own (Start) with each result in the log.
 //
 // A target's turn: the reads its file checks make of the model's FBX on a worker first (ModelFileReads.Prefetch),

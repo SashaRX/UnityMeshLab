@@ -46,11 +46,15 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The level of a missing required channel below.</summary>
         public RequirementLevel channels = RequirementLevel.Error;
         public bool requireUv0 = true;
+        /// <summary>Whether a mesh needs a lightmap UV at all; a missing one is reported at <see cref="missingLightmapUv"/>.</summary>
         public bool requireLightmapUv = true;
         public bool requireNormals = true;
         public bool requireTangents = true;
 
-        /// <summary>A lightmap UV (UV1) outside [0,1]: it samples another chart's texels.</summary>
+        /// <summary>A render mesh without a lightmap UV (UV1): Mesh Lab or the importer can make it, so it is no error by itself.</summary>
+        public RequirementLevel missingLightmapUv = RequirementLevel.Warning;
+
+        /// <summary>A lightmap UV (UV1) outside [0,1]: it samples another island's texels.</summary>
         public RequirementLevel lightmapInsideUnit = RequirementLevel.Error;
 
         // ── File: import settings, units, scale, smoothing ──
@@ -58,8 +62,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The importer's Scale Factor at 1 and Convert Units on.</summary>
         public RequirementLevel importScale = RequirementLevel.Error;
 
-        /// <summary>The file in metres (the importer's file scale is 1).</summary>
-        public RequirementLevel fileUnits = RequirementLevel.Error;
+        /// <summary>The file in metres (the importer's file scale is 1). A warning: Unity converts the units of a file.</summary>
+        public RequirementLevel fileUnits = RequirementLevel.Warning;
 
         /// <summary>Every node at scale 1 (an asset's root too); a negative scale mirrors.</summary>
         public RequirementLevel nodeScale = RequirementLevel.Error;
@@ -69,8 +73,8 @@ namespace SashaRX.UnityMeshLab
         public float minSize = 0.01f;
         public float maxSize = 200f;
 
-        /// <summary>Each render mesh of an FBX carries smoothing groups.</summary>
-        public RequirementLevel smoothingGroups = RequirementLevel.Error;
+        /// <summary>Each render mesh of an FBX carries smoothing groups. A warning: the file's normals import without them.</summary>
+        public RequirementLevel smoothingGroups = RequirementLevel.Warning;
 
         // ── LODs, limits, names ──
 
@@ -104,7 +108,6 @@ namespace SashaRX.UnityMeshLab
             var off = RequirementLevel.Off;
             var channelNames = new List<string>();
             if (requireUv0) channelNames.Add("UV0");
-            if (requireLightmapUv) channelNames.Add("UV1 (lightmap)");
             if (requireNormals) channelNames.Add("normals");
             if (requireTangents) channelNames.Add("tangents");
             var lines = new List<string>();
@@ -112,7 +115,7 @@ namespace SashaRX.UnityMeshLab
                 ("non-manifold edges", nonManifoldEdges), ("flipped normals", flippedNormals), ("tiny faces", smallFaces),
                 ("short edges", shortEdges), ("concave polygons", file && fbx && polygons ? concaveFaces : off));
             Group(lines, "Channels", (channelNames.Count > 0 ? "has " + string.Join(", ", channelNames) : null, channels),
-                ("lightmap UV inside [0,1]", lightmapInsideUnit));
+                ("has a lightmap UV", MissingLightmapUv), ("lightmap UV inside [0,1]", lightmapInsideUnit));
             Group(lines, file ? "File" : "Scale", ("import scale", file ? importScale : off), ("units", file ? fileUnits : off),
                 ("node scale", nodeScale), ("size", modelSize), ("smoothing groups", file && fbx ? smoothingGroups : off));
             Group(lines, "LODs and names", ("vertex limit", vertexLimit), ("LOD reduction", lodReduction), ("LOD ratio", lodRatio),
@@ -135,5 +138,134 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static ModelRequirements Default => new ModelRequirements();
+
+        /// <summary>How a missing lightmap UV is reported: Off where the meshes need none.</summary>
+        internal RequirementLevel MissingLightmapUv
+        {
+            get => requireLightmapUv ? missingLightmapUv : RequirementLevel.Off;
+            set { requireLightmapUv = value != RequirementLevel.Off; missingLightmapUv = value; }
+        }
+
+        // ── The checks by the names a report gives them ──
+
+        internal const string FiniteValuesCheck = "Finite values";
+        internal const string DegenerateFacesCheck = "Degenerate faces";
+        internal const string UnusedVerticesCheck = "Unused vertices";
+        internal const string NonManifoldEdgesCheck = "Non-manifold edges";
+        internal const string FlippedNormalsCheck = "Flipped normals";
+        internal const string TinyFacesCheck = "Tiny faces";
+        internal const string ShortEdgesCheck = "Short edges";
+        internal const string ConcaveFacesCheck = "Concave faces";
+        internal const string VertexLimitCheck = "Vertex limit";
+        internal const string ChannelsCheck = "Channels";
+        internal const string NoLightmapUvCheck = "Missing lightmap UV";
+        internal const string LightmapUvCheck = "Lightmap UV";
+        internal const string ImportScaleCheck = "Import scale";
+        internal const string UnitsCheck = "Units";
+        internal const string NodeScaleCheck = "Node scale";
+        internal const string SizeCheck = "Size";
+        internal const string SmoothingCheck = "Smoothing groups";
+        internal const string LodChainCheck = "LOD chain";
+        internal const string LodTrianglesCheck = "LOD triangles";
+        internal const string NamesCheck = "Names";
+
+        /// <summary>One check as the settings list it: the report's name for it, its level, the limit it holds to.</summary>
+        internal sealed class Row
+        {
+            internal string Group { get; }
+
+            /// <summary>The name a report's line carries (<see cref="PrepareLine.check"/>).</summary>
+            internal string Check { get; }
+
+            /// <summary>What it is called in the settings: the report's name, told apart where two rows share one.</summary>
+            internal string Label { get; }
+
+            internal Func<ModelRequirements, RequirementLevel> Get { get; }
+            internal Action<ModelRequirements, RequirementLevel> Set { get; }
+
+            /// <summary>The numbers the check holds to, with their units.</summary>
+            internal IReadOnlyList<Limit> Limits { get; }
+
+            internal Row(string group, string check, string label, Func<ModelRequirements, RequirementLevel> get,
+                Action<ModelRequirements, RequirementLevel> set, params Limit[] limits)
+            {
+                Group = group; Check = check; Label = label; Get = get; Set = set; Limits = limits;
+            }
+        }
+
+        /// <summary>A number a check holds to, in the unit the settings show it in.</summary>
+        internal sealed class Limit
+        {
+            internal string Label { get; }
+            internal string Tooltip { get; }
+            internal bool Whole { get; }
+            internal Func<ModelRequirements, float> Get { get; }
+            internal Action<ModelRequirements, float> Set { get; }
+
+            internal Limit(string label, string tooltip, Func<ModelRequirements, float> get, Action<ModelRequirements, float> set, bool whole = false)
+            {
+                Label = label; Tooltip = tooltip; Get = get; Set = set; Whole = whole;
+            }
+        }
+
+        internal const string MeshGroup = "Mesh", ChannelsGroup = "UVs and Channels", FileGroup = "File and Scale", LodGroup = "LODs";
+
+        // Lengths in the settings are millimetres and areas square millimetres: 1e-08 m² says nothing to a reader.
+        const float Millimetres = 1e3f, SquareMillimetres = 1e6f;
+
+        /// <summary>Every check in the order of the settings, by group.</summary>
+        internal static readonly IReadOnlyList<Row> Rows = new[]
+        {
+            new Row(MeshGroup, FiniteValuesCheck, FiniteValuesCheck, r => r.finiteValues, (r, v) => r.finiteValues = v),
+            new Row(MeshGroup, DegenerateFacesCheck, DegenerateFacesCheck, r => r.degenerateFaces, (r, v) => r.degenerateFaces = v),
+            new Row(MeshGroup, TinyFacesCheck, TinyFacesCheck, r => r.smallFaces, (r, v) => r.smallFaces = v,
+                new Limit("Up to, mm²", "A face with at most this area, in square millimetres, is reported.",
+                    r => r.maxFaceArea * SquareMillimetres, (r, v) => r.maxFaceArea = Math.Max(0f, v) / SquareMillimetres)),
+            new Row(MeshGroup, ShortEdgesCheck, ShortEdgesCheck, r => r.shortEdges, (r, v) => r.shortEdges = v,
+                new Limit("Up to, mm", "An edge at most this long, in millimetres, is reported.",
+                    r => r.maxEdgeLength * Millimetres, (r, v) => r.maxEdgeLength = Math.Max(0f, v) / Millimetres)),
+            new Row(MeshGroup, UnusedVerticesCheck, UnusedVerticesCheck, r => r.unusedVertices, (r, v) => r.unusedVertices = v),
+            new Row(MeshGroup, NonManifoldEdgesCheck, NonManifoldEdgesCheck, r => r.nonManifoldEdges, (r, v) => r.nonManifoldEdges = v),
+            new Row(MeshGroup, FlippedNormalsCheck, FlippedNormalsCheck, r => r.flippedNormals, (r, v) => r.flippedNormals = v),
+            new Row(MeshGroup, ConcaveFacesCheck, ConcaveFacesCheck, r => r.concaveFaces, (r, v) => r.concaveFaces = v),
+            new Row(MeshGroup, VertexLimitCheck, VertexLimitCheck, r => r.vertexLimit, (r, v) => r.vertexLimit = v,
+                new Limit("At most, vertices", "A mesh with more vertices is reported. 65535 is what 16-bit indices reach.",
+                    r => r.maxVertices, (r, v) => r.maxVertices = Math.Max(0, (int)v), whole: true)),
+
+            new Row(ChannelsGroup, ChannelsCheck, ChannelsCheck, r => r.channels, (r, v) => r.channels = v),
+            new Row(ChannelsGroup, NoLightmapUvCheck, NoLightmapUvCheck, r => r.MissingLightmapUv, (r, v) => r.MissingLightmapUv = v),
+            new Row(ChannelsGroup, LightmapUvCheck, "Lightmap UV outside [0,1]", r => r.lightmapInsideUnit, (r, v) => r.lightmapInsideUnit = v),
+
+            new Row(FileGroup, ImportScaleCheck, ImportScaleCheck, r => r.importScale, (r, v) => r.importScale = v),
+            new Row(FileGroup, UnitsCheck, UnitsCheck, r => r.fileUnits, (r, v) => r.fileUnits = v),
+            new Row(FileGroup, NodeScaleCheck, NodeScaleCheck, r => r.nodeScale, (r, v) => r.nodeScale = v),
+            new Row(FileGroup, SizeCheck, SizeCheck, r => r.modelSize, (r, v) => r.modelSize = v,
+                new Limit("From, m", "A model smaller than this, in metres along its longest side, is reported.", r => r.minSize, (r, v) => r.minSize = Math.Max(0f, v)),
+                new Limit("To, m", "A model larger than this, in metres along its longest side, is reported.", r => r.maxSize, (r, v) => r.maxSize = Math.Max(0f, v))),
+            new Row(FileGroup, SmoothingCheck, SmoothingCheck, r => r.smoothingGroups, (r, v) => r.smoothingGroups = v),
+            new Row(FileGroup, NamesCheck, NamesCheck, r => r.duplicateNames, (r, v) => r.duplicateNames = v),
+
+            new Row(LodGroup, LodChainCheck, LodChainCheck, r => r.lodChain, (r, v) => r.lodChain = v),
+            new Row(LodGroup, LodTrianglesCheck, "LOD triangles: not fewer", r => r.lodReduction, (r, v) => r.lodReduction = v),
+            new Row(LodGroup, LodTrianglesCheck, "LOD triangles: too many kept", r => r.lodRatio, (r, v) => r.lodRatio = v,
+                new Limit("Keeps at most, %", "A LOD that keeps more than this share of the triangles of the LOD before it is reported.",
+                    r => r.maxLodRatio * 100f, (r, v) => r.maxLodRatio = Math.Min(Math.Max(0f, v), 100f) / 100f)),
+        };
+
+        /// <summary>
+        /// The row a finding of <paramref name="check"/> comes from: where two rows report under one name, the one at
+        /// <paramref name="level"/>. Null for a finding that is no requirement (a mesh that could not be read).
+        /// </summary>
+        internal Row RowOf(string check, RequirementLevel level)
+        {
+            Row first = null;
+            foreach (var row in Rows)
+            {
+                if (row.Check != check) continue;
+                if (row.Get(this) == level) return row;
+                first ??= row;
+            }
+            return first;
+        }
     }
 }

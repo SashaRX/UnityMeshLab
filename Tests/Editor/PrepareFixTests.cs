@@ -280,7 +280,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var result = PrepareRunner.Apply(target, steps);
 
             Assert.IsFalse(result.Applied, result.ToString());
-            StringAssert.Contains("file was changed", result.Refused);
+            StringAssert.Contains("the model's FBX was changed, the object was not", result.Refused);
+            StringAssert.StartsWith("partly applied", result.State());
             CollectionAssert.AreEqual(new[] { FixStep.StepName }, model.applied, "the Colliders step was stopped");
             StringAssert.StartsWith("not applied", result.Steps[2].Skipped);
         }

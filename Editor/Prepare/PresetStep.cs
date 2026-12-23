@@ -45,14 +45,17 @@ namespace SashaRX.UnityMeshLab
 
         public string Name => StepName;
 
-        public string Purpose => "The model's importer takes the recipe's preset, except its remaps, mesh IDs, avatar description and LOD percentages.";
+        /// <summary>Whether the recipe chose a preset: the step does nothing without one.</summary>
+        internal bool HasPreset => preset != null;
+
+        public string Purpose => "Gives the model the import settings of the recipe's preset. Its material links and avatar stay.";
 
         public string SkipReason(PrepareContext context)
         {
             string model = context.Target.ModelPath;
-            if (model == null) return "it is not made from a model: there is no importer to set";
-            if (preset == null) return "the recipe sets no importer preset (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes)";
-            if (!(AssetImporter.GetAtPath(model) is ModelImporter importer)) return "the model has no model importer";
+            if (model == null) return "it is not made from a model: there are no import settings to change";
+            if (preset == null) return "the recipe names no preset (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes)";
+            if (!(AssetImporter.GetAtPath(model) is ModelImporter importer)) return "the model has no import settings";
             return preset.CanBeAppliedTo(importer) ? null : $"'{preset.name}' is not a model importer preset";
         }
 
@@ -68,7 +71,7 @@ namespace SashaRX.UnityMeshLab
             var differences = Differences(preset, importer, excluded.Concat(preset.excludedProperties ?? Array.Empty<string>()));
             if (differences.Count == 0)
             {
-                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, $"the importer already matches '{preset.name}'");
+                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, $"the import settings already match '{preset.name}'");
                 return;
             }
             report.Add(PrepareLevel.Changed, $"'{path}'", Check, $"{MeshValidation.Plural(differences.Count, "setting", "settings")} from '{preset.name}'",
@@ -76,7 +79,7 @@ namespace SashaRX.UnityMeshLab
             if (!apply) return;
             if (!preset.ApplyTo(importer, differences.Select(d => d.path).ToArray()))
             {
-                report.Add(PrepareLevel.Warning, $"'{path}'", Check, $"'{preset.name}' could not be applied; the importer is as it was");
+                report.Add(PrepareLevel.Warning, $"'{path}'", Check, $"'{preset.name}' could not be applied; the import settings are as they were");
                 return;
             }
             context.Reimport(importer);

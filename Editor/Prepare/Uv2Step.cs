@@ -9,7 +9,7 @@
 // step says so, and every run makes it again.
 //
 // It takes seconds, so it runs in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu
-// items, a recipe's Run on Import: PrepareJob) the pipeline runs as the tab's Run Full Pipeline runs it, its packs and
+// items, a recipe's Run on First Import: PrepareJob) the pipeline runs as the tab's Run Full Pipeline runs it, its packs and
 // transfers on workers, and Apply, an import, is one step. In batch mode the same runs in the call. One call in the
 // editor itself (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing and
 // says where to run it.
@@ -53,8 +53,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether a step after this one was named as importing the model again (a test's look at a recipe).</summary>
         internal bool ImportedAfterSet => importedAfter != null;
 
-        public string Purpose => "A model whose lightmap UV UV2 Transfer has not made gets it made by the Full Pipeline (LOD0 repacked, "
-            + "the other levels transferred) and applied. A model that has one is left as it is.";
+        public string Purpose => "Makes the lightmap UV as Run Full Pipeline of UV2 Transfer does, for a model it has not made one for: LOD0 gets a new layout, "
+            + "the other LODs take it over. A model that has one from UV2 Transfer stays as it is.";
 
         public string SkipReason(PrepareContext context)
         {
@@ -89,7 +89,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (has(model))
             {
-                report.Add(PrepareLevel.Unchanged, Subject(model), Check, "the model has a lightmap UV made by UV2 Transfer (its sidecar): it is left as it is");
+                report.Add(PrepareLevel.Unchanged, Subject(model), Check, "the model has a lightmap UV made by UV2 Transfer (its sidecar): it stays as it is");
                 return false;
             }
             if (!kept() && importedAfter != null && importedAfter(model))
@@ -150,7 +150,7 @@ namespace SashaRX.UnityMeshLab
             report.Add(PrepareLevel.Changed, Subject(model), Check, "lightmap UV made by UV2 Transfer's Full Pipeline and applied", lines);
             if (made.shellsRejected > 0)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
-                    $"{MeshValidation.Plural(made.shellsRejected, "shell", "shells")} the transfer could not place read one texel of the lightmap: "
+                    $"{MeshValidation.Plural(made.shellsRejected, "UV island", "UV islands")} the transfer could not place read one texel of the lightmap: "
                     + "look at the model in UV2 Transfer before baking");
             if (!kept())
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
