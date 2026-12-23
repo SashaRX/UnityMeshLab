@@ -31,9 +31,11 @@ namespace SashaRX.UnityMeshLab
         string resultLoaded, runLoaded;
         // Scenes were opened or closed during a run or a job of the tab: looked at once it is over.
         bool scenesWaiting;
-        const string OtherScenes = "other scenes are open";
+        const string OtherScenes = "other scenes are open", OtherScenesWere = "other scenes were open for a while";
         // The loaded scenes the user was last told of as other ones than the result's.
         string toldLoaded;
+        // Scenes open beside the result's own are all that puts it out of date: with them closed again it is what it was.
+        bool othersOnly;
         // Play Mode is on and a result of these scenes waits on disk: its objects are found again once Play Mode is over.
         bool keptForLater;
 
@@ -45,7 +47,7 @@ namespace SashaRX.UnityMeshLab
             if (resultScenes == null) return;
             var kept = new VisibilityKeptResult.Kept
             {
-                when = when.ToUniversalTime().ToString("o"), scenes = resultScenes, places = resultScene.ground.Length, settings = resultSettings,
+                when = Stamp(when), scenes = resultScenes, places = resultScene.ground.Length, settings = resultSettings,
             };
             if (runDetails != null) kept.notes.Add(runDetails);
             kept.notes.AddRange(resultScene.notes);
@@ -54,6 +56,8 @@ namespace SashaRX.UnityMeshLab
             VisibilityKeptResult.Fresh(kept, stale ? staleWhy ?? "" : null);
             InSteps(Keeping(kept, results), writes: true);
         }
+
+        static string Stamp(DateTime when) => when.ToUniversalTime().ToString("o");
 
         static IEnumerator<float> Keeping(VisibilityKeptResult.Kept kept, List<VisibilityResult> all)
         {
@@ -108,9 +112,32 @@ namespace SashaRX.UnityMeshLab
         void MarkOtherScenes()
         {
             string loaded = VisibilityKeptResult.Loaded();
-            if (loaded == resultLoaded || loaded == toldLoaded) return;
+            if (loaded == resultLoaded)
+            {
+                OthersClosed();
+                return;
+            }
+            if (loaded == toldLoaded) return;
+            bool only = (!stale || othersOnly) && VisibilityKeptResult.StillLoaded(resultLoaded);
             MarkStale(OtherScenes);
+            othersOnly = only;
             if (staleWhy == OtherScenes) toldLoaded = loaded;
+        }
+
+        // The scenes the result was calculated in are open alone again. It holds as before when nothing else changed: they were
+        // watched all along (OnSceneChanged), so the kept one is known to be current too.
+        void OthersClosed()
+        {
+            if (staleWhy != OtherScenes) return;
+            Repaint();
+            if (!othersOnly)
+            {
+                staleWhy = OtherScenesWere;
+                return;
+            }
+            stale = useStale = othersOnly = false;
+            staleWhy = toldLoaded = null;
+            if (resultScenes != null) VisibilityKeptResult.Fresh(new VisibilityKeptResult.Kept { when = Stamp(resultTime), scenes = resultScenes });
         }
 
         // A run or a job of the tab is over: the scenes opened or closed meanwhile are looked at now.

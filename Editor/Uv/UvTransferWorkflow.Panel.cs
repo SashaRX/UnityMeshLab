@@ -30,7 +30,6 @@ namespace SashaRX.UnityMeshLab
             ReadDueSettings();
             using (new EditorGUILayout.HorizontalScope())
             {
-                GUILayout.FlexibleSpace();
                 tab = (Tab)UiActions.Segments((int)tab, Pages);
                 GUILayout.FlexibleSpace();
             }

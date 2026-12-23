@@ -2,8 +2,8 @@
 // width and only those in view drawn, so a long page costs a frame nothing.
 //
 // A table is drawn as terms and what they mean, one under the other: a pane beside a tab
-// is too narrow for columns. A link's words are coloured in the text, and the link itself
-// is a button under it.
+// is too narrow for columns. A link's words are coloured in the text, and the links
+// themselves are buttons under it, on one line while they fit.
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
@@ -105,9 +105,7 @@ namespace SashaRX.UnityMeshLab
                     Put(block.Text, Body, 0f);
                     break;
             }
-            if (block.Links != null)
-                foreach (var link in block.Links)
-                    PutLink(link);
+            if (block.Links != null) PutLinks(block.Links);
             height += block.Kind == GuideBlockKind.Code ? 0f : 5f;
         }
 
@@ -120,18 +118,24 @@ namespace SashaRX.UnityMeshLab
             height += tall;
         }
 
-        void PutLink(GuideLink link)
+        void PutLinks(List<GuideLink> links)
         {
-            var content = new GUIContent("\u2192 " + link.Text, link.Target);
-            float wide = Mathf.Min(width - UiTheme.GuideIndent, LinkStyle.CalcSize(content).x);
-            pieces.Add(new Piece { Rect = new Rect(UiTheme.GuideIndent, height, wide, EditorGUIUtility.singleLineHeight), Style = LinkStyle, Content = content, Link = link.Target });
-            height += EditorGUIUtility.singleLineHeight;
+            float line = EditorGUIUtility.singleLineHeight, x = UiTheme.GuideIndent;
+            foreach (var link in links)
+            {
+                var content = new GUIContent("\u2192 " + link.Text, link.Target);
+                float wide = Mathf.Min(width - UiTheme.GuideIndent, LinkStyle.CalcSize(content).x);
+                if (x > UiTheme.GuideIndent && x + wide > width) { height += line; x = UiTheme.GuideIndent; }
+                pieces.Add(new Piece { Rect = new Rect(x, height, wide, line), Style = LinkStyle, Content = content, Link = link.Target });
+                x += wide + UiTheme.GuideIndent;
+            }
+            height += line;
         }
 
         static GUIStyle body, term, heading, mono, linkStyle, title;
 
         internal static GUIStyle Body => body ??= new GUIStyle(EditorStyles.label) { wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
-        static GUIStyle Term => term ??= new GUIStyle(Body) { fontStyle = FontStyle.Bold };
+        internal static GUIStyle Term => term ??= new GUIStyle(Body) { fontStyle = FontStyle.Bold };
         static GUIStyle Heading => heading ??= new GUIStyle(Term) { fontSize = UiTheme.GuideHeadingFontSize + 1 };
         internal static GUIStyle Title => title ??= new GUIStyle(Term) { fontSize = UiTheme.GuideTitleFontSize };
         static GUIStyle Mono => mono ??= new GUIStyle(EditorStyles.miniLabel) { wordWrap = true, richText = false };

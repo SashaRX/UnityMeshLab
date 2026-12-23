@@ -112,6 +112,8 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             float width = SettingsWidthFor(UiSizes.Get(key, UiTheme.SettingsWidth), window);
+            // The first line of either pane stands clear of the row of tabs or of the toolbar over it.
+            GUILayout.Space(UiTheme.PaneTopGap);
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUILayout.VerticalScope(GUILayout.Width(width)))

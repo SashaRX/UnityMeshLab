@@ -52,10 +52,6 @@ namespace SashaRX.UnityMeshLab
             return results;
         }
 
-        /// <summary>The stack over meshes read on their own, as one model.</summary>
-        public static Color[][] Evaluate(VertexColorStack stack, IReadOnlyList<VertexPaintMesh> meshes, Func<bool> cancelled = null)
-            => Evaluate(stack, new VertexPaintModel(meshes), cancelled);
-
         /// <summary>Lays one layer on a mesh's colours in place.</summary>
         public static void ApplyLayer(VertexColorLayer layer, VertexPaintModel model, VertexPaintMesh mesh, Color[] colors)
         {

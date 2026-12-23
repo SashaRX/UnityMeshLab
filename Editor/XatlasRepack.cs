@@ -466,29 +466,6 @@ namespace SashaRX.UnityMeshLab
                 $"[Density:postUV2] '{meshLabel}' shells={dCount} | au2/a3: min={dMin:G3}(shell#{shellIdMin}) max={dMax:G3}(shell#{shellIdMax}) mean={dMean:G3} maxRatio={ratio:F2}x | within±10%: {withinTenPct}/{dCount}");
         }
 
-        /// <summary>
-        /// Shrink-only post-pack density correction. After xatlas packs charts
-        /// into the atlas its internal ceil(extents) stretch (xatlas.cpp:8345-
-        /// 8362) amplifies thin/anisotropic shells more than fat ones, breaking
-        /// the uniform density we set up in TexelDensityNormalizer. This pass
-        /// measures per-shell au2/a3 and shrinks shells whose density is above
-        /// the median toward it. Each packed xatlas chart is shrunk around its
-        /// own UV2 centroid. That keeps it inside its bounding box, but not
-        /// inside its own footprint: a concave chart (a U-shaped frame face)
-        /// pulls its inner edges into the hole xatlas filled with other charts.
-        /// So a shrink is kept only where every moved triangle stays at least
-        /// the pack padding (the margin given) from the charts around
-        /// it, or no closer than it already was; otherwise a smaller shrink is
-        /// tried, then none. The atlas ends up with some gaps where shrunk
-        /// shells used to be; this trades coverage for density uniformity,
-        /// which is the correct trade for lightmap bake quality.
-        /// </summary>
-        static int ApplyPostPackDensityCorrection(
-            Vector2[] uv2, int[] tris, Vector3[] positions,
-            List<UvShell> shells, uint[] vertexChartIds, string meshLabel)
-            => ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells,
-                vertexChartIds, meshLabel, 0d, 0f);
-
         /// <summary>The fewest lightmap pixels the density correction leaves a chart's side: a shrink stops
         /// there, so a small chart xatlas packed at a few pixels is not taken back to a speck no texel
         /// lands in (Hatchback: 442 sub-pixel shells after the correction). A chart with a side already at
@@ -546,6 +523,23 @@ namespace SashaRX.UnityMeshLab
             return density;
         }
 
+        /// <summary>
+        /// Shrink-only post-pack density correction. After xatlas packs charts
+        /// into the atlas its internal ceil(extents) stretch (xatlas.cpp:8345-
+        /// 8362) amplifies thin/anisotropic shells more than fat ones, breaking
+        /// the uniform density we set up in TexelDensityNormalizer. This pass
+        /// measures per-shell au2/a3 and shrinks shells whose density is above
+        /// the median toward it. Each packed xatlas chart is shrunk around its
+        /// own UV2 centroid. That keeps it inside its bounding box, but not
+        /// inside its own footprint: a concave chart (a U-shaped frame face)
+        /// pulls its inner edges into the hole xatlas filled with other charts.
+        /// So a shrink is kept only where every moved triangle stays at least
+        /// the pack padding (the margin given) from the charts around
+        /// it, or no closer than it already was; otherwise a smaller shrink is
+        /// tried, then none. The atlas ends up with some gaps where shrunk
+        /// shells used to be; this trades coverage for density uniformity,
+        /// which is the correct trade for lightmap bake quality.
+        /// </summary>
         static int ApplyPostPackDensityCorrectionToTarget(Vector2[] uv2, int[] tris, Vector3[] positions,
             List<UvShell> shells, uint[] vertexChartIds, string meshLabel, double sharedDensity, float margin,
             UvChartClearance clearance = null, int clearanceLayer = 0, Vector2 minChartUv = default)
@@ -1378,6 +1372,7 @@ namespace SashaRX.UnityMeshLab
         /// Convenience wrapper: repack UV0 shells into UV2, return packed UV2 array.
         /// Does NOT modify the original mesh.
         /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Vector2[] RepackUv(Mesh mesh, Vector2[] uv0, uint[] faceShellIds,
             int resolution, int padding, bool rotate)
         {
@@ -2510,6 +2505,7 @@ namespace SashaRX.UnityMeshLab
             mesh.SetUVs(1, uv2);
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static Vector2[] ApplyBorderInset(Vector2[] uv2, int borderPaddingPx, uint atlasSize)
         {
             if (borderPaddingPx <= 0 || atlasSize == 0 || uv2 == null) return uv2;

@@ -1,7 +1,6 @@
 // FbxExport.cs — the mechanics of re-saving an FBX from Mesh Lab: the export mesh for
 // an entry (result geometry, the source's UV channels, the AO component, matched
-// tangents), the isolated channel re-save (snapshot the intended channels, clone the
-// FBX prefab, write only those, atomic file replace), the LOD-rebuild hierarchy pieces
+// tangents), the channel re-save (into the FBX document, FbxChannelWrite), the LOD-rebuild hierarchy pieces
 // (mesh replacement by name, new LOD children, stale-child pruning, hierarchy
 // normalisation, collision injection and stripping, material trims), the write itself
 // and the post-reimport scene relink. Tools keep the policy — dialogs, backups,
@@ -88,44 +87,6 @@ namespace SashaRX.UnityMeshLab
             if (!string.IsNullOrEmpty(fallback)) return fallback;
             if (entry?.renderer != null && !string.IsNullOrEmpty(entry.renderer.name)) return entry.renderer.name;
             return "Mesh";
-        }
-
-        /// <summary>
-        /// A mesh name a DCC round-trip left behind (`Scene`, `Geometry`, `Default`, `Mesh`,
-        /// `Combined Mesh…`) or no name at all.
-        /// </summary>
-        internal static bool IsGenericMeshName(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return true;
-            switch (name)
-            {
-                case "Scene":
-                case "Geometry":
-                case "Default":
-                case "Mesh":
-                case "Combined Mesh":
-                    return true;
-                default:
-                    return name.StartsWith("Combined Mesh", StringComparison.Ordinal);
-            }
-        }
-
-        /// <summary>A material name an importer invents (`Lit`, `Default`, `No Name`…) or no name at all.</summary>
-        internal static bool IsPlaceholderMaterialName(string name)
-        {
-            if (string.IsNullOrEmpty(name)) return true;
-            switch (name)
-            {
-                case "Lit":
-                case "Default":
-                case "Material":
-                case "DefaultMaterial":
-                case "Default-Material":
-                case "No Name":
-                    return true;
-                default:
-                    return false;
-            }
         }
 
         // ─────────────────────────────────────────────────────────────────
@@ -361,19 +322,21 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The entries a save takes (<see cref="MeshEntry.TakenBySave"/>), grouped by the FBX they export into: the
+        /// The entries a save takes (<see cref="MeshInstances.SaveTakes"/>), grouped by the FBX they export into: the
         /// entry's own FBX when it has one, else <paramref name="sourceFbxPath"/> (generated
-        /// LODs live in `.asset` files). Entries with neither are left out.
+        /// LODs live in `.asset` files). Entries with neither are left out. A ticked entry with
+        /// an older UV2 than another copy of its mesh is saved as imported (<see cref="MeshInstances.WithOlderUv2"/>).
         /// </summary>
         internal static Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> GroupByFbx(
             IEnumerable<MeshEntry> entries, Func<MeshEntry, Mesh> resultMeshOf, string sourceFbxPath)
         {
             var groups = new Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>>();
             if (entries == null) return groups;
-            foreach (var e in entries)
+            var taken = MeshInstances.SaveTakes(entries);
+            var older = MeshInstances.WithOlderUv2(taken);
+            foreach (var e in taken)
             {
-                if (e == null || !e.TakenBySave) continue;
-                Mesh resultMesh = resultMeshOf(e);
+                Mesh resultMesh = older.Contains(e) ? e.fbxMesh : resultMeshOf(e);
                 if (resultMesh == null) continue;
                 Mesh pathMesh = e.fbxMesh ?? e.originalMesh;
                 string fbxPath = pathMesh != null ? AssetDatabase.GetAssetPath(pathMesh) : null;
@@ -399,233 +362,11 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        // ─────────────────────────────────────────────────────────────────
-        // Isolated-channel re-save (per FbxExportIntent)
-        //
-        // Re-saves the source FBX overwriting only the per-vertex channels listed in the
-        // intent. All other data — node names, hierarchy, transforms, material
-        // assignments, untouched UV channels, vertex colors, normals, tangents — is
-        // inherited from the source FBX asset on disk via clone-and-snapshot.
-        // ─────────────────────────────────────────────────────────────────
-
         internal static void ReimportWithoutSidecars(string path, Action import)
         {
             bool added = Uv2AssetPostprocessor.bypassPaths.Add(path);
             try { import(); }
             finally { if (added) Uv2AssetPostprocessor.bypassPaths.Remove(path); }
-        }
-
-        internal static Dictionary<string, Snapshot> BuildChannelSnapshots(IEnumerable<MeshEntry> entries, FbxExportIntent intent)
-        {
-            var snapshots = new Dictionary<string, Snapshot>(StringComparer.Ordinal);
-            foreach (var entry in entries)
-            {
-                if (entry == null || !entry.include) continue;
-                var source = entry.originalMesh ?? entry.fbxMesh;
-                var donor = entry.repackedMesh ?? entry.transferredMesh ?? source;
-                var identity = entry.fbxMesh ?? source;
-                string name = identity != null ? identity.name : null;
-                if (donor != null && !string.IsNullOrEmpty(name)) snapshots[name] = BuildSnapshot(donor, intent);
-            }
-            return snapshots;
-        }
-
-        internal sealed class Snapshot
-        {
-            public int vertexCount;
-            public Color32[] colors32;
-            public Color[]   colors;
-            public Vector3[] normals;
-            public Vector4[] tangents;
-            public readonly Vector2[][] uvs = new Vector2[8][];
-        }
-
-        /// <summary>The channels of <paramref name="source"/> the intent covers, captured before any reimport.</summary>
-        internal static Snapshot BuildSnapshot(Mesh source, FbxExportIntent intent)
-        {
-            var snap = new Snapshot { vertexCount = source.vertexCount };
-            if ((intent & FbxExportIntent.VertexColors) != 0)
-            {
-                var c32 = source.colors32;
-                if (c32 != null && c32.Length == source.vertexCount)
-                    snap.colors32 = c32;
-                else
-                {
-                    var c = source.colors;
-                    if (c != null && c.Length == source.vertexCount) snap.colors = c;
-                }
-            }
-            if ((intent & FbxExportIntent.Normals) != 0)
-            {
-                var n = source.normals;
-                if (n != null && n.Length == source.vertexCount) snap.normals = n;
-            }
-            if ((intent & FbxExportIntent.Tangents) != 0)
-            {
-                var t = source.tangents;
-                if (t != null && t.Length == source.vertexCount) snap.tangents = t;
-            }
-            for (int ch = 0; ch < 8; ch++)
-            {
-                if (!intent.IncludesUv(ch)) continue;
-                var list = new List<Vector2>();
-                source.GetUVs(ch, list);
-                if (list.Count == source.vertexCount) snap.uvs[ch] = list.ToArray();
-            }
-            return snap;
-        }
-
-        /// <summary>
-        /// Writes the snapshots onto fresh copies of the clone's meshes (matched by
-        /// sub-asset name; the live FBX sub-assets are never mutated). Every copy goes to
-        /// <paramref name="tempSink"/>. Returns the number of channel updates.
-        /// </summary>
-        internal static int CopySnapshotsToClone(GameObject tempRoot, Dictionary<string, Snapshot> snapshots, List<Mesh> tempSink)
-        {
-            if (tempSink == null) throw new ArgumentNullException(nameof(tempSink));
-            if (snapshots == null) return 0;
-            int updated = 0, visited = 0, matched = 0;
-            foreach (var cloneMf in tempRoot.GetComponentsInChildren<MeshFilter>(true))
-            {
-                if (cloneMf == null || cloneMf.sharedMesh == null) continue;
-                visited++;
-                if (!snapshots.TryGetValue(cloneMf.sharedMesh.name, out var snap)) continue;
-                matched++;
-
-                if (snap.vertexCount != cloneMf.sharedMesh.vertexCount)
-                {
-                    UvtLog.Warn($"[FBX Export] Skip '{cloneMf.sharedMesh.name}': vertex-count mismatch " +
-                        $"(authored={snap.vertexCount}, FBX clone={cloneMf.sharedMesh.vertexCount}). " +
-                        "The source FBX re-imports at a different vertex count than the tool worked on — " +
-                        "usually 'Generate Lightmap UVs' splitting vertices. Disable it on the model " +
-                        "importer and re-run the tool.");
-                    continue;
-                }
-
-                var cloneMesh = Object.Instantiate(cloneMf.sharedMesh);
-                cloneMesh.name = cloneMf.sharedMesh.name;
-                tempSink.Add(cloneMesh);
-
-                if (snap.colors32 != null) { cloneMesh.colors32 = snap.colors32; updated++; }
-                else if (snap.colors != null) { cloneMesh.colors = snap.colors; updated++; }
-                if (snap.normals != null)  { cloneMesh.normals  = snap.normals;  updated++; }
-                if (snap.tangents != null) { cloneMesh.tangents = snap.tangents; updated++; }
-                for (int ch = 0; ch < 8; ch++)
-                {
-                    if (snap.uvs[ch] == null || snap.uvs[ch].Length != cloneMesh.vertexCount) continue;
-                    cloneMesh.SetUVs(ch, snap.uvs[ch]);
-                    updated++;
-                }
-                cloneMf.sharedMesh = cloneMesh;
-            }
-            UvtLog.Verbose($"[FBX Export] CopySnapshotsToClone: visited={visited}, matched={matched}, updates={updated}.");
-            return updated;
-        }
-
-        /// <summary>
-        /// Puts a source ModelImporter back to the state the export found it in; a no-op
-        /// when nothing was changed. Created before the importer is touched and told about
-        /// each change before the reimport that applies it, so a throwing reimport is
-        /// covered too. Disposed at the export's exit whichever way it leaves.
-        /// </summary>
-        internal sealed class ImporterRestoreScope : IDisposable
-        {
-            readonly string path;
-            ModelImporter importer;
-            bool readable, quads;
-
-            public ImporterRestoreScope(string path) { this.path = path; }
-
-            /// <summary>Runs after the restore's reimport, when there is one: the relink of what that import recreated.</summary>
-            public Action AfterReimport;
-
-            /// <summary>isReadable was flipped on for the export; put it back off.</summary>
-            public void RestoreReadable(ModelImporter source) { importer = source; readable = true; }
-            /// <summary>keepQuads was toggled on for the export; put it back off.</summary>
-            public void RestoreQuads(ModelImporter source) { importer = source; quads = true; }
-
-            public void Dispose()
-            {
-                if (importer == null || (!readable && !quads)) return;
-                if (readable) importer.isReadable = false;
-                if (quads) importer.keepQuads = false;
-                // The import recreates the meshes before a postprocessor can throw: the relink
-                // runs either way, and a failure of its own does not hide the import's.
-                try { ReimportWithoutSidecars(path, importer.SaveAndReimport); }
-                finally
-                {
-                    if (AfterReimport != null)
-                    {
-                        try { AfterReimport(); }
-                        catch (Exception ex)
-                        {
-                            UvtLog.Error($"[FBX Export] Relink after the import of '{path}' failed: {ex.Message}");
-                            UvtLog.Verbose(ex.ToString());
-                        }
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Soft pre-export checks on the cloned hierarchy against the FBX pipeline
-        /// checklist: generic or invalid node and mesh names, placeholder materials, vertex
-        /// colours outside [0,1] (when the intent writes them), negative-determinant
-        /// scales. Every finding is a warning; none blocks the export.
-        /// </summary>
-        internal static void RunPreflight(GameObject tempRoot, FbxExportIntent intent, Dictionary<string, Snapshot> snapshots)
-        {
-            if (tempRoot == null) return;
-
-            int badNodeNames = 0, badMeshNames = 0;
-            foreach (var t in tempRoot.GetComponentsInChildren<Transform>(true))
-                if (string.IsNullOrEmpty(t.name) || MeshHygieneUtility.HasInvalidChars(t.name)) badNodeNames++;
-            foreach (var mf in tempRoot.GetComponentsInChildren<MeshFilter>(true))
-                if (mf.sharedMesh != null && IsGenericMeshName(mf.sharedMesh.name)) badMeshNames++;
-            foreach (var smr in tempRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                if (smr.sharedMesh != null && IsGenericMeshName(smr.sharedMesh.name)) badMeshNames++;
-            if (badNodeNames > 0)
-                UvtLog.Warn($"[FBX Preflight] {badNodeNames} node name(s) are empty or contain invalid characters (see §5.5/§8).");
-            if (badMeshNames > 0)
-                UvtLog.Warn($"[FBX Preflight] {badMeshNames} mesh(es) have a generic name (Scene/Geometry/Default/empty); see §5.5.");
-
-            int placeholderMats = 0;
-            foreach (var mr in tempRoot.GetComponentsInChildren<MeshRenderer>(true))
-            {
-                var mats = mr.sharedMaterials;
-                if (mats == null) continue;
-                foreach (var mat in mats)
-                    if (mat == null || IsPlaceholderMaterialName(mat.name)) placeholderMats++;
-            }
-            if (placeholderMats > 0)
-                UvtLog.Warn($"[FBX Preflight] {placeholderMats} placeholder material slot(s) (Lit/Default/null); see §1.5.");
-
-            if ((intent & FbxExportIntent.VertexColors) != 0 && snapshots != null)
-            {
-                int outOfRangeMeshes = 0;
-                foreach (var snap in snapshots.Values)
-                {
-                    var c = snap.colors;
-                    if (c == null) continue; // colors32 is byte-clamped by definition
-                    for (int i = 0; i < c.Length; i++)
-                    {
-                        var v = c[i];
-                        if (v.r < 0f || v.r > 1f || v.g < 0f || v.g > 1f || v.b < 0f || v.b > 1f || v.a < 0f || v.a > 1f)
-                        { outOfRangeMeshes++; break; }
-                    }
-                }
-                if (outOfRangeMeshes > 0)
-                    UvtLog.Warn($"[FBX Preflight] {outOfRangeMeshes} mesh(es) have vertex colors outside [0,1]; see §4.2.");
-            }
-
-            int negScaleNodes = 0;
-            foreach (var t in tempRoot.GetComponentsInChildren<Transform>(true))
-            {
-                var s = t.lossyScale;
-                if (s.x * s.y * s.z < 0f) negScaleNodes++;
-            }
-            if (negScaleNodes > 0)
-                UvtLog.Warn($"[FBX Preflight] {negScaleNodes} node(s) have negative-determinant accumulated scale (mesh will render transparent from front); see §7.8.");
         }
 
         /// <summary>
@@ -695,237 +436,63 @@ namespace SashaRX.UnityMeshLab
         /// Re-saves the FBX at <paramref name="sourceFbxPath"/> (or writes a new file at
         /// <paramref name="outputFbxPath"/>) overwriting only the channels in
         /// <paramref name="intent"/>; everything else comes from the source FBX on disk.
-        /// UV and vertex-colour intents edit the FBX document in place
+        /// UV sets, vertex colours, normals and tangents are edited in the FBX document
         /// (<see cref="FbxChannelWrite"/>): only the changed corners of the changed channels
         /// are written, and the source importer is left alone except for switching off
-        /// 'Generate Lightmap UVs' when UV1 is written. Any other intent takes the clone path:
-        /// importer prep (one reimport, scoped to the intent; the source importer
-        /// ends as it started except for the deliberate generateSecondaryUV/keepQuads
-        /// locks), clone and overwrite, atomic write, reimport and relink of
-        /// <paramref name="sceneRoot"/>'s references (source re-save only). The caller
+        /// 'Generate Lightmap UVs' when UV1 is written. An intent with anything else in it
+        /// (hierarchy, materials, collision, LOD group) is refused in the log and nothing is written.
+        /// <paramref name="sceneRoot"/>'s references take the reimported meshes (source re-save only). The caller
         /// restores its previews before and its working meshes after. Returns true when
         /// the file was written with the import settings it needs;
         /// <see cref="WriteChannelsOutcome"/> tells a file written without them from one not written.
         /// </summary>
-        /// <param name="collisionMaterial">The material `_COL` renderers get when the intent includes Materials; null destroys their renderers.</param>
         internal static bool WriteChannels(
             string sourceFbxPath,
             IEnumerable<MeshEntry> entries,
             FbxExportIntent intent,
             string outputFbxPath,
-            Material collisionMaterial,
             LODGroup sceneRoot,
             ShadingSelection shadingSelection = null)
-            => WriteChannelsOutcome(sourceFbxPath, entries, intent, outputFbxPath, collisionMaterial, sceneRoot, shadingSelection) == FbxWriteOutcome.Written;
+            => WriteChannelsOutcome(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection) == FbxWriteOutcome.Written;
 
         /// <summary>
         /// <see cref="WriteChannels"/> with what the save came to. A caller that keeps records
         /// of the file (the sidecar) follows it for <see cref="FbxWriteOutcome.WrittenUnconfigured"/>
-        /// too: the file holds what was written. The clone path answers written or not.
+        /// too: the file holds what was written.
         /// </summary>
         internal static FbxWriteOutcome WriteChannelsOutcome(
             string sourceFbxPath,
             IEnumerable<MeshEntry> entries,
             FbxExportIntent intent,
             string outputFbxPath,
-            Material collisionMaterial,
             LODGroup sceneRoot,
             ShadingSelection shadingSelection = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (string.IsNullOrEmpty(sourceFbxPath) || entries == null) return FbxWriteOutcome.NotWritten;
 
-            // UV sets and vertex colours are written into the FBX document itself; nothing
-            // else in the file is rebuilt (see FbxChannelWrite).
-            if (FbxChannelWrite.Handles(intent))
+            // The channels are written into the FBX document itself; nothing else in the file is
+            // rebuilt (see FbxChannelWrite). Only outside code can ask for more here
+            // (MeshAssetOperations.ExportFbxPublic, ExportIsolatedChannelsToFbx, ExportToolEntries).
+            if (!FbxChannelWrite.Handles(intent))
             {
-                // A PostCommitException passes through: the file is written, and the caller
-                // decides what of its own follow-up (sidecar, scene) still applies.
-                try { return FbxChannelWrite.WriteOutcome(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection: shadingSelection); }
-                catch (Exception ex) when (!(ex is PostCommitException))
-                {
-                    string outcome = shadingSelection?.allowSourceOverwrite == true ? "overwrite did not complete" : "was not written";
-                    UvtLog.Error($"[FBX Export] '{sourceFbxPath}' {outcome}: {ex.Message}");
-                    UvtLog.Verbose(ex.ToString());
-                    return FbxWriteOutcome.NotWritten;
-                }
+                UvtLog.Error($"[FBX Export] '{sourceFbxPath}' was not written: a save of single channels writes UV sets, vertex colours, normals and tangents, " +
+                    $"and was asked for {intent}. A full save (Overwrite FBX, or ExportFbxPublic without an intent) writes the rest.");
+                return FbxWriteOutcome.NotWritten;
             }
-            return WriteByClone(sourceFbxPath, entries, intent, outputFbxPath, collisionMaterial, sceneRoot)
-                ? FbxWriteOutcome.Written : FbxWriteOutcome.NotWritten;
+            // A PostCommitException passes through: the file is written, and the caller
+            // decides what of its own follow-up (sidecar, scene) still applies.
+            try { return FbxChannelWrite.WriteOutcome(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection: shadingSelection); }
+            catch (Exception ex) when (!(ex is PostCommitException))
+            {
+                string outcome = shadingSelection?.allowSourceOverwrite == true ? "overwrite did not complete" : "was not written";
+                UvtLog.Error($"[FBX Export] '{sourceFbxPath}' {outcome}: {ex.Message}");
+                UvtLog.Verbose(ex.ToString());
+                return FbxWriteOutcome.NotWritten;
+            }
 #else
             UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
             return FbxWriteOutcome.NotWritten;
-#endif
-        }
-
-        // Hierarchy, material and collision intents: the file is re-exported from a clone of its import.
-        static bool WriteByClone(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, string outputFbxPath,
-            Material collisionMaterial, LODGroup sceneRoot)
-        {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-
-            // Hierarchy, material and collision intents (LOD Setup's explicit rebuild)
-            // still re-export the file through Unity's FBX Exporter (polygons are rebuilt
-            // from Unity's triangles).
-            string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
-            bool isVariantExport = !string.IsNullOrEmpty(outputFbxPath)
-                && !string.Equals(outputFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
-
-            // Snapshot pre-export. Phase 1 can trigger a reimport that resets the shared
-            // FBX sub-asset buffers in place — keying by sub-asset name lets us find the
-            // original data after the reimport.
-            var snapshots = BuildChannelSnapshots(entries, intent);
-            if (snapshots.Count == 0)
-            {
-                UvtLog.Warn($"[FBX Export] No source meshes had data for intent {intent}.");
-                return false;
-            }
-
-            // The imports below recreate the file's meshes: the renderers showing them are noted
-            // first, by name, to take the recreated ones after the last import.
-            var bindings = !isVariantExport && sceneRoot != null ? CaptureSceneMeshReferences(sourceFbxPath, entries) : null;
-            Dictionary<string, string> renameMap = null;
-
-            // ── Phase 1: importer ──
-            // The restore's reimport, on the way out, recreates the meshes once more, after a
-            // failure past the replacement too: the renderers noted take them then.
-            using var importerRestore = new ImporterRestoreScope(sourceFbxPath)
-            {
-                AfterReimport = () =>
-                {
-                    if (bindings == null) return;
-                    var renames = renameMap != null && renameMap.Count > 0 ? renameMap : null;
-                    bindings.Relink(sourceFbxPath, renames);
-                    RelinkSceneMeshReferences(sourceFbxPath, renames, sceneRoot);
-                },
-            };
-            var srcImporter = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
-            if (!isVariantExport)
-            {
-                if (srcImporter != null)
-                {
-                    bool needsReimport = false;
-                    // generateSecondaryUV writes Unity UV channel 1. Lock it only when the
-                    // intent overwrites that channel, and leave it off: re-enabling it would
-                    // regenerate channel 1 on the restore reimport over the authored UV1.
-                    if (intent.IncludesUv(1) && srcImporter.generateSecondaryUV)
-                        { srcImporter.generateSecondaryUV = false; needsReimport = true; }
-                    // weldVertices / meshCompression / meshOptimizationFlags are deliberately
-                    // left alone: the snapshot and the clone both come from the current
-                    // import and share its vertex layout; a reimport with different settings
-                    // would renumber the clone and every mesh would be skipped.
-                    if (!srcImporter.isReadable)
-                        { srcImporter.isReadable = true; needsReimport = true; importerRestore.RestoreReadable(srcImporter); }
-                    // keepQuads changes only the index buffer (quads stay quads through
-                    // the exporter); the vertex stream is untouched, so the snapshots still
-                    // match. It persists on purpose: restoring it would triangulate the
-                    // just-written quad FBX on the next import.
-                    if (!srcImporter.keepQuads)
-                        { srcImporter.keepQuads = true; needsReimport = true; }
-                    if (needsReimport)
-                    {
-                        ReimportWithoutSidecars(sourceFbxPath, srcImporter.SaveAndReimport);
-                    }
-                }
-            }
-            else if (srcImporter != null && !srcImporter.keepQuads && AssetDatabase.LoadMainAssetAtPath(sourceFbxPath) != null)
-            {
-                // A variant writes a NEW file and must leave the source importer unchanged,
-                // but the clone needs the source's quad topology; toggle keepQuads for the
-                // clone reimport and put it back at exit.
-                srcImporter.keepQuads = true;
-                importerRestore.RestoreQuads(srcImporter);
-                ReimportWithoutSidecars(sourceFbxPath, srcImporter.SaveAndReimport);
-            }
-
-            // ── Phase 2: clone and overwrite ──
-            var fbxAsset = AssetDatabase.LoadMainAssetAtPath(sourceFbxPath) as GameObject;
-            if (fbxAsset == null)
-            {
-                UvtLog.Error($"[FBX Export] Cannot load FBX asset at '{sourceFbxPath}'.");
-                return false;
-            }
-            var tempRoot = Object.Instantiate(fbxAsset);
-            tempRoot.name = fbxAsset.name;
-
-            bool exported = false;
-            var tempMeshes = new List<Mesh>();
-            try
-            {
-                int updated = CopySnapshotsToClone(tempRoot, snapshots, tempMeshes);
-                if (updated == 0 && (intent & (FbxExportIntent.Hierarchy | FbxExportIntent.Materials)) == 0)
-                {
-                    // Hierarchy / Materials intents restructure the FBX without per-vertex
-                    // changes; a per-vertex-only intent with no matching mesh writes nothing.
-                    UvtLog.Warn($"[FBX Export] No matching meshes in clone for intent {intent}.");
-                    return false;
-                }
-                if ((intent & FbxExportIntent.Hierarchy) != 0)
-                    renameMap = NormalizeExportHierarchy(tempRoot, tempMeshes);
-                if ((intent & FbxExportIntent.Materials) != 0)
-                {
-                    PrepareCollisionMaterials(tempRoot, collisionMaterial);
-                    TrimMaterialArrays(tempRoot);
-                }
-                RunPreflight(tempRoot, intent, snapshots);
-
-                // ── Phase 3: write ──
-                // Signal the UV2 postprocessor to skip sidecar injection on the reimport the
-                // write triggers — otherwise an isolated UV2 export would be overwritten by
-                // stale sidecar data at once.
-                Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
-                WriteAtomic(targetFbxPath, tempRoot, (intent & FbxExportIntent.Hierarchy) != 0, polygonsOf: sourceFbxPath, renames: renameMap);
-                UvtLog.Info($"[FBX Export] Isolated channels {intent} ({updated} updates) -> {targetFbxPath}");
-                exported = true;
-            }
-            // A PostCommitException passes through: the new file is installed, and the marker
-            // stays so the import that follows skips the stale sidecar over the channels written.
-            catch (Exception ex) when (!(ex is PostCommitException))
-            {
-                Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath);
-                UvtLog.Error("[FBX Export] Isolated channel export failed: " + ex);
-                return false;
-            }
-            finally
-            {
-                Object.DestroyImmediate(tempRoot);
-                DestroyTempMeshes(tempMeshes);
-            }
-
-            // ── Phase 4: reimport and relink ──
-            AssetDatabase.Refresh();
-            if ((intent & FbxExportIntent.Hierarchy) != 0) {
-                var normalizedImporter = AssetImporter.GetAtPath(targetFbxPath) as ModelImporter;
-                if (normalizedImporter != null) {
-                    normalizedImporter.globalScale = 1;
-                    normalizedImporter.useFileScale = true;
-                    normalizedImporter.bakeAxisConversion = true;
-                    ReimportWithoutSidecars(targetFbxPath, normalizedImporter.SaveAndReimport);
-                }
-            }
-            if (isVariantExport)
-            {
-                // The variant was written with the source's quad topology; pin keepQuads
-                // on its importer so the project view matches the file.
-                var outImporter = AssetImporter.GetAtPath(targetFbxPath) as ModelImporter;
-                if (outImporter != null && !outImporter.keepQuads)
-                {
-                    outImporter.keepQuads = true;
-                    outImporter.SaveAndReimport();
-                }
-            }
-            else if (sceneRoot != null)
-            {
-                // renameMap is non-null only when the intent included Hierarchy; narrow
-                // per-vertex intents re-bind purely by sub-asset name.
-                var renames = renameMap != null && renameMap.Count > 0 ? renameMap : null;
-                bindings?.Relink(sourceFbxPath, renames);
-                RelinkSceneMeshReferences(sourceFbxPath, renames, sceneRoot);
-            }
-            return exported;
-#else
-            UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
-            return false;
 #endif
         }
 
@@ -1238,10 +805,6 @@ namespace SashaRX.UnityMeshLab
 #endif
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // The count is only for a warning: a file that is not there or cannot be read gives none.
-        internal static Dictionary<string, (int quads, int ngons)> LargePolygonsOrNull(string fbxPath)
-            => CountOrNull(PhysicalOrNull(fbxPath), fbxPath);
-
         // The source's counts under the names the export gives its meshes.
         static Dictionary<string, (int quads, int ngons)> RenamedCounts(Dictionary<string, (int quads, int ngons)> counts,
             Dictionary<string, string> renames)
@@ -1262,9 +825,6 @@ namespace SashaRX.UnityMeshLab
         /// into triangles in the file now at <paramref name="targetFbxPath"/>; nothing when either
         /// count is missing.
         /// </summary>
-        internal static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before)
-            => WarnOfTriangulation(targetFbxPath, before, before != null ? LargePolygonsOrNull(targetFbxPath) : null);
-
         static void WarnOfTriangulation(string targetFbxPath, Dictionary<string, (int quads, int ngons)> before,
             Dictionary<string, (int quads, int ngons)> after)
         {

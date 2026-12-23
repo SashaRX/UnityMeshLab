@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
         float columnTop, columnHeight; // where the canvas and the list stand under the toolbars, from the last laid-out event
 
         // ── Layout ──
-        float sideW = 300f;
+        float sideW = UiTheme.SidebarWidth;
         bool sideDragging;
         Vector2 sideScroll;
         // Right sidebar — only rendered when ActiveTool implements
@@ -132,8 +132,10 @@ namespace SashaRX.UnityMeshLab
             ctx.OnEditTargetCounted += Repaint;
             ctx.ShowModelIn3D = () => SetCanvas3D(true);
             ctx.KeepsModel = WhyModelIsKept;
-            ctx.NamesUnsaved = next => HeldWords(tools, next);
-            ctx.DropsUnsaved = DropUnsaved;
+            ctx.NamesUnsaved = next => HeldOnModel(tools, ShownModel, next);
+            ctx.DropsUnsaved = DropUnsavedOnModel;
+            ctx.NamesUnsavedIn = files => HeldOnImport(tools, ShownModel,
+                root => SidecarStore.FbxPaths(root).Exists(path => files.Contains(path, StringComparer.OrdinalIgnoreCase)));
             ctx.SavedUv2Removed = AfterSavedUv2Removed;
             canvas = new UvCanvasView();
             canvas.Init();
@@ -550,7 +552,7 @@ namespace SashaRX.UnityMeshLab
                 using (UiHoldMeter.Part("canvas entries")) CollectCanvasEntries();
                 canvasEntriesCollected = true;
             }
-            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar();
+            using (UiHoldMeter.Part("canvas toolbar")) DrawCanvasToolbar(canvasRect.width);
             using (UiHoldMeter.Part("inspection toolbar")) DrawInspectionToolbar();
             canvas.InspectionShading = viewport.Mode;
 
@@ -2253,7 +2255,7 @@ namespace SashaRX.UnityMeshLab
             if (files.Count == 0) { UpdateSelectedSidecar(); return; }
             string busy = UiJob.BusyReason;
             if (busy != null) ShowNotification(new GUIContent(busy));
-            else if (SavedUv2Removal.Ask(ctx, files, HeldWords(tools)) && !SavedUv2Removal.Start(ctx, files))
+            else if (SavedUv2Removal.Ask(ctx, files, ctx.UnsavedIn(files)) && !SavedUv2Removal.Start(ctx, files))
                 ShowNotification(new GUIContent(SavedUv2Removal.NotStarted));
         }
 
@@ -2274,10 +2276,19 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The user takes next over the work that is in no file yet; a tab whose work goes on there keeps it.
-        void DropUnsaved(GameObject next)
+        void DropUnsaved(GameObject next) => DropUnsaved(tool => !WorksOn(tool, next));
+
+        void DropUnsaved(Predicate<IUvTool> goes)
         {
             foreach (var tool in tools)
-                if (tool is IUvToolUnsaved holder && !string.IsNullOrEmpty(holder.Unsaved) && !WorksOn(tool, next)) holder.DropUnsaved();
+                if (HeldBy(tool) != null && goes(tool)) ((IUvToolUnsaved)tool).DropUnsaved();
+        }
+
+        // Only the work HeldOnModel names: next takes the shown model's place, and the rest goes on without it.
+        void DropUnsavedOnModel(GameObject next)
+        {
+            var shown = ShownModel;
+            DropUnsaved(tool => GoesWithModel(tool, shown, next));
         }
     }
 }

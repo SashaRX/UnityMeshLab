@@ -3,7 +3,7 @@
 .SYNOPSIS
 Compare a pinned package revision with the current worktree on isolated Level_Plan copies.
 .DESCRIPTION
-Both runs enable Rooms by structure and use the same Level_Plan capture test. This is a revision A/B,
+Both runs enable Rooms from the hierarchy and use the same Level_Plan capture test. This is a revision A/B,
 not the OFF/ON comparison in run-pr976-structure-ab.ps1. It includes both structure-discovered and
 already named rooms, so a staircase in a named room participates, plus the usual open-space pass.
 The source project is never opened. Package snapshots, NUnit results, room metrics, input fingerprints

@@ -66,11 +66,11 @@ namespace SashaRX.UnityMeshLab
             return instance.records.Find(r => r.part == part && string.Equals(r.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>The FBX a split took <paramref name="part"/> from; null when no split made it.</summary>
         /// <summary>The parts of the split <paramref name="splitId"/> whose meshes live (an Undo of the split takes them away).</summary>
         internal static List<Record> PartsOf(string splitId)
             => string.IsNullOrEmpty(splitId) ? new List<Record>() : instance.records.FindAll(r => r.splitId == splitId && r.part != null);
 
+        /// <summary>The FBX a split took <paramref name="part"/> from; null when no split made it.</summary>
         internal static string FileOf(Mesh part)
         {
             if (part == null || EditorUtility.IsPersistent(part)) return null;

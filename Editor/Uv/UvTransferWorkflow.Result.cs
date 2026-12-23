@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
 
         bool HoldsResult => ctx != null && CanApplyUv2(ctx.HasRepack, ctx.HasTransfer);
 
-        string IUvToolUnsaved.Unsaved => HoldsResult ? UnsavedWords : null;
+        string IUvToolUnsaved.Unsaved => OwnUnsaved;
         void IUvToolUnsaved.DropUnsaved() => ResetWorkingCopies();
 
         string IUvToolSave.SaveNote => HoldsResult
@@ -522,7 +522,7 @@ namespace SashaRX.UnityMeshLab
                 ReadUv2Place();
                 return;
             }
-            if (!SavedUv2Removal.Ask(ctx, files, UnsavedOver(null)) || SavedUv2Removal.Start(ctx, files)) return;
+            if (!SavedUv2Removal.Ask(ctx, files, ctx.UnsavedIn(files) ?? OwnUnsaved) || SavedUv2Removal.Start(ctx, files)) return;
             ForgetRunProblems();
             runProblem = SavedUv2Removal.NotStarted;
         }
@@ -541,8 +541,10 @@ namespace SashaRX.UnityMeshLab
             RequestRepaint?.Invoke();
         }
 
-        // What another model in the place of this one, or this one read again, would lose: every tab's work, not this one's alone.
-        string UnsavedOver(GameObject next) => ctx.UnsavedWork(next) ?? (HoldsResult ? UnsavedWords : null);
+        // What another model in the place of this one would lose: every tab's work, not this one's alone.
+        string UnsavedOver(GameObject next) => ctx.UnsavedWork(next) ?? OwnUnsaved;
+
+        string OwnUnsaved => HoldsResult ? UnsavedWords : null;
 
         /// <summary>
         /// Before the tab itself takes the model <paramref name="next"/>: true when nothing unsaved is held of this one, or

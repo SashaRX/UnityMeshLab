@@ -80,6 +80,9 @@ namespace SashaRX.UnityMeshLab
         // ── The stack written into the meshes, and what they had before ──
         VertexColorsBefore layerBefore = new VertexColorsBefore();
         bool layerBeforeUnkept;
+        // The scene's meshes it holds, each with the object showing it, until that one is seen saved in its scene: from then on
+        // it has a name that lasts (NameLayerBefore).
+        readonly HashSet<(Mesh mesh, Renderer shownBy)> layerBeforeUnnamed = new HashSet<(Mesh, Renderer)>();
         // Of the model as read: the meshes that hold what the stack wrote, the ones that hold neither that nor what was
         // there before it, and whether the last write stands on any (an Undo, an import takes it off).
         int layerResultMeshes, layerChangedMeshes;
@@ -339,7 +342,7 @@ namespace SashaRX.UnityMeshLab
         {
             var owner = SelectedObject();
             if (stackRead && owner == stackOwner) return;
-            KeepLayerStack();
+            LeaveLayerStack();
             string key = VertexColorStackStore.KeyOf(owner, hierarchyMode ? null : ctx?.SourceFbxPath);
             bool sameModel = stackRead && key != null && key == stackKey;
             stackRead = true;
@@ -351,6 +354,7 @@ namespace SashaRX.UnityMeshLab
             // They are of the stack kept: without it the colours there now are the start.
             layerBefore = kept != null ? VertexColorStackStore.LoadColours(StackFolder, key) : new VertexColorsBefore();
             layerBeforeUnkept = false;
+            layerBeforeUnnamed.Clear();
             stackOnlyHere = false;
             editedVariant = -1;
             modelStack = null;
@@ -366,6 +370,13 @@ namespace SashaRX.UnityMeshLab
             variantFilesUntil = 0;
             ReadLayersAgain();
             Repaint();
+        }
+
+        // The model or the tab is left, or the window closes: the scene may have been saved since the last check.
+        void LeaveLayerStack()
+        {
+            foreach (var (mesh, shownBy) in layerBeforeUnnamed) NameLayerBefore(mesh, shownBy);
+            KeepLayerStack();
         }
 
         void KeepLayerStack()
@@ -410,6 +421,11 @@ namespace SashaRX.UnityMeshLab
             if (shownBy.identifierType != 0 && !shownBy.assetGUID.Empty()) keys.Add("in:" + shownBy);
             return keys;
         }
+
+        // The same for a mesh of an entry, then for the entry's other meshes: a copy a transfer, a weld or an edit made of a
+        // mesh that holds the stack's result carries that result, and has no record of its own.
+        IEnumerable<string> ColourKeysOf(MeshEntry e, Mesh mesh) =>
+            MeshesOf(e).Prepend(mesh).Append(e.sceneEditMesh).Where(of => of != null).Distinct().SelectMany(of => ColourKeys(of, e.renderer));
 
         static bool IsLastingKey(string key) => !key.StartsWith(SessionKey, StringComparison.Ordinal);
 
@@ -722,7 +738,7 @@ namespace SashaRX.UnityMeshLab
         internal static void ChooseField(VertexColorField field, VertexColorFieldKind kind)
         {
             float before = field.kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
-            if (field.edge.Equals(before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            if (Mathf.Approximately(field.edge, before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
             field.kind = kind;
         }
 
@@ -907,6 +923,8 @@ namespace SashaRX.UnityMeshLab
                 key.Add(e.renderer != null ? LayerSourceMesh(e) : null, e.renderer);
                 if ((i & 63) == 63) yield return true;
             }
+            using (var naming = NameLayerBeforeSteps())
+                while (naming.MoveNext()) yield return true;
             double now = EditorApplication.timeSinceStartup;
             layerCheckAfter = now + Math.Max(LayerRecheckSeconds, 4 * (now - started));
             // The scene was saved since: the stack has a name to be kept under.
@@ -925,6 +943,26 @@ namespace SashaRX.UnityMeshLab
             layerModel = null;
             layerColors = null;
             RequestLayers();
+        }
+
+        // Asked of the meshes written, not of the ones the stack paints now: one may have been left out since.
+        IEnumerator<bool> NameLayerBeforeSteps()
+        {
+            var waiting = layerBeforeUnnamed.ToList();
+            for (int i = 0; i < waiting.Count; i++)
+            {
+                if (NameLayerBefore(waiting[i].mesh, waiting[i].shownBy)) layerBeforeUnnamed.Remove(waiting[i]);
+                if ((i & 63) == 63) yield return true;
+            }
+        }
+
+        // An object made since its scene was saved last, or in one never saved, gets its lasting name with the next save: the
+        // colours before the stack are kept under it too from then on. False while it waits for that save.
+        bool NameLayerBefore(Mesh mesh, Renderer shownBy)
+        {
+            if (mesh == null || shownBy == null || !VertexColorStackStore.IsSaved(shownBy)) return false;
+            if (layerBefore.AlsoUnder(ColourKeys(mesh, shownBy))) layerBeforeUnkept = stackUnkept = true;
+            return true;
         }
 
         // The mesh of the file: what tells which FBX an entry comes from.
@@ -1126,7 +1164,7 @@ namespace SashaRX.UnityMeshLab
             var read = VertexPaintMesh.Read(source, worldToModel * e.renderer.transform.localToWorldMatrix, hierarchyMode ? 0 : e.lodIndex, index);
             layerCarried.Add(read.colors);
             if (layerBefore.IsEmpty) return read;
-            var held = layerBefore.Start(ColourKeys(source, e.renderer), read.colors, out read.colors, out bool lastStands);
+            var held = layerBefore.Start(ColourKeysOf(e, source), read.colors, out read.colors, out bool lastStands);
             if (held == VertexColorsBefore.Held.Result) layerResultMeshes++;
             else if (held == VertexColorsBefore.Held.Changed) layerChangedMeshes++;
             layerLastStands |= lastStands;
@@ -1408,8 +1446,9 @@ namespace SashaRX.UnityMeshLab
         // The colours target i was worked out from and the ones written into a mesh for it.
         void KeepBeforeOf(Mesh mesh, MeshEntry shownBy, int i)
         {
-            if (layerModel != null && i < layerModel.meshes.Count)
-                layerBefore.Keep(ColourKeys(mesh, shownBy.renderer), layerModel.meshes[i].colors, layerColors[i]);
+            if (layerModel == null || i >= layerModel.meshes.Count) return;
+            layerBefore.Keep(ColourKeys(mesh, shownBy.renderer), layerModel.meshes[i].colors, layerColors[i]);
+            if (!EditorUtility.IsPersistent(mesh)) layerBeforeUnnamed.Add((mesh, shownBy.renderer));
         }
 
         // The stack's colours that a save puts into each file, with the ones they were worked out from. What Apply wrote is
@@ -1423,8 +1462,15 @@ namespace SashaRX.UnityMeshLab
             {
                 var e = layerTargets[i];
                 string path = AssetDatabase.GetAssetPath(e.fbxMesh);
-                if (asked.files.ContainsKey(path) && IsSaveEntry(e) && seen.Add(e.fbxMesh))
-                    asked.colours.Add((path, ColourKeys(e.fbxMesh, e.renderer), layerModel.meshes[i].colors, layerColors[i]));
+                if (!asked.files.ContainsKey(path) || !IsSaveEntry(e)) continue;
+                var keys = seen.Add(e.fbxMesh) ? ColourKeys(e.fbxMesh, e.renderer) : new List<string>();
+                // An unsaved edit of the mesh takes the saved colours too (MeshAssetOperations.SyncSceneEditChannels).
+                if (e.sceneEditMesh != null && e.sceneEditMesh.vertexCount == layerColors[i]?.Length)
+                {
+                    keys.AddRange(ColourKeys(e.sceneEditMesh, e.renderer));
+                    asked.edits.Add((e.sceneEditMesh, e.renderer));
+                }
+                if (keys.Count > 0) asked.colours.Add((path, keys, layerModel.meshes[i].colors, layerColors[i]));
             }
         }
 
@@ -1440,12 +1486,17 @@ namespace SashaRX.UnityMeshLab
                 asked.coloursBefore.Keep(keys, before, after);
                 any = true;
             }
-            if (any && same) KeepLayerBefore();
+            if (any && same)
+            {
+                layerBeforeUnnamed.UnionWith(asked.edits);
+                KeepLayerBefore();
+            }
             else if (any) VertexColorStackStore.SaveColours(StackFolder, asked.stackKey, asked.coloursBefore, IsLastingKey);
             if (!same) return;
-            if (files.Count > 0 && files.Count >= asked.files.Count)
+            if (files.Count > 0 && files.Count >= asked.files.Count && asked.stackText == layerStackText)
             {
-                // All of it is in the files: the model is its own colours again until the stack is changed or shown.
+                // All of it is in the files: the model is its own colours again until the stack is changed or shown. A stack
+                // changed while the save ran stays in use.
                 appliedLayerMeshes.Clear();
                 layerInUse = false;
                 RestoreLayerPreview();
@@ -1491,7 +1542,7 @@ namespace SashaRX.UnityMeshLab
                 if (layerBefore.IsEmpty) return null;
                 foreach (var e in entries)
                     foreach (var mesh in MeshesOf(e))
-                        if (mesh != null && !input.ContainsKey(mesh) && layerBefore.Start(ColourKeys(mesh, e.renderer),
+                        if (mesh != null && !input.ContainsKey(mesh) && layerBefore.Start(ColourKeysOf(e, mesh),
                                 ColoursOf(mesh), out var start, out _) == VertexColorsBefore.Held.Result) input[mesh] = start;
                 return input;
             }

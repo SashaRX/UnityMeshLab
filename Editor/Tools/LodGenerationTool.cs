@@ -709,7 +709,7 @@ namespace SashaRX.UnityMeshLab
                 $"How far LOD{lod} may stand off the surface, in pixels of a screen {core.screenHeight} pixels high (Fine-tuning > Screen height), at the size " +
                 "the model has when the level takes over. One pixel is not seen; more makes the level lighter. A level never takes less than the one before.",
                 generateLodPixelErrors[i], MinPixelError, MaxPixelError);
-            changed |= !pixels.Equals(generateLodPixelErrors[i]);
+            changed |= !Mathf.Approximately(pixels, generateLodPixelErrors[i]);
             generateLodPixelErrors[i] = pixels;
             // What the user tunes is what the view shows.
             if (changed) previewShown = i;
@@ -764,7 +764,7 @@ namespace SashaRX.UnityMeshLab
             float pixels = UiFields.Slider($"LOD{sourceLod} pixel error", $"How far LOD{sourceLod} may stand off the surface, in pixels of a screen " +
                 $"{core.screenHeight} pixels high, with the model filling its height: the closest it is ever seen. Below one pixel it is not seen.",
                 sourcePixelError, MinPixelError, MaxPixelError);
-            changed |= !pixels.Equals(sourcePixelError);
+            changed |= !Mathf.Approximately(pixels, sourcePixelError);
             sourcePixelError = pixels;
             if (changed) previewShown = -1;
             UiStatus.Note($"at most {Mathf.RoundToInt(baselineSourceTris * sourceRatio):N0} tris");
@@ -949,7 +949,7 @@ namespace SashaRX.UnityMeshLab
 
         LodPipelineOps.Options BuildGenerationOptions(int startLod) => new LodPipelineOps.Options
         {
-            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), firstGeneratedLod = startLod, core = core,
+            count = generateLodCount, ratios = LimitsAfter(generateLodRatios, Context != null ? LastRatioBefore(startLod) : 1), core = core,
             pixelErrors = generateLodPixelErrors,
             reduceSource = reduceSource && Context != null && startLod == Context.SourceLodIndex + 1, sourceRatio = sourceRatio, sourcePixelError = sourcePixelError
         };
@@ -971,7 +971,6 @@ namespace SashaRX.UnityMeshLab
         internal static List<(GameObject go, int lodIndex)> FindLodSiblings(GameObject go) => LodGroupUtility.FindLodSiblings(go);
         internal static LODGroup CreateLodGroupStatic(List<(GameObject go, int lodIndex)> siblings) => LodGroupUtility.CreateLodGroupStatic(siblings);
         internal static void NormalizeSingleLodTransitionForGeneration(List<LOD> lods, int startLod) => LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
-        internal static LODGroup CreateLodGroupFromRenderers(GameObject root) => LodGroupUtility.CreateLodGroupFromRenderers(root);
 
         static int GetTriangleCount(Mesh mesh)
         {

@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Row
         {
             public string name = "", path = "", scene = "";
-            // What the run found: Never seen, Under the ground, Mostly hidden, Visible.
+            // What the run found: Never seen, Under the ground, Too far, Mostly hidden, Visible.
             public string state = "";
             public float seenPercent = -1f;
             public int triangles = -1;

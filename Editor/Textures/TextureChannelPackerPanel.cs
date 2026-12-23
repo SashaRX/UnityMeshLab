@@ -456,7 +456,7 @@ namespace SashaRX.UnityMeshLab
             if (own)
                 texturesScroll = EditorGUILayout.BeginScrollView(texturesScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUIStyle.none);
             using (new EditorGUI.DisabledScope(Saving))
-                UiFlow.Fields(UiColumns.ResultWidth,
+                UiFlow.Fields(UiColumns.ResultWidth - (own ? GUI.skin.verticalScrollbar.fixedWidth : 0f),
                     () => DrawOutput(albedo, false),
                     () => DrawOutput(mrca, false),
                     () => DrawOutput(normal, true));

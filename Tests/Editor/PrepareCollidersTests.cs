@@ -137,6 +137,61 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AnyDepth_TakesTheCollisionInsideGroupsToo_ByTheModelsNameAndParts()
+        {
+            var root = Root("SM_Fence_Wood");
+            Node(root, "Block0_COL", Box("Block0_COL", 2));
+            Node(root, "Gate_LOD0", Box("Gate", 1), default, RenderMaterial("M_Metal"));
+            var group = Hulls(Hulls(root, "Group"), "Inner");
+            var rail = Node(Hulls(group, "Rail_COL"), "Rail_COL_Hull0", Tetrahedron("Rail_COL_Hull0"), Vector3.right);
+            var gate = Node(group, "Gate_COL", Box("Gate_COL", 1), Vector3.right);
+            var binding = new RecordingBinding();
+
+            Apply(root, new ColliderStep(binding));
+            Assert.IsNull(rail.GetComponent<Collider>(), "Prepare's own step looks two levels down");
+            var result = Apply(root, new ColliderStep(binding) { AnyDepth = true });
+
+            Assert.IsNotNull(rail.GetComponent<MeshCollider>(), result.ToString());
+            Assert.IsNotNull(gate.GetComponent<MeshCollider>(), result.ToString());
+            Assert.AreEqual(1, root.GetComponents<Collider>().Length, "one main collider, and it is the model's");
+            Assert.AreEqual("Wood", binding.bound["Rail_COL_Hull0"], "no part names a surface: the model's name does");
+            Assert.AreEqual("Metal", binding.bound["Gate_COL"], "the part's render node stands outside the group");
+            Assert.IsFalse(Apply(root, new ColliderStep(binding) { AnyDepth = true }).Changes, "a second run changes nothing");
+        }
+
+        [Test]
+        public void AnyDepth_LeavesAnObjectWithAColliderOfItsOwnAsItIs()
+        {
+            var root = Root("Street");
+            Node(root, "Kerb_COL", Box("Kerb_COL", 2));
+            var lamp = Hulls(Hulls(root, "Props"), "Lamp");
+            var mesh = Box("Lamp_COL", 4);
+            var node = Node(lamp, "Lamp_COL", mesh);
+            lamp.AddComponent<MeshCollider>().sharedMesh = mesh;
+
+            var result = Apply(root, new ColliderStep { AnyDepth = true });
+
+            Assert.AreEqual("Kerb_COL", root.GetComponent<MeshCollider>().sharedMesh.name, result.ToString());
+            Assert.AreEqual(2, root.GetComponentsInChildren<Collider>(true).Length, "the lamp collides by its mesh once, not twice");
+            Assert.IsTrue(node != null && node.GetComponent<MeshFilter>() != null, "nothing of the lamp was changed");
+        }
+
+        [Test]
+        public void AnyDepth_GivesADeepMeshItsColliderThoughTheRootHasOneOfItsName()
+        {
+            var root = Root("Wall");
+            Node(root, "Block_COL", Box("Block_COL", 2));
+            var deep = Node(Hulls(Hulls(root, "Group"), "Arm"), "Block_COL", Box("Block_COL", 1), Vector3.right);
+            Apply(root, new ColliderStep());
+            Assert.IsNull(deep.GetComponent<Collider>(), "Prepare's own step does not look there");
+
+            var result = Apply(root, new ColliderStep { AnyDepth = true });
+
+            Assert.IsNotNull(deep.GetComponent<MeshCollider>(), result.ToString());
+            Assert.AreEqual(1, root.GetComponents<Collider>().Length);
+        }
+
+        [Test]
         public void Apply_MakesAHullAConvexColliderAndABoxHullABoxCollider()
         {
             var root = Root("Wall");

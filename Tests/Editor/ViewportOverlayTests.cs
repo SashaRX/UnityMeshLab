@@ -319,7 +319,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var items = Items;
                 if (controls) topology.Toolbar(items, view);
                 view.Draw(controls ? GUILayoutUtility.GetRect(100,100,GUILayout.ExpandWidth(true),GUILayout.ExpandHeight(true)) : new Rect(0,0,position.width,position.height),items,
-                    v => { if (uvOverlay) v.DrawTextured(original, Matrix4x4.identity, uvOverlay, Texture2D.whiteTexture, Color.red, 0);
+                    v => { if (uvOverlay) v.DrawTextured(original, Matrix4x4.identity, uvOverlay, Texture2D.whiteTexture, Color.red, 0, new Vector4(1, 1, 0, 0));
                         if (!hidePatch) v.DrawHighlightMesh(patch,Matrix4x4.identity,new Color(1,1,1,.65f),true); if (controls) topology.Draw(v,items); });
             }
             void OnDisable() { topology.Dispose(); view.Dispose(); if (original) Object.DestroyImmediate(original); if (patch) Object.DestroyImmediate(patch); }

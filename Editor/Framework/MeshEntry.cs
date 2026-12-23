@@ -115,13 +115,20 @@ namespace SashaRX.UnityMeshLab
         internal bool HasNewUv2 => repackedMesh != null || transferredMesh != null;
 
         /// <summary>
+        /// The run that made the new UV2, a later run the higher number: a file keeps one mesh for all its copies, and of
+        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>).
+        /// </summary>
+        internal int uv2Run;
+
+        /// <summary>
         /// Whether a save of the model takes this mesh: it is ticked, or it holds something no file has yet. A save ends
         /// by releasing every working mesh, so a result left out of it because its mesh was unticked after it was made
         /// would be lost with nobody told.
         /// </summary>
         internal bool TakenBySave => include || HasNewUv2 || writtenChannels != FbxExportIntent.None;
 
-        /// <summary>Intermediate transfer solver state. Set during Transfer, cleared on reset.</summary>
+        /// <summary>The state of a transfer solver that is gone; always null.</summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public TargetTransferState transferState;
 
         // ── Pipeline diagnostic outputs (cleared on reset) ──

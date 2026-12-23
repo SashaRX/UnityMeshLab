@@ -235,6 +235,10 @@ namespace SashaRX.UnityMeshLab
             return modifiedDensity;
         }
 
+        /// <summary>The part of a shell's longest edge under which an edge is too short to
+        /// hold the shell's scale: it may end this long in UV whatever its own length.</summary>
+        const double NegligibleEdge = 0.01;
+
         /// <summary>
         /// The scale a shell may take, from its edges. Each triangle edge has a ratio of its 3D
         /// length to its UV length; times the square root of the density that ratio is the scale
@@ -258,10 +262,6 @@ namespace SashaRX.UnityMeshLab
         /// alike and reaches the density, past any fixed clamp. The fixed clamp is kept only for
         /// a shell with no edge to measure.
         /// </summary>
-        /// <summary>The part of a shell's longest edge under which an edge is too short to
-        /// hold the shell's scale: it may end this long in UV whatever its own length.</summary>
-        const double NegligibleEdge = 0.01;
-
         internal static void ShellScaleRange(UvShell shell, float[] uvFlat, int[] tris, Vector3[] positions,
             double densityTarget, float scaleMin, float scaleMax, out float lo, out float hi)
         {

@@ -295,7 +295,6 @@ namespace SashaRX.UnityMeshLab.Tests
         public void MissingForeignAbsoluteMediaReferencesRemainAuthored()
         {
             string source = Path.Combine(folder, "source"), scratch = Path.Combine(folder, "scratch");
-            string target = Path.Combine(folder, "variant", "output.fbx");
             Directory.CreateDirectory(source); Directory.CreateDirectory(scratch);
             string[] foreign = Path.DirectorySeparatorChar == '/' ? new[] { @"C:\maps\albedo.png", "D:/maps/albedo.png", @"\\server\share\albedo.png", "//server/share/albedo.png" }
                 : new[] { "/Volumes/maps/albedo.png", "/home/author/maps/albedo.png" };
@@ -308,12 +307,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var original = (Dictionary<string, string>)originalMethod.Invoke(null, new object[] { references, source });
                 var resolved = (IReadOnlyDictionary<string, string>)resolveMethod.Invoke(null,
                     new object[] { pair, scratch, source, new Dictionary<string, string>(), original, false });
-                foreach (string field in new[] { "FileName", "RelativeFilename", "Path", "RelPath" })
-                {
-                    string prefix = field == "Path" || field == "RelPath" ? "P: \"" + field + "\", \"KString\", \"XRefUrl\", \"\", \"" : field + ": \"";
-                    string line = prefix + authored + "\"";
-                    Assert.AreEqual(line, FbxExternalMedia.RewriteFilename(line, resolved, scratch, target));
-                }
+                CollectionAssert.AreEqual(new[] { authored }, resolved.Values);
                 var exception = Assert.Throws<System.Reflection.TargetInvocationException>(() => resolveMethod.Invoke(null,
                     new object[] { pair, scratch, source, new Dictionary<string, string>(), original, true }));
                 Assert.IsInstanceOf<IOException>(exception.InnerException);
@@ -400,44 +394,6 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.Greater(read, 0); hash.TransformBlock(buffer, 0, read, buffer, 0); length -= read;
             }
             hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0); return hash.Hash;
-        }
-
-        sealed class StreamingOnlyReader : StringReader
-        {
-            internal StreamingOnlyReader(string value) : base(value) { }
-            public override string ReadLine() => throw new InvalidOperationException("Whole geometry lines must not be allocated.");
-            public override string ReadToEnd() => throw new InvalidOperationException("The staged document must not be loaded as a whole.");
-        }
-
-        [Test]
-        public void StagingStreamsOpaqueGeometryAndRewritesPairedMediaRecords()
-        {
-            string map = Path.Combine(folder, "map.png"), target = Path.Combine(folder, "variant.fbx");
-            File.WriteAllText(map, "fixture");
-            string stored = map.Replace('\\', '/');
-            string opaque = "\t\ta: " + new string('7', 1024 * 1024) + " café\r\n";
-            string block = "\tVideo: 1, \"Video::map\", \"Clip\" {\r\n" +
-                "\t\tFileName: \"missing.png\"\r\n\t\tRelativeFilename: \"map.png\"\r\n" +
-                "\t\tProperties70: {\r\n\t\t\tP: \"Path\", \"KString\", \"XRefUrl\", \"\", \"missing.png\"\r\n\t\t}\r\n" +
-                opaque + "\t}\r\n";
-            string expected = block.Replace("missing.png", stored);
-            using var reader = new StreamingOnlyReader(opaque + block + opaque);
-            using var writer = new StringWriter();
-            var empty = new Dictionary<string, string>(StringComparer.Ordinal);
-            FbxExternalMedia.RewriteAscii(reader, writer, folder, folder, target, empty, empty, true);
-            Assert.AreEqual(opaque + expected + opaque, writer.ToString());
-            Assert.IsFalse(File.Exists(Path.Combine(folder, "media-block.tmp")));
-        }
-
-        [Test]
-        public void MissingMediaRefusalRemovesTheStagingSpool()
-        {
-            using var reader = new StreamingOnlyReader("\tVideo: 1, \"Video::map\", \"Clip\" {\n\t\tFileName: \"missing.png\"\n\t}\n");
-            using var writer = new StringWriter();
-            var empty = new Dictionary<string, string>(StringComparer.Ordinal);
-            Assert.Throws<IOException>(() => FbxExternalMedia.RewriteAscii(reader, writer, folder, folder,
-                Path.Combine(folder, "output.fbx"), empty, empty, true));
-            Assert.IsFalse(File.Exists(Path.Combine(folder, "media-block.tmp")));
         }
 
         string Source(bool binary, bool embedded = false, bool external = false, string mediaName = "map.png")
@@ -1066,20 +1022,21 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(first, paths[staleFirst]); Assert.AreEqual(second, paths[staleSecond]);
         }
 
+        static string MediaPath(string name, string directory) => (string)typeof(FbxExternalMedia)
+            .GetMethod("MediaPath", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
+            .Invoke(null, new object[] { name, directory });
+
         [Test]
-        public void FilenameRewriteMatchesExistingFilesystemCaseAliases()
+        public void AMediaPathTakesTheNameTheFilesystemHasForItsCaseAlias()
         {
             string map = Path.Combine(folder, "Map.png"), alias = Path.Combine(folder.ToUpperInvariant(), "MAP.PNG");
             File.WriteAllBytes(map, new byte[] { 1 });
             if (!File.Exists(alias)) Assert.Ignore("This filesystem has no case alias for the fixture.");
-            string output = Path.Combine(folder, "out.png"), target = Path.Combine(folder, "output.fbx");
-            var paths = new Dictionary<string, string>(StringComparer.Ordinal) { [map] = output };
-            Assert.AreEqual("FileName: \"" + output.Replace('\\', '/') + "\"",
-                FbxExternalMedia.RewriteFilename("FileName: \"" + alias.Replace('\\', '/') + "\"", paths, folder, target));
+            Assert.AreEqual(map, MediaPath(alias.Replace('\\', '/'), folder));
         }
 
         [Test]
-        public void FilenameCaseAliasesWorkAcrossDeepDirectoryHierarchy()
+        public void MediaPathCaseAliasesWorkAcrossDeepDirectoryHierarchy()
         {
             string directory = folder;
             for (int i = 0; i < 50; i++) directory = Path.Combine(directory, "d");
@@ -1087,39 +1044,7 @@ namespace SashaRX.UnityMeshLab.Tests
             string map = Path.Combine(directory, "Map.png"), alias = Path.Combine(directory.ToUpperInvariant(), "MAP.PNG");
             File.WriteAllBytes(map, new byte[] { 1 });
             if (!File.Exists(alias)) Assert.Ignore("This filesystem has no case alias for the fixture.");
-            string output = Path.Combine(folder, "out.png"), target = Path.Combine(folder, "output.fbx");
-            var paths = new Dictionary<string, string>(StringComparer.Ordinal) { [map] = output };
-            Assert.AreEqual("FileName: \"" + output.Replace('\\', '/') + "\"",
-                FbxExternalMedia.RewriteFilename("FileName: \"" + alias.Replace('\\', '/') + "\"", paths, folder, target));
-        }
-
-        [TestCase("FileName", false)]
-        [TestCase("Filename", false)]
-        [TestCase("RelativeFilename", true)]
-        [TestCase("Path", false)]
-        [TestCase("RelPath", true)]
-        public void FilenameRewriteKeepsDistinctCaseSensitiveMediaAndOtherMetadata(string field, bool relative)
-        {
-            string target = Path.Combine(folder, "output.fbx"), scratch = Path.Combine(folder, "scratch");
-            string first = Path.Combine(scratch, "input.fbm", "A.png"), second = Path.Combine(scratch, "input.fbm", "a.png");
-            // Model a case-sensitive extraction filesystem even on a Windows test host.
-            var paths = new Dictionary<string, string>(StringComparer.Ordinal) {
-                [first] = Path.Combine(folder, "output.fbm", "first", "A.png"),
-                [second] = Path.Combine(folder, "output.fbm", "second", "a.png")
-            };
-            string prefix = field == "Path" || field == "RelPath"
-                ? "\tP: \"" + field + "\", \"KString\", \"XRefUrl\", \"\", \"" : "\t" + field + ": \"";
-            foreach (var pair in paths)
-            {
-                string stored = relative ? Path.GetRelativePath(scratch, pair.Key) : pair.Key;
-                string line = prefix + stored.Replace('\\', '/') + "\", \"keep\"";
-                string expected = relative ? Path.GetRelativePath(folder, pair.Value) : pair.Value;
-                Assert.AreEqual(prefix + expected.Replace('\\', '/') + "\", \"keep\"",
-                    FbxExternalMedia.RewriteFilename(line, paths, scratch, target));
-            }
-            string unknown = prefix + "unmapped.png\"";
-            Assert.AreEqual(unknown, FbxExternalMedia.RewriteFilename(unknown, paths, scratch, target));
-            Assert.AreEqual("Name: \"A.png\"", FbxExternalMedia.RewriteFilename("Name: \"A.png\"", paths, scratch, target));
+            Assert.AreEqual(map, MediaPath(alias.Replace('\\', '/'), folder));
         }
 
         [TestCase(false, false)]

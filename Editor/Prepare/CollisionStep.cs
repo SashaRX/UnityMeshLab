@@ -11,7 +11,7 @@
 // The making is the Collision tab's own (ModelCollision.Make: the same parts, the same cache, the
 // same save as Overwrite FBX), on an instance of the model in a preview scene. It takes seconds, so it runs
 // in steps (ISlicedImporterStep): in a job's run (the Prepare tab, the Prepare menu items, a recipe's Run on
-// Import: PrepareJob) the parts are built and the FBX is read on workers, the editor drawing meanwhile, and only
+// First Import: PrepareJob) the parts are built and the FBX is read on workers, the editor drawing meanwhile, and only
 // the write with its import is one step. In batch mode the same runs in the call. One call in the editor itself
 // (PrepareRunner.Apply from code) would hold it for those seconds: there the step makes nothing and says where
 // to run it.
@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
         internal const string StepName = "Collision";
         const string Check = "Collision";
 
-        /// <summary>The kind of object a recipe starts with: the Collision tab's default preset.</summary>
+        /// <summary>The kind of object a recipe starts with.</summary>
         internal const string DefaultKind = "Static Prop";
 
         readonly string kind;

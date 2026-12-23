@@ -382,7 +382,7 @@ namespace SashaRX.UnityMeshLab
         // The window is gone: nothing put off, a calculation's next part among it, starts any more.
         bool closed;
 
-        // A calculation is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
+        // A calculation or a look for rooms is going on: its run, or its wait for the strip between two parts (FindRoomsThenCalculate).
         bool Calculating => run != null || calculateWaits;
 
         // The run is the tab's own work (a check of the baked probes is its job): both show on the tab while another is shown.
@@ -714,17 +714,43 @@ namespace SashaRX.UnityMeshLab
         const string ChangedBeforeStart = "The scene changed before the calculation could start: Calculate again.";
 
         // The rooms of the player space read that no name holds, found: the calculation starts with them as rooms.
-        void CalculateWithFoundRooms()
+        void CalculateWithFoundRooms() => WithRoomsRead(spaceReadScene, () =>
+        {
+            // The scene edited meanwhile drops the read, and with it the rooms found in it: it is not calculated with none.
+            if (spaceRead == null)
+                SetStatus(ChangedBeforeStart, false);
+            else
+                StartCalculationWith(UnnamedFoundRooms());
+        });
+
+        // A calculation's last part, in the scene its first one was of. The areas and the rooms read for the first part may be
+        // forgotten or out of date by now (the tab opened again, the hierarchy changed): they are read again in steps then, once
+        // the strip is free, never here in one call. Read once: what changes during that read does not ask for another.
+        void WithRoomsRead(Scene scene, Action start)
         {
             if (!MayStartNow())
                 return;
-            // The rooms were found in the scene read: another scene made active meanwhile is not calculated with none.
-            if (spaceRead == null || spaceReadScene != SceneManager.GetActiveScene())
-            {
+            if (scene != SceneManager.GetActiveScene())
                 SetStatus(ChangedBeforeStart, false);
-                return;
+            else if (RoomsRead)
+                WithDraft(start);
+            else if (JobBlockedBy == null)
+                RefreshBeforeRun(() =>
+                {
+                    if (MayStartNow())
+                        WithDraft(start);
+                });
+            else
+            {
+                calculateWaits = true;
+                Later(() =>
+                {
+                    if (!calculateWaits)
+                        return;
+                    calculateWaits = false;
+                    WithRoomsRead(scene, start);
+                });
             }
-            WithDraft(() => StartCalculationWith(UnnamedFoundRooms()));
         }
 
         // The found rooms' pieces no zone of the scene holds, each box of a room's shape under the room's found name: a box whose
@@ -1032,7 +1058,10 @@ namespace SashaRX.UnityMeshLab
             // either, so a room of its geometry would have no architecture there.
             var rules = ProjectRules.WithoutRooms();
             if (calculateAfterSpace)
+            {
                 rules = rules.WithAreas(ExclusionsAndVolume(AreaScope()));
+                calculatedRooms = new Dictionary<string, Bounds>(Zones());
+            }
             run = ProbeRun.PlayerSpace(spaceRunScene, rules, state.OutdoorSettings());
             runIsSpace = true;
             RunStarted();
@@ -1054,6 +1083,9 @@ namespace SashaRX.UnityMeshLab
         bool runIsSpace;
         // The read in flight is Calculate's first part: the rooms found in it are calculated after it (CalculateWithFoundRooms).
         bool calculateAfterSpace;
+        // The calculation's rooms as they were read for it, the room areas' objects among them: a found room one of them holds is
+        // calculated as it. Kept from the start of that read, since the list may be forgotten by its end (the tab opened again).
+        Dictionary<string, Bounds> calculatedRooms;
         // That read is over and the rooms are looked for in it as soon as the strip is free (FindRoomsThenCalculate).
         bool calculateWaits;
         // How many rooms no name holds the run in flight or the last one calculated (StartCalculationWith).

@@ -173,7 +173,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Select(b);
             var first = Calculation(Vector3.zero, Vector3.right);
             tool.SetRunOutcome(b, first, 1, false, null);
-            CheckWarning(true);
+            // The draft is empty: its panel has nothing to warn of, the line under the title says what to do.
+            StringAssert.Contains("Take Result", tool.StatusText);
 
             CallTool("PutResultAside", b, null);
             Assert.IsNull(ReadToolField<ProbeRunResult>("result"), "the run's own result takes its place");
@@ -182,7 +183,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(first, ReadToolField<ProbeRunResult>("result"));
             StringAssert.Contains("from before stands", tool.StatusText);
             if (failed) StringAssert.Contains("No ground", tool.StatusText);
-            else CheckWarning(true);
+            else StringAssert.Contains("Take Result", tool.StatusText);
             Assert.IsNull(ReadToolField<object>("before"));
         }
 

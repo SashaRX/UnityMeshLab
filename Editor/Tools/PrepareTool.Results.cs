@@ -268,7 +268,7 @@ namespace SashaRX.UnityMeshLab
                 UiStatus.Icon(StepState(step));
                 string title = $"{index + 1}  {step.Step.Name}";
                 var rect = GUILayoutUtility.GetRect(StepWidth, EditorGUIUtility.singleLineHeight, GUILayout.Width(StepWidth));
-                if (hasLines) open = EditorGUI.Foldout(rect, open, title, true);
+                if (hasLines) open = UiSection.Foldout(rect, open, new GUIContent(title), EditorStyles.foldout);
                 else EditorGUI.LabelField(rect, title);
                 UiLandmarks.Mark(title, step.Step.Purpose, rect);
                 UiStatus.Note(step.Summary);

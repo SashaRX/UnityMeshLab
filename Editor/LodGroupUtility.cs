@@ -74,11 +74,6 @@ namespace SashaRX.UnityMeshLab
             return lg;
         }
 
-        /// <summary>
-        /// Apply <paramref name="newLods"/> to <paramref name="lg"/> in-place,
-        /// normalising transitions. Use when the LODGroup component doesn't
-        /// need to be recreated (e.g. transition-only edits).
-        /// </summary>
         /// <summary>An object or component of a prefab instance that comes from the prefab (not added to the instance): it cannot be destroyed there.</summary>
         internal static bool OwnedByPrefab(Object target)
         {
@@ -101,6 +96,11 @@ namespace SashaRX.UnityMeshLab
             UvtLog.Warn($"[LOD] '{go.name}' comes from the prefab and stays in it, switched off: remove it in the prefab if it is no longer needed.");
         }
 
+        /// <summary>
+        /// Apply <paramref name="newLods"/> to <paramref name="lg"/> in-place,
+        /// normalising transitions. Use when the LODGroup component doesn't
+        /// need to be recreated (e.g. transition-only edits).
+        /// </summary>
         internal static void ApplyLods(LODGroup lg, LOD[] newLods)
         {
             if (lg == null || newLods == null) return;
@@ -233,9 +233,6 @@ namespace SashaRX.UnityMeshLab
                 remaining[remaining.Count - 1] = Mathf.Min(remaining[remaining.Count - 1], heights[last]);
             return remaining.ToArray();
         }
-
-        internal static LODGroup CreateLodGroupFromRenderers(GameObject root)
-            => LodHierarchy.CreateFromRenderers(root, 0.01f, requireRenderers: true, out _);
 
         /// <summary>
         /// The loaded MeshFilters showing <paramref name="mesh"/> other than <paramref name="except"/>;

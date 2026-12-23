@@ -20,7 +20,6 @@ namespace SashaRX.UnityMeshLab
         IUvToolFbxExport, IUvToolSave, IUvToolUnsaved, IUvToolWorkRoot, IUvToolWindowPreferences
     {
         UvToolContext ctx;
-        UvCanvasView canvas;
         // The tab is the one shown. A bake goes on while it is not; the preview on the model is drawn only while it is.
         bool shown;
 
@@ -124,7 +123,6 @@ namespace SashaRX.UnityMeshLab
         GameObject lastHierarchySelection;
         bool lastHierarchyMode;
         bool hierarchyEntriesBuilt;
-        bool hierarchyEntriesFoldout = true;
         Vector2 hierarchyEntriesScroll;
         Vector2 fbxOverwriteScroll;
         Dictionary<string, bool> fbxOverwriteMap = new Dictionary<string, bool>();
@@ -223,7 +221,6 @@ namespace SashaRX.UnityMeshLab
         protected override void OnActivated()
         {
             ctx = Context;
-            canvas = Canvas;
             shown = true;
             refreshedFor = Selection.activeGameObject;
             textureAo.Activate(Repaint);
@@ -250,7 +247,7 @@ namespace SashaRX.UnityMeshLab
         {
             shown = false;
             SaveWindowPreferences();
-            KeepLayerStack();
+            LeaveLayerStack();
             textureAo.Deactivate();
             textureLight.Deactivate();
             EditorApplication.hierarchyChanged -= OnEditorHierarchyChanged;
@@ -304,7 +301,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnClosing()
         {
             shown = false;
-            KeepLayerStack();
+            LeaveLayerStack();
             textureAo.Clear();
             textureLight.Clear();
             RestorePreview();
@@ -343,7 +340,7 @@ namespace SashaRX.UnityMeshLab
             }
             // What the last press came to was said of the model before.
             if (clicked) bakeOutcome = applyOutcome = variantOutcome = null;
-            KeepLayerStack();
+            LeaveLayerStack();
             ForgetLayers();
             textureAo.Stop();
             textureLight.Stop();
@@ -772,7 +769,7 @@ namespace SashaRX.UnityMeshLab
                         "Switch and Lose It", "Cancel")) return;
                 DropUnsaved();
             }
-            KeepLayerStack();
+            LeaveLayerStack();
             hierarchyMode = mode;
             ScheduleHierarchyRefresh();
             AskLayerCheckIfShown();
@@ -849,7 +846,7 @@ namespace SashaRX.UnityMeshLab
                 // The number under the cursor of a field in focus would stay the old one.
                 GUIUtility.keyboardControl = 0;
             }
-            else if (!set.Equals(maxRadius))
+            else if (!Mathf.Approximately(set, maxRadius))
             {
                 radiusAuto = false;
                 maxRadius = set;
@@ -2418,6 +2415,8 @@ namespace SashaRX.UnityMeshLab
             pendingAoOrigin = null;
             // One mesh baked again: the others are as saved as they were.
             var baked = new HashSet<Mesh>(entries.SelectMany(ResultMeshesOf));
+            // A mesh left out of this bake has no result any more: nothing of it waits for a save.
+            aoUnsaved.IntersectWith(bakedRawAO.Keys);
             MarkUnsaved(bakedRawAO.Keys.Where(baked.Contains));
             aoPreviewOn = true;
             bakeOutcome = applyOutcome = null;

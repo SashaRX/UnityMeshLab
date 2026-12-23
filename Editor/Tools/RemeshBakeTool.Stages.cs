@@ -360,7 +360,7 @@ namespace SashaRX.UnityMeshLab
             settings.planarCap = UiFields.Check("Close holes",
                 "Puts lids on the open edges, so the model becomes solid. Use it when walls have no thickness or the bottom is open and the remesh comes out torn or hollow. " +
                 "Every hole then has to be closed: one that cannot be stops the whole run. Before a long run press Read Model, which only reads the model and puts the lids on, and look at Holes on the right.\n\n" +
-                "The lids take their colour from the original next to them.", settings.planarCap);
+                "The lids take their colour from the original next to them. Where nothing of it is within the search distance they come out magenta.", settings.planarCap);
             if (!settings.planarCap) return;
             int method = Math.Max(0, Array.IndexOf(ClosureModes, settings.closureMode));
             settings.closureMode = ClosureModes[UiFields.Popup("Method",
@@ -379,7 +379,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static bool RemeshTuningIsDefault(RemeshSettings s) => s.solve == Default.solve && s.shell == Default.shell && s.trimToSource == Default.trimToSource &&
             s.sourceBackfaces == Default.sourceBackfaces && s.bridgeCapFallback == Default.bridgeCapFallback && s.planarCapLocalPlanes == Default.planarCapLocalPlanes &&
-            s.capPlaneTolerance.Equals(Default.capPlaneTolerance);
+            Mathf.Approximately(s.capPlaneTolerance, Default.capPlaneTolerance);
 
         void ResetRemeshTuning()
         {
@@ -493,7 +493,7 @@ namespace SashaRX.UnityMeshLab
             DrawFailure(RemeshPipeline.Stage.Unwrap);
         }
 
-        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && s.normalSmoothing.Equals(Default.normalSmoothing) &&
+        internal static bool UnwrapTuningIsDefault(RemeshSettings s) => s.normalWeighting == Default.normalWeighting && Mathf.Approximately(s.normalSmoothing, Default.normalSmoothing) &&
             (s.chartMaxCost, s.chartNormalDeviation, s.chartNormalSeam, s.chartStraightness, s.chartRoundness, s.maxChartArea, s.maxChartBoundary).Equals(
                 (Default.chartMaxCost, Default.chartNormalDeviation, Default.chartNormalSeam, Default.chartStraightness, Default.chartRoundness, Default.maxChartArea, Default.maxChartBoundary)) &&
             s.chartIterations == Default.chartIterations &&
@@ -608,7 +608,7 @@ namespace SashaRX.UnityMeshLab
         internal static string EmptyWords(double share) => share <= 0 ? null :
             RemeshPipeline.Percent(share) + $" of the texture has nothing of the original behind it and takes the colour beside it. That is usual for a box or a hull. If a side looks smeared, raise '{SearchDepth}' in Bake and press Bake.";
 
-        internal static bool BakeTuningIsDefault(RemeshSettings s) => s.cageSmoothing.Equals(Default.cageSmoothing) && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
+        internal static bool BakeTuningIsDefault(RemeshSettings s) => Mathf.Approximately(s.cageSmoothing, Default.cageSmoothing) && s.cageFit == Default.cageFit && s.bakeSamples == Default.bakeSamples &&
             s.dilationRadius == Default.dilationRadius && s.gpuProjection == Default.gpuProjection && s.vertexColorTint == Default.vertexColorTint;
 
         void ResetBakeTuning()

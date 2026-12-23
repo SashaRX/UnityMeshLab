@@ -282,8 +282,7 @@ namespace SashaRX.UnityMeshLab
                 if (calculate)
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms the list does not have are looked for, then all are calculated.", false);
-                    // The calculation's zones, the room areas' objects among them: a room one of them holds is calculated as it.
-                    var calculated = new Dictionary<string, Bounds>(Zones());
+                    var calculated = calculatedRooms;
                     calculateWaits = true;
                     Later(() => FindRoomsThenCalculate(calculated));
                 }
@@ -291,15 +290,17 @@ namespace SashaRX.UnityMeshLab
                 {
                     SetStatus($"Where the player can be: read in {seconds:0.0} s. Now the rooms are looked for in it. No probe was placed.", false);
                     state.step = (int)Step.Areas;
-                    Later(() => FindRooms(spaceRead));
+                    calculateWaits = true;
+                    Later(() => FindRoomsThenCalculate(null));
                 }
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
 
-        // The second part of Calculate, a job in the strip. Another tab may have started its own while the first part ran: the
-        // calculation waits for the end of that one, looking again every editor update, until its Cancel or the window's end.
+        // The second part of Calculate, and of Look for Rooms (calculated null: nothing is calculated after it), a job in the
+        // strip. Another tab may have started its own while the first part ran: this one waits for the end of that one, looking
+        // again every editor update, until its Cancel or the window's end.
         void FindRoomsThenCalculate(Dictionary<string, Bounds> calculated)
         {
             if (!calculateWaits)
@@ -310,10 +311,19 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             calculateWaits = false;
+            RequestRepaint?.Invoke();
+            if (calculated == null)
+            {
+                // An edit of the scene drops the read, another scene has other rooms to match them with.
+                if (spaceRead != null && spaceReadScene == SceneManager.GetActiveScene())
+                    FindRooms(spaceRead);
+                else
+                    SetStatus("The scene changed before the rooms could be looked for: look for them again.", false);
+                return;
+            }
             if (spaceRead == null)
             {
                 SetStatus(ChangedBeforeStart, false);
-                RequestRepaint?.Invoke();
                 return;
             }
             var scene = spaceReadScene;
@@ -330,14 +340,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             UvtLog.Warn("Light probes: no rooms found to calculate (" + why + "); the named rooms are calculated without them.");
-            Later(() =>
-            {
-                // Another scene made active meanwhile is not calculated in its place.
-                if (scene != SceneManager.GetActiveScene())
-                    SetStatus(ChangedBeforeStart, false);
-                else if (MayStartNow())
-                    WithDraft(() => StartCalculationWith(null));
-            });
+            Later(() => WithRoomsRead(scene, () => StartCalculationWith(null)));
         }
 
         // The found rooms as one Rooms area, a room in as many boxes as its shape takes, replacing the area saved before under that name.
@@ -546,8 +549,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var box in room.Boxes)
                 {
                     float y = box.center.y - box.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + lift.y;
-                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y),
-                        new Color(color.r, color.g, color.b, picked ? .3f : .12f * color.a), Color.clear);
+                    Handles.DrawSolidRectangleWithOutline(box.Footprint(y), ProbePalette.FoundRoomFloor(color, picked), Color.clear);
                 }
                 Handles.color = color;
                 for (int p = 0; p + 1 < room.Outline.Length; p += 2)
