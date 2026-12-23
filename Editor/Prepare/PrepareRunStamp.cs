@@ -73,13 +73,21 @@ namespace SashaRX.UnityMeshLab
             return names.Count == 2 ? $"{names[0]} and {names[1]}" : $"{names[0]} and {names.Count - 1} more";
         }
 
-        // Which recipe a model takes hangs on every recipe's name and folder, in their order; what it does, on its own fields.
+        // Which recipe a model takes hangs on every recipe's name and folder, in their order; what it does, on its own fields,
+        // while it is still the recipe in that place: the chains hold the used ones, whatever the settings hold by now.
         string RecipesNow()
         {
             var settings = MeshLabProjectSettings.Instance;
-            var patterns = (settings.recipes ?? new List<PrepareRecipe>()).Where(r => r != null).Select(r => $"{r.namePattern}\t{r.folderPattern}");
-            return string.Join("\n", patterns.Concat(used.Select(recipe => JsonUtility.ToJson(recipe))).Append(JsonUtility.ToJson(settings.surfaceBinding))
+            var patterns = (settings.recipes ?? new List<PrepareRecipe>()).Where(r => r != null).Select(r => $"{r.namePattern}\t{r.folderPattern}\t{used.IndexOf(r)}");
+            return string.Join("\n", patterns.Concat(used.Select(Does)).Append(JsonUtility.ToJson(settings.surfaceBinding))
                 .Concat(settings.lodGroupComponents ?? new List<string>()));
+        }
+
+        // The recipe's fields, and what its preset sets: the fields name the preset alone.
+        static string Does(PrepareRecipe recipe)
+        {
+            string fields = JsonUtility.ToJson(recipe);
+            return recipe.preset && recipe.importerPreset != null ? fields + "\n" + PresetStep.Sets(recipe.importerPreset) : fields;
         }
 
         static string Of(PrepareTarget target, string model)

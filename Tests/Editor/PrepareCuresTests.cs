@@ -226,6 +226,61 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Bench changed", stamp.Changed());
         }
 
+        PrepareRunStamp StampOf(PrepareRecipe recipe)
+        {
+            var root = new GameObject("SM_Bench");
+            owned.Add(root);
+            return new PrepareRunStamp(new[] { (PrepareTarget.ForSceneObject(root), new PrepareChain(recipe, "given", new IPrepareStep[0])) });
+        }
+
+        [Test]
+        public void ARecipeInThePlaceOfTheOneThatWasUsed_IsAChange()
+        {
+            var settings = MeshLabProjectSettings.Instance;
+            var kept = settings.recipes;
+            try
+            {
+                var used = new PrepareRecipe { lods = true };
+                settings.recipes = new List<PrepareRecipe> { used };
+                var stamp = StampOf(used);
+                Assert.IsNull(stamp.Changed());
+
+                settings.recipes = new List<PrepareRecipe> { new PrepareRecipe() };
+                Assert.AreEqual("the recipe 'Static meshes' changed", stamp.Changed(), "by the same name and folder, as after Reset to Defaults");
+                settings.recipes = new List<PrepareRecipe> { used, new PrepareRecipe { name = "Other", namePattern = "Tree_*" } };
+                stamp = StampOf(used);
+                settings.recipes[1].lods = true;
+                Assert.IsNull(stamp.Changed(), "another recipe's step is nothing to this run");
+            }
+            finally { settings.recipes = kept; }
+        }
+
+        [Test]
+        public void ThePresetOfTheRecipeEdited_IsAChange()
+        {
+            var holder = new GameObject("Preset source");
+            owned.Add(holder);
+            var source = holder.AddComponent<BoxCollider>();
+            var preset = new UnityEditor.Presets.Preset(source);
+            try
+            {
+                var recipe = new PrepareRecipe { importerPreset = preset };
+                var stamp = StampOf(recipe);
+                Assert.IsNull(stamp.Changed());
+
+                source.isTrigger = true;
+                Assert.IsTrue(preset.UpdateProperties(source));
+                Assert.AreEqual("the recipe 'Static meshes' changed", stamp.Changed());
+
+                recipe.preset = false;
+                stamp = StampOf(recipe);
+                source.isTrigger = false;
+                Assert.IsTrue(preset.UpdateProperties(source));
+                Assert.IsNull(stamp.Changed(), "a step that is off sets nothing");
+            }
+            finally { Object.DestroyImmediate(preset); }
+        }
+
         [Test]
         public void ARunThatChangedTheObjectItself_StillTellsOfARecipeEditedMeanwhile()
         {
