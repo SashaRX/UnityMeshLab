@@ -72,6 +72,15 @@ namespace SashaRX.UnityMeshLab.Tests
                 Object.DestroyImmediate(mesh);
             }
         }
+
+        [TestCase(FbxExportIntent.None, true, false, "_lods")]
+        [TestCase(FbxExportIntent.None, true, true, "_lods")]
+        [TestCase(FbxExportIntent.None, false, true, "_collision")]
+        [TestCase(FbxExportIntent.None, false, false, "_new")]
+        [TestCase(FbxExportIntent.UV1, true, true, "_uv")]
+        [TestCase(FbxExportIntent.VertexColors, false, true, "_vcolor")]
+        public void ANewFileOfTheFullSaveIsNamedAfterWhatTheSaveFound(FbxExportIntent channels, bool lods, bool collision, string suffix) =>
+            Assert.AreEqual(suffix, MeshAssetOperations.NewFileSuffix(channels, lods, collision));
 #endif
 
         [Test]

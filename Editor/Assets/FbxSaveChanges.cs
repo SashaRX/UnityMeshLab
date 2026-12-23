@@ -17,6 +17,21 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A file the save keeps whose edits the check could not read: it says so rather than nothing.</summary>
         internal const string Unread = "edits not read before the save (see the log after it)";
 
+        /// <summary>What the full save's check found it would change in one file.</summary>
+        internal readonly struct Found
+        {
+            /// <summary>For the file's row of the overwrite question.</summary>
+            internal readonly string words;
+            /// <summary>For the name proposed for a new file: what it will hold ("_uv", "_lods").</summary>
+            internal readonly string suffix;
+
+            internal Found(string words, string suffix)
+            {
+                this.words = words;
+                this.suffix = suffix;
+            }
+        }
+
         /// <summary>The parts that say something, joined; null when none does.</summary>
         internal static string Join(IEnumerable<string> parts)
         {
