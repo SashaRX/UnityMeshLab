@@ -91,7 +91,7 @@ faces; its original face prefix retains donor face order via the support remap.
 Metadata additionally records `capRevision`. Preparation-only captures have
 absent raw/input slots and live in `%TEMP%/meshlab-uvmerge/cap/`, with independent
 retention under the same 32-file/512 MiB limits. The decoder accepts both v2 and v3. See
-[managed integration](REMESH_PLANAR_CAP_UNITY.md) for closure intent and limitations.
+[managed integration](CAP.md) for closure intent and limitations.
 
 ```powershell
 python 'Tools~/RemeshCapBenchmark/failure_capture.py' --capture FAILURE.bin --output PRIVATE_OUTPUT

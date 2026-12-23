@@ -93,7 +93,7 @@ Build a new low-poly static model with fresh UV0 and reprojected maps from a hig
 * **Keep hierarchy** remeshes and bakes every renderer as its own node and saves a rebuilt root prefab; the weld saves one `_LOD0` mesh.
 * **Save** writes an FBX (or mesh asset) + material + prefab + BaseColor / Normal / MetallicSmoothness / Occlusion PNGs and an HDR Emission EXR into a new folder; Built-in and URP.
 
-Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/REMESH_AND_BAKE.md).
+Native remeshing comes from meshoptimizer v1.3 (pinned by commit) through the bridge in `Native~/`; the **Build Native Libraries** workflow builds and tests it on all three platforms and commits the binaries. See [workflow, limitations and validation](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md).
 
 ## Foliage Normals
 
@@ -341,8 +341,8 @@ foil is fetched by cargo at the commit pinned in `Native~/foil/Cargo.toml`; `Car
 
 ## Documentation
 
-* [Remesh & Bake](Documentation~/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
-* [Solid voxel recovery](Documentation~/REMESH_SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
+* [Remesh & Bake](Documentation~/Dev/Remesh/REMESH_AND_BAKE.md) — workflow, architecture, limits, validation checklist
+* [Solid voxel recovery](Documentation~/Dev/Remesh/SOLID_RECOVERY.md) — singular thin-feature output, occupancy fallback, native and capture tests
 * [Transfer pipeline experiments](Documentation~/EXPERIMENTS.md) and [benchmark protocol](Documentation~/Dev/Transfer/BENCHMARK.md)
 * [Light Probes](Documentation~/LIGHT_PROBES.md) — scene rules, calculation, draft, report, limits
 * [FBX pipeline checklist](Documentation~/FBX_PIPELINE_CHECKLIST.md)

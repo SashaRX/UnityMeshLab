@@ -246,7 +246,7 @@ Before the UV stage the canvas shows the selected model as usual.
    values stay intact. **Recommended xatlas settings** explicitly applies these
    chart/packing defaults while preserving texture size/padding, optimizer
    toggles, mesh, shading and bake settings. See the
-   [settings comparison](XATLAS_DEFAULTS_BENCHMARK.md) for the corpus and tradeoffs.
+   [settings comparison](../../XATLAS_DEFAULTS_BENCHMARK.md) for the corpus and tradeoffs.
    **Reduce UV fragmentation** is enabled by default, including restored settings.
    It compares the requested unwrap with up to two chart-growth alternatives
    (max cost 5, normal deviation 2, roundness 0.01, normal seam 4, one iteration,
@@ -279,7 +279,7 @@ Before the UV stage the canvas shows the selected model as usual.
    with a complete zero-overlap scan. Existing cuts and unsupported topology are
    skipped. It runs only after an accepted merge; the xatlas charting settings
    and unmerged unwrap stay as configured. The
-   [relax comparison](UV_MERGE_RELAX_BENCHMARK.md) includes UV distortion heatmaps.
+   [relax comparison](../../UV_MERGE_RELAX_BENCHMARK.md) includes UV distortion heatmaps.
    Tangent frames are rebuilt
    from the final atlas layout — covering the fit rotation, the seam snap's
    per-vertex displacement and the packer's per-axis stretch alike — and any
@@ -426,7 +426,8 @@ Before the UV stage the canvas shows the selected model as usual.
    With the **RemeshDiag** log filter enabled, every bake also prints its health
    counters to the Console: welded cage positions and split copies, cage sides
    and double-sided positions, vertices whose normal sits >30° off their cage
-   (max deviation), the longest fitted reach as a multiple of the projection
+   (max deviation: it compares the cage with the shading normal, so a large one
+   is no fault by itself), the longest fitted reach as a multiple of the projection
    distance, nearest-fallback projection samples,
    front-face filter state, two-sided source face count and the normal map's tilt statistics (mean/max angle
    from flat, texels >45°); a map dominated by extreme tilts additionally raises
@@ -527,6 +528,13 @@ The *Normal weighting* option selects the accumulation weight — face area
 (meshopt's own), corner angle, or both multiplied (the Blender Weighted
 Normal modifier analog). Tangents are re-orthogonalized against the final
 normals so the saved frame matches the one the bake encodes against.
+
+After a chart merge the tangents are rebuilt from edges scaled to the model's
+size, and a direction is refused for being invalid, never for being short: an
+absolute squared-length threshold kept the pre-merge tangents on a model 5 mm
+across and left pale lines along the removed seams (2026-10-05). Encoding each
+sample independently and optimising the filtered edge agreement did not remove
+those lines.
 
 UV overlap repair must finish before the atlas is accepted. Its ordinary and
 high-precision packs wait for the shared xatlas repack session on the Remesh

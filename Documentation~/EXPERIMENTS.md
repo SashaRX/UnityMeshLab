@@ -2628,7 +2628,7 @@ dependency/license integration. Paired full-workflow measurements and limits:
   coarse-voxel thickness. Garbage_Chute and Park Solve Off retain their metrics.
 - At 128, Solve Off fails native unwrap; Solve On improves distances but retains
   worst stretch 14.2755. These research rows are not quality acceptance evidence.
-- Protocol and measurements: [surface fitting replay](REMESH_SURFACE_FIT_REPRO.md).
+- Protocol and measurements: [surface fitting replay](Dev/Remesh/SURFACE_FIT.md).
 
 ## Progressive reverse atlas — 2026-10-09
 
@@ -4355,7 +4355,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   off/on трижды: 84 → 32 charts, zero overlaps, неизменные triangle corners.
   Новый closed 1598-face replay проходит четыре Unwrap после исправления
   budget-aware progressive repair precision; 241 Unity tests passed/skipped0.
-  [Причины, ограничения, реальные рендеры и replay](REMESH_LOG_20261004.md).
+  [Ступени точности repair pack](Dev/Remesh/SURFACE_REFINE.md#проверка-unwrap); replay — `Tools~/VoxelBoundaryReplay.cs`.
 
 - **Voxel stair triangles 2026-10-04 (продолжение Exp #1):** source-guided
   fitting, tangent redistribution и локальные edge flips подключены к Simplify
@@ -4365,7 +4365,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   Четыре конечных Unwrap имеют zero overlaps и сохранённые source corners;
   маленькие charts при repair могут повторно паковаться с большей точностью,
   без ослабления stretch gate. Native source/binaries unchanged.
-  [Методика, ограничения, реальные сетки и UV](VOXEL_SURFACE_REFINE.md).
+  [Методика и ограничения](Dev/Remesh/SURFACE_REFINE.md).
 
 - **Крупный piecewise OptCuts shell (продолжение Exp #1):** semantic hierarchy
   делится по surface-area cap и пересекается с mandatory planar regions. При
@@ -4408,7 +4408,7 @@ closure regressions. Reference compilation passes both FBX define variants.
   characteristics с retry/fallback. Результат None: 1886 faces, boundary /
   non-manifold / duplicates / degenerate = 0; 9 repeat runs в трёх режимах
   бит-идентичны. 192 Unity tests passed, skipped 0; native ABI/binaries unchanged.
-  [Причина, результаты и воспроизведение](SIMPLIFY_TOPOLOGY.md).
+  [Причина, результаты и воспроизведение](Dev/Remesh/SIMPLIFY_TOPOLOGY.md).
 
 - **Source signals 2026-10-04 (продолжение Exp #1):** curvature/cavity на high-poly
   и geometric AO перенесены через production fitted cage на оба ручных эталона
