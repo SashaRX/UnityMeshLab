@@ -87,8 +87,12 @@ namespace SashaRX.UnityMeshLab
             RestoreAllPreviews();
             UvtLog.Info("[Apply] Applying UV2 to FBX...");
 
-            ReimportRawSourceMeshes();
-            var fbxGroups = BuildApplySidecarGroups();
+            var read = ReimportRawSourceMeshes();
+            var fbxGroups = BuildApplySidecarGroups(read);
+            // A file read raw that nothing is stored for shows no saved UV2 until it is imported once more.
+            if (PostprocessorDefineManager.IsEnabled())
+                foreach (string path in read)
+                    if (!fbxGroups.ContainsKey(path) && SidecarStore.Exists(path)) ImportWithUv2(path);
             if (fbxGroups.Count == 0) { UvtLog.Warn("[Apply] No meshes with UV2 data."); return; }
 
             StoreAndImportSidecars(fbxGroups);
@@ -96,8 +100,8 @@ namespace SashaRX.UnityMeshLab
             SwitchToPostApplyView(fbxGroups);
         }
 
-        // Get the raw vertex order before building sidecars.
-        void ReimportRawSourceMeshes()
+        // Get the raw vertex order before building sidecars. The files read.
+        HashSet<string> ReimportRawSourceMeshes()
         {
             // Pre-import pass: reimport FBXs with postprocessor bypassed to get raw vertex order
             var fbxPathSet = ApplySourceFbxPaths();
@@ -118,6 +122,7 @@ namespace SashaRX.UnityMeshLab
                     e.fbxMesh = SceneEditRegistry.TryGetImported(e.meshFilter, shown, out var imported) ? imported : shown;
                 }
             }
+            return fbxPathSet;
         }
 
         // The included meshes with a result Apply cannot store (a mesh with no file, a .asset mesh), and
@@ -138,12 +143,14 @@ namespace SashaRX.UnityMeshLab
             return names;
         }
 
+        // The files that hold a mesh with work to store: one with nothing new keeps its import and its sidecar as they are.
         HashSet<string> ApplySourceFbxPaths()
         {
             var fbxPathSet = new HashSet<string>();
             foreach (var e in ctx.MeshEntries)
             {
-                if (!e.TakenBySave) continue;
+                var result = GetResultMesh(e);
+                if (!e.HasNewUv2 && !(e.include && result != null && !EditorUtility.IsPersistent(result))) continue;
                 Mesh m = e.fbxMesh ?? e.originalMesh;
                 if (m == null) continue;
                 string p = AssetDatabase.GetAssetPath(m);
@@ -152,10 +159,18 @@ namespace SashaRX.UnityMeshLab
             return fbxPathSet;
         }
 
-        Dictionary<string, List<MeshUv2Entry>> BuildApplySidecarGroups()
+        // read: the files just imported raw, whose meshes show what the FBX itself holds.
+        Dictionary<string, List<MeshUv2Entry>> BuildApplySidecarGroups(HashSet<string> read)
         {
             // Build sidecar entries
             var fbxGroups = new Dictionary<string, List<MeshUv2Entry>>();
+            // The UV2 made here before for meshes of these files that have no new one now: kept in the sidecar, or, with
+            // the sidecars off, tried on the model, which the raw import just took off it.
+            bool persistent = PostprocessorDefineManager.IsEnabled();
+            var tried = persistent ? null : read.ToDictionary(path => path, UvTransferTriedImports.Entries);
+            bool MadeBefore(string path, Mesh mesh) => persistent
+                ? SidecarStore.Load(path)?.FindRobust(mesh.name, MeshFingerprint.Compute(mesh)) != null
+                : tried[path].Any(entry => entry.meshName == mesh.name);
             foreach (var e in ctx.MeshEntries)
             {
                 if (!e.TakenBySave) continue;
@@ -173,6 +188,10 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 }
 
+                if (!read.Contains(fbxPath)) continue;
+                // Nothing new for it: what its raw import shows would take the place of the UV2 made for it before.
+                if (!e.HasNewUv2 && MadeBefore(fbxPath, pathMesh)) continue;
+
                 if (TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
                 {
                     if (!fbxGroups.ContainsKey(fbxPath))
@@ -180,9 +199,25 @@ namespace SashaRX.UnityMeshLab
                     fbxGroups[fbxPath].Add(sidecarEntry);
                 }
             }
-
+            // A sidecar keeps its other entries by itself; a try puts on the model only what it is given.
+            if (tried != null)
+                foreach (var kv in tried)
+                    if (kv.Value.Count > 0)
+                        fbxGroups[kv.Key] = WithMadeBefore(fbxGroups.TryGetValue(kv.Key, out var made) ? made : null, kv.Value);
             return fbxGroups;
         }
+
+        /// <summary>The entries <paramref name="made"/> now, and of those made before the ones of meshes that have none among them.</summary>
+        internal static List<MeshUv2Entry> WithMadeBefore(List<MeshUv2Entry> made, IEnumerable<MeshUv2Entry> before)
+        {
+            var all = new List<MeshUv2Entry>(made ?? new List<MeshUv2Entry>());
+            var names = new HashSet<string>(all.Select(entry => entry.meshName), StringComparer.Ordinal);
+            all.AddRange(before.Where(entry => names.Add(entry.meshName)));
+            return all;
+        }
+
+        // The import that puts the stored UV2 on the model's meshes.
+        static void ImportWithUv2(string path) => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
 
         static void StoreAndImportSidecars(Dictionary<string, List<MeshUv2Entry>> fbxGroups)
         {
@@ -192,9 +227,9 @@ namespace SashaRX.UnityMeshLab
             foreach (var kv in fbxGroups)
             {
                 SidecarStore.StoreForImport(kv.Key, kv.Value, persistentSidecarMode);
+                if (!persistentSidecarMode) UvTransferTriedImports.KeepEntries(kv.Key, kv.Value);
                 bool reimported = Uv2AssetPostprocessor.PrepareImportSettings(kv.Key);
-                if (!reimported)
-                    AssetDatabase.ImportAsset(kv.Key, ImportAssetOptions.ForceUpdate);
+                if (!reimported) ImportWithUv2(kv.Key);
             }
 
         }
