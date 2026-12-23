@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
         void DrawResult(bool busy)
         {
             using var saving = new EditorGUI.DisabledScope(Busy || busy);
-            UiSection.Draw($"Result of {pipeline.ResultName}" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
+            UiSection.Draw($"Result of '{pipeline.ResultName}'" + (pipeline.Unsaved ? " (not saved)" : ""), DrawResultBody,
                 "The new model as the last run made it.", foldKey: "RemeshBake.Result");
         }
 
@@ -223,7 +223,7 @@ namespace SashaRX.UnityMeshLab
                 var replaced = RemeshReplacement.Read(target);
                 int meshes = pipeline.Nodes.Count;
                 if (!FbxOverwritePrompt.Ask("Replace Source FBX", "the remeshed model in place of everything in the file; its textures, material and a prefab are saved beside it",
-                        new[] { (target, -1) }, rewrites: true, changes: replaced.Row(meshes), loses: replaced.Words(meshes)).Contains(target)) return;
+                        new[] { (target, -1) }, partial: false, rewrites: true, changes: replaced.Row(meshes), loses: replaced.Words(meshes)).Contains(target)) return;
             }
             Save(target);
         }
