@@ -199,9 +199,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The sweep of <paramref name="sm"/> on <paramref name="host"/> as a job, not started (<see cref="Cells"/>): the
         /// editor draws between the pipeline's steps and Cancel stops it once the cell in flight has. Null when the
-        /// matrix is invalid (said in a dialog) or another job runs.
+        /// matrix is invalid (said in a dialog) or another job runs. It writes into <paramref name="folder"/>
+        /// (<see cref="NewFolder"/>; null: one of its own) and hands <paramref name="over"/> the cells completed.
         /// </summary>
-        internal static UiJob Job(ISweepHost host, TestSuiteAsset.SweepMatrix sm)
+        internal static UiJob Job(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string folder = null, Action<int> over = null)
         {
             var ctx = host?.Context;
             if (ctx == null || ctx.LodGroup == null || sm == null) return null;
@@ -218,8 +219,11 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             return new UiJob($"Pipeline Sweep ({total} cells)")
-                .InSlices("Running the cells", () => Cells(host, sm, null, new InFlight(), null));
+                .InSlices("Running the cells", () => Cells(host, sm, folder, new InFlight(), over));
         }
+
+        /// <summary>The folder of a sweep started now, not made yet: `BenchmarkReports/sweep_&lt;stamp&gt;`.</summary>
+        internal static string NewFolder() => Path.Combine(ReportsRoot(), $"sweep_{Stamp()}");
 
         /// <summary>
         /// The sweep as the steps of a job's sliced stage: the pipeline once per cell of <paramref name="sm"/> on
@@ -251,12 +255,22 @@ namespace SashaRX.UnityMeshLab
             // The sweep iterates explicit resolutions; AutoFromTexelDensity would overwrite
             // ctx.AtlasResolution every cell and collapse that axis.
             var origResMode = ctx.RepackResolutionMode;
-            ctx.RepackResolutionMode = ResolutionMode.Manual;
+            // Not of the matrix, and the same for every cell of one sweep: a tab opened meanwhile may load others.
+            bool perMesh = ctx.RepackPerMesh, shareLod0 = ctx.LodsShareLod0Lightmap;
+            int sourceLod = ctx.SourceLodIndex;
+            void Hold(in Cell cell)
+            {
+                Apply(ctx, host, cell);
+                ctx.RepackResolutionMode = ResolutionMode.Manual;
+                ctx.RepackPerMesh = perMesh;
+                ctx.LodsShareLod0Lightmap = shareLod0;
+                ctx.SourceLodIndex = sourceLod;
+            }
 
             var writtenCsvPaths = new List<string>(total);
             var cellConfigs = new List<BenchmarkSweep.CellConfig>(total);
 
-            string sweepDir = !string.IsNullOrEmpty(sweepDirOverride) ? sweepDirOverride : Path.Combine(ReportsRoot(), $"sweep_{Stamp()}");
+            string sweepDir = !string.IsNullOrEmpty(sweepDirOverride) ? sweepDirOverride : NewFolder();
             try { Directory.CreateDirectory(sweepDir); }
             catch (Exception ex)
             {
@@ -278,7 +292,7 @@ namespace SashaRX.UnityMeshLab
                     if (UvProgress.CancelRequested) { cancelled = true; break; }
                     UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] cell {done + 1}/{total} {cell}: GC heap {GC.GetTotalMemory(false) / (1024 * 1024)} MB");
 
-                    Apply(ctx, host, cell);
+                    Hold(cell);
                     if (sm.resetBetweenRuns) host.ResetWorkingCopies();
 
                     string csvBefore = BenchmarkRecorder.LastWrittenCsvPath;
@@ -296,6 +310,9 @@ namespace SashaRX.UnityMeshLab
                             UiJob.PassCancelOn();
                             // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
                             UiJob.RestOfFrame();
+                            // The sweep goes on behind another tab: UV2 Transfer opened meanwhile loads the model's
+                            // saved settings into the same context, and the pipeline reads them stage by stage.
+                            Hold(cell);
                             yield return share;
                         }
                     }
