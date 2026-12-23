@@ -104,16 +104,39 @@ namespace SashaRX.UnityMeshLab
         readonly List<bool> starts = new List<bool>(), wanted = new List<bool>();
         float room, from, known;
         int part;
+        // The toolbar being drawn, for the controls a tab adds to one of the window's.
+        static UiToolbarRows drawn;
 
         /// <summary>Begins the toolbar in a place <paramref name="width"/> px wide; 0 keeps every part on one row.</summary>
         internal void Begin(float width)
         {
-            room = width > 0f ? Mathf.Max(1f, width - EditorStyles.toolbar.padding.horizontal) : 0f;
+            room = RoomIn(width);
             if (Event.current.type == EventType.Layout) Settle(widths, room, starts);
             part = 0;
             known = 0f;
+            NowDrawn(this);
             BeginRow();
         }
+
+        static float RoomIn(float width) => width > 0f ? Mathf.Max(1f, width - EditorStyles.toolbar.padding.horizontal) : 0f;
+
+        static void NowDrawn(UiToolbarRows rows) => drawn = rows;
+
+        /// <summary>
+        /// How many rows the toolbar takes in a place <paramref name="width"/> px wide: asked before <see cref="Begin"/> by
+        /// one that stands in an area of its own, whose height is given before anything is drawn in it.
+        /// </summary>
+        internal int RowsIn(float width)
+        {
+            if (Event.current.type == EventType.Layout) Settle(widths, RoomIn(width), starts);
+            int rows = 1;
+            foreach (bool start in starts)
+                if (start) rows++;
+            return rows;
+        }
+
+        /// <summary><see cref="Next"/> of the toolbar being drawn, for what a tab adds to it; nothing outside of one.</summary>
+        internal static void NextPart() => drawn?.Next();
 
         void BeginRow()
         {
@@ -149,6 +172,7 @@ namespace SashaRX.UnityMeshLab
         {
             Measure();
             EndRow();
+            NowDrawn(null);
             if (Event.current.type != EventType.Repaint) return false;
             if (widths.Count > part + 1) widths.RemoveRange(part + 1, widths.Count - part - 1);
             Settle(widths, room, wanted);

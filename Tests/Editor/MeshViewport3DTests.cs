@@ -74,6 +74,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Less(resized.x, initial.x); Assert.GreaterOrEqual(resized.y, 120);
         }
 
+        // The canvas is 200 px wide at the least with the guide open: the way to the other view is there all the same.
+        [TestCase(100f)]
+        [TestCase(198f)]
+        [TestCase(700f)]
+        public void TheViewSwitchFitsANarrowCanvas(float width)
+        {
+            var canvas = new Rect(40f, 20f, width, 400f);
+            Assert.IsTrue(UvToolHub.CanvasModeSwitchFits(canvas));
+            var place = UvToolHub.CanvasModeSwitchRect(canvas);
+            Assert.GreaterOrEqual(place.xMin, canvas.xMin);
+            Assert.LessOrEqual(place.xMax, canvas.xMax);
+            Assert.LessOrEqual(place.width, 180f);
+        }
+
         [Test]
         public void TheRightColumnGivesWayBeforeTheCanvasDoes()
         {

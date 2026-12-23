@@ -110,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         internal static UvToolHub OpenWithTool(string toolId)
         {
             var w = GetWindow<UvToolHub>(WindowTitle);
-            w.minSize = new Vector2(800, 500);
+            w.KeepLeastSize();
             w.pendingToolId = toolId;
             if (w.tools != null && w.tools.Count > 0)
                 w.SelectToolById(toolId);
@@ -599,7 +599,7 @@ namespace SashaRX.UnityMeshLab
             }
             float slotTop = columnTop, slotHeight = Mathf.Max(0f, columnHeight);
 
-            float barHeight = Mathf.Min(slotHeight, Mathf.Max(EditorStyles.toolbar.fixedHeight, EditorGUIUtility.singleLineHeight));
+            float barHeight = Mathf.Min(slotHeight, StatusBarHeight(canvasW));
             GUILayout.BeginArea(new Rect(0f, slotTop, canvasW, slotHeight - barHeight));
             EditorGUILayout.BeginVertical(GUILayout.Width(canvasW), GUILayout.ExpandHeight(true));
             if (canvas3D || UseGeometry2D)
@@ -608,9 +608,8 @@ namespace SashaRX.UnityMeshLab
             }
             else
             {
-                // The canvas area always fills the column (the canvas itself draws only a
-                // help box when it has nothing to show), so the switch has a place in every
-                // state. Its click is taken before the canvas (spot mode eats mouse-downs)
+                // The canvas area always fills the column (with nothing to show the canvas says
+                // so on its own ground), so the switch has a place in every state. Its click is taken before the canvas (spot mode eats mouse-downs)
                 // and it paints after the canvas blit.
                 HandleCanvasModeSwitchInput(canvasArea);
                 HandleCanvasModeKey(canvasArea);
@@ -625,7 +624,7 @@ namespace SashaRX.UnityMeshLab
             EditorGUILayout.EndVertical();
             GUILayout.EndArea();
             GUILayout.BeginArea(new Rect(0f, slotTop + slotHeight - barHeight, canvasW, barHeight));
-            using (UiHoldMeter.Part("status bar")) DrawStatusBar();
+            using (UiHoldMeter.Part("status bar")) DrawStatusBar(canvasW);
             GUILayout.EndArea();
 
             if (showGroupPanel && groupPanelW > 0f)
@@ -698,10 +697,10 @@ namespace SashaRX.UnityMeshLab
             float minimum = hasRight ? 560f : 340f;
             if (available < minimum) {
                 float scale = available / minimum;
-                return new Vector3(220 * scale, 120 * scale, hasRight ? 220 * scale : 0);
+                return new Vector3(220 * scale, 120 * scale, hasRight ? UiTheme.RightColumnMinWidth * scale : 0);
             }
-            left = Mathf.Clamp(left, 220, Mathf.Min(900, available - DraggedCanvasLeast - (hasRight ? 220 : 0)));
-            right = hasRight ? Mathf.Clamp(right, 220, Mathf.Max(220, Mathf.Min(700, available - left - canvasLeast))) : 0;
+            left = Mathf.Clamp(left, 220, Mathf.Min(900, available - DraggedCanvasLeast - (hasRight ? UiTheme.RightColumnMinWidth : 0)));
+            right = hasRight ? Mathf.Clamp(right, UiTheme.RightColumnMinWidth, Mathf.Max(UiTheme.RightColumnMinWidth, Mathf.Min(700, available - left - canvasLeast))) : 0;
             return new Vector3(left, available - left - right, right);
         }
 
@@ -710,7 +709,7 @@ namespace SashaRX.UnityMeshLab
             float available = width - SplitterWidth(width, hasRight) * (hasRight ? 2 : 1);
             // Growing the right panel must also be able to shrink an overwide
             // left panel, rather than leaving the right splitter stuck at its minimum.
-            float left = right ? Mathf.Min(columns.x, available - DraggedCanvasLeast - Mathf.Clamp(requested, 220, 700)) : requested;
+            float left = right ? Mathf.Min(columns.x, available - DraggedCanvasLeast - Mathf.Clamp(requested, UiTheme.RightColumnMinWidth, 700)) : requested;
             return ResolveColumnWidths(width, left, right ? requested : columns.z, hasRight, DraggedCanvasLeast);
         }
 
@@ -1073,9 +1072,13 @@ namespace SashaRX.UnityMeshLab
             EditorGUI.DrawRect(new Rect(rect.x, rect.yMax - 1, rect.width, 1), outline);
         }
 
-        /// <summary>The UV | 3D switch, floating at the bottom centre of the canvas.</summary>
-        static Rect CanvasModeSwitchRect(Rect canvasRect) => new Rect(canvasRect.center.x - 90f, canvasRect.yMax - 32f, 180f, 24f);
-        static bool CanvasModeSwitchFits(Rect canvasRect) => canvasRect.width >= 200f && canvasRect.height >= 60f;
+        /// <summary>The UV | 3D switch, floating at the bottom centre of the canvas; a narrow canvas has a narrower one.</summary>
+        internal static Rect CanvasModeSwitchRect(Rect canvasRect)
+        {
+            float width = Mathf.Min(180f, canvasRect.width - 16f);
+            return new Rect(canvasRect.center.x - width * .5f, canvasRect.yMax - 32f, width, 24f);
+        }
+        internal static bool CanvasModeSwitchFits(Rect canvasRect) => canvasRect.width >= 100f && canvasRect.height >= 60f;
         static readonly string[] CanvasModeLabels = { "UV", "3D" };
         static readonly string[] CanvasModeTooltips = {
             "Show the UV layout of the model (Tab over the canvas switches the view).",
@@ -1115,9 +1118,17 @@ namespace SashaRX.UnityMeshLab
                 GUI.Label(half, UiContent.Temp("", CanvasModeTooltips[i]));
                 UiLandmarks.Mark(CanvasModeLabels[i], CanvasModeTooltips[i], half);
             }
-            if (Event.current.type == EventType.Repaint)
-                GUI.Label(new Rect(rect.xMax + 6, rect.y + 4, 60, 16), "Tab key", new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
+            if (Event.current.type != EventType.Repaint) return;
+            // On a ground of its own, or the lines of the layout run through the words; left out where they do not fit.
+            var hint = new Rect(rect.xMax, rect.y, CanvasModeHintWidth, rect.height);
+            if (hint.xMax > canvasRect.xMax) return;
+            EditorGUI.DrawRect(hint, SegmentTrack);
+            GUI.Label(new Rect(hint.x + 6f, hint.y + 4f, hint.width - 6f, 16f), "Tab key",
+                new GUIStyle(EditorStyles.miniLabel) { normal = { textColor = new Color(0.6f, 0.62f, 0.66f) } });
         }
+
+        // "Tab key", beside the switch.
+        const float CanvasModeHintWidth = 56f;
 
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
         // window does not jump as meshes are ticked and unticked.
@@ -1163,6 +1174,7 @@ namespace SashaRX.UnityMeshLab
                     OnPreviewChannelChanged(next - MeshViewport3D.Shading.UV0);
                 Repaint();
             }
+            inspectionRows.Next();
             inspectMesh = UiToolbar.Toggle(inspectMesh, "Inspect", "List what a mesh holds: its size, channels, submeshes and bounds. Ctrl+click a surface to choose the mesh.", 55f);
             inspectionRows.Next();
             DrawUvQualityButton();

@@ -61,12 +61,14 @@ namespace SashaRX.UnityMeshLab
             var next = (Element)EditorGUILayout.EnumPopup(Mode, EditorStyles.toolbarPopup, GUILayout.Width(85));
             UiLandmarks.MarkLast("Pick", "Choose polygons, edges or vertices to point at in the canvas: what is under the pointer is lit and its numbers are told.");
             if (next != Mode) { Mode = next; hover = selected = default; }
+            rows.Next();
             ShowHoles = UiToolbar.Toggle(ShowHoles, "Holes", "Outline the holes: open borders of the surface. UV seams are not counted.", 48f);
             viewport.XRay = UiToolbar.Toggle(viewport.XRay, "X-ray", "Show highlighted polygons, edges and vertices through the model.", 48f);
             rows.Next();
             GUILayout.Label(new GUIContent("Opacity", "Make the surface see-through, to look at what is inside or behind."), EditorStyles.miniLabel, GUILayout.Width(44));
             UiLandmarks.MarkLast("Opacity", "Make the surface see-through, to look at what is inside or behind.", 74f);
             viewport.SurfaceOpacity = GUILayout.HorizontalSlider(viewport.SurfaceOpacity, .05f, 1f, GUILayout.Width(70));
+            rows.Next();
             if (UiToolbar.Button("Solid", "Make the surface opaque again.", 40f)) viewport.SurfaceOpacity = 1;
             if (UiToolbar.Button("Clear", "Let go of what is picked.", 40f)) { selected = hover = default; selectedRim = -1; }
             if (rows.End()) Repaint?.Invoke();
