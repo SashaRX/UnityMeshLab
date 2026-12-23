@@ -17,7 +17,9 @@
 // A model whose root already has a MeshCollider or a solid primitive collider (a second run, or one set
 // up by hand) keeps it as its main collider, with its surface read from its mesh's name as a
 // part's; no node is moved onto the root. The collision nodes it does not stand for (a node added to the model since)
-// get their colliders and surfaces on their nodes, as the ones that are not the main do.
+// get their colliders and surfaces on their nodes, as the ones that are not the main do. A MeshCollider on the root
+// whose mesh is gone (another export took it out of the FBX) collides with nothing: it is no main collider, and it is
+// removed once the model has its colliders.
 //
 // Each collider's object is given its surface through the surface binding (SurfaceBinding):
 // from the part's name, else its materials (a collision node's own, read before its renderer
@@ -123,11 +125,22 @@ namespace SashaRX.UnityMeshLab
             if (binding?.Unavailable != null)
                 report.Add(PrepareLevel.Unchanged, Subject(root, root), ComponentSurfaceBinding.Check, $"surfaces are not bound: {binding.Unavailable}");
             foreach (var source in sources) Prepare(context, report, apply, source, source == main);
+            RemoveEmpty(context, report, apply, root);
         }
 
-        // A MeshCollider, or a primitive that stops things (a trigger is no collider of the model's).
+        // A MeshCollider with a mesh, or a primitive that stops things (a trigger is no collider of the model's).
         static bool HasMainCollider(Transform root)
-            => root.TryGetComponent(out MeshCollider _) || Primitive(root) != null;
+            => root.GetComponents<MeshCollider>().Any(c => c.sharedMesh != null) || Primitive(root) != null;
+
+        // The root's MeshColliders whose mesh is gone. Last, when the root has its new collider: a component that needs one there keeps it.
+        static void RemoveEmpty(PrepareContext context, PrepareReport report, bool apply, Transform root)
+        {
+            foreach (var collider in root.GetComponents<MeshCollider>().Where(c => c.sharedMesh == null).ToList())
+            {
+                report.Add(PrepareLevel.Changed, Subject(root, root), Check, "a MeshCollider without a mesh removed: its mesh is gone from the model, so it collided with nothing");
+                if (apply) context.Destroy(collider);
+            }
+        }
 
         // The node's box, sphere or capsule that stops things.
         static Collider Primitive(Transform node)
@@ -139,14 +152,14 @@ namespace SashaRX.UnityMeshLab
         void KeepRootCollider(PrepareContext context, PrepareReport report, bool apply)
         {
             var root = context.Root.transform;
-            var colliders = root.GetComponents<MeshCollider>();
-            var owned = colliders.Select(c => c.sharedMesh).Where(m => m != null).ToList();
+            var colliders = root.GetComponents<MeshCollider>().Where(c => c.sharedMesh != null).ToList();
+            var owned = colliders.Select(c => c.sharedMesh).ToList();
             string mesh = owned.Count > 0 ? $" ('{owned[0].name}')" : "";
-            string kind = colliders.Length > 0 ? "MeshCollider" : Primitive(root).GetType().Name;
+            string kind = colliders.Count > 0 ? "MeshCollider" : Primitive(root).GetType().Name;
             report.Add(PrepareLevel.Unchanged, Subject(root, root), Check, $"the root already has a {kind}{mesh}: it stays the main collider");
             // A hull that went onto the root before hulls were made convex.
             foreach (var collider in colliders)
-                if (collider.sharedMesh != null && !collider.convex && IsHull(collider.sharedMesh.name) && !IsFlat(collider.sharedMesh))
+                if (!collider.convex && IsHull(collider.sharedMesh.name) && !IsFlat(collider.sharedMesh))
                     MakeConvex(context, report, apply, collider, Subject(root, root));
             bool bind = binding != null && binding.Unavailable == null;
             if (binding?.Unavailable != null)
@@ -162,6 +175,7 @@ namespace SashaRX.UnityMeshLab
             var others = CollisionSources(root.gameObject)
                 .Where(s => !owned.Any(m => m == s.mesh || near.Contains(s.node.gameObject) && (m.name == s.mesh?.name || m.name == s.node.name))).ToList();
             foreach (var source in others) Prepare(context, report, apply, source, false);
+            RemoveEmpty(context, report, apply, root);
         }
 
         // The collision nodes with a mesh, else one LOD level's render nodes; each with its volume.
