@@ -453,9 +453,29 @@ namespace SashaRX.UnityMeshLab.Tests
         [Test]
         public void ADoorwayWithNoLintelBetweenTwoRoomsIsADoor()
         {
+            var (scene, analysis) = DoorwayWithNoLintel("Area_B");
+            Assert.IsFalse(analysis.Leaks.Any(leak => leak.opening), "no opening to the outside");
+            Assert.AreEqual(1, analysis.Portals.Count, "one door between the rooms");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 3.1f), ProbeCellStates.Covered), "the doorway is under the wall");
+            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 3.1f), ProbeCellStates.Reachable));
+        }
+
+        // The same doorway with one room on both sides (the door to a room's own gallery) is no portal, which stands between two
+        // rooms: it stays the opening it was, and keeps its probes.
+        [Test]
+        public void ADoorwayWithNoLintelInsideOneRoomStaysAnOpening()
+        {
+            var (scene, analysis) = DoorwayWithNoLintel("Area_A");
+            Assert.IsTrue(analysis.Leaks.Any(leak => leak.opening), "the doorway is still an opening");
+            Assert.AreEqual(0, analysis.Portals.Count);
+            Assert.IsFalse(State(analysis, scene, new Vector3(2f, 1f, 3.1f), ProbeCellStates.Covered));
+        }
+
+        private static (ProbeTestGeometry scene, ProbeSpaceAnalysis analysis) DoorwayWithNoLintel(string second)
+        {
             var scene = new ProbeTestGeometry(Matrix4x4.identity);
             int a = scene.Source("Area_A", true, "ShellA", 4.4f, 3f);
-            int b = scene.Source("Area_B", true, "ShellB", 4.4f, 3f);
+            int b = scene.Source(second, true, "ShellB", 4.4f, 3f);
             scene.Box(new Vector3(-.2f, -.2f, -.2f), new Vector3(4.2f, 0f, 3.1f), a);
             scene.Box(new Vector3(-.2f, -.2f, 3.1f), new Vector3(4.2f, 0f, 6.4f), b);
             scene.Box(new Vector3(-.2f, 2.7f, -.2f), new Vector3(4.2f, 2.9f, 3f), a);
@@ -466,12 +486,9 @@ namespace SashaRX.UnityMeshLab.Tests
             scene.Box(new Vector3(0f, 0f, 6.2f), new Vector3(4f, 2.7f, 6.4f), b);
             scene.Box(new Vector3(0f, 0f, 3f), new Vector3(1.5f, 2.9f, 3.2f), a);
             scene.Box(new Vector3(2.4f, 0f, 3f), new Vector3(4f, 2.9f, 3.2f), a);
-            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", "Area_B" }, scene.WorldBounds(.3f),
-                ProbeSpaceSettings.Prone(), CancellationToken.None);
-            Assert.IsFalse(analysis.Leaks.Any(leak => leak.opening), "no opening to the outside");
-            Assert.AreEqual(1, analysis.Portals.Count, "one door between the rooms");
-            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 3.1f), ProbeCellStates.Covered), "the doorway is under the wall");
-            Assert.IsTrue(State(analysis, scene, new Vector3(2f, 1f, 3.1f), ProbeCellStates.Reachable));
+            var analysis = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A", second }.Distinct().ToArray(),
+                scene.WorldBounds(.3f), ProbeSpaceSettings.Prone(), CancellationToken.None);
+            return (scene, analysis);
         }
 
         // A window with no lintel has the open air at its outer end: its reveal stays open, and it is an opening to the outside.

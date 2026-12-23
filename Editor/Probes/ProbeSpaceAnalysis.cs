@@ -473,8 +473,10 @@ namespace SashaRX.UnityMeshLab
         // A doorway cut through a wall up to the ceiling has no lintel, and where each room's ceiling ends at its face of the wall
         // nothing covers the wall's thickness in the doorway: a strip of open sky a wall thick between two rooms. Each room's
         // flood stopped at it, so a door between two rooms was an opening to the outside for both and never a portal. A strip
-        // of air with no cover, no wider than WallGap, with covered air at both its ends along an axis of the grid is covered:
-        // the gap is the wall's, not the sky's. A window's reveal has the open air at one end and stays as it is.
+        // of air with no cover, no wider than WallGap, with covered air of two rooms at its ends along an axis of the grid is
+        // covered: the gap is the wall's, not the sky's. A window's reveal has the open air at one end and stays as it is, and
+        // so does a doorway with one room on both sides (the door to a room's own gallery): portals stand between rooms, and
+        // covered it would be neither a portal nor an opening.
         internal const float WallGap = .5f;
 
         private void CoverWallGaps(CancellationToken cancel)
@@ -502,7 +504,7 @@ namespace SashaRX.UnityMeshLab
                 int index = first + k * step;
                 if (Has(index, ProbeCellStates.Covered))
                 {
-                    if (run > 0 && k - run <= widest)
+                    if (run > 0 && k > run && k - run <= widest && BetweenRooms(first + (run - 1) * step, index))
                         for (int gap = run; gap < k; gap++)
                             gaps.Add(first + gap * step);
                     run = k + 1;
@@ -511,6 +513,9 @@ namespace SashaRX.UnityMeshLab
                     run = -1;
             }
         }
+
+        // The floors under two cells are of two different rooms.
+        private bool BetweenRooms(int a, int b) => ZoneBelow[a] >= 0 && ZoneBelow[b] >= 0 && ZoneBelow[a] != ZoneBelow[b];
 
         // A room that stands on the ground: a tent on the street's asphalt, a canopy's walls round a pavement, a garage whose slab
         // is filed with its props. Under its roof there is no architecture, so its air had no floor (NoFloor) and was neither
