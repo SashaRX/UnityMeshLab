@@ -10,7 +10,7 @@ changed held-out samples, thresholds, crashes, and incomplete metrics fail the c
 [CmdletBinding()]
 param(
     [string]$PackagePath = (Split-Path -Parent $PSScriptRoot),
-    [string]$BaselineRef = '154c2b2db5133aa8c8ae8ca8074a5b145e5dc31f',
+    [string]$BaselineRef = '6ee725273f47b0a0cf8bad5e85319a76ed40518b',
     [string]$UnityEditor = "$env:ProgramFiles\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe",
     [string]$ArtifactsPath = 'C:\UST',
     [ValidateRange(120, 14400)][int]$TimeoutSeconds = 7200
@@ -123,7 +123,7 @@ try {
         requiredUnity='6000.2.6f2'; baseline=$baseline; candidateHead=$head; candidateStatus=$status
         candidateTrackedPatchSha256=(Fingerprint $patch); sourceTrees=$sourceHashes; snapshotHashes=$snapshotHashes
         sharedStairHarness=$harness; runnerSha256=(Fingerprint $runner); templateSha256=(Fingerprint $template)
-        expectedStairCases=43; expectedFlightMetrics=39; baselineAssertionsMayFail=$true
+        expectedStairCases=44; expectedFlightMetrics=39; baselineAssertionsMayFail=$true
         metricKind='Physical geometry and tetrahedral interpolation; not baked irradiance'; gameProjectUsed=$false
     }) (Join-Path $run 'run-info.json')
     [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_LEVEL_PLAN', $null, 'Process')
@@ -144,11 +144,11 @@ try {
             $record['runnerError'] = $runError
             $runs[$label] = $record
             if ($label -ne 'A' -and $runError) { $reasons.Add("$label failed: $runError") }
-            if ($label -ne 'B-Probe' -and ($record.total -ne 43 -or $record.skipped -ne 0 -or $record.suiteErrors -ne 0)) {
-                $reasons.Add("$label did not execute all 43 requested stair cases without skips or suite errors.")
+            if ($label -ne 'B-Probe' -and ($record.total -ne 44 -or $record.skipped -ne 0 -or $record.suiteErrors -ne 0)) {
+                $reasons.Add("$label did not execute all 44 requested stair cases without skips or suite errors.")
             }
             if ($label -eq 'B-Probe') {
-                if ($record.passed -le 43) { $reasons.Add('The full Probe run must pass more tests than the 43-case staircase fixture alone.') }
+                if ($record.passed -le 44) { $reasons.Add('The full Probe run must pass more tests than the 44-case staircase fixture alone.') }
                 if ($runs.Contains('B')) {
                     $broadNames = @($record.cases | ForEach-Object { $_.name })
                     foreach ($test in $runs['B'].cases) {
@@ -179,7 +179,7 @@ try {
             }
         }
         if ($b.unity -cne '6000.2.6f2' -or [Math]::Abs($b.leakThreshold - 0.1) -gt 0.000001 -or
-            [Math]::Abs($b.heavyLeakThreshold - 0.5) -gt 0.000001 -or [Math]::Abs($b.cornerRadius - 0.9) -gt 0.000001) {
+            [Math]::Abs($b.heavyLeakThreshold - 0.25) -gt 0.000001 -or [Math]::Abs($b.cornerRadius - 0.9) -gt 0.000001) {
             $reasons.Add("$name has a wrong Unity version or changed acceptance thresholds.")
         }
         [ordered]@{

@@ -55,17 +55,6 @@ The tests make their own scenes under `Assets/MeshLabStructureIntegration_*` and
 
 ## The stair matrix
 
-**The script does not complete today.** `Tools~/run-probe-stair-tests.ps1` and the tests went apart when the repair
-limit went from 0.5 to 0.25 (pull request 991):
-
-- it demands 43 cases, and `ProbeDiagonalStairTests` has 44;
-- it demands a `heavyLeakThreshold` of 0.5 in the metrics, and the tests write 0.25;
-- its default baseline is older than the change. The tests check for 0.25 before they save, so run `A` writes none of
-  the 39 flight metrics. A baseline from after the change does not have this problem.
-
-So `validation.json` says `completed: false`, whatever the placement does. The metrics of `B` and the results of the
-tests are still written and can be read. The rest of this section describes the script as it is meant to work.
-
 A flight of stairs under its own slab, at an angle to the grid, is the hardest small case of a room: a probe over
 the slab lights the player under it. `ProbeDiagonalStairTests` (with `ProbeDiagonalStairFixture`) builds such
 flights at 25° to 65°, with three step heights, shifted against the grid, with two thicknesses of slab. Each case
@@ -83,8 +72,8 @@ pwsh -File .\Tools~\run-probe-stair-tests.ps1 `
   -ArtifactsPath 'C:\UST'
 ```
 
-`-BaselineRef` must be in the local repository; the script fetches nothing. Its default is the commit before the
-stair fix. Three runs:
+`-BaselineRef` must be in the local repository; the script fetches nothing. Its default is the commit that
+set the present limits (pull request 991). Three runs:
 
 | Run | Code | Tests |
 |---|---|---|
@@ -101,7 +90,7 @@ Read the results in `C:\UST\t-<id>\`:
 The script holds its numbers as constants, and a change of the tests has to be made there too, or the comparison never
 completes:
 
-- the number of stair cases: `expectedStairCases` and the checks for 43;
+- the number of stair cases: `expectedStairCases` and the checks for 44;
 - the number of flights that write metrics: `expectedFlightMetrics` and the checks for 39. A case that calls
   `CheckFlight` changes this number as well as the first one.
 
