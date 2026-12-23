@@ -1398,9 +1398,10 @@ namespace SashaRX.UnityMeshLab
             }
             foreach (var (split, r) in splitSources)
             {
+                var read = new SplitRead(r, options);
                 foreach (var part in split.parts)
                 {
-                    WriteSplitPart(scene, split, part, r, options, log);
+                    WriteSplitPart(scene, split, part, read, options, log);
                     yield return Met();
                 }
                 RemoveSplitSource(split, r, options, log);
@@ -1724,12 +1725,13 @@ namespace SashaRX.UnityMeshLab
         // Each part a node with its mesh and the source's material of its submesh (or the part
         // renderer's own), beside the source or under it; then the source's mesh leaves the file,
         // and the source node with it unless it holds the parts or children of its own.
-        static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, Reference r, Options options, List<string> log)
+        static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, SplitRead read, Options options, List<string> log)
         {
+            var r = read.source;
             int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
             int[] slots = slot >= 0 ? new[] { 0 } : null;
             // An untouched part takes the source's polygons of its material as the file has them.
-            var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, r, slot, 0, options) : null;
+            var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, read, slot, 0, options) : null;
             string how = "copied as they are";
             if (mesh == null)
             {
@@ -1774,14 +1776,43 @@ namespace SashaRX.UnityMeshLab
 
         // A split part's polygons: the source mesh's of the part's material slot, on the part
         // node's own slot.
-        static FbxMesh ExactSplitPart(FbxScene scene, FbxStructurePlan.SplitPart part, Reference r, int slot, int partSlot, Options options)
+        static FbxMesh ExactSplitPart(FbxScene scene, FbxStructurePlan.SplitPart part, SplitRead read, int slot, int partSlot, Options options)
         {
-            var piece = new FbxPolygonCopy.Piece
+            using var shared = read.Share();
+            return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { read.PieceOf(slot) }, partSlot, part.mesh, read.source, options);
+        }
+
+        // What the parts of one split take from the mesh they were in, read once for all of them: its topology and
+        // layers, its polygons' materials and Unity's cut of its n-gons are each a walk over the whole mesh, and a
+        // split makes a part per material. Used while the source mesh stands in the file as it was.
+        sealed class SplitRead
+        {
+            internal readonly Reference source;
+            readonly Options options;
+            readonly FbxPolygonCopy.KeptReads reads = new FbxPolygonCopy.KeptReads();
+            int[] materials;
+            List<string> uvNames;
+            Func<int, IReadOnlyList<int[]>> ngon;
+
+            internal SplitRead(Reference source, Options options)
             {
-                mesh = r.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(r.mesh, slot),
-                uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh),
-            };
-            return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { piece }, partSlot, part.mesh, r, options);
+                this.source = source;
+                this.options = options;
+            }
+
+            // Open around the building of one part: the parts are written a step each, and other work runs between them.
+            internal IDisposable Share() => reads.Share();
+
+            internal FbxPolygonCopy.Piece PieceOf(int slot)
+            {
+                if (materials == null)
+                {
+                    materials = FbxStructureEdit.PolygonMaterials(source.mesh);
+                    uvNames = options.uvSetNamesOf?.Invoke(source.mesh.GetName());
+                    ngon = options.ngonCut?.Invoke(source.mesh);
+                }
+                return new FbxPolygonCopy.Piece { mesh = source.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(materials, slot), uvNames = uvNames, ngon = ngon };
+            }
         }
 
         // A merge's polygons: the kept node's mesh as it is, then each merged node's, placed in the
