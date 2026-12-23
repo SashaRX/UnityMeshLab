@@ -58,11 +58,10 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The part of the model under <paramref name="root"/> an object is a LOD of: its name without the LOD ending, within
-        /// the nearest prefab instance or LODGroup above it (two placed models may each have a Body). Compared by
-        /// <see cref="SamePart"/>.
+        /// the model or LODGroup it is placed in (two placed models may each have a Body). Compared by <see cref="SamePart"/>.
         /// </summary>
         internal static (Transform owner, string name) PartOf(Transform t, Transform root) =>
-            (OwnerAbove(t, root), MeshNaming.GroupKey(t.name) ?? "");
+            (OwnerOf(t, root), MeshNaming.GroupKey(t.name) ?? "");
 
         internal static readonly IEqualityComparer<(Transform owner, string name)> SamePart = new OwnerNameComparer();
 
@@ -363,16 +362,15 @@ namespace SashaRX.UnityMeshLab
             var groupIsChain = new HashSet<LODGroup>(nestedGroup.Where(kv => !IsLodNamed(kv.Key, root)).Select(kv => kv.Value));
 
             var chains = new List<SortedDictionary<int, List<Renderer>>>();
-            // By name within its owner (OwnerOf): two prefab instances' Body_LOD0 are two chains, while a model's
-            // level containers (LOD0/Body_LOD0, LOD1/Body_LOD1) still make one.
+            // By part (PartOf): two prefab instances' Body_LOD0 are two chains, while a model's level containers
+            // (LOD0/Body_LOD0, LOD1/Body_LOD1) and its LODs placed as models of their own still make one.
             var chainByName = new Dictionary<(Transform, string), SortedDictionary<int, List<Renderer>>>(SamePart);
             var chainByGroup = new Dictionary<LODGroup, SortedDictionary<int, List<Renderer>>>();
             noLods = new List<Renderer>();
             foreach (var r in renderers)
             {
-                string key = MeshNaming.GroupKey(r.gameObject.name);
                 nestedGroup.TryGetValue(r, out var g);
-                var byName = (OwnerOf(r.transform, root.transform), key);
+                var byName = PartOf(r.transform, root.transform);
                 if (groupIsChain.Contains(g))
                     AddAt(ChainOf(chains, chainByGroup, g), nestedLevels[r], r); // the replaced group's own levels
                 else if (IsLodNamed(r, root))
@@ -382,7 +380,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else if (r.transform != root.transform && nestedLevels.TryGetValue(r, out var at))
                     AddAt(ChainOf(chains, chainByGroup, g), at, r);
-                else if (r.transform == root.transform || named.Contains((r.transform.parent, key)))
+                else if (r.transform == root.transform || named.Contains((r.transform.parent, byName.name)))
                     Add(ChainOf(chains, chainByName, byName), 0, r);
                 else
                     noLods.Add(r);
@@ -407,16 +405,23 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The object a renderer's LOD chain belongs to: the nearest prefab instance root or LODGroup from its own
-        // object up to, not including, the root (a model of its own under the root), else the root.
-        static Transform OwnerOf(Transform t, Transform root) => t != root && IsOwner(t) ? t : OwnerAbove(t, root);
-
-        // The same, looked for from its parent up: LODs placed side by side as models of their own have one owner.
-        static Transform OwnerAbove(Transform t, Transform root)
+        // object up to, not including, the root (a model of its own under the root), else the root. A placed model
+        // that is one LOD alone (Crate_LOD1.fbx beside Crate_LOD0.fbx) belongs to what is above it, with the others.
+        static Transform OwnerOf(Transform t, Transform root)
         {
             if (t == root) return root;
+            if (IsOwner(t) && (t.GetComponent<LODGroup>() != null || HoldsItsLods(t))) return t;
             for (var p = t.parent; p != null && p != root; p = p.parent)
                 if (IsOwner(p)) return p;
             return root;
+        }
+
+        // A mesh with further LODs of its name below it: Body_LOD0 with Body_LOD1 as its child.
+        static bool HoldsItsLods(Transform t)
+        {
+            string name = MeshNaming.GroupKey(t.name);
+            return t.GetComponentsInChildren<Renderer>(true).Any(r => r.transform != t && MeshNaming.LodIndex(r.name) >= 0
+                && string.Equals(MeshNaming.GroupKey(r.name), name, StringComparison.OrdinalIgnoreCase));
         }
 
         static bool IsOwner(Transform t) => PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) || t.GetComponent<LODGroup>() != null;
