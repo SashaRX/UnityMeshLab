@@ -22,7 +22,10 @@ namespace SashaRX.UnityMeshLab
         static bool CreateAsset_Validate() => DebugUi.Enabled;
 
         [MenuItem(CreateMenuPath, priority = 600)]
-        static void CreateAsset()
+        static void CreateFromMenu() => CreateAsset();
+
+        /// <summary>A new suite with the default matrix, in the folder selected in the Project window; it is selected there.</summary>
+        internal static TestSuiteAsset CreateAsset()
         {
             var asset = CreateInstance<TestSuiteAsset>();
             // Resolve target folder: selected Project-window folder, or the
@@ -40,6 +43,7 @@ namespace SashaRX.UnityMeshLab
             AssetDatabase.SaveAssets();
             EditorUtility.FocusProjectWindow();
             Selection.activeObject = asset;
+            return asset;
         }
 
 

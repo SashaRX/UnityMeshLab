@@ -187,9 +187,9 @@ sort is free.
 
 For cross-model regression coverage — running the full sweep matrix on
 every case in the suite without manually switching FBXes — use **Run
-Multi-Case (N × M)**. Located in the *Diagnostics* tab, right of the
-single-model **Run Sweep** button. `N` is the number of `cases`, `M` is
-the cell count.
+Benchmark on the Suite's Models (N)** in the *Diagnostics* tab. `N` is the
+number of `cases`. It runs on a context of its own: the model in Mesh Lab and
+what is not saved on it stay.
 
 For each case the runner:
 
@@ -243,9 +243,9 @@ resetBetweenRuns              = true
 Per-cell label encodes every axis so the recovery regex can reconstruct
 CellConfigs from filenames: `sweep_res{R}_pad{S}_bdr{B}_arap{A}_stretch{T}_os{O}_sym{legacy|adaptive}`.
 
-In the *Diagnostics* tab (Show Debug UI on), assign the asset to the **Sweep suite**
-field; the neighbouring **Run Sweep (N)** button iterates the cartesian
-product (N = product of array lengths). Each cell:
+In the *Diagnostics* tab (Show Debug UI on), assign the asset to the **Test suite**
+field (**New Suite** makes one); **Run Sweep on the Model in Mesh Lab (N)** iterates
+the cartesian product (N = product of array lengths). Each cell:
 
 1. Sets `ctx.AtlasResolution` / `ShellPaddingPx` / `BorderPaddingPx`.
 2. Calls `ResetWorkingCopies()` (no sidecar delete, no FBX reimport — just
@@ -263,7 +263,8 @@ product (N = product of array lengths). Each cell:
    indices.
 
 Original atlas/padding values are restored when the sweep finishes or is
-cancelled. A progress bar with **Cancel** is shown during the sweep.
+cancelled. The sweep goes on when the tab is left; its progress and **Cancel** are
+at the bottom of the window.
 
 Concatenate the output for analysis:
 
@@ -277,10 +278,10 @@ Before running a sweep, export the source-FBX characterization so the sweep
 numbers can be interpreted against each model's baseline.
 
 Menus:
-- `Mesh Lab → Export FBX Metrics (Selected Assets)` — select one or more
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Project Selection)` — select one or more
   `.fbx` assets in the Project window, then run. Scans every LODGroup /
   Renderer inside each FBX.
-- `Mesh Lab → Export FBX Metrics (Scene LODGroup)` — select any GameObject
+- `Tools → Mesh Lab → Diagnostics → Export FBX Metrics (Hierarchy Selection)` — select any GameObject
   under a LODGroup in the Hierarchy, then run. Scans that LODGroup only.
 
 Output goes to `<projectRoot>/BenchmarkReports/FbxMetrics_{ts}/`:

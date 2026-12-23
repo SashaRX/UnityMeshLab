@@ -1,200 +1,348 @@
-// DiagnosticsTool.cs — the Diagnostics tab: parameter sweep and multi-model benchmark
-// (run through the shared UV workflow library), report rebuild, log filters, the
-// hierarchical probe and the FBX metrics export. Shown only with Project Settings ▸
-// Mesh Lab ▸ Developer ▸ Show Debug UI; the production tabs stay clean.
+// DiagnosticsTool.cs — the Diagnostics tab: a UV2 run captured for the developer and replayed, the parameter sweep and
+// the benchmark over a suite's models (run through the shared UV workflow library), reports on models, log filters.
+// Shown only with Project Settings ▸ Mesh Lab ▸ Developer ▸ Show Debug UI; the production tabs stay clean.
+//
+// A sweep runs on the model shown and a benchmark on models of its own (BenchmarkStage). Both go on when the tab is
+// left, as the work of every tab does. What the last capture, sweep or report came to stands under its buttons with
+// the file it wrote (DiagnosticResults), whether it was started here or from the menu.
 using System;
-using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
     [MeshLabTool("diagnostics", MeshLabLibraries.Bench, MeshLabLibraries.Assets)]
-    public sealed class DiagnosticsTool : IUvTool, IUvToolDebugOnly, IUvToolBusy
+    internal sealed class DiagnosticsTool : MeshLabTab, IUvToolDebugOnly, IUvToolSave
     {
-        UvToolContext ctx;
-        // The sweep or benchmark in flight: the model stays while it runs (the hub asks Busy before a selection
-        // refresh), and what waits for its end runs when it is over.
-        UiJob benchJob;
-        readonly List<Action> whenIdle = new List<Action>();
+        [Serializable]
+        sealed class Preferences
+        {
+            public string suite = "";
+        }
+
+        const string NoModel = "Select a model in the Hierarchy.";
+        const string NoLodGroup = "Select a model with a LOD group in the Hierarchy.";
+        const string NoSuite = "Choose a test suite, or make one with New Suite.";
+        // The page of a sweep's or a benchmark's folder that compares its runs.
+        const string ResultPage = "index.html";
+
         UvTransferWorkflow workflow;
         UvCanvasView workflowCanvas;
+        // The sweep in flight works on the shown model's meshes; a benchmark does not.
+        bool sweeping, modelChanged;
 
-        TestSuiteAsset sweepSuite;
-        bool foldBench = true, foldLogFilters = true, foldReports = true;
+        TestSuiteAsset suite;
+        bool preferencesRead;
+        readonly LastTransferCapture lastCapture = new LastTransferCapture();
+        // What the two FBX metrics buttons would take, looked at when the selection changes.
+        string hierarchyModel;
+        int projectFbx;
 
-        public string ToolName => "Diagnostics";
-        public string ToolId => "diagnostics";
-        public int ToolOrder => 90;
-        public Action RequestRepaint { get; set; }
+        public override string ToolName => "Diagnostics";
+        public override string ToolId => "diagnostics";
+        public override int ToolOrder => 90;
 
-        public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
+        string IUvToolSave.SaveNote => "This tab changes nothing in the model. A save writes what the other tabs changed in it.";
+        string IUvToolSave.SaveBlockedBy => null;
+
+        // ── The tab shown, left and closed ──
+
+        protected override void OnActivated()
         {
-            this.ctx = ctx;
+            if (!preferencesRead)
+            {
+                preferencesRead = true;
+                string path = AssetDatabase.GUIDToAssetPath(LoadPreferences<Preferences>().suite);
+                if (!string.IsNullOrEmpty(path)) suite = AssetDatabase.LoadAssetAtPath<TestSuiteAsset>(path);
+            }
+            DiagnosticResults.Changed -= Repaint;
+            DiagnosticResults.Changed += Repaint;
+            Selection.selectionChanged -= OnSelectionChanged;
+            Selection.selectionChanged += OnSelectionChanged;
+            OnSelectionChanged();
+            // A sweep that went on behind another tab still runs on it.
+            if (workflow != null) return;
             workflowCanvas = new UvCanvasView();
             workflowCanvas.Init();
-            workflow = new UvTransferWorkflow { RequestRepaint = RequestRepaint };
-            workflow.OnActivate(ctx, workflowCanvas);
+            workflow = new UvTransferWorkflow { RequestRepaint = Repaint };
+            workflow.OnActivate(Context, workflowCanvas);
         }
-        public void OnDeactivate()
+
+        protected override void OnDeactivating()
         {
-            var shownWorkflow = workflow;
-            var shownCanvas = workflowCanvas;
-            workflow = null; workflowCanvas = null;
-            void Release()
+            StopListening();
+            if (!Busy) ReleaseWorkflow();
+            else WhenIdle(() => { if (!IsActive) ReleaseWorkflow(); });
+        }
+
+        protected override void OnClosing()
+        {
+            StopListening();
+            WhenIdle(ReleaseWorkflow);
+        }
+
+        void StopListening()
+        {
+            DiagnosticResults.Changed -= Repaint;
+            Selection.selectionChanged -= OnSelectionChanged;
+        }
+
+        void ReleaseWorkflow()
+        {
+            workflow?.OnDeactivate();
+            workflowCanvas?.Cleanup();
+            workflow = null;
+            workflowCanvas = null;
+        }
+
+        public override void OnRefresh()
+        {
+            if (!sweeping)
             {
-                shownWorkflow?.OnDeactivate();
-                shownCanvas?.Cleanup();
+                workflow?.OnRefresh();
+                return;
             }
-            // A sweep or benchmark runs on the workflow: it is stopped, and the workflow goes once it has.
-            if (benchJob != null)
-            {
-                benchJob.Cancel();
-                whenIdle.Add(Release);
-            }
-            else Release();
+            // Its meshes are about to go: the runs left would be of another model.
+            if (modelChanged) return;
+            modelChanged = true;
+            CancelJob();
+            WhenIdle(() => workflow?.OnRefresh());
         }
 
-        bool IUvToolBusy.Busy => benchJob != null;
-
-        void IUvToolBusy.WhenIdle(Action action)
+        void OnSelectionChanged()
         {
-            if (benchJob != null) whenIdle.Add(action);
-            else action();
+            var group = Selection.activeGameObject ? Selection.activeGameObject.GetComponentInParent<LODGroup>() : null;
+            hierarchyModel = group && !EditorUtility.IsPersistent(group) ? group.name : null;
+            projectFbx = FbxMetricsExporter.SelectedFbx().Count;
+            Repaint();
         }
 
-        void Run(UiJob job)
-        {
-            if (job == null) return;
-            job.Then((outcome, error) =>
-            {
-                if (benchJob == job) benchJob = null;
-                if (outcome == UiJobOutcome.Failed && error != null)
-                    UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] {job.Title} failed: {error.Message}");
-                var waiting = whenIdle.ToArray();
-                whenIdle.Clear();
-                foreach (var action in waiting) action();
-                RequestRepaint?.Invoke();
-            });
-            // Set first: a job that ends in its first step (Then already called) leaves it null again.
-            benchJob = job;
-            if (!job.Start() && benchJob == job) benchJob = null;
-        }
-        public void OnRefresh() => workflow?.OnRefresh();
-        public void OnDrawToolbarExtra() { }
-        public void OnDrawStatusBar() { }
-        public void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) { }
-        public IEnumerable<UvCanvasView.FillModeEntry> GetFillModes() { yield break; }
-        public void OnSceneGUI(SceneView sv) { }
+        // ── Sidebar ──
 
-        public void OnDrawSidebar()
+        public override void OnDrawSidebar()
         {
             DebugUi.Banner();
-            EditorGUILayout.Space(6);
-            TransferDiagnosticCommands.Draw(ctx);
-            EditorGUILayout.Space(6);
-            DrawBench();
-            EditorGUILayout.Space(6);
-            DebugUi.LogFilters(ref foldLogFilters);
-            EditorGUILayout.Space(6);
-            DrawReports();
+            UiSection.Gap();
+            UiSection.Draw("Transfer capture", DrawCapture,
+                "A UV2 run written to files with everything that goes into it, so that the developer can run it again: send its folder with a report of a wrong result.");
+            UiSection.Gap();
+            UiSection.Draw("Sweep and benchmark", DrawBench,
+                "The UV2 pipeline run with many settings or on many models, to compare. Nothing is saved into a model.");
+            UiSection.Gap();
+            UiSection.Draw("Reports", DrawReports, "Measurements of models written to files under BenchmarkReports.");
+            UiSection.Gap();
+            UiSection.Draw("Log", DebugUi.LogFilters, "What Mesh Lab writes to the Console.");
+        }
+
+        void DrawCapture()
+        {
+            bool recording = Context.DiagnosticCapture != null;
+            // A manifest being written changes with every mesh: it is read once the run is over.
+            if (Event.current.type == EventType.Layout && !recording) lastCapture.Look(TransferCaseCapture.LastManifest, Repaint);
+            string busy = recording ? "Wait until the captured run is over." : JobBlockedBy;
+            string blocked = busy ?? (Context.MeshEntries.Count == 0 ? NoModel : null);
+
+            if (UiActions.Primary("Run UV2 Transfer and Capture It",
+                    "Runs UV2 Transfer on the model in Mesh Lab, with the settings of its tab, and writes a capture of the run.", blocked))
+                Later(RunCaptured);
+            using (new EditorGUI.DisabledScope(busy != null))
+                Context.CaptureNextTransfer = UiFields.Check("Capture the next UV2 run",
+                    "The next run of UV2 Transfer, started in its own tab, writes a capture. Off again once it has.", Context.CaptureNextTransfer);
+            if (UiActions.Button("Capture the Model As It Is Now",
+                    "Writes the model's meshes in memory to files. No run is in such a capture, so it cannot be replayed.", blockedBy: blocked))
+                Later(() => TransferDiagnosticCommands.CaptureCurrentSafe(Context));
+
+            UiSection.Gap();
+            UiStatus.Note(lastCapture.Words);
+            string replayBlocked = busy ?? lastCapture.BlockedBy;
+            if (UiActions.Button("Replay Last Capture (Twice)",
+                    "Runs the transfers of the last capture again, twice, and compares the lightmap UVs with the captured ones. The scene does not change.",
+                    blockedBy: replayBlocked))
+                Later(TransferDiagnosticCommands.ReplayLast);
+            if (UiActions.Button("Replay a Capture File…", "The same with a manifest.json you choose, from another project or computer.", blockedBy: busy))
+                Later(TransferDiagnosticCommands.ReplayFile);
+            if (UiActions.Button("Compare Transfer Methods on Last Capture",
+                    "Runs every way of transferring UV2 on the last capture and writes how good and how fast each one was.", blockedBy: replayBlocked))
+                Later(TransferBenchmarkCommands.LastCapture);
+            if (UiActions.Button("Compare Transfer Methods on Test Meshes", "The same on simple meshes made for it: needs no capture.", blockedBy: busy))
+                Later(TransferBenchmarkCommands.Synthetic);
+            DrawResult(DiagnosticGroup.Capture);
+        }
+
+        // The tab of UV2 Transfer is opened first: its workflow takes the model shown when it is.
+        static void RunCaptured()
+        {
+            UvToolHub.OpenWithTool("uv2_transfer");
+            TransferDiagnosticCommands.RunCapturedPipeline();
         }
 
         void DrawBench()
         {
-            foldBench = EditorGUILayout.Foldout(foldBench, "Parameter sweep & benchmark", true);
-            if (!foldBench) return;
-            IBenchmarkHost host = workflow;
-            if (host == null)
+            using (new EditorGUI.DisabledScope(Busy))
             {
-                EditorGUILayout.HelpBox("The UV transfer library is unavailable.", MessageType.Warning);
-                return;
+                var chosen = UiFields.Object("Test suite",
+                    "The settings to try and the models to try them on: an asset, edited in the Inspector.", suite, allowSceneObjects: false);
+                if (chosen != suite) ChooseSuite(chosen);
             }
-            sweepSuite = (TestSuiteAsset)EditorGUILayout.ObjectField("Sweep suite", sweepSuite, typeof(TestSuiteAsset), false);
-            int cells = 0;
-            string sweepError = null;
-            if (sweepSuite != null && sweepSuite.sweep != null && ctx != null)
-                SweepRunner.TryValidate(sweepSuite.sweep, ctx, host.SymmetrySplitMode, out cells, out sweepError);
-            if (!string.IsNullOrEmpty(sweepError))
-                EditorGUILayout.HelpBox(sweepError, MessageType.Error);
-            int caseCount = sweepSuite != null && sweepSuite.cases != null ? sweepSuite.cases.Count : 0;
-            if (ctx == null || ctx.LodGroup == null)
-                EditorGUILayout.HelpBox("Select a LODGroup for Run Sweep; Run Benchmark spawns the suite's own models.", MessageType.Info);
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                bool busy = UiJob.BusyReason != null;
-                using (new EditorGUI.DisabledScope(busy || sweepSuite == null || cells == 0 || ctx == null || ctx.LodGroup == null))
-                {
-                    if (GUILayout.Button($"Run Sweep ({cells})", GUILayout.Height(22)))
-                        Run(SweepRunner.Job(host, sweepSuite.sweep));
-                }
-                using (new EditorGUI.DisabledScope(busy || sweepSuite == null || caseCount == 0))
-                {
-                    if (GUILayout.Button(new GUIContent($"Run Benchmark ({caseCount} cases)",
-                            "Every TestSuiteAsset.cases[] model is spawned and every technique in suite.techniques " +
-                            "(legacyXatlasSweep, hierarchicalProbe, hierarchicalRepack, stageDSweep) runs on it. " +
-                            "Artefacts: BenchmarkReports/bench_<ts>/<idx>_<label>/{legacy,hier}/."), GUILayout.Height(22)))
-                        Run(BenchmarkRunner.Job(host, sweepSuite));
-                }
-                if (GUILayout.Button(new GUIContent("Rebuild Report",
-                        "Pick a BenchmarkReports/ folder and rebuild summary.csv / winner.json / index.html " +
-                        "from the per-cell CSVs already on disk. Use this after a mid-sweep Unity crash."), GUILayout.Height(22)))
-                    RebuildReport();
-            }
-        }
+            if (UiActions.Button("New Suite", "Makes a test suite in the folder selected in the Project window, with a matrix of 24 runs to start from.",
+                    blockedBy: JobBlockedBy))
+                Later(() => ChooseSuite(TestSuiteAsset.CreateAsset()));
 
-        static void RebuildReport()
-        {
-            string defaultDir = SweepRunner.ReportsRoot();
-            if (!System.IO.Directory.Exists(defaultDir))
-                defaultDir = System.IO.Directory.GetParent(defaultDir)?.FullName ?? defaultDir;
-            string picked = UiDialogs.OpenFolder("Pick BenchmarkReports/ folder to rebuild", defaultDir, "");
-            if (string.IsNullOrEmpty(picked)) return;
+            int runs = 0;
+            string invalid = null;
+            if (suite && suite.sweep != null)
+                SweepRunner.TryValidate(suite.sweep, Context, workflow.SymmetrySplitMode, out runs, out invalid);
+            UiStatus.Message(UiState.Error, invalid);
+            int cases = suite && suite.cases != null ? suite.cases.Count : 0;
 
-            string outDir;
-            try { outDir = BenchmarkRunner.RebuildReport(picked); }
-            catch (Exception ex)
-            {
-                UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Rebuild threw: {ex.Message}");
-                UiDialogs.Ask("Rebuild Sweep Report", $"Rebuild failed: {ex.Message}", "OK");
-                return;
-            }
-            if (string.IsNullOrEmpty(outDir))
-            {
-                UiDialogs.Ask("Rebuild Sweep Report",
-                    "No matching CSVs were found in:\n" + picked + "\n\nLook for files named *_sweep_resR_padS_bdrB_arapA_stretchT_*.csv.", "OK");
-                return;
-            }
-            UiDialogs.Ask("Rebuild Sweep Report",
-                "Recovery report written to:\n" + outDir + "\n\nOpen index.html in a browser for the per-run gallery.", "OK");
+            UiSection.Gap();
+            string blocked = JobBlockedBy ?? (!suite ? NoSuite : null);
+            if (UiActions.Button("Run Sweep on the Model in Mesh Lab" + (runs > 0 ? $" ({runs})" : ""),
+                    "Runs UV2 Transfer on the model once for each combination of the suite's settings and writes a page that compares them. " +
+                    "The settings are put back at the end; the last run's lightmap UVs stay on the model, not saved.",
+                    blockedBy: blocked ?? (invalid != null || runs == 0 ? "The suite has no valid settings to try." : !Context.LodGroup ? NoLodGroup : null)))
+                Later(RunSweep);
+            if (UiActions.Button("Run Benchmark on the Suite's Models" + (cases > 0 ? $" ({cases})" : ""),
+                    "Puts each model of the suite in the scene for a moment and runs every technique the suite names on it. " +
+                    "The model in Mesh Lab and the scene stay as they are.",
+                    blockedBy: blocked ?? (cases == 0 ? "Add models to the suite's Cases in the Inspector." : null)))
+                Later(RunBenchmark);
+            if (Busy)
+                UiStatus.Line(UiState.Running, "It goes on when you leave this tab. Its progress and Cancel are at the bottom of the window.");
+            if (UiActions.Button("Rebuild a Report…",
+                    "Makes the comparison page again from the files of a run that Unity did not live to finish.", blockedBy: JobBlockedBy))
+                Later(RebuildReport);
+            DrawResult(DiagnosticGroup.Bench);
         }
 
         void DrawReports()
         {
-            foldReports = EditorGUILayout.Foldout(foldReports, "Reports", true);
-            if (!foldReports) return;
-            using (new EditorGUI.DisabledScope(ctx == null || ctx.LodGroup == null))
-            {
-                if (GUILayout.Button(new GUIContent("Hierarchical probe (current LODGroup)",
-                        "Per-face stay/promote classification of every fine-LOD face against the deepest LOD; hier_probe.csv under BenchmarkReports/."), GUILayout.Height(22)))
-                {
-                    try
-                    {
-                        string path = HierarchicalDiag.ProbeLodGroup(ctx.LodGroup);
-                        UvtLog.Info(UvtLog.Category.Benchmark, "[Probe] " + path);
-                    }
-                    catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, "[Probe] " + ex.Message); }
-                }
-            }
-            if (GUILayout.Button(new GUIContent("Export FBX metrics (scene LODGroup)", "Source-FBX characterization + UV snapshot PNGs for the selected LODGroup."), GUILayout.Height(22)))
-                FbxMetricsExporter.ExportForSceneLodGroup();
-            if (GUILayout.Button(new GUIContent("Export FBX metrics (selected assets)", "The same for every .fbx selected in the Project window."), GUILayout.Height(22)))
-                FbxMetricsExporter.ExportForSelection();
+            int levels = Context.LodCount;
+            if (UiActions.Button("Probe the LODs of the Model in Mesh Lab",
+                    "For each face of the detailed LODs: the place on the simplest LOD it would take its lightmap UV from, and how well it fits.",
+                    blockedBy: JobBlockedBy ?? (!Context.LodGroup ? NoLodGroup : levels < 2 ? "The model needs two LODs or more." : null)))
+                Later(() => HierarchicalDiag.ProbeAndTell(Context.LodGroup));
+            if (UiActions.Button("Export FBX Metrics of the Hierarchy Selection",
+                    hierarchyModel == null ? "Numbers and UV pictures of each mesh of a LOD group."
+                        : "Numbers and UV pictures of each mesh of " + hierarchyModel + ".",
+                    blockedBy: JobBlockedBy ?? (hierarchyModel == null ? "Select an object of a LOD group in the Hierarchy." : null)))
+                Later(FbxMetricsExporter.ExportForSceneLodGroup);
+            if (UiActions.Button("Export FBX Metrics of the Project Selection" + (projectFbx > 0 ? $" ({projectFbx})" : ""),
+                    "Numbers and UV pictures of each mesh of the FBX files selected in the Project window.",
+                    blockedBy: JobBlockedBy ?? (projectFbx == 0 ? "Select FBX files in the Project window." : null)))
+                Later(FbxMetricsExporter.ExportForSelection);
             string reports = SweepRunner.ReportsRoot();
-            using (new EditorGUI.DisabledScope(!System.IO.Directory.Exists(reports)))
+            if (UiActions.Button("Open the Reports Folder", "BenchmarkReports beside Assets: every capture, sweep, benchmark and report.",
+                    blockedBy: Directory.Exists(reports) ? null : "There are no reports yet."))
+                EditorUtility.RevealInFinder(reports);
+            DrawResult(DiagnosticGroup.Reports);
+        }
+
+        static void DrawResult(DiagnosticGroup group)
+        {
+            if (!DiagnosticResults.TryGet(group, out var result)) return;
+            UiSection.Gap();
+            UiStatus.Line(result.state, result.time.ToShortTimeString() + "  " + result.words, result.path);
+            if (string.IsNullOrEmpty(result.path)) return;
+            if (UiActions.Button("Show File", "Opens the folder with the result: " + result.path)) Reveal(result.path);
+        }
+
+        // A result deleted since is said, not shown as the folder above it.
+        static void Reveal(string path)
+        {
+            if (File.Exists(path) || Directory.Exists(path)) EditorUtility.RevealInFinder(path);
+            else UvtLog.Warn(UvtLog.Category.Benchmark, "The result is no longer there: " + path);
+        }
+
+        // ── Sweep and benchmark ──
+
+        void ChooseSuite(TestSuiteAsset chosen)
+        {
+            suite = chosen;
+            SavePreferences(new Preferences { suite = chosen ? AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(chosen)) : "" });
+            Repaint();
+        }
+
+        void RunSweep()
+        {
+            if (workflow == null || !suite) return;
+            string folder = SweepRunner.NewFolder();
+            int done = 0;
+            SweepRunner.TryValidate(suite.sweep, Context, workflow.SymmetrySplitMode, out int runs, out _);
+            var job = SweepRunner.Job(workflow, suite.sweep, folder, completed => done = completed);
+            if (job == null) return;
+            modelChanged = false;
+            job.Then((outcome, error) =>
             {
-                if (GUILayout.Button("Open BenchmarkReports folder", GUILayout.Height(22)))
-                    EditorUtility.RevealInFinder(reports);
+                sweeping = false;
+                string count = DiagnosticResults.Count(done, runs, "run", "runs", outcome != UiJobOutcome.Done);
+                // Every run of a sweep may have failed, each with its reason in the Console: then there is no page.
+                if (outcome == UiJobOutcome.Done && !File.Exists(Path.Combine(folder, ResultPage)))
+                    DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Warning, $"Sweep: {count}, and none gave a result. The Console says why.", folder);
+                else Tell("Sweep", folder, count + (modelChanged ? ": the model changed" : ""), outcome, error);
+            });
+            // Set before the start: a job may end in its first step.
+            sweeping = true;
+            if (!Run(job)) sweeping = false;
+        }
+
+        void RunBenchmark()
+        {
+            if (workflow == null || !suite) return;
+            string folder = BenchmarkRunner.NewFolder();
+            int done = 0, cases = suite.cases.Count;
+            bool over = false;
+            var stage = new BenchmarkStage(Context, workflow.SymmetrySplitMode);
+            var job = BenchmarkRunner.Job(stage.Host, suite, folder, completed =>
+            {
+                done = completed;
+                over = true;
+                stage.Close();
+            });
+            if (job == null)
+            {
+                stage.Close();
+                return;
+            }
+            job.Then((outcome, error) =>
+            {
+                // Cancelled before its first case nothing of it ran. A run it failed in closes the stage once it has stopped.
+                if (!over && outcome == UiJobOutcome.Cancelled) stage.Close();
+                Tell("Benchmark", folder, DiagnosticResults.Count(done, cases, "model", "models", outcome != UiJobOutcome.Done), outcome, error);
+            });
+            if (!Run(job)) stage.Close();
+        }
+
+        static void Tell(string what, string folder, string count, UiJobOutcome outcome, Exception error)
+        {
+            string page = Path.Combine(folder, ResultPage);
+            string path = File.Exists(page) ? page : Directory.Exists(folder) ? folder : null;
+            if (outcome == UiJobOutcome.Failed)
+            {
+                if (error != null) UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] {what} failed: {error.Message}");
+                DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Error, $"{what} failed, {count}: {DiagnosticResults.FirstLine(error?.Message)}", path);
+                return;
+            }
+            DiagnosticResults.Tell(DiagnosticGroup.Bench, outcome == UiJobOutcome.Done ? UiState.Ok : UiState.Warning, $"{what}: {count}.", path);
+        }
+
+        static void RebuildReport()
+        {
+            string reports = SweepRunner.ReportsRoot();
+            string picked = UiDialogs.OpenFolder("Folder of the run under BenchmarkReports", Directory.Exists(reports) ? reports : Path.GetDirectoryName(reports), "");
+            if (string.IsNullOrEmpty(picked)) return;
+            try
+            {
+                string rebuilt = BenchmarkRunner.RebuildReport(picked);
+                if (string.IsNullOrEmpty(rebuilt))
+                    DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Warning, "No runs of a sweep were found in that folder: its files are named *_sweep_res….csv.", picked);
+                else DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Ok, "The report was made again.", Path.Combine(rebuilt, ResultPage));
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Rebuild threw: {ex.Message}");
+                DiagnosticResults.Failed(DiagnosticGroup.Bench, "The report was not made again", ex.Message);
             }
         }
     }

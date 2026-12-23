@@ -7,8 +7,9 @@ copies. Output is outside `Assets/` and `Packages/`.
 
 ## Run from Mesh Lab / Unity MCP
 
-The diagnostics section contains **Run synthetic transfer benchmark** and
-**Compare transfer methods on last capture**. Equivalent menu paths:
+The Diagnostics tab has **Compare Transfer Methods on Test Meshes** and
+**Compare Transfer Methods on Last Capture**. Equivalent menu paths, which work
+only with **Project Settings > Mesh Lab > Show Debug UI** on:
 
 - `Tools/Mesh Lab/Diagnostics/Benchmark Transfer - Synthetic Corpus`
 - `Tools/Mesh Lab/Diagnostics/Benchmark Transfer - Last Capture`
@@ -18,8 +19,8 @@ MCP can invoke the first two with `execute_menu_item`; poll editor state and the
 `[TransferBenchmark]` console message to find the completed report. The config-file
 menu opens a file picker; use the batch entry point for unattended config runs.
 
-For the exact problematic scene run, enable **Capture next Full Pipeline / Transfer
-run** and run the pipeline once. Preserve the complete capture directory. A current
+For the exact problematic scene run, enable **Capture the next UV2 run** and run the
+pipeline once. Preserve the complete capture directory. A current
 state snapshot has no historical transfer pairs and cannot be used as a corpus.
 See [capture and replay](TRANSFER_CAPTURE.md).
 

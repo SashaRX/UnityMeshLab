@@ -1,4 +1,4 @@
-// FbxMetricsExporter.cs — Menu-driven export of source-FBX characterization metrics
+// FbxMetricsExporter.cs — Export (menu and Diagnostics tab) of source-FBX characterization metrics
 // + UV0/UV2 snapshot PNGs. Run once per test suite to pair with BenchmarkRecorder
 // CSVs so the sweep numbers can be interpreted against each model's baseline.
 
@@ -15,19 +15,13 @@ namespace SashaRX.UnityMeshLab
 {
     public static class FbxMetricsExporter
     {
-        // Diagnostic / benchmarking menu — hidden unless the user opts into
-        // the debug UI via Project Settings ▸ Mesh Lab ▸ Show Debug UI.
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Export FBX Metrics (Selected Assets)", true)]
-        static bool ExportForSelection_Validate() => DebugUi.Enabled;
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Export FBX Metrics (Selected Assets)")]
+        internal const string HierarchyPath = DiagnosticsMenu.Root + "Export FBX Metrics (Hierarchy Selection)";
+        internal const string ProjectPath = DiagnosticsMenu.Root + "Export FBX Metrics (Project Selection)";
+
+        [MenuItem(ProjectPath, false, DiagnosticsMenu.Reports + 1)]
         public static void ExportForSelection()
         {
-            var fbxPaths = Selection.assetGUIDs
-                .Select(AssetDatabase.GUIDToAssetPath)
-                .Where(p => !string.IsNullOrEmpty(p) &&
-                            p.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
-                .Distinct()
-                .ToList();
+            var fbxPaths = SelectedFbx();
 
             if (fbxPaths.Count == 0)
             {
@@ -38,9 +32,14 @@ namespace SashaRX.UnityMeshLab
             Run(fbxPaths);
         }
 
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Export FBX Metrics (Scene LODGroup)", true)]
-        static bool ExportForSceneLodGroup_Validate() => DebugUi.Enabled;
-        [MenuItem("Tools/Mesh Lab/Diagnostics/Export FBX Metrics (Scene LODGroup)")]
+        /// <summary>The FBX files selected in the Project window.</summary>
+        internal static List<string> SelectedFbx() => Selection.assetGUIDs
+            .Select(AssetDatabase.GUIDToAssetPath)
+            .Where(p => !string.IsNullOrEmpty(p) && p.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .ToList();
+
+        [MenuItem(HierarchyPath, false, DiagnosticsMenu.Reports)]
         public static void ExportForSceneLodGroup()
         {
             var lod = Selection.activeGameObject != null
@@ -84,6 +83,7 @@ namespace SashaRX.UnityMeshLab
             WriteCsv(outDir, stamp, rows);
             UvtLog.Info(UvtLog.Category.Benchmark,
                 $"FBX metrics: {rows.Count} row(s) → {outDir}");
+            DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, $"FBX metrics of {lod.name}: {Meshes(rows.Count)}.", outDir);
             EditorUtility.RevealInFinder(outDir);
         }
 
@@ -105,10 +105,15 @@ namespace SashaRX.UnityMeshLab
                     WriteCsv(outDir, stamp, rows);
                     UvtLog.Info(UvtLog.Category.Benchmark,
                         $"FBX metrics: {rows.Count} row(s) from {fbxPaths.Count} FBX ({outcome}) → {outDir}");
+                    string words = $"FBX metrics of {fbxPaths.Count} FBX {(fbxPaths.Count == 1 ? "file" : "files")}: {Meshes(rows.Count)}";
+                    if (outcome == UiJobOutcome.Done) DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, words + ".", outDir);
+                    else DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Warning, words + " before it " + (error != null ? "failed." : "was stopped."), outDir);
                     EditorUtility.RevealInFinder(outDir);
                 })
                 .Start();
         }
+
+        static string Meshes(int count) => count == 1 ? "1 mesh" : count + " meshes";
 
         static IEnumerator<float> Measuring(List<string> fbxPaths, List<Row> rows, string pngDir)
         {

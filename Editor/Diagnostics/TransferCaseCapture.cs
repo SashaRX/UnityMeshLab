@@ -235,6 +235,20 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
             }
             finally { if (context.DiagnosticCapture == this) context.DiagnosticCapture = null; }
+            var (state, words) = Told(Data);
+            DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(Folder, "manifest.json"));
+        }
+
+        /// <summary>How a capture ended, for the Diagnostics tab.</summary>
+        internal static (UiState state, string words) Told(Manifest data)
+        {
+            if (data.status == "capture-failed") return (UiState.Error, "The capture is incomplete: " + DiagnosticResults.FirstLine(data.error));
+            int finished = data.pairs.Count(LastTransferCapture.IsFinished), pairs = data.pairs.Count(p => p.status != "superseded");
+            if (pairs == 0 && data.status == "complete") return (UiState.Ok, "The model was captured as it is now. No run is in it, so it cannot be replayed.");
+            string transfers = finished + " of " + pairs + (pairs == 1 ? " transfer" : " transfers");
+            return data.status == "complete"
+                ? (UiState.Ok, "The UV2 run was captured: " + transfers + " finished.")
+                : (UiState.Warning, "The captured UV2 run did not get to its end: " + transfers + " finished.");
         }
 
         internal static void CaptureCurrent(UvToolContext ctx)

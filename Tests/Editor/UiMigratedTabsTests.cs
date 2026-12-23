@@ -94,6 +94,8 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/PrefabBuilderTool.cs",
             "Editor/Tools/PrefabBuilderTool.Levels.cs",
             "Editor/Tools/PrefabBuilderTool.WithoutLodGroup.cs",
+            // Diagnostics.
+            "Editor/Tools/DiagnosticsTool.cs",
             // The Start tab, and the guide beside every tab.
             "Editor/Tools/StartTool.cs",
             "Editor/Guide/GuidePane.cs",

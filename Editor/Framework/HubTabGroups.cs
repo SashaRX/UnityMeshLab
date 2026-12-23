@@ -90,7 +90,8 @@ namespace SashaRX.UnityMeshLab
                 new HubTabInfo("visibility", "Find what the player never sees",
                     "Marks the objects of a scene that cannot be seen from anywhere the player can walk.")),
             new HubTabGroup("developer", "Developer", "Measurements and reports for whoever works on Mesh Lab itself (Show Debug UI is on).",
-                new HubTabInfo("diagnostics", "Measure Mesh Lab", "Sweeps, benchmarks, log filters and reports.", worksInUv: true)),
+                new HubTabInfo("diagnostics", "Measure Mesh Lab",
+                    "Captures UV2 runs for the developer, compares settings and methods, writes reports and filters the log.", worksInUv: true)),
         };
 
         static readonly HubTabGroup Other = new HubTabGroup(OtherId, "Other", "Tabs this project added to Mesh Lab.");
