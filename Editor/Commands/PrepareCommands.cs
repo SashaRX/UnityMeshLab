@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
                 "Does what a preview showed, as it was shown. It refuses when a model, its files, the recipe or the settings changed since: preview again then. Get the person's consent to the preview's files first.",
                 CommandEffect.WritesFiles, Apply,
                 CommandParameter.Text("preview", $"The run of the {PreviewId} to carry out.").Needed(),
-                CommandParameter.Texts("models", "Only these of the preview's models, named as the preview names them; all of them when left out."),
+                CommandParameter.Texts(PrepareAnswers.Models, "Only these of the preview's models, named as the preview names them; all of them when left out."),
                 CommandParameter.Flag("copies", "Whether the files are copied before they are changed. Without copies only your version control takes a change back.", true))
             {
                 Gives = "For each model an outcome (applied, nothing_to_change, partly_applied, not_applied) with its steps; not_done: what the preview promised and a step did not make, with its reason; files: what was written; copies: where the files are as they were.",
@@ -129,7 +129,7 @@ namespace SashaRX.UnityMeshLab
             Dictionary<PrepareTarget, (string files, string recipe)> stamps, int unmatched, int notReached)
         {
             var writes = PrepareWrites.Of(results);
-            var files = PrepareAnswers.Files(writes);
+            var files = PrepareAnswers.FilesOf(writes);
             var told = new Dictionary<string, object> { ["outcomes"] = PrepareAnswers.Counts(results) };
             ModelCommands.AddTo(told, failed, notReached);
             if (unmatched > 0) told["no_recipe_takes"] = $"{unmatched} more models of the folders";
@@ -139,7 +139,7 @@ namespace SashaRX.UnityMeshLab
             if (also.Count > 0) told["also"] = also;
             Remember(run, results, stamps, files.Keys);
             bool any = writes.Any && outcome == UiJobOutcome.Done;
-            run.Answer(writes.Words(), ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), ["models"] = results.Select(PrepareAnswers.Of).ToList() }),
+            run.Answer(writes.Words(), ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = results.Select(PrepareAnswers.Of).ToList() }),
                 failed.Count == 0 && notReached == 0,
                 any ? $"To do it: tell the person which files are written, get their consent, then {ApplyId} {{\"preview\": \"{run.Id}\"}}." : null,
                 () => ModelCommands.With(told, PrepareAnswers.InShort(results)));
@@ -161,12 +161,12 @@ namespace SashaRX.UnityMeshLab
         static void Remember(CommandRun run, List<PrepareResult> results, Dictionary<PrepareTarget, (string files, string recipe)> stamps, IEnumerable<string> files)
         {
             run.Kept["mesh_lab"] = EditorCommands.Version;
-            run.Kept["files"] = files.ToDictionary(f => f, f => (object)StampOf(f));
+            run.Kept[PrepareAnswers.Files] = files.ToDictionary(f => f, f => (object)StampOf(f));
             run.Kept["targets"] = results.Where(r => r.Changes && !r.BlocksApply).Select(r => (object)new Dictionary<string, object>
             {
                 ["name"] = PrepareAnswers.NameOf(r.Target),
                 ["object"] = r.Target.SceneObject == null ? 0 : r.Target.SceneObject.GetInstanceID(),
-                ["files"] = stamps[r.Target].files,
+                [PrepareAnswers.Files] = stamps[r.Target].files,
                 ["recipe"] = stamps[r.Target].recipe,
                 ["steps"] = r.Steps.Where(s => s.Changes).Select(s => s.Step.Name).ToList(),
             }).ToList();
@@ -198,16 +198,16 @@ namespace SashaRX.UnityMeshLab
             var record = CommandRuns.Record(previewed) ?? throw new CommandRefusedException($"There is no run '{previewed}': make a preview first ({PreviewId}) and give its run.");
             if (record.TryGetValue("command", out object command) && command as string != PreviewId) throw new CommandRefusedException($"The run {previewed} is a {command}: {ApplyId} takes the run of a {PreviewId}.");
             if (record.TryGetValue("state", out object state) && state as string != CommandRun.Word(CommandState.Done)) throw new CommandRefusedException($"The preview {previewed} is {state}: only one that is done can be carried out.");
-            if (!(record.TryGetValue("kept", out object keeps) && keeps is Dictionary<string, object> kept) || !(kept["targets"] is List<object> listed) || !(kept["files"] is Dictionary<string, object> files))
+            if (!(record.TryGetValue("kept", out object keeps) && keeps is Dictionary<string, object> kept) || !(kept["targets"] is List<object> listed) || !(kept[PrepareAnswers.Files] is Dictionary<string, object> files))
                 throw new CommandRefusedException($"The record of the preview {previewed} is not whole: preview again.");
             if (kept["mesh_lab"] as string != EditorCommands.Version) throw new CommandRefusedException("Mesh Lab was updated since the preview: preview again.");
             var agreed = listed.Cast<Dictionary<string, object>>().Select(t => new Agreed
             {
-                name = (string)t["name"], files = (string)t["files"], recipe = (string)t["recipe"], id = (int)(long)t["object"],
+                name = (string)t["name"], files = (string)t[PrepareAnswers.Files], recipe = (string)t["recipe"], id = (int)(long)t["object"],
                 steps = ((List<object>)t["steps"]).Cast<string>().ToList(),
             }).ToList();
             if (agreed.Count == 0) throw new CommandRefusedException($"The preview {previewed} has nothing to do: no model would change, or errors stop those that would.");
-            agreed = Chosen(agreed, run.Arguments.Texts("models"));
+            agreed = Chosen(agreed, run.Arguments.Texts(PrepareAnswers.Models));
             var asked = CommandArguments.Take(CommandCatalogue.Find(PreviewId), (Dictionary<string, object>)record["arguments"], new List<string>());
             Carry(run, previewed, agreed, files, PrepareChoice.Of(asked));
         }
@@ -321,7 +321,7 @@ namespace SashaRX.UnityMeshLab
             var told = new Dictionary<string, object> { ["preview"] = previewed, ["outcomes"] = PrepareAnswers.Counts(results) };
             ModelCommands.AddTo(told, failed, notReached);
             if (notDone.Count > 0) told["not_done"] = notDone;
-            told["files"] = files;
+            told[PrepareAnswers.Files] = files;
             if (backup != null && backup.Any) told["copies"] = new Dictionary<string, object> { ["folder"] = backup.Folder.Replace('\\', '/'), ["how_to_put_them_back"] = "README.txt in it" };
             var others = OtherCopies(began);
             if (others.Count > 0) told["copies_of_the_scenes_and_prefabs_rewritten"] = others;
@@ -330,7 +330,7 @@ namespace SashaRX.UnityMeshLab
             bool ok = failed.Count == 0 && notReached == 0 && stopped == 0 && notDone.Count == 0;
             string models = MeshValidation.Plural(results.Count(r => r.ChangesMade), "model", "models");
             run.Answer($"{models} prepared, {MeshValidation.Plural(files.Count, "file", "files")} written{(ok ? "" : "; not everything was done, see not_done, failed and the models' outcomes")}.",
-                ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), ["models"] = results.Select(PrepareAnswers.Of).ToList() }), ok,
+                ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = results.Select(PrepareAnswers.Of).ToList() }), ok,
                 scenes.Count == 0 ? null : $"Objects were changed in {string.Join(", ", scenes.Select(s => string.IsNullOrEmpty(s) ? "a scene never saved" : s))}, which is not saved: tell the person to look and save it (Undo takes it back).",
                 () => ModelCommands.With(told, PrepareAnswers.InShort(results)));
         }
@@ -346,7 +346,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var step in result.Steps.Where(s => of.steps.Contains(s.Step.Name) && !(s.Changes && s.Made)))
                     notDone.Add(new Dictionary<string, object>
                     {
-                        ["model"] = of.name,
+                        [PrepareAnswers.Model] = of.name,
                         ["step"] = step.Step.Name,
                         ["because"] = step.Report.Lines.Where(l => l.level >= PrepareLevel.Warning).OrderByDescending(l => l.level).Select(l => l.message).FirstOrDefault() ?? result.Refused ?? step.Summary,
                     });

@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab
             yield return new MeshLabCommand("model.inspect",
                 "What a model is made of: its meshes with their triangles, vertices, UV channels and vertex colours, LOD levels, colliders and collision meshes, materials, size, import settings, what Mesh Lab keeps for it, and its recipe.",
                 CommandEffect.ReadOnly, ModelFacts.Inspect,
-                CommandParameter.Text("model", $"A model or a prefab (Assets/…), or an object of an open scene as {CommandTargets.ScenePrefix}Root/Child.").Needed())
+                CommandParameter.Text(PrepareAnswers.Model, $"A model or a prefab (Assets/…), or an object of an open scene as {CommandTargets.ScenePrefix}Root/Child.").Needed())
             {
                 Gives = "The facts by subject. Lengths are in metres.",
                 Example = "{\"model\": \"Assets/Props/SM_Chair.fbx\"}",
@@ -76,13 +76,13 @@ namespace SashaRX.UnityMeshLab
                     string under = path.Substring(0, path.LastIndexOf('/'));
                     models.Add(new Dictionary<string, object>
                     {
-                        ["model"] = path,
+                        [PrepareAnswers.Model] = path,
                         ["kilobytes"] = new FileInfo(onDisk + path.Substring(folder.Length)).Length / 1024,
                         ["recipe"] = recipes.FirstOrDefault(r => r.Matches(name, under))?.name,
                     });
                 }
             }), outcome => run.Answer($"{MeshValidation.Plural(count, "model", "models")} in {folder}{(models.Count < count ? $", the first {models.Count} listed" : "")}.",
-                new Dictionary<string, object> { ["count"] = count, ["models"] = models }));
+                new Dictionary<string, object> { ["count"] = count, [PrepareAnswers.Models] = models }));
         }
 
         // ── model.validate ──
@@ -102,14 +102,14 @@ namespace SashaRX.UnityMeshLab
                     var told = new Dictionary<string, object> { ["outcomes"] = PrepareAnswers.Counts(results) };
                     AddTo(told, failed, targets.All.Count - results.Count - failed.Count);
                     run.Answer($"{MeshValidation.Plural(results.Count, "model", "models")} checked: {errors} with errors, {warnings} with warnings, {results.Count - errors - warnings} passed.",
-                        With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), ["models"] = results.Select(PrepareAnswers.Of).ToList() }),
+                        With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = results.Select(PrepareAnswers.Of).ToList() }),
                         failed.Count == 0 && results.Count + failed.Count == targets.All.Count,
                         brief: () => With(told, PrepareAnswers.InShort(results)));
                 });
         }
 
         internal static object Failed(PrepareTarget target, Exception error)
-            => new Dictionary<string, object> { ["model"] = PrepareAnswers.NameOf(target), ["error"] = $"{error.GetType().Name}: {error.Message}" };
+            => new Dictionary<string, object> { [PrepareAnswers.Model] = PrepareAnswers.NameOf(target), ["error"] = $"{error.GetType().Name}: {error.Message}" };
 
         /// <summary>What a run did not come through: the models an error stopped at, and how many were not reached.</summary>
         internal static void AddTo(Dictionary<string, object> told, List<object> failed, int notReached)

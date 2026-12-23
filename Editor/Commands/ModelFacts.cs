@@ -19,7 +19,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static void Inspect(CommandRun run)
         {
-            string name = run.Arguments.Text("model").Trim();
+            string name = run.Arguments.Text(PrepareAnswers.Model).Trim();
             GameObject root;
             string path = null;
             if (name.StartsWith(CommandTargets.ScenePrefix, StringComparison.OrdinalIgnoreCase))
@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
         {
             var renderers = root.GetComponentsInChildren<Renderer>(true);
             var levels = LevelOf(root);
-            facts["model"] = PrepareAnswers.NameOf(target);
+            facts[PrepareAnswers.Model] = PrepareAnswers.NameOf(target);
             string model = target.ModelPath;
             if (model != null && model != target.AssetPath) facts["made_from"] = model;
             facts["nodes"] = root.GetComponentsInChildren<Transform>(true).Length;

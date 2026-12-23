@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal sealed class CommandTargets
     {
-        internal const string Models = "models", Selection = "selection";
+        internal const string Models = PrepareAnswers.Models, Selection = "selection";
 
         /// <summary>What an object of an open scene is named with: scene:Props/SM_Chair.</summary>
         internal const string ScenePrefix = "scene:";
@@ -64,7 +64,7 @@ namespace SashaRX.UnityMeshLab
             if (name.StartsWith(ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
                 var found = InScenes(name.Substring(ScenePrefix.Length), out string problem);
-                if (found != null) Add(PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(found)));
+                if (found != null) Take(PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(found)));
                 return problem;
             }
             string path = ProjectPath(name);
@@ -77,17 +77,17 @@ namespace SashaRX.UnityMeshLab
             }
             var target = PrepareTarget.ForAsset(path);
             if (target == null) return $"'{path}' is neither a model nor a prefab.";
-            Add(target);
+            Take(target);
             return null;
         }
 
         void AddSelection()
         {
             folders.AddRange(UnityEditor.Selection.assetGUIDs.Select(AssetDatabase.GUIDToAssetPath).Where(AssetDatabase.IsValidFolder));
-            foreach (var target in PrepareTarget.FromSelection()) Add(target);
+            foreach (var target in PrepareTarget.FromSelection()) Take(target);
         }
 
-        bool Add(PrepareTarget target)
+        bool Take(PrepareTarget target)
         {
             string key = target.SceneObject != null ? ScenePrefix + target.SceneObject.GetInstanceID() : target.AssetPath;
             if (!known.Add(key)) return false;
@@ -186,7 +186,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var target = PrepareTarget.ForAsset(listed[i]);
                 // A model file the project imports in a way of its own is no model.
-                if (target != null && Add(target)) FromFolders.Add(target);
+                if (target != null && Take(target)) FromFolders.Add(target);
                 yield return (i + 1f) / listed.Count;
             }
         }

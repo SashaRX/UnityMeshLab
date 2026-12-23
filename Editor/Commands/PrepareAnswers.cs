@@ -13,6 +13,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The models and the findings an answer in short names; the whole is in the run's file.</summary>
         internal const int ModelsInShort = 60, ChecksInShort = 20;
 
+        /// <summary>The names of an answer's fields that more than one command gives: public API, never renamed.</summary>
+        internal const string Model = "model", Models = "models", Files = "files";
+
         /// <summary>What came of a model, as one word. <see cref="PrepareResult.State"/> says it with the reason.</summary>
         internal static string Outcome(PrepareResult result)
         {
@@ -47,7 +50,7 @@ namespace SashaRX.UnityMeshLab
 
         static Dictionary<string, object> Head(PrepareResult result)
         {
-            var told = new Dictionary<string, object> { ["model"] = NameOf(result.Target), ["outcome"] = Outcome(result) };
+            var told = new Dictionary<string, object> { [Model] = NameOf(result.Target), ["outcome"] = Outcome(result) };
             int errors = Count(result, PrepareLevel.Error), warnings = Count(result, PrepareLevel.Warning);
             if (errors > 0) told["errors"] = errors;
             if (warnings > 0) told["warnings"] = warnings;
@@ -111,7 +114,7 @@ namespace SashaRX.UnityMeshLab
         {
             var told = new Dictionary<string, object>
             {
-                ["models"] = results.OrderByDescending(r => r.Level).Take(ModelsInShort).Select(r => (object)Head(r)).ToList(),
+                [Models] = results.OrderByDescending(r => r.Level).Take(ModelsInShort).Select(r => (object)Head(r)).ToList(),
             };
             if (results.Count > ModelsInShort) told["models_left_out"] = results.Count - ModelsInShort;
             told["findings"] = results.SelectMany(r => Findings(r).Select(l => (l.check, l.level, r))).GroupBy(f => (f.check, f.level))
@@ -121,13 +124,13 @@ namespace SashaRX.UnityMeshLab
                     ["check"] = g.Key.check,
                     ["level"] = Level(g.Key.level, false),
                     ["findings"] = g.Count(),
-                    ["models"] = g.Select(f => f.r).Distinct().Count(),
+                    [Models] = g.Select(f => f.r).Distinct().Count(),
                 }).ToList();
             return told;
         }
 
         /// <summary>The files an Apply of these plans writes, by path; what of each.</summary>
-        internal static SortedDictionary<string, string> Files(PrepareWrites writes)
+        internal static SortedDictionary<string, string> FilesOf(PrepareWrites writes)
         {
             var files = new SortedDictionary<string, string>(StringComparer.Ordinal);
             void Add(string path, string what) => files[path] = files.TryGetValue(path, out string before) ? $"{before}; {what}" : what;

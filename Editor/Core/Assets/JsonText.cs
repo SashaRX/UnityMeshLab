@@ -53,9 +53,9 @@ namespace SashaRX.UnityMeshLab
                 if (at >= text.Length) throw Wrong("a value is missing");
                 if (depth > MaxDepth) throw Wrong($"more than {MaxDepth} arrays and objects stand in one another");
                 char c = text[at];
-                if (c == '{') return Object(depth);
-                if (c == '[') return Array(depth);
-                if (c == '"') return String();
+                if (c == '{') return ReadObject(depth);
+                if (c == '[') return ReadArray(depth);
+                if (c == '"') return ReadString();
                 if (c == '-' || c >= '0' && c <= '9') return Number();
                 if (Word("true")) return true;
                 if (Word("false")) return false;
@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
                 if (at < text.Length) throw Wrong("there is text after the value");
             }
 
-            Dictionary<string, object> Object(int depth)
+            Dictionary<string, object> ReadObject(int depth)
             {
                 var result = new Dictionary<string, object>(StringComparer.Ordinal);
                 at++;
@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     Space();
                     if (at >= text.Length || text[at] != '"') throw Wrong("a name in double quotes is missing");
-                    string name = String();
+                    string name = ReadString();
                     Space();
                     if (!Take(':')) throw Wrong($"a ':' is missing after \"{name}\"");
                     object value = Value(depth + 1);
@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            List<object> Array(int depth)
+            List<object> ReadArray(int depth)
             {
                 var result = new List<object>();
                 at++;
@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            string String()
+            string ReadString()
             {
                 var result = new StringBuilder();
                 at++;

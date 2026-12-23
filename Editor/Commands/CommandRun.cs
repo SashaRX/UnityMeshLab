@@ -16,7 +16,7 @@ namespace SashaRX.UnityMeshLab
     internal enum CommandState { Running, Done, Failed, Cancelled, Refused }
 
     /// <summary>Why a command does not run: what is wrong with what was asked, or with when. Nothing has been changed.</summary>
-    internal sealed class CommandRefusedException : Exception
+    internal sealed class CommandRefusedException : InvalidOperationException
     {
         internal CommandRefusedException(string message) : base(message) { }
     }
