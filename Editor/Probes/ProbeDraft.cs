@@ -34,6 +34,8 @@ namespace SashaRX.UnityMeshLab
         public string sourceRoom;
         public Vector3 sourceRoomPoint;
         public string reason;
+
+        public ProbeDraftEntry Copy() => (ProbeDraftEntry)MemberwiseClone();
     }
 
     internal sealed class ProbeDraft : ScriptableObject
@@ -74,6 +76,8 @@ namespace SashaRX.UnityMeshLab
         [NonSerialized] private int savedVersion;
         [NonSerialized] private LightProbeGroup savedTarget;
         [NonSerialized] private string savedResultId;
+        // The write of this draft under way on a worker (BeginSave), null while none is.
+        [NonSerialized] private ProbeDraftWrite writing;
 
         // A copy and a draft that lived through a script reload stand where their numbers say.
         void OnEnable() => knownEdit = edit;
@@ -638,12 +642,15 @@ namespace SashaRX.UnityMeshLab
             public string writeTargetPath;
         }
 
-        string ToFileJson() => JsonUtility.ToJson(new SavedDraft
+        // What the file is to hold, with the draft's own lists.
+        SavedDraft ToSaved() => new SavedDraft
         {
             scenePath = scenePath, probes = probes, deleted = deleted, takenResultId = takenResultId,
             writeTargetId = SavesTarget ? GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString() : "",
             writeTargetPath = SavesTarget ? ProbeSceneCapture.PathOf(writeTarget.transform) : "",
-        }, true);
+        };
+
+        string ToFileJson() => JsonUtility.ToJson(ToSaved(), true);
 
         bool SavesTarget => writeTarget != null && writeTarget.gameObject.scene.path == scenePath;
 
@@ -657,6 +664,9 @@ namespace SashaRX.UnityMeshLab
         {
             string path = PathFor(folder, scenePath);
             string copy = path + suffix;
+            // The last edits are on their way to the file: the copy has them too.
+            if (writing != null)
+                Save(folder);
             if (!File.Exists(path))
                 return null;
             if (!File.Exists(copy))
@@ -667,7 +677,7 @@ namespace SashaRX.UnityMeshLab
         internal bool TrySaveNew()
         {
             _keepOldFile = false; // Any unreadable file belonged to the previous path.
-            bool written = ProbeJsonFile.Write(FilePath, ToFileJson(), overwrite: false);
+            bool written = WriteNow(FilePath, overwrite: false);
             if (written)
                 Written(FilePath);
             return written;
@@ -690,19 +700,21 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(scenePath))
                 return;
             string path = PathFor(folder, scenePath);
-            // Nothing changed since this draft wrote or read its file: the file holds it already (leaving the tab saved
-            // ~8,000 probes again, ~85 ms).
-            if (!_keepOldFile && savedFile == path && savedVersion == version && savedTarget == writeTarget
-                && savedResultId == takenResultId && File.Exists(path))
+            if (IsHeldByFile(path))
                 return;
             if (_keepOldFile)
             {
                 ProbeJsonFile.KeepAside(path);
                 _keepOldFile = false;
             }
-            ProbeJsonFile.Write(path, ToFileJson());
+            WriteNow(path, overwrite: true);
             Written(path);
         }
+
+        // Nothing changed since this draft wrote or read its file: the file holds it already (leaving the tab saved
+        // ~8,000 probes again, ~85 ms). With a write under way it is not known yet what the file holds.
+        private bool IsHeldByFile(string path) => writing == null && !_keepOldFile && savedFile == path && savedVersion == version
+            && savedTarget == writeTarget && savedResultId == takenResultId && File.Exists(path);
 
         // This draft was written to path: a read of the file before the write is not taken, whatever its time and length.
         private void Written(string path)
@@ -712,12 +724,68 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The file at path holds this draft as it is now.
-        private void MarkSaved(string path)
+        private void MarkSaved(string path) => MarkSaved(path, version, writeTarget, takenResultId);
+
+        private void MarkSaved(string path, int asVersion, LightProbeGroup target, string resultId)
         {
             savedFile = path;
-            savedVersion = version;
-            savedTarget = writeTarget;
-            savedResultId = takenResultId;
+            savedVersion = asVersion;
+            savedTarget = target;
+            savedResultId = resultId;
+        }
+
+        // ── The file written on a worker while the draft stays on screen. The JSON of thousands of probes and a file another
+        // program holds for a moment (WholeFile tries again for over a second) held the editor after every edit. Only the copy
+        // of the draft is made on the main thread. Of two writes of one file the one asked last stands, whichever thread comes
+        // to the file first: Save, asked where the draft is about to go, takes the place of a write still under way. ──
+
+        /// <summary>Whether a write of this draft is under way on a worker: the file does not hold its last edits yet.</summary>
+        public bool BeingWritten => writing != null;
+
+        /// <summary>
+        /// Starts the write of the draft as it is now on a worker; its end is taken by <see cref="EndSave"/>. Null when there is
+        /// nothing to start: the file holds the draft, the scene has no file, a write is under way, or the file there has to be
+        /// kept aside first (<see cref="Save()"/> does it).
+        /// </summary>
+        public ProbeDraftWrite BeginSave() => BeginSave(Folder);
+
+        internal ProbeDraftWrite BeginSave(string folder)
+        {
+            if (writing != null || _keepOldFile || string.IsNullOrEmpty(scenePath))
+                return null;
+            string path = PathFor(folder, scenePath);
+            if (IsHeldByFile(path))
+                return null;
+            var saved = ToSaved();
+            // The worker's own: the user goes on editing these.
+            saved.probes = probes.ConvertAll(probe => probe.Copy());
+            saved.deleted = new List<Vector3>(deleted);
+            writing = new ProbeDraftWrite(path, version, writeTarget, takenResultId);
+            writing.Start(() => JsonUtility.ToJson(saved, true));
+            return writing;
+        }
+
+        /// <summary>
+        /// Takes the end of a write begun by <see cref="BeginSave()"/>. False when it no longer counts: the draft was written by
+        /// <see cref="Save()"/> since, which answered for it.
+        /// </summary>
+        public bool EndSave(ProbeDraftWrite write)
+        {
+            if (write == null || writing != write)
+                return false;
+            writing = null;
+            if (write.Error == null)
+                MarkSaved(write.Path, write.Version, write.Target, write.ResultId);
+            return true;
+        }
+
+        // The file written before this returns, after any write of it a worker has begun; one not begun yet is not made.
+        private bool WriteNow(string path, bool overwrite)
+        {
+            writing = null;
+            string json = ToFileJson();
+            var turn = ProbeDraftWrite.TurnOf(path);
+            return turn.Write(turn.Ask(), () => ProbeJsonFile.Write(path, json, overwrite));
         }
 
         // The scene's saved draft, or an empty one when there is none, the file is damaged (it is set aside, not deleted) or
@@ -889,7 +957,7 @@ namespace SashaRX.UnityMeshLab
             return Stands(held) ? held.saved : null;
         }
 
-        private static void ForgetReadAhead(string path)
+        internal static void ForgetReadAhead(string path)
         {
             lock (ReadAheadLock)
             {
@@ -989,6 +1057,69 @@ namespace SashaRX.UnityMeshLab
             }
             return found;
         }
+    }
+
+    /// <summary>One write of a draft's file on a worker: what of the draft it holds, and how it ended (ProbeDraft.BeginSave).</summary>
+    internal sealed class ProbeDraftWrite
+    {
+        // The order of the writes of one file: one at a time, and none after a later one was asked for.
+        internal sealed class Turn
+        {
+            private readonly object _file = new object();
+            private int _asked;
+
+            public int Ask() => System.Threading.Interlocked.Increment(ref _asked);
+
+            /// <summary>Makes the write asked for as <paramref name="number"/>, after one being made; false when a later one was asked since.</summary>
+            public bool Write(int number, Func<bool> write)
+            {
+                lock (_file)
+                    return System.Threading.Volatile.Read(ref _asked) == number && write();
+            }
+        }
+
+        // By file; asked for on the main thread only.
+        private static readonly Dictionary<string, Turn> Turns = new Dictionary<string, Turn>();
+
+        internal static Turn TurnOf(string path)
+        {
+            if (!Turns.TryGetValue(path, out var turn))
+                Turns[path] = turn = new Turn();
+            return turn;
+        }
+
+        private readonly Turn _turn;
+        private readonly int _number;
+        private System.Threading.Tasks.Task _work;
+
+        public string Path { get; }
+        // The draft as it was copied: what its file holds once this has ended well.
+        public int Version { get; }
+        public LightProbeGroup Target { get; }
+        public string ResultId { get; }
+
+        public ProbeDraftWrite(string path, int version, LightProbeGroup target, string resultId)
+        {
+            Path = path;
+            Version = version;
+            Target = target;
+            ResultId = resultId;
+            _turn = TurnOf(path);
+            _number = _turn.Ask();
+        }
+
+        public bool Ended => _work.IsCompleted;
+
+        /// <summary>What stopped the write, once it has ended; null when the file was written, or a later write took its place.</summary>
+        public Exception Error => _work.Exception?.InnerException;
+
+        internal void Start(Func<string> json) => _work = System.Threading.Tasks.Task.Run(() =>
+        {
+            string text = json();
+            // A read ahead that began before the swap read the file as it was.
+            if (_turn.Write(_number, () => ProbeJsonFile.Write(Path, text, overwrite: true)))
+                ProbeDraft.ForgetReadAhead(Path);
+        });
     }
 
     // The probes' editor data on disk: written through a temporary file, a damaged file set aside for a look instead of lost.

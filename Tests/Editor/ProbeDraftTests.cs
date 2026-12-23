@@ -736,6 +736,87 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual("marker", File.ReadAllText(path), "A copy has no file of its own yet");
         }
 
+        // The draft goes on being edited while a worker writes it: the file holds the draft as it was when the write began, and
+        // the draft knows that its later edits are in no file yet.
+        [Test]
+        public void ADraftWrittenOnAWorkerHoldsWhatItWasWhenTheWriteBegan()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Behind.unity"));
+            draft.TakeResult(new[] { At(1f), At(2f) }, resultId: "behind");
+            var write = draft.BeginSave(_folder);
+            Assert.IsNotNull(write);
+            Assert.IsTrue(draft.BeingWritten);
+            Assert.IsNull(draft.BeginSave(_folder), "One write at a time");
+            var edited = draft.probes[0].position + Vector3.up;
+            draft.Move(new[] { 0 }, Vector3.up);
+            draft.Delete(new[] { 1 });
+
+            WaitFor(write);
+            Assert.IsNull(write.Error);
+            Assert.IsTrue(draft.EndSave(write));
+            Assert.IsFalse(draft.BeingWritten);
+            var loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            CollectionAssert.AreEqual(new[] { At(1f).position, At(2f).position }, loaded.probes.Select(probe => probe.position));
+            Assert.IsEmpty(loaded.deleted);
+            Assert.AreEqual("behind", loaded.takenResultId);
+
+            var next = draft.BeginSave(_folder);
+            Assert.IsNotNull(next, "The edits made meanwhile are not in the file");
+            WaitFor(next);
+            Assert.IsTrue(draft.EndSave(next));
+            loaded = Track(ProbeDraft.Load(_folder, draft.scenePath));
+            Assert.AreEqual(edited, loaded.probes.Single().position);
+            Assert.AreEqual(1, loaded.deleted.Count);
+            Assert.IsNull(draft.BeginSave(_folder), "Nothing changed: the file is not written again");
+        }
+
+        // A draft about to go (its scene left, the window closed) is written before it goes, whatever a worker was doing with it.
+        [Test]
+        public void ASaveStandsOverAWriteAWorkerWasMaking()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Overtaken.unity"));
+            for (int round = 0; round < 20; round++)
+            {
+                draft.Add(new Vector3(round, 0f, 0f), "Room");
+                var write = draft.BeginSave(_folder);
+                draft.Add(new Vector3(round, 1f, 0f), "Room");
+                draft.Save(_folder);
+                Assert.IsFalse(draft.BeingWritten);
+                WaitFor(write);
+                Assert.IsFalse(draft.EndSave(write), "The save answered for it");
+                Assert.AreEqual(draft.probes.Count, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count, "The older write does not come last");
+            }
+
+            var turn = new ProbeDraftWrite.Turn();
+            int older = turn.Ask(), later = turn.Ask();
+            Assert.IsTrue(turn.Write(later, () => true));
+            Assert.IsFalse(turn.Write(older, () => throw new AssertionException("A write overtaken before it began is not made")));
+        }
+
+        [Test]
+        public void AWriteTheFileRefusesSaysSoAndTheDraftIsStillToBeSaved()
+        {
+            var draft = Track(ProbeDraft.Create("Assets/Scenes/Refused.unity"));
+            draft.Add(Vector3.one, "Room");
+            string path = ProbeDraft.PathFor(_folder, draft.scenePath);
+            // A directory in the file's place makes the swap fail on every OS.
+            Directory.CreateDirectory(path);
+            var write = draft.BeginSave(_folder);
+            WaitFor(write);
+            Assert.IsInstanceOf<IOException>(write.Error);
+            Assert.IsTrue(draft.EndSave(write));
+            Directory.Delete(path);
+
+            var again = draft.BeginSave(_folder);
+            Assert.IsNotNull(again);
+            WaitFor(again);
+            Assert.IsTrue(draft.EndSave(again));
+            Assert.AreEqual(1, Track(ProbeDraft.Load(_folder, draft.scenePath)).probes.Count);
+        }
+
+        private static void WaitFor(ProbeDraftWrite write) =>
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => write.Ended, 10000), "The write did not end");
+
         [Test]
         public void TheDraftSurvivesASaveAndALoad()
         {

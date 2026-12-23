@@ -1837,6 +1837,60 @@ namespace SashaRX.UnityMeshLab.Tests
             CheckFile();
         }
 
+        // An edit goes to the file on a worker, the draft edited on meanwhile: the editor does not wait for the disk, and the
+        // file ends with the last edit.
+        [UnityTest]
+        public IEnumerator AnEditIsWrittenBehindTheEditorWithTheOnesAfterIt()
+        {
+            var draft = Select(a);
+            Edit(draft);
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            draft.Add(Vector3.back, "Later");
+            tool.DraftChanged();
+            UiLater.Tick();
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (draft.BeingWritten && EditorApplication.timeSinceStartup < deadline)
+                yield return null;
+            Assert.IsFalse(draft.BeingWritten);
+            var loaded = ProbeDraft.Load(PathA);
+            try { CollectionAssert.AreEqual(new[] { Vector3.right, Vector3.up, Vector3.back }, loaded.probes.Select(probe => probe.position)); }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // What takes the draft away while a worker writes it (another scene, Save As, the window's end) finds the last edits in
+        // the file at once.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ADraftThatGoesWhileItIsWrittenIsWhollyInItsFile(bool saveAs)
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            tool.DraftChanged();
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            Edit(draft);
+            // The edit's own delayed write finds the one under way and leaves it to its end.
+            UiLater.Tick();
+            Assert.IsTrue(draft.BeingWritten);
+            if (saveAs)
+                Assert.IsTrue(EditorSceneManager.SaveScene(a, PathB));
+            else
+            {
+                tool.OnDeactivate();
+                active = false;
+                tool.OnWindowClosing();
+                Assert.IsTrue(draft == null);
+            }
+            var loaded = ProbeDraft.Load(PathA);
+            try
+            {
+                CollectionAssert.AreEqual(new[] { Vector3.right, Vector3.right, Vector3.up }, loaded.probes.Select(probe => probe.position));
+                CollectionAssert.AreEqual(new[] { Vector3.forward }, loaded.deleted);
+            }
+            finally { Object.DestroyImmediate(loaded); }
+        }
+
         [TestCase(true, false)]
         [TestCase(true, true)]
         [TestCase(false, true)]

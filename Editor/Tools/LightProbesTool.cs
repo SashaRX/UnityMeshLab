@@ -1638,6 +1638,8 @@ namespace SashaRX.UnityMeshLab
         // Drafts whose file could not be written, the current one or one of a scene already left: kept until a retry writes them.
         static readonly List<ProbeDraft> unsaved = new List<ProbeDraft>();
         static double retryAt;
+        // The writes of drafts under way on a worker (SaveInBackground), each with its draft.
+        static readonly List<(ProbeDraft draft, ProbeDraftWrite write)> writes = new List<(ProbeDraft draft, ProbeDraftWrite write)>();
         // Keep the last path until sceneClosed. The draft of a scene no longer shown can still be released to disk.
         static readonly Dictionary<Scene, string> scenePaths = new Dictionary<Scene, string>();
         // The first write at a new scene path must never replace a draft another writer already owns.
@@ -1665,7 +1667,7 @@ namespace SashaRX.UnityMeshLab
             UndoRedo(OnUndoRedo, false);
             editDraft = false;
             saveScheduled = false;
-            SaveDraft(draft);
+            SaveInBackground(draft);
         }
 
         // The window closes, and the draft goes with it: its Undo steps are of this object.
@@ -1706,13 +1708,18 @@ namespace SashaRX.UnityMeshLab
         // A draft the tab no longer shows: written and destroyed, or, when its file cannot be written now, kept for the retry.
         static void SaveAndReleaseIfHidden(ProbeDraft old)
         {
-            if (SaveDraft(old) && old != null && !activeDraftTabs.Any(tab => tab.draft == old))
-            {
-                string scenePath = old.scenePath;
-                UnityEngine.Object.DestroyImmediate(old);
-                // A return to the tab finds the file read already.
-                ProbeDraft.ReadAheadOf(scenePath);
-            }
+            if (SaveDraft(old))
+                ReleaseIfHidden(old);
+        }
+
+        static void ReleaseIfHidden(ProbeDraft written)
+        {
+            if (written == null || activeDraftTabs.Any(tab => tab.draft == written))
+                return;
+            string scenePath = written.scenePath;
+            UnityEngine.Object.DestroyImmediate(written);
+            // A return to the tab finds the file read already.
+            ProbeDraft.ReadAheadOf(scenePath);
         }
 
         static ProbeDraft WaitingAt(string path) => unsaved.Find(waiting => waiting != null && waiting.scenePath == path);
@@ -1777,8 +1784,9 @@ namespace SashaRX.UnityMeshLab
             if (views.Length > 0)
             {
                 source = views[0].draft;
-                // Flush the source before following the new path if a UI edit hasn't reached its delayed write yet.
-                if (!string.IsNullOrEmpty(previous) && views.Any(tab => tab.saveScheduled))
+                // Flush the source before following the new path if a UI edit hasn't reached its delayed write yet, or the
+                // file: what was edited since a write under way began is in no write.
+                if (!string.IsNullOrEmpty(previous) && (views.Any(tab => tab.saveScheduled) || source.BeingWritten))
                     source = FlushBeforeMove(source);
             }
             var pendingSource = WaitingAt(previous);
@@ -1941,11 +1949,81 @@ namespace SashaRX.UnityMeshLab
                     if (!saveScheduled || changed == null || changed != draft)
                         return;
                     saveScheduled = false;
-                    SaveDraft(changed);
+                    SaveInBackground(changed);
                 });
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
+        }
+
+        // The draft's file written on a worker: the draft stays, and the editor waits neither for the disk nor for a program
+        // that holds the file. What takes the draft away (another scene, the window's end) writes it before it goes (SaveDraft).
+        static void SaveInBackground(ProbeDraft changed)
+        {
+            // One write at a time: what is edited meanwhile is written after it (FollowWrites).
+            if (changed != null && changed.BeingWritten)
+                return;
+            // A first write decides by what stands at the new path, with the draft in hand.
+            var write = changed == null || firstWrites.Contains(changed) ? null : changed.BeginSave();
+            if (write == null)
+            {
+                SaveAndReleaseIfHidden(changed);
+                return;
+            }
+            writes.Add((changed, write));
+            Updates(FollowWrites, true);
+        }
+
+        static void FollowWrites()
+        {
+            for (int i = writes.Count - 1; i >= 0; i--)
+            {
+                var (changed, write) = writes[i];
+                if (!write.Ended)
+                    continue;
+                writes.RemoveAt(i);
+                // Gone, or written since by SaveDraft, which said how that went.
+                if (changed != null && changed.EndSave(write))
+                    TakeWritten(changed, write.Error);
+            }
+            if (writes.Count == 0)
+                Updates(FollowWrites, false);
+        }
+
+        static void TakeWritten(ProbeDraft changed, Exception error)
+        {
+            if (error is System.IO.IOException || error is UnauthorizedAccessException)
+                DraftNotSaved(changed, error);
+            else if (error != null)
+                UvtLog.Error($"Light probes: the draft was not saved to {changed.FilePath}: {error}");
+            else
+            {
+                DraftSaved(changed);
+                // Edited while its file was written: once more. Else done with, when no tab shows it.
+                SaveInBackground(changed);
+            }
+            foreach (var tab in activeDraftTabs)
+                tab.RequestRepaint?.Invoke();
+        }
+
+        static void DraftSaved(ProbeDraft saved)
+        {
+            if (!unsaved.Remove(saved) || unsaved.Count > 0)
+                return;
+            foreach (var tab in activeDraftTabs)
+                tab.SetDraftMessage("Draft saved.", false);
+        }
+
+        static void DraftNotSaved(ProbeDraft changed, Exception error)
+        {
+            if (unsaved.Count == 0)
+                UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {UiNumber.Of(SaveRetrySeconds, "0")} s.");
+            foreach (var tab in activeDraftTabs)
+                tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {UiNumber.Of(SaveRetrySeconds, "0")} s.", true);
+            if (!unsaved.Contains(changed))
+                unsaved.Add(changed);
+            retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
+            Updates(RetrySave, true);
         }
 
         // A file held by another program (an antivirus, a sync client) must not lose the edit or throw out of the editor
@@ -1962,26 +2040,15 @@ namespace SashaRX.UnityMeshLab
             {
                 bool adopted = WriteDraftFile(changed);
                 saved = true;
-                bool retried = unsaved.Remove(changed);
                 if (!adopted)
-                {
                     SetViewedDraft(activeDraftTabs.Where(tab => tab.draft == changed), null);
+                DraftSaved(changed);
+                if (!adopted)
                     UnityEngine.Object.DestroyImmediate(changed);
-                }
-                if (retried && unsaved.Count == 0)
-                    foreach (var tab in activeDraftTabs)
-                        tab.SetDraftMessage("Draft saved.", false);
             }
             catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
             {
-                if (unsaved.Count == 0)
-                    UvtLog.Warn($"Light probes: the draft was not saved to {changed.FilePath}: {error.Message}. Trying again every {UiNumber.Of(SaveRetrySeconds, "0")} s.");
-                foreach (var tab in activeDraftTabs)
-                    tab.SetDraftMessage($"Draft not saved: {changed.FilePath} is in use ({error.Message}). The edits are in memory; the write is tried again every {UiNumber.Of(SaveRetrySeconds, "0")} s.", true);
-                if (!unsaved.Contains(changed))
-                    unsaved.Add(changed);
-                retryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
-                Updates(RetrySave, true);
+                DraftNotSaved(changed, error);
             }
             foreach (var tab in activeDraftTabs)
                 tab.RequestRepaint?.Invoke();
@@ -2009,8 +2076,9 @@ namespace SashaRX.UnityMeshLab
             if (EditorApplication.timeSinceStartup < retryAt)
                 return;
             Updates(RetrySave, false);
+            unsaved.RemoveAll(waiting => waiting == null);
             foreach (var waiting in unsaved.ToArray())
-                SaveAndReleaseIfHidden(waiting);
+                SaveInBackground(waiting);
             unsaved.RemoveAll(waiting => waiting == null);
         }
 
