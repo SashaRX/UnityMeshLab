@@ -594,9 +594,10 @@ namespace SashaRX.UnityMeshLab
             renameFocus = true;
             Repaint();
             // Its name is being typed already: what is typed stays.
-            if (renaming == id) return;
+            if (renaming == id && !renameTaken) return;
             if (renaming >= 0) EndRenaming(true);
             renaming = id;
+            renameTaken = false;
             renameText = draft.Items[id].name;
         }
 
@@ -618,14 +619,30 @@ namespace SashaRX.UnityMeshLab
                 EditorGUI.FocusTextInControl(control);
                 renameFocus = false;
             }
-            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) EndRenaming(true);
+            else if (renameTaken)
+            {
+                // No button is held any more: the field may go.
+                if (e.rawType == EventType.MouseUp || e.rawType == EventType.MouseMove) EndRenaming(true);
+            }
+            else if (e.rawType == EventType.MouseDown && !rect.Contains(e.mousePosition)) TakeName(true);
         }
 
         void EndRenaming(bool keep)
         {
+            if (!renameTaken) TakeName(keep);
+            renaming = -1;
+            renameTaken = false;
+            Repaint();
+        }
+
+        // The name leaves the field, which a click away keeps on screen until the mouse button is up: Unity numbers the
+        // controls as they are drawn, and with the field gone between the two halves of a click the button pressed
+        // (Revert, Apply) would have another number and never hear that it was let go.
+        void TakeName(bool keep)
+        {
             bool typed = keep && NameTyped;
             int id = renaming;
-            renaming = -1;
+            renameTaken = true;
             // None outside an event of the window (the row's menu starts another rename): the new field takes the keyboard then.
             if (Event.current != null) GUI.FocusControl(null);
             if (typed)
@@ -644,7 +661,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Another name than the node's stands in the open field.
-        bool NameTyped => renaming > 0 && InTree(renaming) && draft.Items[renaming].name != renameText;
+        bool NameTyped => renaming > 0 && !renameTaken && InTree(renaming) && draft.Items[renaming].name != renameText;
 
         // A press anywhere in the window: the name it ends may be refused (EndRenaming), and one whose field is not drawn now,
         // its row scrolled away or the tree's box closed, is ended here as the field itself would end it.

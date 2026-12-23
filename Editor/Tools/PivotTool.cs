@@ -129,9 +129,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<PivotHierarchyDraft.Saved> history = new List<PivotHierarchyDraft.Saved>();
         string renameText;
         bool renameFocus;
-        // The field was drawn in this pass; the row to bring into view for it; a name typed whose edit is not made yet, and
-        // one refused since the last press of a mouse button.
-        bool renameDrawn, nameEnded, nameRefused;
+        // The field was drawn in this pass; its name is taken and it only waits for the mouse button to be let go; a name
+        // typed whose edit is not made yet, and one refused since the last press of a mouse button.
+        bool renameDrawn, renameTaken, nameEnded, nameRefused;
         int revealItem = -1;
         Vector2 dragFrom;
         readonly List<Vector3> nodeLinks = new List<Vector3>();
