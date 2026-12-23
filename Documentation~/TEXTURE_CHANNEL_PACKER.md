@@ -3,7 +3,7 @@
 Open **Tools → Mesh Lab → Open Mesh Lab**, then select the **Texture Packer** tab.
 The tool is available only inside Mesh Lab; there is no standalone window or menu entry.
 
-Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot, anywhere on its row, or use its `…` button.
+Drop a PNG, JPG/JPEG, TGA, PSD or TIF/TIFF file onto a slot, anywhere on its row, or use its **Choose…** button.
 Files can come from anywhere on disk. Source files are read directly; they are
 never copied into the project and their Unity import settings are never changed.
 TGA inputs support raw/RLE 24/32-bit true color and 8-bit grayscale, with either

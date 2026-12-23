@@ -321,6 +321,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 CancelLoads();
+                // It said that the changed files were read again: what had not been read by now is not.
+                changedNote = "";
                 FollowPendingSelection();
             }
             Repaint();
@@ -531,9 +533,10 @@ namespace SashaRX.UnityMeshLab
                     if (pendingSources.Contains(slot.path)) UiStatus.Note(source != null ? "Changed on disk: reading it again…" : "Reading…");
                     else if (source != null) UiStatus.Note(source.image.Width + " × " + source.image.Height);
                     else if (unread.TryGetValue(slot.path, out var failure)) UiStatus.Line(UiState.Error, "Could not be read", failure.why);
+                    else if (has) UiStatus.Line(UiState.Warning, "Not read yet: press Read Files Again.", "The reading was cancelled before this image.");
                     if (scalar) DrawChannel(output, slot, has, named);
                 }
-                if (UiActions.Row("…", "Choose a source file (PNG / JPG / TGA / PSD / TIFF).", UiTheme.RowIconButtonWidth))
+                if (UiActions.Row("Choose…", "Choose the image in a file window instead of dropping it: PNG, JPG, TGA, PSD or TIFF.", UiTheme.RowWideButtonWidth))
                 {
                     string path = UiDialogs.OpenFile("Source texture (PNG / JPG / TGA / PSD / TIFF)", "", "");
                     if (!string.IsNullOrEmpty(path)) Assign(output, slot, path);
@@ -857,8 +860,9 @@ namespace SashaRX.UnityMeshLab
         {
             if (string.IsNullOrEmpty(slot.path)) return null;
             if (!loaded.TryGetValue(slot.path, out var value))
-                throw new InvalidOperationException(Path.GetFileName(slot.path) + " could not be read: put it back, or drop another image. " +
-                    (unread.TryGetValue(slot.path, out var failure) ? failure.why : slot.path));
+                throw new InvalidOperationException(Path.GetFileName(slot.path) + (unread.TryGetValue(slot.path, out var failure)
+                    ? " could not be read: put it back, or drop another image. " + failure.why
+                    : " is not read yet: press Read Files Again."));
             return value.image;
         }
 

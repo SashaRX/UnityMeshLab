@@ -196,6 +196,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty((ICollection)Method("ChangedOnDisk").Invoke(null, new[] { Call(panel, "FilesAsRead", true) }));
         }
 
+        [UnityTest]
+        public IEnumerator ACancelledSecondReadingSaysNothingOfAFileReadAgain()
+        {
+            string source = Path.Combine(folder, "paint.tga");
+            Write(source, new Color32(1, 2, 3, 4));
+            Drop("albedo", "paint.tga");
+            yield return Until(() => !panel.Working);
+            Call(panel, "ReadAgain", new List<string> { source });
+            StringAssert.Contains("read again", (string)Get(panel, "changedNote"));
+            panel.CancelWork();
+            Assert.IsFalse(panel.Working);
+            Assert.IsEmpty((string)Get(panel, "changedNote"));
+            Assert.AreEqual(1, ((ICollection)Get(panel, "loaded")).Count, "the picture read before is still the slot's");
+        }
+
+        [UnityTest]
+        public IEnumerator AnImageWhoseReadingWasCancelledSaysHowToReadIt()
+        {
+            Write(Path.Combine(folder, "a.tga"), new Color32(1, 2, 3, 4));
+            Drop("albedo", "a.tga");
+            panel.CancelWork();
+            var failure = Assert.Throws<TargetInvocationException>(() => Call(panel, "BuildPreview", Get(panel, "albedo")));
+            StringAssert.Contains("a.tga is not read yet: press Read Files Again", failure.InnerException.Message);
+            Call(panel, "ReloadSources");
+            yield return Until(() => !panel.Working);
+            Assert.DoesNotThrow(() => Call(panel, "BuildPreview", Get(panel, "albedo")));
+        }
+
         void Drop(string outputField, string file)
         {
             object output = Get(panel, outputField);
