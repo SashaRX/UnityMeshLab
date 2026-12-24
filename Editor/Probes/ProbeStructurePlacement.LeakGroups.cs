@@ -26,20 +26,8 @@ namespace SashaRX.UnityMeshLab
             if (quality == null || !(structure.GroupLeak > 0f))
                 return 0;
             var put = new Dictionary<Vector2Int, List<Vector3>>(GridKeyComparer.Cell2);
-            var lit = new Dictionary<Vector3, List<((ProbeReceiver receiver, bool inside, float leak, int wall) problem, float weight)>>(ExactVector3Comparer.Instance);
-            foreach (var problem in quality.Problems)
-            {
-                if (problem.receiver.IsObject || problem.receiver.zone == null || !problem.inside || !quality.Behind.TryGetValue(problem.receiver, out var behind))
-                    continue;
-                foreach (var (probe, weight) in behind)
-                {
-                    if (!lit.TryGetValue(probe, out var places))
-                        lit.Add(probe, places = new List<((ProbeReceiver, bool, float, int), float)>());
-                    places.Add((problem, weight));
-                }
-            }
             int before = candidates.Count;
-            foreach (var places in lit.Select(entry => (at: entry.Key, places: entry.Value, light: entry.Value.Sum(place => place.weight)))
+            foreach (var places in LitByProbe(quality).Select(entry => (at: entry.Key, places: entry.Value, light: entry.Value.Sum(place => place.weight)))
                 .Where(entry => entry.light >= structure.GroupLeak)
                 .OrderByDescending(entry => entry.light).ThenBy(entry => entry.at.x).ThenBy(entry => entry.at.y).ThenBy(entry => entry.at.z)
                 .Select(entry => entry.places))
@@ -67,6 +55,27 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             return candidates.Count - before;
+        }
+
+        // The measure's player places lit through a wall, by each probe that lights them, with its weight there.
+        private static Dictionary<Vector3, List<((ProbeReceiver receiver, bool inside, float leak, int wall) problem, float weight)>> LitByProbe(ProbeQualityReport quality)
+        {
+            var lit = new Dictionary<Vector3, List<((ProbeReceiver receiver, bool inside, float leak, int wall) problem, float weight)>>(ExactVector3Comparer.Instance);
+            foreach (var problem in quality.Problems.Where(problem => !problem.receiver.IsObject && problem.receiver.zone != null && problem.inside))
+            {
+                if (!quality.Behind.TryGetValue(problem.receiver, out var behind))
+                    continue;
+                foreach (var (probe, weight) in behind)
+                {
+                    if (!lit.TryGetValue(probe, out var places))
+                    {
+                        places = new List<((ProbeReceiver receiver, bool inside, float leak, int wall) problem, float weight)>();
+                        lit.Add(probe, places);
+                    }
+                    places.Add((problem, weight));
+                }
+            }
+            return lit;
         }
 
         // The place with the most of the group's light within the spacing and in its sight, and that light; the first of equals.
