@@ -46,9 +46,7 @@ namespace SashaRX.UnityMeshLab
                 get
                 {
                     var names = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var node in plan.changed)
-                        if (oldMeshes.TryGetValue(node.newPath, out var mesh) && mesh.name == node.oldName)
-                            names[mesh.name] = node.newName;
+                    foreach (var mesh in MeshesToRename(plan, oldMeshes).Values) names[mesh.oldName] = mesh.newName;
                     return names;
                 }
             }
@@ -59,9 +57,14 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal static InSave Take(string modelPath, IReadOnlyList<Change> changes, out string refusal)
             {
-                var plan = MakePlan(modelPath, changes, out refusal);
+                // Every check of the plan asks one reading of the project, which the rebind after the import takes too.
+                string guid = AssetDatabase.AssetPathToGUID(modelPath);
+                var read = string.IsNullOrEmpty(guid) ? null
+                    : TakeAhead(guid) ?? FileIdRebind.ProjectFiles.Read(guid, null, CancellationToken.None);
+                Plan plan;
+                using (read != null ? FileIdRebind.Use(read) : null) plan = MakePlan(modelPath, changes, out refusal);
                 if (refusal != null || plan.changed.Count == 0) return null;
-                var rename = new InSave(plan);
+                var rename = new InSave(plan) { files = read };
                 rename.oldIds = ObjectIds(plan);
                 var newPaths = plan.nodes.ToDictionary(n => n.transform, n => n.newPath, SameNode.Instance);
                 rename.oldMeshes = NodeMeshes(plan.model, t => newPaths.TryGetValue(t, out string p) ? p : null);
@@ -69,17 +72,61 @@ namespace SashaRX.UnityMeshLab
                 return rename;
             }
 
+            // The project as ReadAhead read it, for the Take of the same step. Held weakly: a save that turns out to rename
+            // nothing never asks for it, and the texts of a level's scenes are not kept for that.
+            static readonly WeakReference<FileIdRebind.ProjectFiles> ahead = new WeakReference<FileIdRebind.ProjectFiles>(null);
+
+            static FileIdRebind.ProjectFiles TakeAhead(string guid)
+            {
+                bool there = ahead.TryGetTarget(out var read) && read.guid == guid;
+                ahead.SetTarget(null);
+                return there ? read : null;
+            }
+
             /// <summary>
-            /// The project's files that may use the model, read on a worker (<paramref name="sliced"/>) before the
-            /// write: the rebind after the import reads them instead of the whole project on the main thread.
+            /// Before a save of <paramref name="entries"/> into the model at <paramref name="modelPath"/> is planned: when it
+            /// writes new levels beside a mesh with no LOD in its name, which then takes one, the project's files that use the
+            /// model read on a worker, for the <see cref="Take"/> of the plan made in the same step. Nothing outside a job,
+            /// where Take reads them itself. Main thread.
+            /// </summary>
+            internal static IEnumerator<float> ReadAhead(string modelPath, IReadOnlyCollection<MeshEntry> entries, float progress)
+            {
+                bool InFile(MeshEntry e) => e.fbxMesh != null
+                    && string.Equals(AssetDatabase.GetAssetPath(e.fbxMesh), modelPath, StringComparison.OrdinalIgnoreCase);
+                if (UiJob.Current == null || entries.All(InFile) || !entries.Any(e => InFile(e) && !MeshNaming.HasLodSuffix(e.fbxMesh.name))) yield break;
+                string guid = AssetDatabase.AssetPathToGUID(modelPath);
+                if (string.IsNullOrEmpty(guid)) yield break;
+                FileIdRebind.ProjectFiles read = null;
+                using (var reading = UiJob.WaitIf(true, ReadingTheProject, token =>
+                    {
+                        read = FileIdRebind.ProjectFiles.Read(guid, null, token);
+                        read.WorkOutNames(token);
+                    }, progress))
+                    while (reading.MoveNext()) yield return reading.Current;
+                using (var binary = FileIdRebind.ReadBinaryNames(read, WalkStepSeconds, true))
+                    while (binary.MoveNext()) yield return progress;
+                ahead.SetTarget(read);
+            }
+
+            const string ReadingTheProject = "reading the project's files";
+
+            /// <summary>
+            /// The project's files that may use the model brought up to date on a worker (<paramref name="sliced"/>) before
+            /// the write: the rebind after the import then reads only what was saved since.
             /// </summary>
             internal IEnumerator<float> ReadSteps(bool sliced, float progress)
             {
-                string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
-                if (string.IsNullOrEmpty(guid)) yield break;
-                using var read = OnWorkerIf(sliced, "reading the project's files", token => files = FileIdRebind.ProjectFiles.Read(guid, null, token), progress);
+                if (files == null) yield break;
+                using var read = UiJob.WaitIf(sliced, ReadingTheProject, token =>
+                {
+                    files.Refresh(token);
+                    clips = plan.ClipWarning(token);
+                }, progress);
                 while (read.MoveNext()) yield return read.Current;
             }
+
+            // The clips that name a renamed node by its path (Plan.ClipWarning), for the warnings after the import.
+            string clips;
 
             /// <summary>
             /// The LOD slots of <paramref name="group"/> holding a renderer of a renamed node of an instance of the
@@ -117,10 +164,7 @@ namespace SashaRX.UnityMeshLab
             {
                 sidecarRenamed = true;
                 RenameInSidecar(plan, null);
-                var meshes = new Dictionary<long, (string oldName, string newName)>();
-                foreach (var node in plan.changed)
-                    if (oldMeshes.TryGetValue(node.newPath, out var mesh) && mesh.name == node.oldName)
-                        meshes[mesh.id] = (mesh.name, node.newName);
+                var meshes = MeshesToRename(plan, oldMeshes);
                 if (meshes.Count == 0) return;
                 foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
                 RenameInSidecar(plan, plan.meshNames);
@@ -151,6 +195,14 @@ namespace SashaRX.UnityMeshLab
             }
 
             /// <summary>
+            /// Between the import and <see cref="AfterImport"/>, in the steps of the save's own job: what the rebind makes of
+            /// the files that use the model worked out on a worker, so that the step after it only writes it.
+            /// </summary>
+            internal IEnumerator<float> RebindAhead(float progress)
+                => files == null ? Enumerable.Empty<float>().GetEnumerator()
+                    : FileIdRebind.ApplyAhead(files, files.guid, MovedIds(plan.modelPath, oldIds, new List<string>()), null, progress);
+
+            /// <summary>
             /// Once the written file is imported: the LOD slots noted take the renamed renderers, and the scenes and
             /// prefabs that use the model are rebound to the renamed objects' new IDs. A loaded scene with unsaved
             /// changes, the one holding <paramref name="sceneRoot"/>, or a prefab open in Prefab Mode, is not rewritten (its file would be reloaded
@@ -160,6 +212,7 @@ namespace SashaRX.UnityMeshLab
             internal List<string> AfterImport(LODGroup sceneRoot, List<string> warnings)
             {
                 RetakeSlots();
+                if (clips != null) warnings.Add(clips);
                 string guid = AssetDatabase.AssetPathToGUID(plan.modelPath);
                 var moved = MovedIds(plan.modelPath, oldIds, warnings);
                 var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -176,7 +229,7 @@ namespace SashaRX.UnityMeshLab
                 List<string> rebound;
                 using (files != null ? FileIdRebind.Use(files) : null)
                     rebound = FileIdRebind.Apply(guid, moved, warnings, null, null, skip, held);
-                ImportRewritten(rebound);
+                ImportRewritten(rebound, warnings);
                 foreach (string file in held)
                     warnings.Add(file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)
                         ? $"the prefab '{System.IO.Path.GetFileNameWithoutExtension(file)}' open in Prefab Mode refers to {string.Join(", ", plan.changed.Select(n => $"'{n.oldName}'"))}: " +

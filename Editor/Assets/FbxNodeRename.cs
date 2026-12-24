@@ -95,6 +95,8 @@ namespace SashaRX.UnityMeshLab
             internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
             /// <summary>By the ID of a removed renderer: the one that stands at its path after the write (<see cref="StandIns"/>).</summary>
             internal readonly Dictionary<long, long> followedBy = new Dictionary<long, long>();
+            /// <summary>The objects that leave with the removed nodes, as the rebind takes them.</summary>
+            internal FileIdRebind.Removal Removal => new FileIdRebind.Removal(dropped, standIns, followedBy);
             /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
             internal readonly List<string> usersOfRemoved = new List<string>();
             /// <summary>The meshes of the removed nodes whose UV2 or collision the sidecar keeps: taken out of it with the
@@ -104,6 +106,9 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The node turned onto its mesh's least box (AlignToBox), and whether it turns to the model's axes; null otherwise.</summary>
             internal Transform aligned;
             internal bool alignToWorld;
+            /// <summary>Why the aligned node's mesh cannot turn inside the node, in words (what a scene or prefab placed beside it);
+            /// null when it can.</summary>
+            internal string besideMesh;
             /// <summary>The node whose scaling is baked into its mesh (BakeScale); null otherwise.</summary>
             internal Transform scaled;
             /// <summary>The factor the whole model grows by in its file (BakeModelScale); 0 otherwise.</summary>
@@ -111,7 +116,8 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>What follows the write and its imports when they went through (BakeModelScale); null otherwise.</summary>
             internal Action afterImport;
-            /// <summary>What else the write and <see cref="afterImport"/> were planned on, in words (BakeModelScale: the holder and its scale).</summary>
+            /// <summary>What else the write and <see cref="afterImport"/> were planned on, in words (BakeModelScale: the holder and its scale;
+            /// AlignToBox: <see cref="besideMesh"/>).</summary>
             internal string inputs;
 
             /// <summary>
@@ -120,8 +126,8 @@ namespace SashaRX.UnityMeshLab
             /// </summary>
             internal string Signature()
             {
-                var root = model.transform;
-                string At(Transform t) => t == null ? "-" : CollisionHierarchyAnalyzer.RelativePath(root, t);
+                var at = PathsOf(IndexModel(model.transform));
+                string At(Transform t) => t == null ? "-" : at.TryGetValue(t, out string path) ? path : null;
                 var text = new System.Text.StringBuilder(modelPath);
                 foreach (var node in changed) text.Append('|').Append(node.oldPath).Append('>').Append(node.newPath);
                 text.Append("|split ").Append(At(split)).Append(':').Append(string.Join(",", splitParts))
@@ -141,15 +147,27 @@ namespace SashaRX.UnityMeshLab
             internal string physicalPath;
             internal bool preserveHierarchy;
             readonly Dictionary<Transform, (string path, string name)> taken = new Dictionary<Transform, (string path, string name)>(SameNode.Instance);
+            string modelGuid;
+            List<string> pathsBefore;
 
             internal void Take()
             {
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
                 preserveHierarchy = importer.preserveHierarchy;
                 physicalPath = AssetFilePath.Physical(modelPath);
+                modelGuid = AssetDatabase.AssetPathToGUID(modelPath);
+                var at = PathsOf(IndexModel(model.transform));
+                pathsBefore = at.Values.ToList();
                 foreach (var t in new[] { split, mergeInto, aligned, scaled }.Concat(mergedAway).Concat(detached.Select(x => x.node)))
-                    if (t != null && !taken.ContainsKey(t))
-                        taken[t] = (CollisionHierarchyAnalyzer.RelativePath(model.transform, t), t.name);
+                    if (t != null) taken[t] = (at.TryGetValue(t, out string path) ? path : null, t.name);
+            }
+
+            /// <summary>The clips the model's users play that name a node by a path the change takes away, in words; null when
+            /// none does. After <see cref="Take"/>, on any thread: the reference index read for the change answers.</summary>
+            internal string ClipWarning(CancellationToken token)
+            {
+                var moved = new ClipPaths.Moved(pathsBefore, paths);
+                return moved.Any ? ClipPaths.Warning(ClipPaths.Of(modelGuid), moved, token) : null;
             }
 
             // The picked places in a few characters: a pick of other elements is another change.
@@ -177,6 +195,16 @@ namespace SashaRX.UnityMeshLab
             internal static readonly SameNode Instance = new SameNode();
             public bool Equals(Transform a, Transform b) => ReferenceEquals(a, b);
             public int GetHashCode(Transform t) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(t);
+        }
+
+        // Every node of the model with the name and the path it keeps: the change is inside the nodes.
+        static void KeepEveryNode(Plan plan)
+        {
+            foreach (var (t, path) in IndexModel(plan.model.transform).Entries.Skip(1))
+            {
+                plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = path, newPath = path });
+                plan.paths[path] = path;
+            }
         }
 
         /// <summary>Why <paramref name="name"/> cannot name a node; null when it can.</summary>
@@ -221,14 +249,7 @@ namespace SashaRX.UnityMeshLab
                     : mesh == null ? $"'{node.name}' shows no mesh"
                     : SidecarStore.KeptFor(SidecarStore.Load(modelPath), new[] { mesh.name });
                 plan.split = node;
-                if (outcome.Done)
-                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        if (t == root) continue;
-                        string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
-                        plan.paths[p] = p;
-                    }
+                if (outcome.Done) KeepEveryNode(plan);
             }
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done) return outcome;
@@ -289,13 +310,7 @@ namespace SashaRX.UnityMeshLab
                 while (siblings.Contains(lodded ? GroupName(nodes[0].node.name, n) : PartName(nodes[0].node.name, n))) n++;
                 plan.detachedGroup = lodded ? GroupName(nodes[0].node.name, n) : null;
                 for (int i = 0; i < nodes.Count; i++) plan.detached.Add((nodes[i].node, nodes[i].pick, PartName(nodes[i].node.name, n)));
-                foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                {
-                    if (t == root) continue;
-                    string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                    plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
-                    plan.paths[p] = p;
-                }
+                KeepEveryNode(plan);
             }
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done) return outcome;
@@ -387,11 +402,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     plan.removedWords = $"{string.Join(", ", plan.mergedAway.Select(t => $"'{t.name}'"))} merged into '{plan.mergeInto.name}'";
                     var gone = new HashSet<Transform>(plan.mergedAway);
-                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
+                    var before = PathsOf(IndexModel(root));
+                    foreach (var (t, newPath) in IndexModel(root, t => t.name, t => !gone.Contains(t)).Entries.Skip(1))
                     {
-                        if (t == root || gone.Contains(t)) continue;
-                        string oldPath = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                        string newPath = PathWithout(root, t, gone);
+                        string oldPath = before[t];
                         plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = oldPath, newPath = newPath });
                         plan.paths[oldPath] = newPath;
                     }
@@ -492,24 +506,6 @@ namespace SashaRX.UnityMeshLab
                   $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
         }
 
-        // A node's path once the removed nodes have left.
-        static string PathWithout(Transform root, Transform node, ISet<Transform> removed)
-        {
-            var parts = new List<string>();
-            for (; node != null && node != root; node = node.parent)
-            {
-                int ordinal = 0;
-                foreach (Transform sibling in node.parent)
-                {
-                    if (sibling == node) break;
-                    if (!removed.Contains(sibling) && sibling.name == node.name) ordinal++;
-                }
-                parts.Add(CollisionHierarchyAnalyzer.PathPart(node.name, ordinal));
-            }
-            parts.Reverse();
-            return string.Join("/", parts);
-        }
-
         static Outcome Run(Plan plan, Outcome outcome)
         {
             // Inside Stages: the plan is handed to the job, which runs it in its stages.
@@ -521,8 +517,7 @@ namespace SashaRX.UnityMeshLab
             }
             using (var running = new Running(plan, outcome))
             {
-                using (var read = running.Read())
-                    while (read.MoveNext()) { }
+                UiJob.RunToEnd(running.Read());
                 running.Edit(default);
                 running.Commit();
             }
@@ -541,7 +536,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static UiJob Stages(UiJob job, string modelPath, string what, Func<Outcome> change, Action<Outcome> took, IAhead ahead = null, Func<bool> shouldRun = null)
         {
-            var staged = new Staged(modelPath, change, took, ahead, shouldRun);
+            var staged = new Staged(modelPath, change, took, ahead, true, shouldRun);
             return job
                 .InSlices(what + ": saving the project", staged.Saving)
                 // Every scene, prefab and asset file that may use the model, read on a worker: the checks and the rebind
@@ -569,46 +564,43 @@ namespace SashaRX.UnityMeshLab
         /// The same change as <see cref="Stages"/> in the steps of the caller's own job (<paramref name="sliced"/>: the
         /// project's files read and the FBX edited on workers, the editor drawing meanwhile), or in the call that drains them.
         /// The last step writes the file and imports it. <paramref name="took"/> gets the outcome once the change is over or
-        /// refused; not when the steps are stopped first, and the file is then as it was.
+        /// refused; not when the steps are stopped first, and the file is then as it was. <paramref name="stop"/>, for a caller
+        /// whose job holds its Cancel meanwhile, is asked between two steps until the file is replaced: true ends them there.
         /// </summary>
-        internal static IEnumerator<float> Steps(string modelPath, string what, Func<Outcome> change, Action<Outcome> took, bool sliced)
+        internal static IEnumerator<float> Steps(string modelPath, string what, Func<Outcome> change, Action<Outcome> took, bool sliced,
+            Func<bool> stop = null)
         {
-            var staged = new Staged(modelPath, change, took, null);
-            try
+            using var staged = new Staged(modelPath, change, took, null, sliced);
+            using var steps = StepsOf(staged, what, sliced);
+            while (steps.MoveNext())
             {
-                using (var saving = staged.Saving())
-                    while (saving.MoveNext())
-                        if (sliced) yield return .05f;
-                using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
-                    while (files.MoveNext()) yield return files.Current;
-                using (var binary = staged.BinaryNames(sliced))
-                    while (binary.MoveNext())
-                        if (sliced) yield return .1f;
-                using (var scenes = staged.CheckScenes())
-                    while (scenes.MoveNext())
-                        if (sliced) yield return .1f + .2f * scenes.Current;
-                using (var reading = staged.Reading())
-                    while (reading.MoveNext())
-                        if (sliced) yield return .3f + .2f * reading.Current;
-                using (var edit = OnWorkerIf(sliced, what + ": editing the FBX", staged.Edit, .5f))
-                    while (edit.MoveNext()) yield return edit.Current;
-                if (sliced) yield return .9f;
-                using (var writing = staged.Writing())
-                    while (writing.MoveNext())
-                        if (sliced && writing.Current < 1f) yield return .9f + .09f * writing.Current;
+                yield return steps.Current;
+                if (stop != null && !staged.Replaced && stop()) yield break;
             }
-            finally { staged.Dispose(); }
         }
 
-        static IEnumerator<float> OnWorkerIf(bool sliced, string phase, Action<CancellationToken> work, float progress)
+        static IEnumerator<float> StepsOf(Staged staged, string what, bool sliced)
         {
-            if (!sliced)
-            {
-                work(CancellationToken.None);
-                yield break;
-            }
-            using var waiting = UiJob.Wait(phase, token => { work(token); return true; }, _ => { }, progress);
-            while (waiting.MoveNext()) yield return waiting.Current;
+            using (var saving = staged.Saving())
+                while (saving.MoveNext())
+                    if (sliced) yield return .05f;
+            using (var files = UiJob.WaitIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
+                while (files.MoveNext()) yield return files.Current;
+            using (var binary = staged.BinaryNames(sliced))
+                while (binary.MoveNext())
+                    if (sliced) yield return .1f;
+            using (var scenes = staged.CheckScenes())
+                while (scenes.MoveNext())
+                    if (sliced) yield return .1f + .2f * scenes.Current;
+            using (var reading = staged.Reading())
+                while (reading.MoveNext())
+                    if (sliced) yield return .3f + .2f * reading.Current;
+            using (var edit = UiJob.WaitIf(sliced, what + ": editing the FBX", staged.Edit, .5f))
+                while (edit.MoveNext()) yield return edit.Current;
+            if (sliced) yield return .9f;
+            using (var writing = staged.Writing())
+                while (writing.MoveNext())
+                    if (sliced && writing.Current < 1f) yield return .9f + .09f * writing.Current;
         }
 
         // One change's state between its stages: the project read ahead, the plan, the edit made on a worker.
@@ -623,14 +615,17 @@ namespace SashaRX.UnityMeshLab
             readonly Func<bool> shouldRun;
             bool skipped;
 
-            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took, IAhead ahead, Func<bool> shouldRun = null)
+            /// <summary>The model's file is the changed one from here on: what uses it must follow.</summary>
+            internal bool Replaced => running?.Replaced == true;
+
+            internal Staged(string modelPath, Func<Outcome> change, Action<Outcome> took, IAhead ahead, bool sliced, Func<bool> shouldRun = null)
             {
                 this.modelPath = modelPath;
                 this.change = change;
                 this.took = took;
                 this.ahead = ahead;
                 this.shouldRun = shouldRun;
-                project = new Project(modelPath);
+                project = new Project(modelPath) { sliced = sliced };
             }
 
             internal IEnumerator<float> Gather()
@@ -677,16 +672,7 @@ namespace SashaRX.UnityMeshLab
                 => skipped ? Enumerable.Empty<float>().GetEnumerator() : project.CheckScenes();
 
             internal IEnumerator<float> BinaryNames(bool sliced)
-            {
-                if (project.files == null) yield break;
-                bool added = false;
-                using (var names = FileIdRebind.ReadBinaryNames(WalkStepSeconds, () => added = true))
-                    while (names.MoveNext()) yield return .9f * names.Current;
-                if (!added) yield break;
-                // The index written to Library/ and the model's users taken from it again: file work, not the editor's.
-                using var kept = OnWorkerIf(sliced, "keeping what the binary files depend on", _ => project.files.KeepNames(), .95f);
-                while (kept.MoveNext()) yield return kept.Current;
-            }
+                => project.files == null ? Enumerable.Empty<float>().GetEnumerator() : FileIdRebind.ReadBinaryNames(project.files, WalkStepSeconds, sliced);
 
             internal IEnumerator<float> Reading()
             {
@@ -694,9 +680,8 @@ namespace SashaRX.UnityMeshLab
                 // New scenes and structural changes need a walk; property changes need only their changed objects.
                 // Drain both in slices before planning. A scene still changing after these attempts is checked by the
                 // plan itself, without discarding a completed walk just because many properties changed.
-                for (int attempt = 0; attempt < 4 && project.ScenesUnanswered(); attempt++)
-                    using (var again = project.CheckScenes())
-                        while (again.MoveNext()) yield return 0.25f * again.Current;
+                using (var again = project.LookAgain())
+                    while (again.MoveNext()) yield return 0.25f * again.Current;
                 var at = new Running(null, null);
                 planning = at;
                 Outcome outcome;
@@ -731,15 +716,10 @@ namespace SashaRX.UnityMeshLab
             // no editor frame between them can bring an edit the slices did not see.
             internal IEnumerator<float> Writing()
             {
-                bool rechecks = !skipped && running != null && running.outcome.Done;
-                for (int attempt = 0; rechecks && attempt < 4; attempt++)
-                {
-                    if (!project.ScenesUnanswered()) break;
-                    using (var again = project.CheckScenes())
-                        while (again.MoveNext()) yield return .9f * again.Current;
-                }
                 if (running == null) yield break;
-                project.whole = true;
+                if (!skipped && running.outcome.Done)
+                    using (var again = project.LookAgain())
+                        while (again.MoveNext()) yield return .9f * again.Current;
                 IEnumerator<float> writing;
                 using (project.Use()) writing = Planned();
                 using (writing)
@@ -755,7 +735,19 @@ namespace SashaRX.UnityMeshLab
             // The change planned again against the project as it is now, then written in steps (Running.Committing).
             IEnumerator<float> Planned()
             {
+                // An edited file still to be written out has frames of the editor in that: the change is planned again after
+                // them, in the step that puts the file in place.
+                if (!running.WritesOutInSteps && PlannedAgain() is string refusal) running.Refuse(refusal);
+                using (var committing = running.Committing(project.LookAgain, PlannedAgain))
+                    while (committing.MoveNext()) yield return committing.Current;
+                took(running.outcome);
+            }
+
+            // Why the edited file may not be written over the model any more, or null: then the edit is of what is there now.
+            string PlannedAgain()
+            {
                 // Saved first, and the files changed since they were read read again (one listing of Assets/).
+                project.whole = true;
                 SaveAssets();
                 // The editor was the user's while the worker edited: what the plan's checks refused (a reference to a
                 // node that leaves, an override, unsaved work, a holder gone) may have come since. The change is planned
@@ -775,24 +767,19 @@ namespace SashaRX.UnityMeshLab
                     // What the caller can get past (scenes to save, uses to drop) goes with the late refusal too.
                     running.outcome.unsavedScenes.AddRange(now.unsavedScenes);
                     running.outcome.droppable.AddRange(now.droppable);
-                    running.Refuse(now.refusal + "; the FBX is left as it was");
+                    return now.refusal + "; the FBX is left as it was";
                 }
                 // The same change planned on what is there now: the edit made on the worker is of an earlier plan (a holder's
                 // scale saved meanwhile, a node renamed): it is not written, the user runs it again.
-                else if (again.plan == null || again.plan.Signature() != running.signature)
-                    running.Refuse("the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was");
+                if (again.plan == null || again.plan.Signature() != running.signature)
+                    return "the model or what holds it changed while the FBX was edited; run it again. The FBX is left as it was";
                 // What scenes and prefabs set on the removed nodes as they are now (one saved meanwhile): the rebind drops that.
-                else
-                {
-                    running.plan.dropped.UnionWith(again.plan.dropped);
-                    foreach (var pair in again.plan.standIns) running.plan.standIns[pair.Key] = pair.Value;
-                    foreach (var pair in again.plan.followedBy) running.plan.followedBy[pair.Key] = pair.Value;
-                    // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
-                    running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
-                }
-                using (var committing = running.Committing())
-                    while (committing.MoveNext()) yield return committing.Current;
-                took(running.outcome);
+                running.plan.dropped.UnionWith(again.plan.dropped);
+                foreach (var pair in again.plan.standIns) running.plan.standIns[pair.Key] = pair.Value;
+                foreach (var pair in again.plan.followedBy) running.plan.followedBy[pair.Key] = pair.Value;
+                // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
+                running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
+                return null;
             }
 
             public void Dispose()
@@ -827,6 +814,8 @@ namespace SashaRX.UnityMeshLab
             readonly Dictionary<int, int> changedIn = new Dictionary<int, int>();
             // Set for the commit: its saves bring the whole reference index up to date, not only the users read.
             internal bool whole;
+            // The change's steps are a job's, with frames between them: its work without Unity objects goes to a worker.
+            internal bool sliced;
             // What the change read ahead of its plan (BakeModelScale's holder and the files that use the model), or null.
             internal object ahead;
 
@@ -998,6 +987,17 @@ namespace SashaRX.UnityMeshLab
                         && (!scenes.ContainsKey(scene.handle) || touched.ContainsKey(scene.handle))) return true;
                 }
                 return false;
+            }
+
+            /// <summary>
+            /// What is known of the open scenes brought up to date a few ms a step, before a step that asks it. A scene that
+            /// still changes after <see cref="SceneLooks"/> looks is left to that step.
+            /// </summary>
+            internal IEnumerator<float> LookAgain()
+            {
+                for (int attempt = 0; attempt < SceneLooks && ScenesUnanswered(); attempt++)
+                    using (var again = CheckScenes())
+                        while (again.MoveNext()) yield return again.Current;
             }
 
             public void Dispose()
@@ -1279,56 +1279,11 @@ namespace SashaRX.UnityMeshLab
                     while (property.Next(enter))
                     {
                         yield return property.propertyType == SerializedPropertyType.ObjectReference && Named(property.objectReferenceValue);
-                        enter = !HoldsNoReference(property);
+                        // An array whose elements hold no object reference is stepped over whole: a component's large data (a
+                        // pathfinding graph's bytes, a point cloud) walked element by element held the editor in one object.
+                        enter = !SerializedReferences.NoneIn(property);
                     }
                 }
-            }
-
-            // An array whose elements hold no object reference is stepped over whole: a component's large data (a
-            // pathfinding graph's bytes, a point cloud) walked element by element held the editor in one object. Judged
-            // by the kinds of the first element's properties, never by a type name (a user type may be called Bounds).
-            static readonly HashSet<SerializedPropertyType> PlainKinds = new HashSet<SerializedPropertyType>
-            {
-                SerializedPropertyType.Integer, SerializedPropertyType.Boolean, SerializedPropertyType.Float,
-                SerializedPropertyType.String, SerializedPropertyType.Color, SerializedPropertyType.LayerMask,
-                SerializedPropertyType.Enum, SerializedPropertyType.Vector2, SerializedPropertyType.Vector3,
-                SerializedPropertyType.Vector4, SerializedPropertyType.Rect, SerializedPropertyType.ArraySize,
-                SerializedPropertyType.Character, SerializedPropertyType.AnimationCurve, SerializedPropertyType.Bounds,
-                SerializedPropertyType.Gradient, SerializedPropertyType.Quaternion, SerializedPropertyType.FixedBufferSize,
-                SerializedPropertyType.Vector2Int, SerializedPropertyType.Vector3Int, SerializedPropertyType.RectInt,
-                SerializedPropertyType.BoundsInt, SerializedPropertyType.Hash128,
-            };
-
-            static bool HoldsNoReference(SerializedProperty property)
-            {
-                if (property.propertyType == SerializedPropertyType.String) return true;
-                if (!property.isArray) return false;
-                if (property.arraySize == 0) return true;
-                return Plain(property.GetArrayElementAtIndex(0));
-            }
-
-            // Whether a value holds no reference of any kind: its own kind is plain, and so is every property under it,
-            // the first element standing for its array (every element of an array is of one type).
-            static bool Plain(SerializedProperty value)
-            {
-                if (value.propertyType != SerializedPropertyType.Generic) return PlainKinds.Contains(value.propertyType);
-                var end = value.GetEndProperty();
-                var it = value.Copy();
-                bool enter = true;
-                while (it.Next(enter) && !SerializedProperty.EqualContents(it, end))
-                {
-                    if (it.propertyType == SerializedPropertyType.String) { enter = false; continue; }
-                    if (it.isArray)
-                    {
-                        // An empty array in the first element tells nothing of the same array in the others.
-                        if (it.arraySize == 0 || !Plain(it.GetArrayElementAtIndex(0))) return false;
-                        enter = false;
-                        continue;
-                    }
-                    if (it.propertyType != SerializedPropertyType.Generic && !PlainKinds.Contains(it.propertyType)) return false;
-                    enter = true;
-                }
-                return true;
             }
 
             // An asset referred to that is the model or uses it (a scene object referred to is walked in its own place).
@@ -1346,6 +1301,9 @@ namespace SashaRX.UnityMeshLab
 
         [ThreadStatic] static Project current;
 
+        // How often the open scenes that changed are read again in slices before a step takes what is known of them.
+        const int SceneLooks = 4;
+
         /// <summary>
         /// What one change reads ahead of its plan in <see cref="Stages"/>, so that the plan finds it read instead of reading
         /// it in one main-thread step: <see cref="Gather"/> on the main thread a few ms a step, then <see cref="Scan"/> on a
@@ -1360,7 +1318,8 @@ namespace SashaRX.UnityMeshLab
         // Every save of this class: the assets' unsaved edits to their files, then the project's files as a staged change
         // read them brought up to date, so its checks and rebind read what was just saved.
         // Between a change's stages only the users are looked at again (no listing of the project on the main thread);
-        // the commit, which plans the change again before it writes, brings the whole index up to date.
+        // the commit, which plans the change again before it writes, brings the whole index up to date, once however many
+        // of its checks save first and find nothing to save.
         static void SaveAssets()
         {
             // One call of Unity's: it writes what is unsaved and asks every asset for it, a second on a large project.
@@ -1385,7 +1344,15 @@ namespace SashaRX.UnityMeshLab
             Dictionary<(string path, string kind), long> oldIds;
             Dictionary<string, (long id, string name)> oldMeshes;
             FbxSourceDocument document;
+            // The edited file as the worker wrote it out, beside the one it replaces, and the maps it names; null when the
+            // commit writes the document itself.
+            string writtenOut;
+            List<string> namedMaps;
+            // What the project saves an FBX as, read for the worker; null when the edit is not on one.
+            FbxWriteSettings? saved;
             volatile bool disposed;
+            // Held while the worker hands its edit over, and while the change is given up: one of the two drops the edit.
+            readonly object handover = new object();
             internal string signature;
             (long length, long written) source;
 
@@ -1426,6 +1393,7 @@ namespace SashaRX.UnityMeshLab
                 plan.Take();
                 signature = plan.Signature();
                 source = Fingerprint(plan.physicalPath);
+                if (current != null && current.sliced) saved = FbxWriteSettings.FromProject();
                 yield return 1f;
             }
 
@@ -1433,17 +1401,82 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!outcome.Done) return;
                 FbxSourceDocument edited = null;
-                try { edited = EditFile(plan, token); }
+                string file = null;
+                var maps = new List<string>();
+                bool kept = false;
+                try
+                {
+                    edited = EditFile(plan, token);
+                    if (CanWriteOut(edited))
+                    {
+                        file = plan.physicalPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                        edited.SaveForImport(file, maps.AddRange);
+                        token.ThrowIfCancellationRequested();
+                    }
+                    lock (handover)
+                    {
+                        // Cancelled and left behind meanwhile: the job is over, nobody saves this.
+                        if (disposed) return;
+                        document = edited;
+                        writtenOut = file;
+                        namedMaps = maps;
+                        kept = true;
+                    }
+                    if (plan.ClipWarning(token) is string clips) outcome.warnings.Add(clips);
+                }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {
                     outcome.refusal = ex.Message;
-                    return;
                 }
-                lock (this)
+                finally
                 {
-                    // Cancelled and left behind meanwhile: the job is over, nobody saves this.
-                    if (disposed) edited.Dispose();
-                    else document = edited;
+                    if (!kept)
+                    {
+                        edited?.Dispose();
+                        DropWrittenOut(file);
+                    }
+                }
+            }
+
+            // Whether the worker can write the file: the document is written as the container it was read from, so only where
+            // the project saves as that one, and not where maps leave the file with the save (they become assets, on the
+            // main thread).
+            bool CanWriteOut(FbxSourceDocument edited)
+                => saved.HasValue && edited.Binary == saved.Value.Binary && !edited.EmbedsMedia;
+
+            /// <summary>
+            /// Whether the write has frames of the editor before the file is replaced: in a job, an edit the worker could not write
+            /// out (<see cref="CanWriteOut"/>) is written out by the steps of its save.
+            /// </summary>
+            internal bool WritesOutInSteps => outcome.Done && document != null && writtenOut == null && current != null && current.sliced;
+
+            // The file with the edit in it takes the place of the model's, in the last step, right after lastLook (an exception
+            // of it leaves the model as it was). The maps it names are imported before it, as in any other save, so that a map
+            // that fails its import leaves the model as it was. lookAgain, when the write has frames before that step, brings
+            // what lastLook asks up to date a few ms a step.
+            IEnumerator<float> SavingEdited(Func<IEnumerator<float>> lookAgain, Action lastLook)
+            {
+                if (writtenOut == null)
+                {
+                    bool inSteps = WritesOutInSteps;
+                    if (inSteps) document.BeforeReplaceSteps = lookAgain;
+                    document.BeforeReplace = lastLook;
+                    using var save = document.SaveAtomicSteps(plan.physicalPath, null, inSteps);
+                    while (save.MoveNext()) yield return save.Current;
+                    yield break;
+                }
+                lastLook();
+                FbxExternalMedia.ImportMedia(namedMaps);
+                FbxExport.ReplaceAtomically(plan.physicalPath, temporary => System.IO.File.Move(writtenOut, temporary));
+            }
+
+            static void DropWrittenOut(string file)
+            {
+                if (file == null) return;
+                try { System.IO.File.Delete(file); }
+                catch (Exception ex) when (ex is System.IO.IOException || ex is UnauthorizedAccessException)
+                {
+                    UvtLog.Warn($"[FBX Rename] The temporary file '{file}' could not be removed ({ex.Message}); it can be deleted by hand");
                 }
             }
 
@@ -1455,8 +1488,7 @@ namespace SashaRX.UnityMeshLab
 
             internal void Commit()
             {
-                using var steps = Committing();
-                while (steps.MoveNext()) { }
+                UiJob.RunToEnd(Committing());
             }
 
             // How long each step of the write held the editor, for one line at its end: which of Unity's calls to look at next.
@@ -1469,56 +1501,108 @@ namespace SashaRX.UnityMeshLab
                 commitClock.Restart();
             }
 
-            /// <summary>
-            /// The write in steps, the editor drawing between them: the last checks and the FBX saved, the model imported (and
-            /// once more when meshes took new names), each file using the model rebound, each rewritten file imported, each
-            /// scene opened again. Each of Unity's own calls (an import, a scene opened) holds the editor while it runs and
-            /// cannot be split; no two are in one step. Past the save, Cancel waits for the end: the file is changed, and
-            /// what uses it must follow.
-            /// </summary>
-            internal IEnumerator<float> Committing()
+            // Why the file may not be replaced as things stand now, or null.
+            string LateRefusal()
             {
-                if (!outcome.Done || document == null) yield break;
-                commitClock = System.Diagnostics.Stopwatch.StartNew();
                 // Saving assets can run editor callbacks which edit scene references. Check after those callbacks too.
                 SaveAssets();
                 // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
                 // now, or a prefab using it be open, which the reimport and the scene reload would drop. Asked again here.
                 string late = OpenWorkRefusal(plan.modelPath, outcome.unsavedScenes);
-                if (late != null)
-                {
-                    outcome.refusal = late + "; the FBX is left as it was";
-                    Dispose();
-                    yield break;
-                }
+                if (late != null) return late + "; the FBX is left as it was";
                 // The FBX saved from elsewhere since it was read: the edit is of the older file, and would replace the newer one.
-                if (Fingerprint(plan.physicalPath) != source)
+                return Fingerprint(plan.physicalPath) == source ? null
+                    : $"'{plan.modelPath}' was saved by another program while it was edited; run it again. The FBX is left as it was";
+            }
+
+            // The files the write changes as they were before it, from the step that replaces the FBX on; and what of the
+            // replacement's own work was left undone (the file is the new one all the same).
+            FileBackup filesBefore;
+            FbxExport.PostCommitException unfinished;
+
+            /// <summary>The edited file took the model's place (the backup is made in that step), or an error of that step refused it.</summary>
+            internal bool Replaced => filesBefore != null;
+
+            // The last checks and the edited file put in the model's place, in the last step. Refused, or stopped before that
+            // step, the model is as it was and no backup is kept.
+            IEnumerator<float> Replacing(Func<IEnumerator<float>> lookAgain, Func<string> plannedAgain)
+            {
+                bool inSteps = WritesOutInSteps, replaced = false;
+                string refused = null;
+                void LastLook()
                 {
-                    outcome.refusal = $"'{plan.modelPath}' was saved by another program while it was edited; run it again. The FBX is left as it was";
+                    // Frames of the editor have passed since the checks before: everything is asked once more.
+                    if (inSteps) refused = plannedAgain?.Invoke() ?? LateRefusal();
+                    if (refused != null) throw new FbxStructureRefusalException(refused);
+                    // Every file the write changes is copied as it was the moment before it is written: the FBX with its .meta
+                    // (the mesh IDs) and the sidecar here, each scene and prefab the rebind rewrites as it writes it. Undo
+                    // cannot bring files back; the backup can (Library/MeshLab/Backups, its README says how).
+                    filesBefore = FileBackup.Begin($"reStruct write of '{plan.modelPath}'", plan.modelPath);
+                    filesBefore.Add(plan.physicalPath);
+                    filesBefore.Add(SidecarStore.PathFor(plan.modelPath));
+                }
+                try
+                {
+                    refused = LateRefusal();
+                    if (refused != null)
+                    {
+                        outcome.refusal = refused;
+                        yield break;
+                    }
+                    using var save = SavingEdited(lookAgain, LastLook);
+                    while (true)
+                    {
+                        bool more = false;
+                        commitClock.Start();
+                        try { more = save.MoveNext(); }
+                        catch (FbxExport.PostCommitException ex) { unfinished = ex; }
+                        catch (Exception ex) when (refused != null || ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
+                        {
+                            outcome.refusal = refused ?? ex.Message;
+                            // A map taken out of the file for this write that could not be removed again is named in the error.
+                            if (outcome.refusal != ex.Message) UvtLog.Warn($"[FBX Rename] '{plan.modelPath}': {ex.Message}");
+                            // Nothing was written: no backup to keep.
+                            filesBefore?.Discard();
+                            yield break;
+                        }
+                        // Only the steps' own time is counted, not the editor's frames between them.
+                        commitClock.Stop();
+                        if (!more) break;
+                        yield return save.Current;
+                    }
+                    replaced = true;
+                }
+                finally
+                {
                     Dispose();
-                    yield break;
+                    if (!replaced) filesBefore?.Dispose();
                 }
-                // Every file the write changes is copied as it was the moment before it is written: the FBX with its .meta
-                // (the mesh IDs) and the sidecar here, each scene and prefab the rebind rewrites as it writes it. Undo
-                // cannot bring files back; the backup can (Library/MeshLab/Backups, its README says how).
-                using var backup = FileBackup.Begin($"reStruct write of '{plan.modelPath}'", plan.modelPath);
-                backup.Add(plan.physicalPath);
-                backup.Add(SidecarStore.PathFor(plan.modelPath));
-                FbxExport.PostCommitException unfinished = null;
-                try { document.SaveAtomic(plan.physicalPath); }
-                catch (FbxExport.PostCommitException ex) { unfinished = ex; }
-                catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
-                {
-                    outcome.refusal = ex.Message;
-                    // Nothing was written: no backup to keep.
-                    backup.Discard();
-                    yield break;
-                }
-                finally { Dispose(); }
+            }
+
+            /// <summary>
+            /// The write in steps, the editor drawing between them: the last checks and the FBX saved, the model imported (and
+            /// once more when a mesh took another name than foreseen), each file using the model rebound, each rewritten file imported, each
+            /// scene opened again. Each of Unity's own calls (an import, a scene opened) holds the editor while it runs and
+            /// cannot be split; no two are in one step. Past the save, Cancel waits for the end: the file is changed, and
+            /// what uses it must follow.
+            /// <para>
+            /// An edited file still to be written out (<see cref="WritesOutInSteps"/>) is written on a worker, the editor the
+            /// user's meanwhile: then the open scenes are read again (<paramref name="lookAgain"/>), and the change is planned
+            /// again (<paramref name="plannedAgain"/> says why it may not be written, or null) and every check made once more in
+            /// the step that puts the file in place.
+            /// </para>
+            /// </summary>
+            internal IEnumerator<float> Committing(Func<IEnumerator<float>> lookAgain = null, Func<string> plannedAgain = null)
+            {
+                if (!outcome.Done || document == null) yield break;
+                commitClock = System.Diagnostics.Stopwatch.StartNew();
+                using (var replacing = Replacing(lookAgain, plannedAgain))
+                    while (replacing.MoveNext()) yield return .1f * replacing.Current;
+                if (!outcome.Done) yield break;
+                using var backup = filesBefore;
                 Timed("checks and the FBX saved");
                 // The file is replaced: what fails from here on fails with the FBX already changed, and a Cancel waits.
                 using var hold = UiJob.HoldCancel();
-                // Only the steps' own time is counted, not the editor's frames between them.
                 commitClock.Stop();
                 yield return .1f;
                 using (var after = AfterSave(backup, unfinished))
@@ -1547,6 +1631,16 @@ namespace SashaRX.UnityMeshLab
                         string.Join(", ", commitTimes.Select(t => $"{t.what} {t.ms} ms")));
             }
 
+            // The importer's name table and the sidecar take the meshes' names, each mesh keeping its ID under its new one.
+            void NameMeshes(ModelImporter importer, Dictionary<long, (string oldName, string newName)> meshes)
+            {
+                if (meshes.Count == 0) return;
+                plan.meshNames.Clear();
+                foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
+                RenameInSidecar(plan, plan.meshNames);
+                KeepMeshIds(importer, meshes);
+            }
+
             // After the FBX is saved: the import, the rebind and the reloads, one Unity call a step.
             IEnumerator<float> AfterSave(FileBackup backup, FbxExport.PostCommitException unfinished)
             {
@@ -1560,24 +1654,36 @@ namespace SashaRX.UnityMeshLab
                 // done by hand. Without its .meta the model would take a new GUID.
                 if (unfinished != null) throw unfinished;
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
+                // The meshes of the renamed nodes keep their IDs through the name table, set before the one import.
+                var foreseen = MeshesToRename(plan, oldMeshes);
+                NameMeshes(importer, foreseen);
                 Reimport(importer);
                 Timed("the model's import");
                 yield return .3f;
-                // Unity names a mesh after a node that shows it: which meshes took a new name is told by the import.
-                // They get their IDs back through the name table, and the sidecar's entries follow, in one more import.
+                // Unity names a mesh after a node that shows it, so the import has the last word: a mesh it named otherwise
+                // than foreseen (several nodes show it), or gave another ID, gets its ID under that name in one more import.
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
-                var meshes = RenamedMeshes(oldMeshes, NodeMeshes(model, t => CollisionHierarchyAnalyzer.RelativePath(model.transform, t)));
-                if (meshes.Count > 0)
+                var shownAt = PathsOf(IndexModel(model.transform));
+                var otherwise = MeshesNamedOtherwise(oldMeshes, NodeMeshes(model, t => shownAt[t]), foreseen);
+                if (otherwise.Count > 0)
                 {
-                    plan.meshNames.Clear();
-                    foreach (var m in meshes.Values) plan.meshNames[m.oldName] = m.newName;
-                    RenameInSidecar(plan, plan.meshNames);
-                    KeepMeshIds(importer, meshes);
+                    NameMeshes(importer, otherwise);
                     Reimport(importer);
                     Timed("the import again for the mesh IDs");
                     yield return .45f;
                 }
 
+                // What the rebind makes of the files that use the model, worked out on a worker: the last step, which no edit
+                // may come into, then only writes it (Apply goes over a file that changed since again).
+                if (current != null && current.sliced && current.files != null)
+                    using (var rebind = FileIdRebind.ApplyAhead(current.files, AssetDatabase.AssetPathToGUID(modelPath),
+                        MovedIds(modelPath, oldIds, new List<string>()), plan.Removal, .45f))
+                        while (rebind.MoveNext()) yield return rebind.Current;
+                // An asset changed in the frames above drops what is known of the open scenes: they are read again a few ms a
+                // step, so that only a scene that holds the model is saved below. From the last look on it is one step.
+                if (current != null)
+                    using (var again = current.LookAgain())
+                        while (again.MoveNext()) yield return .5f;
                 // A scene the user changed since the last look (the frames of the steps above) would lose that change when
                 // its file is rebound and it is opened again: saved now, its file as it was kept in the backup.
                 // An asset edited in the frames since the save (a prefab, a ScriptableObject) goes to its file first: the rebind
@@ -1586,7 +1692,7 @@ namespace SashaRX.UnityMeshLab
                 // Every loaded scene that changed and holds the model or whose file names it, gathered here on its own (not
                 // through OpenWorkRefusal, which stops at an untitled scene or an open prefab and gives no list then).
                 Undo.FlushUndoRecordObjects();
-                var changed = new List<string>();
+                var changed = new List<(string path, bool unread)>();
                 var known = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
@@ -1594,17 +1700,20 @@ namespace SashaRX.UnityMeshLab
                     if (!scene.isLoaded || !scene.isDirty) continue;
                     bool untitled = string.IsNullOrEmpty(scene.path);
                     if (!Holds(scene, modelPath) && (untitled || !Uses(scene.path, modelPath, known))) continue;
+                    // Changed at each look above: counted as holding the model, and the result says that it was not read.
+                    bool unread = current != null && !current.scenes.ContainsKey(scene.handle);
                     // An untitled scene has no file the rebind rewrites or reloads: nothing of it is lost, its objects keep what
                     // the import gives them, and the result says so.
                     if (untitled)
                     {
-                        outcome.warnings.Add("an untitled scene holding the model changed while the FBX was written: it has no file to rebind, " +
-                            "so its objects of the model follow the import alone; check its instances of the model");
+                        outcome.warnings.Add((unread ? "an untitled scene kept changing while the FBX was written, so it could not be checked for the model"
+                                : "an untitled scene holding the model changed while the FBX was written") +
+                            ": it has no file to rebind, so its objects of the model follow the import alone; check its instances of the model");
                         continue;
                     }
-                    changed.Add(scene.path);
+                    changed.Add((scene.path, unread));
                 }
-                foreach (string path in changed)
+                foreach (var (path, unread) in changed)
                 {
                     var scene = SceneManager.GetSceneByPath(path);
                     if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
@@ -1614,19 +1723,20 @@ namespace SashaRX.UnityMeshLab
                     if (!EditorSceneManager.SaveScene(scene))
                         throw new InvalidOperationException($"the scene '{path}' changed while the FBX was written and could not be saved, so its file was not rebound; " +
                             "save it, then put the FBX back from the backup or run the change again");
-                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (the backup holds its file as it was before the write)");
+                    outcome.warnings.Add($"the scene '{path}' {(unread ? "kept changing while the FBX was written, so it could not be checked for the model" : "changed while the FBX was written")}: " +
+                        "it was saved before its file was rebound (the backup holds its file as it was before the write)");
                 }
                 if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
                 UiJob.Doing("rebinding the scenes and prefabs");
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
-                    new FileIdRebind.Removal(plan.dropped, plan.standIns, plan.followedBy), outcome.warnings));
+                    plan.Removal, outcome.warnings));
                 Timed($"{outcome.rebound.Count} file(s) rebound");
                 // Every rewritten file imported and every loaded scene among them opened again in this same step: an edit of
                 // one of them in a frame between the rewrite and its import or reload (a scene, a ScriptableObject held in
                 // memory) would be lost to it.
-                ImportRewritten(outcome.rebound);
+                ImportRewritten(outcome.rebound, outcome.warnings);
                 if (outcome.rebound.Count > 0) Timed("the rebound files' imports and their scenes opened again");
                 // Names as taken before the write: the import has replaced the model's objects since.
                 string what = plan.removedWords != null ? plan.removedWords
@@ -1641,11 +1751,13 @@ namespace SashaRX.UnityMeshLab
 
             public void Dispose()
             {
-                lock (this)
+                lock (handover)
                 {
                     disposed = true;
                     document?.Dispose();
                     document = null;
+                    DropWrittenOut(writtenOut);
+                    writtenOut = null;
                 }
             }
         }
@@ -1664,15 +1776,11 @@ namespace SashaRX.UnityMeshLab
                 refusal = ChangeRefusal(plan.model.transform, change, names);
                 if (refusal != null) return plan;
             }
-            foreach (var t in plan.model.GetComponentsInChildren<Transform>(true))
+            string Named(Transform t) => names.TryGetValue(t, out string n) ? n : t.name;
+            var before = PathsOf(IndexModel(plan.model.transform));
+            foreach (var (t, newPath) in IndexModel(plan.model.transform, Named, _ => true).Entries.Skip(1))
             {
-                if (t == plan.model.transform) continue;
-                var node = new Node
-                {
-                    transform = t, oldName = t.name, newName = names.TryGetValue(t, out string n) ? n : t.name,
-                    oldPath = CollisionHierarchyAnalyzer.RelativePath(plan.model.transform, t),
-                    newPath = NewPath(plan.model.transform, t, names),
-                };
+                var node = new Node { transform = t, oldName = t.name, newName = Named(t), oldPath = before[t], newPath = newPath };
                 plan.nodes.Add(node);
                 plan.paths[node.oldPath] = node.newPath;
                 if (node.newName == node.oldName) continue;
@@ -1738,27 +1846,6 @@ namespace SashaRX.UnityMeshLab
                 if (clash != null) return $"'{parent.name}' would have two children named '{clash.Key}'";
             }
             return null;
-        }
-
-        static string NewPath(Transform root, Transform node, Dictionary<Transform, string> names)
-        {
-            string Name(Transform t) => names.TryGetValue(t, out string n) ? n : t.name;
-            var parts = new List<string>();
-            while (node != null && node != root)
-            {
-                var parent = node.parent;
-                string name = Name(node);
-                int ordinal = 0;
-                foreach (Transform sibling in parent)
-                {
-                    if (sibling == node) break;
-                    if (Name(sibling) == name) ordinal++;
-                }
-                parts.Add(CollisionHierarchyAnalyzer.PathPart(name, ordinal));
-                node = parent;
-            }
-            parts.Reverse();
-            return string.Join("/", parts);
         }
 
         // A scene or prefab that holds the model and is open with unsaved changes would lose its
@@ -1894,27 +1981,42 @@ namespace SashaRX.UnityMeshLab
             return moved;
         }
 
-        // The meshes the import named otherwise, by their old ID: their old and new names.
-        static Dictionary<long, (string oldName, string newName)> RenamedMeshes(Dictionary<string, (long id, string name)> before,
-            Dictionary<string, (long id, string name)> after)
+        // The meshes the import will name after their renamed node, by their ID: their old and new names. Unity names a mesh
+        // after a node that shows it, and a mesh named after this one is taken to be so again: only the import can tell
+        // where several nodes show it.
+        static Dictionary<long, (string oldName, string newName)> MeshesToRename(Plan plan, Dictionary<string, (long id, string name)> meshes)
         {
             var renamed = new Dictionary<long, (string, string)>();
-            foreach (var pair in before)
-                if (after.TryGetValue(pair.Key, out var now) && now.name != pair.Value.name && !renamed.ContainsKey(pair.Value.id))
-                    renamed[pair.Value.id] = (pair.Value.name, now.name);
+            foreach (var node in plan.changed)
+                if (meshes.TryGetValue(node.newPath, out var mesh) && mesh.name == node.oldName)
+                    renamed[mesh.id] = (mesh.name, node.newName);
             return renamed;
+        }
+
+        // The meshes the import named otherwise than foreseen, or gave another ID under the name foreseen, by the ID they had:
+        // the name foreseen (the one a mesh had, where no other was) and the import's.
+        static Dictionary<long, (string oldName, string newName)> MeshesNamedOtherwise(Dictionary<string, (long id, string name)> before,
+            Dictionary<string, (long id, string name)> after, Dictionary<long, (string oldName, string newName)> foreseen)
+        {
+            var otherwise = new Dictionary<long, (string, string)>();
+            foreach (var pair in before)
+            {
+                var (id, name) = pair.Value;
+                if (!after.TryGetValue(pair.Key, out var now) || otherwise.ContainsKey(id)) continue;
+                bool renamed = foreseen.TryGetValue(id, out var names);
+                string wanted = renamed ? names.newName : name;
+                if (now.name != wanted || (renamed && now.id != id)) otherwise[id] = (wanted, now.name);
+            }
+            return otherwise;
         }
 
         // Each object of the model by its node's path and its kind, with its ID.
         static Dictionary<(string path, string kind), long> CurrentIds(GameObject model)
         {
             var ids = new Dictionary<(string, string), long>();
-            foreach (var t in model.GetComponentsInChildren<Transform>(true).Where(t => t != model.transform))
-            {
-                string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, t);
+            foreach (var (t, path) in IndexModel(model.transform).Entries.Skip(1))
                 foreach (var (kind, obj) in Objects(t))
                     if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id)) ids[(path, kind)] = id;
-            }
             return ids;
         }
 
@@ -1946,7 +2048,7 @@ namespace SashaRX.UnityMeshLab
         // ── The file ──
 
         // The file loaded and edited as the plan says, not saved. No Unity object is touched (Plan.Take ran
-        // before), so this runs on a worker; Running.Commit saves the document on the main thread.
+        // before), so this runs on a worker; Running.Committing puts the file in place on the main thread.
         static FbxSourceDocument EditFile(Plan plan, System.Threading.CancellationToken token)
         {
             var document = FbxSourceDocument.Load(plan.physicalPath);
@@ -1968,9 +2070,14 @@ namespace SashaRX.UnityMeshLab
         {
             var root = ImportRoot(document.Scene, plan.preserveHierarchy);
             if (plan.hierarchySteps != null) { EditHierarchy(document, root, plan); return; }
-            // Every node is found before any is renamed: a path names the nodes above it by their old names.
-            var found = plan.changed.Select(n => (node: n, fbx: FbxNodeAt(root, n.oldPath)
+            // Read before any node is renamed: a path names the nodes above it as the import shows them now.
+            var nodes = IndexAsImported(root);
+            var found = plan.changed.Select(n => (node: n, fbx: nodes.Find(n.oldPath)
                 ?? throw new FbxStructureRefusalException($"'{n.oldName}' was not found in the FBX at the place the import shows it"))).ToList();
+            // Of same-named siblings the import numbers all but the first: one renamed or taken out would have the others
+            // numbered anew, and what uses them would lose them. They take the names they are seen under into the file.
+            var leaving = found.Select(f => f.fbx).Concat(plan.mergedAway.Select(t => NodeOf(nodes, plan, t))).ToLookup(n => n.GetParent(), n => n.GetName());
+            foreach (var names in leaving) NameChildrenAsImported(names.Key, new HashSet<string>(names, StringComparer.Ordinal));
             foreach (var (node, fbx) in found)
             {
                 var mesh = fbx.GetMesh();
@@ -1979,22 +2086,28 @@ namespace SashaRX.UnityMeshLab
                     mesh.SetName(node.newName);
                 fbx.SetName(node.newName);
             }
-            if (!(plan.split is null)) SplitNode(document, root, plan);
-            if (plan.detached.Count > 0) DetachNodes(document, root, plan);
-            if (!(plan.mergeInto is null)) MergeNodes(document, root, plan, plan.preserveHierarchy);
-            if (!(plan.aligned is null)) AlignNode(root, plan);
-            if (!(plan.scaled is null)) ScaleNode(root, plan);
+            if (!(plan.split is null)) SplitNode(document, nodes, plan);
+            if (plan.detached.Count > 0) DetachNodes(document, nodes, plan);
+            if (!(plan.mergeInto is null)) MergeNodes(document, nodes, plan, plan.preserveHierarchy);
+            if (!(plan.aligned is null)) AlignNode(nodes, plan);
+            if (!(plan.scaled is null)) ScaleNode(nodes, plan);
             if (plan.modelScale > 0) ScaleModel(root, plan);
+        }
+
+        // The file's node for one of the plan's, by the path it had when the file was read.
+        static FbxNode NodeOf(HierarchyPaths<FbxNode> nodes, Plan plan, Transform t)
+        {
+            string path = plan.PathOf(t);
+            return (path == "." ? null : nodes.Find(path))
+                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(t)}' was not found in the FBX at the place the import shows it");
         }
 
         // The kept node's mesh replaced by one holding its polygons and the others', placed in its space;
         // the others leave the file. The new mesh takes the old one's name, so Unity keeps its ID.
-        static void MergeNodes(FbxSourceDocument document, FbxNode root, Plan plan, bool preserveHierarchy)
+        static void MergeNodes(FbxSourceDocument document, HierarchyPaths<FbxNode> nodes, Plan plan, bool preserveHierarchy)
         {
-            FbxNode Find(Transform t) => FbxNodeAt(root, plan.PathOf(t))
-                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(t)}' was not found in the FBX at the place the import shows it");
-            var kept = Find(plan.mergeInto);
-            var others = plan.mergedAway.Select(Find).ToList();
+            var kept = NodeOf(nodes, plan, plan.mergeInto);
+            var others = plan.mergedAway.Select(t => NodeOf(nodes, plan, t)).ToList();
             foreach (var node in others.Prepend(kept))
             {
                 string name = node.GetName();
@@ -2079,28 +2192,11 @@ namespace SashaRX.UnityMeshLab
         internal const int MaxSplitParts = 64;
 
         // The split node's mesh as one mesh per element on new children; the node keeps no mesh.
-        static void SplitNode(FbxSourceDocument document, FbxNode root, Plan plan)
+        static void SplitNode(FbxSourceDocument document, HierarchyPaths<FbxNode> nodes, Plan plan)
         {
-            string path = plan.PathOf(plan.split);
             string name = plan.NameOf(plan.split);
-            var node = FbxNodeAt(root, path)
-                ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
-            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
-            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; split one that only it shows");
-            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its pieces share its deformers");
-            if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
-                throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
-            if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
-                throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the split could not cut as Unity's import does; triangulate them first");
-            int polygonCount = mesh.GetPolygonCount();
-            var sizes = new int[polygonCount];
-            var corners = new List<int>();
-            for (int p = 0; p < polygonCount; p++)
-            {
-                sizes[p] = mesh.GetPolygonSize(p);
-                for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
-            }
-            var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
+            var source = SplittableMesh(document, nodes, plan, plan.split, "split one that only it shows", "the split");
+            var (node, mesh, groups, count) = (source.node, source.mesh, source.groups, source.count);
             if (count < 2) throw new FbxStructureRefusalException($"'{name}' is one piece: there is nothing to split");
             // A detailed model (bolts, rivets, handles) has hundreds of elements: as many nodes and meshes would hold the
             // editor for minutes and leave a hierarchy no one can work in.
@@ -2109,7 +2205,7 @@ namespace SashaRX.UnityMeshLab
                     "Split a mesh with fewer pieces");
             var byGroup = new List<int>[count];
             for (int g = 0; g < count; g++) byGroup[g] = new List<int>();
-            for (int p = 0; p < polygonCount; p++) byGroup[groups[p]].Add(p);
+            for (int p = 0; p < groups.Length; p++) byGroup[groups[p]].Add(p);
             string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
             var taken = new HashSet<string>(Enumerable.Range(0, node.GetChildCount()).Select(i => node.GetChild(i).GetName()), StringComparer.Ordinal);
             var materials = Enumerable.Range(0, node.GetMaterialCount()).ToList();
@@ -2155,8 +2251,43 @@ namespace SashaRX.UnityMeshLab
             document.SmoothFromNormals(made);
         }
 
+        // A node's mesh whose polygons are copied out to new ones, each polygon's corner count, and its elements: the element
+        // of each polygon, and how many there are.
+        sealed class SplitSource
+        {
+            internal FbxNode node;
+            internal FbxMesh mesh;
+            internal int[] sizes, groups;
+            internal int count;
+        }
+
+        // The node's mesh read for its elements, refused where a copy of some of its polygons would not be what the node
+        // shows. sharedAdvice says what to do about a mesh several nodes show, copyWord what the change makes of the mesh.
+        static SplitSource SplittableMesh(FbxSourceDocument document, HierarchyPaths<FbxNode> nodes, Plan plan, Transform transform,
+            string sharedAdvice, string copyWord)
+        {
+            string name = plan.NameOf(transform);
+            var node = NodeOf(nodes, plan, transform);
+            var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
+            if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; {sharedAdvice}");
+            if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its pieces share its deformers");
+            if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
+                throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
+            if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
+                throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which {copyWord} could not cut as Unity's import does; triangulate them first");
+            var sizes = new int[mesh.GetPolygonCount()];
+            var corners = new List<int>();
+            for (int p = 0; p < sizes.Length; p++)
+            {
+                sizes[p] = mesh.GetPolygonSize(p);
+                for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
+            }
+            var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
+            return new SplitSource { node = node, mesh = mesh, sizes = sizes, groups = groups, count = count };
+        }
+
         // Each pick's polygons to a new node beside it; the node keeps the rest in its mesh, under the mesh's own name.
-        static void DetachNodes(FbxSourceDocument document, FbxNode root, Plan plan)
+        static void DetachNodes(FbxSourceDocument document, HierarchyPaths<FbxNode> nodes, Plan plan)
         {
             var made = new List<FbxMesh>();
             FbxNode group = null;
@@ -2167,34 +2298,18 @@ namespace SashaRX.UnityMeshLab
                 var (transform, pick, partName) = plan.detached[d];
                 string name = plan.NameOf(transform);
                 UiJob.Checkpoint((float)d / plan.detached.Count, name);
-                var node = FbxNodeAt(root, plan.PathOf(transform))
-                    ?? throw new FbxStructureRefusalException($"'{name}' was not found in the FBX at the place the import shows it");
-                var mesh = node.GetMesh() ?? throw new FbxStructureRefusalException($"'{name}' shows no mesh in the FBX");
-                if (mesh.GetNodeCount() != 1) throw new FbxStructureRefusalException($"the mesh of '{name}' is shown by {mesh.GetNodeCount()} nodes; take pieces out of one that only it shows");
-                if (FbxStructureEdit.HasDeformers(mesh)) throw new FbxStructureRefusalException($"'{name}' is skinned or deformed: its pieces share its deformers");
-                if (FbxLayerChannels.NormalElement(mesh) == null && document.HasSmoothing(mesh.GetName()) == true)
-                    throw new FbxStructureRefusalException($"'{name}' is shaded by smoothing groups alone, which a copy of its polygons cannot keep; export it with normals first");
-                if (FbxPolygonChecks.Concave(mesh, minCorners: 5) > 0)
-                    throw new FbxStructureRefusalException($"'{name}' has concave polygons of more than four corners, which the copy could not cut as Unity's import does; triangulate them first");
+                var source = SplittableMesh(document, nodes, plan, transform, "take pieces out of one that only it shows", "the copy");
+                var (node, mesh, groups) = (source.node, source.mesh, source.groups);
                 if (!plan.tags.TryGetValue(pick.meshName, out var tag) || tag.ambiguous || tag.ordinal < 0 || tag.ordinal >= document.Meshes.Count
                     || document.Meshes[tag.ordinal].GetName() != mesh.GetName())
                     throw new FbxStructureRefusalException($"the import of '{name}' could not be paired with its mesh in the FBX (another mesh of the same name?)");
 
-                int polygonCount = mesh.GetPolygonCount();
-                var sizes = new int[polygonCount];
-                var corners = new List<int>();
-                for (int p = 0; p < polygonCount; p++)
-                {
-                    sizes[p] = mesh.GetPolygonSize(p);
-                    for (int k = 0; k < sizes[p]; k++) corners.Add(mesh.GetPolygonVertex(p, k));
-                }
-                var groups = MeshElements.PolygonGroups(sizes, corners, mesh.GetControlPointsCount(), out int count);
                 // An element is picked where its corners stand at picked places of the import: all of an FBX element's corners lie
                 // in one element of the import (which joins pieces at one place too), so any corner the import has tells.
-                var chosen = ChooseGroups(tag, pick, sizes, groups, count, name);
+                var chosen = ChooseGroups(tag, pick, source.sizes, groups, source.count, name);
                 var picked = new List<int>();
                 var rest = new List<int>();
-                for (int p = 0; p < polygonCount; p++) (chosen[groups[p]] > 0 ? picked : rest).Add(p);
+                for (int p = 0; p < groups.Length; p++) (chosen[groups[p]] > 0 ? picked : rest).Add(p);
                 if (picked.Count == 0) throw new FbxStructureRefusalException($"none of the picked pieces of '{name}' was found in the FBX: pick them again");
                 if (rest.Count == 0) throw new FbxStructureRefusalException($"every piece of '{name}' is picked: nothing would stay on it");
 
@@ -2370,13 +2485,16 @@ namespace SashaRX.UnityMeshLab
             return Math.Abs(det) < 1e-18 ? null : a.InvertedBy(det);
         }
 
-        static bool Same(FbxPolygonCopy.Affine a, FbxPolygonCopy.Affine b)
+        // Whether two placements are one, to a millionth of their size. The turn and the scale are held to their own size: a
+        // node far from the origin is no less turned for that.
+        internal static bool Same(FbxPolygonCopy.Affine a, FbxPolygonCopy.Affine b)
         {
-            double scale = 1;
-            for (int i = 0; i < 9; i++) scale = Math.Max(scale, Math.Abs(a.linear[i]));
-            for (int i = 0; i < 3; i++) scale = Math.Max(scale, Math.Abs(a.translation[i]));
-            for (int i = 0; i < 9; i++) if (Math.Abs(a.linear[i] - b.linear[i]) > 1e-6 * scale) return false;
-            for (int i = 0; i < 3; i++) if (Math.Abs(a.translation[i] - b.translation[i]) > 1e-6 * scale) return false;
+            double linear = 1;
+            for (int i = 0; i < 9; i++) linear = Math.Max(linear, Math.Abs(a.linear[i]));
+            double reach = linear;
+            for (int i = 0; i < 3; i++) reach = Math.Max(reach, Math.Abs(a.translation[i]));
+            for (int i = 0; i < 9; i++) if (Math.Abs(a.linear[i] - b.linear[i]) > 1e-6 * linear) return false;
+            for (int i = 0; i < 3; i++) if (Math.Abs(a.translation[i] - b.translation[i]) > 1e-6 * reach) return false;
             return true;
         }
 
@@ -2442,6 +2560,8 @@ namespace SashaRX.UnityMeshLab
             return !preserveHierarchy && root.GetChildCount() == 1 ? root.GetChild(0) : root;
         }
 
+        /// <summary>The node the import shows at <paramref name="path"/> below <paramref name="root"/>; null when there is none.
+        /// For one node: a pass over several takes <see cref="IndexAsImported"/> once.</summary>
         internal static FbxNode FbxNodeAt(FbxNode root, string path)
         {
             var node = root;
@@ -2449,12 +2569,14 @@ namespace SashaRX.UnityMeshLab
             {
                 FbxNode next = null;
                 var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (int i = 0; i < node.GetChildCount() && next == null; i++)
+                foreach (var (child, name, imported, free) in ChildrenAsImported(node))
                 {
-                    var child = node.GetChild(i);
-                    seen.TryGetValue(child.GetName(), out int ordinal);
-                    seen[child.GetName()] = ordinal + 1;
-                    if (CollisionHierarchyAnalyzer.PathPart(child.GetName(), ordinal) == part) next = child;
+                    string shown = free ? imported : name;
+                    seen.TryGetValue(shown, out int ordinal);
+                    seen[shown] = ordinal + 1;
+                    if (CollisionHierarchyAnalyzer.PathPart(shown, ordinal) != part) continue;
+                    next = child;
+                    break;
                 }
                 if (next == null) return null;
                 node = next;
@@ -2543,15 +2665,16 @@ namespace SashaRX.UnityMeshLab
         // ── Open scenes ──
 
         // Files rewritten in their text are imported together, inside the commit stage's one main-thread call (Unity's
-        // import cannot be split), and a loaded scene among them opened again from its file.
-        static void ImportRewritten(List<string> rewritten)
+        // import cannot be split), and a loaded scene among them opened again from its file. A scene that could not be goes
+        // to warnings.
+        static void ImportRewritten(List<string> rewritten, List<string> warnings)
         {
             if (rewritten.Count == 0) return;
             // Imported together (one pass with their dependents), then the scenes opened again outside the batch.
             UiJob.UnityCall("importing the rebound files");
             using (new AssetDatabase.AssetEditingScope())
                 foreach (string file in rewritten) ImportOne(file);
-            foreach (var _ in ReloadingScenes(rewritten)) { }
+            ReloadScenes(rewritten, warnings);
             UiJob.Doing("the write's end");
         }
 
@@ -2566,9 +2689,10 @@ namespace SashaRX.UnityMeshLab
             UiJob.Doing("reading what the import made");
         }
 
-        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes): one scene a
-        // step, since each opening holds the editor while it loads.
-        static IEnumerable<int> ReloadingScenes(List<string> rebound)
+        // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes), in its place in
+        // the Hierarchy: what it holds in memory names the model's objects by their old IDs, and its next save would write
+        // those back.
+        static void ReloadScenes(List<string> rebound, List<string> warnings)
         {
             var files = new HashSet<string>(rebound, StringComparer.OrdinalIgnoreCase);
             for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
@@ -2577,14 +2701,34 @@ namespace SashaRX.UnityMeshLab
                 var scene = SceneManager.GetSceneAt(i);
                 if (!scene.isLoaded || !files.Contains(scene.path)) continue;
                 string path = scene.path;
-                bool active = SceneManager.GetActiveScene() == scene;
                 UiJob.UnityCall($"opening the scene '{scene.name}' again");
-                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); yield return i; continue; }
-                EditorSceneManager.CloseScene(scene, true);
+                if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); continue; }
+                if (LoadedScenes() == 1)
+                {
+                    // The others are listed in the Hierarchy without being loaded, and Unity does not close the last loaded
+                    // scene: all are set up again as they are, which reads this one from its file.
+                    EditorSceneManager.RestoreSceneManagerSetup(EditorSceneManager.GetSceneManagerSetup());
+                    continue;
+                }
+                bool active = SceneManager.GetActiveScene() == scene;
+                if (!EditorSceneManager.CloseScene(scene, true))
+                {
+                    warnings.Add($"the scene '{path}' could not be opened again from its rewritten file: open it again without saving it, " +
+                        "or its save writes the old references to the model's objects back");
+                    continue;
+                }
                 var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
+                if (i < SceneManager.sceneCount - 1) EditorSceneManager.MoveSceneBefore(opened, SceneManager.GetSceneAt(i));
                 if (active) SceneManager.SetActiveScene(opened);
-                yield return i;
             }
+        }
+
+        static int LoadedScenes()
+        {
+            int loaded = 0;
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                if (SceneManager.GetSceneAt(i).isLoaded) loaded++;
+            return loaded;
         }
     }
 }

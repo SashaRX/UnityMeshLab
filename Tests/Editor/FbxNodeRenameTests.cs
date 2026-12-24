@@ -212,6 +212,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AClipThatFindsARenamedNodeByItsPathIsNamedInTheResultAndLeftAsItIs()
+        {
+            var clip = new AnimationClip { legacy = true };
+            AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve("Holder/Pin", typeof(Transform), "m_LocalPosition.x"),
+                AnimationCurve.Linear(0, 0, 1, 1));
+            string clipPath = folder + "/Slide.anim";
+            AssetDatabase.CreateAsset(clip, clipPath);
+            AssetDatabase.SaveAssets();
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            instance.AddComponent<Animation>().clip = clip;
+            PrefabUtility.SaveAsPrefabAsset(instance, folder + "/Sliding.prefab");
+            UnityEngine.Object.DestroyImmediate(instance);
+            var before = File.ReadAllBytes(clipPath);
+
+            var outcome = FbxNodeRename.Apply(model, CrateAndHolder);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            StringAssert.Contains("Slide.anim' ('Holder/Pin')", outcome.warnings.Single(w => w.Contains("animation clip")));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(clipPath));
+        }
+
+        [Test]
         public void AnOpenSceneHoldingTheModelIsReboundAndOpenedAgain()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -229,6 +250,52 @@ namespace SashaRX.UnityMeshLab.Tests
             var root = reopened.GetRootGameObjects().Single();
             Assert.IsNotNull(Deep(root.transform, "Mount"));
             Assert.AreEqual(new Vector3(4, 5, 6), Deep(root.transform, "Pin").localPosition);
+        }
+
+        [Test]
+        public void TheOnlyLoadedSceneBesideAnUnloadedOneIsOpenedAgainFromItsFile()
+        {
+            string otherPath = folder + "/Lighting.unity", scenePath = folder + "/Scene.unity";
+            var other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(other, otherPath));
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            SceneManager.SetActiveScene(scene);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model, scene);
+            Deep(instance.transform, "Pin").localPosition = new Vector3(4, 5, 6);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+            Assert.IsTrue(EditorSceneManager.CloseScene(other, false));
+            Assert.AreEqual(2, SceneManager.sceneCount, "The unloaded scene stays in the Hierarchy");
+
+            var outcome = FbxNodeRename.Apply(model, CrateAndHolder);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.Contains(outcome.rebound, scenePath);
+
+            var reopened = SceneManager.GetSceneByPath(scenePath);
+            Assert.IsTrue(reopened.isLoaded);
+            var root = reopened.GetRootGameObjects().Single();
+            Assert.IsNotNull(Deep(root.transform, "Mount"));
+            Assert.AreEqual(new Vector3(4, 5, 6), Deep(root.transform, "Pin").localPosition, "The scene is the rewritten file's");
+            Assert.AreEqual(2, SceneManager.sceneCount);
+            Assert.AreEqual(otherPath, SceneManager.GetSceneAt(0).path);
+            Assert.IsFalse(SceneManager.GetSceneAt(0).isLoaded, "The other scene is still listed and not loaded");
+        }
+
+        [Test]
+        public void ASceneOpenedAgainKeepsItsPlaceAmongTheOpenScenes()
+        {
+            string scenePath = folder + "/Scene.unity", lastPath = folder + "/Last.unity";
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model, scene);
+            Deep(instance.transform, "Pin").localPosition = new Vector3(4, 5, 6);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
+            var last = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            Assert.IsTrue(EditorSceneManager.SaveScene(last, lastPath));
+
+            var outcome = FbxNodeRename.Apply(model, CrateAndHolder);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.AreEqual(new[] { scenePath, lastPath }, Enumerable.Range(0, SceneManager.sceneCount).Select(i => SceneManager.GetSceneAt(i).path));
+            Assert.AreEqual(scenePath, SceneManager.GetActiveScene().path);
+            Assert.AreEqual(new Vector3(4, 5, 6), Deep(SceneManager.GetSceneAt(0).GetRootGameObjects().Single().transform, "Pin").localPosition);
         }
 
         [Test]
@@ -312,6 +379,121 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Box", root.GetChild(0).GetMesh().GetName());
         }
 
+        // The edited files a staged write put beside the model and has not swapped in.
+        List<string> WrittenOut() => Directory.GetFiles(Path.GetFullPath(folder), "*.tmp").ToList();
+
+        [Test]
+        public void TheEditedFileIsWrittenOutOnTheWorkerAndTheWriteOnlySwapsItIn()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string full = Path.GetFullPath(model);
+            byte[] before = File.ReadAllBytes(full);
+            FbxNodeRename.Outcome outcome = null;
+            byte[] edited = null;
+            using (var run = FbxNodeRename.Steps(model, "Rename test", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took, true))
+                while (run.MoveNext())
+                {
+                    if (edited != null || WrittenOut().Count == 0 || run.Current < .9f) continue;
+                    edited = File.ReadAllBytes(WrittenOut().Single());
+                    CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "The model's file is as it was until the write");
+                }
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsNotNull(edited, "The file was written before the last step");
+            CollectionAssert.AreEqual(edited, File.ReadAllBytes(full), "The write puts that file in place");
+            Assert.IsEmpty(WrittenOut());
+        }
+
+        // The model is a binary file: in a project that saves as ASCII the worker of the edit leaves the write to the save.
+        void WithAnAsciiProject(Action<IEnumerator<float>, Func<FbxNodeRename.Outcome>> test)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var settings = MeshLabProjectSettings.Instance;
+            var format = settings.fbxFormat;
+            settings.fbxFormat = MeshLabFbxFormat.ASCII;
+            try
+            {
+                FbxNodeRename.Outcome outcome = null;
+                using var run = FbxNodeRename.Steps(model, "Rename test", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took, true);
+                test(run, () => outcome);
+            }
+            finally { settings.fbxFormat = format; }
+        }
+
+        // Up to the steps of the save: the editor is the user's there, and the model's file is still the old one.
+        static void RunToTheSave(IEnumerator<float> run)
+        {
+            while (run.Current < .98f) Assert.IsTrue(run.MoveNext(), "the save is reached");
+        }
+
+        static string[] Backups() => Directory.Exists(FileBackup.FolderName) ? Directory.GetDirectories(FileBackup.FolderName) : Array.Empty<string>();
+
+        [Test]
+        public void AnEditTheWorkerCannotWriteOutIsWrittenByTheStepsOfTheSave() => WithAnAsciiProject((run, outcome) =>
+        {
+            string full = Path.GetFullPath(model);
+            byte[] before = File.ReadAllBytes(full);
+            RunToTheSave(run);
+            Assert.IsNull(outcome());
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "The model's file is as it was until the last step of the save");
+            while (run.MoveNext()) { /* the save, the import and the rebind */ }
+            Assert.IsTrue(outcome().Done, outcome().refusal);
+            Assert.IsEmpty(WrittenOut());
+            using var document = FbxSourceDocument.Load(full);
+            Assert.IsFalse(document.Binary, "written as the project saves an FBX");
+            Assert.AreEqual("Box", document.Scene.GetRootNode().GetChild(0).GetName());
+            var kept = Directory.GetFiles(outcome().backup, "model.fbx", SearchOption.AllDirectories).Single();
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(kept), "The backup holds the file as it was");
+        });
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void WhatChangesWhileTheSaveWritesTheFileOutRefusesTheWrite(bool scene)
+        {
+            var open = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            PrefabUtility.InstantiatePrefab(Model);
+            EditorSceneManager.SaveScene(open, folder + "/Holder.unity");
+            WithAnAsciiProject((run, outcome) =>
+            {
+                string full = Path.GetFullPath(model);
+                RunToTheSave(run);
+                if (scene)
+                {
+                    new GameObject("Edited meanwhile");
+                    EditorSceneManager.MarkSceneDirty(open);
+                }
+                else File.SetLastWriteTimeUtc(full, File.GetLastWriteTimeUtc(full).AddSeconds(5));
+                byte[] before = File.ReadAllBytes(full);
+                var backups = Backups();
+                while (run.MoveNext()) { /* the file is written out, and refused at its last look */ }
+                Assert.IsFalse(outcome().Done);
+                StringAssert.Contains(scene ? "unsaved changes" : "another program", outcome().refusal);
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "The file is as it was");
+                Assert.IsEmpty(WrittenOut());
+                CollectionAssert.AreEqual(backups, Backups(), "Nothing was written: no backup is kept");
+            });
+        }
+
+        [Test]
+        public void ASaveOfTheEditStoppedWhileItWritesLeavesTheFileAsItWas() => WithAnAsciiProject((run, outcome) =>
+        {
+            string full = Path.GetFullPath(model);
+            byte[] before = File.ReadAllBytes(full);
+            var backups = Backups();
+            RunToTheSave(run);
+            run.MoveNext();
+            run.Dispose();
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
+            {
+                UiJob.WatchLeftBehind();
+                return UiJob.LeftBehind == 0;
+            }, 10000), "the worker ends on its own");
+            Assert.IsNull(outcome());
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(full), "The file is as it was");
+            Assert.IsEmpty(WrittenOut());
+            CollectionAssert.AreEqual(backups, Backups());
+        });
+
         [Test]
         public void AStagedWriteCancelledBeforeItsWriteLeavesTheFileAsItWas()
         {
@@ -329,6 +511,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiJobOutcome.Cancelled, ended);
             Assert.IsNull(outcome, "A cancelled change is not told as made");
             CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
+            Assert.IsEmpty(WrittenOut());
         }
 
         [Test]
@@ -357,6 +540,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(outcome.Done, "Refused at the commit");
             StringAssert.Contains("unsaved changes", outcome.refusal);
             CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)), "The file is as it was");
+            Assert.IsEmpty(WrittenOut(), "The file written out for the refused write is gone");
         }
 
         [Test]
@@ -428,8 +612,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(draft.Rename(holder, "Mount"));
             var steps = draft.Steps(out string why);
             Assert.IsNull(why);
-            var expected = transforms.Select(t => FbxNodeRename.HierarchyStamp(
-                t == modelRoot ? "." : CollisionHierarchyAnalyzer.RelativePath(modelRoot, t), t)).ToList();
+            var expected = FbxNodeRename.HierarchyStamps(transforms);
             FbxNodeRename.Outcome outcome = null;
             MeshAccessImportWatch.Path = model;
             MeshAccessImportWatch.Count = 0;
@@ -437,7 +620,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 PumpJob(FbxNodeRename.Stages(new UiJob("Hierarchy test"), model, "Applying hierarchy",
                     () => FbxNodeRename.ApplyHierarchy(model, steps, expected), took => outcome = took));
-                Assert.AreEqual(2, MeshAccessImportWatch.Count, "Only the final import and the mesh-ID preservation import");
+                Assert.AreEqual(1, MeshAccessImportWatch.Count, "The mesh keeps its ID through the one import");
             }
             finally { MeshAccessImportWatch.Path = null; }
             Assert.IsNotNull(outcome);
@@ -632,7 +815,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var steps = draft.Steps(out string refusal);
             Assert.IsNull(refusal);
 
-            var outcome = ApplyHierarchyWithImportCount(steps, 2);
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
 
             Assert.IsTrue(outcome.Done, outcome.refusal);
             var renamedMesh = Model.transform.Find("Box").GetComponent<MeshFilter>().sharedMesh;
@@ -711,7 +894,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.Greater(steps.Count(s => s.kind == PivotHierarchyDraft.StepKind.Rename), 1,
                 "The fixture must rename the source node temporarily while its mesh still has two users");
 
-            var outcome = ApplyHierarchyWithImportCount(steps, 2);
+            var outcome = ApplyHierarchyWithImportCount(steps, 1);
 
             Assert.IsTrue(outcome.Done, outcome.refusal);
             var renamedMesh = Model.transform.Find("Group/Box").GetComponent<MeshFilter>().sharedMesh;
@@ -757,6 +940,41 @@ namespace SashaRX.UnityMeshLab.Tests
             transforms = nodes;
             return new PivotHierarchyDraft(nodes.Select(t =>
                 (t.name, t == root ? -1 : Array.IndexOf(nodes, t.parent), t.GetComponent<MeshFilter>() != null)).ToList());
+        }
+
+        [Test]
+        public void ThePathsOfAPassAreThoseOfOneNodeAtATime()
+        {
+            Transform Below(Transform parent, string name)
+            {
+                var made = new GameObject(name).transform;
+                made.SetParent(parent, false);
+                return made;
+            }
+            var root = new GameObject("Root").transform;
+            try
+            {
+                foreach (string name in new[] { "Leg", "Top 1/2", "Leg", "leg", "Leg" })
+                {
+                    var node = Below(root, name);
+                    foreach (string below in new[] { "Bolt", "Nut", "Bolt" }) Below(node, below);
+                }
+                root.GetChild(2).gameObject.SetActive(false);
+                var paths = FbxNodeRename.IndexModel(root);
+                CollectionAssert.AreEqual(root.GetComponentsInChildren<Transform>(true), paths.Entries.Select(e => e.node));
+                CollectionAssert.AreEqual(paths.Entries.Select(e => CollisionHierarchyAnalyzer.RelativePath(root, e.node)), paths.Entries.Select(e => e.path));
+                Assert.AreEqual("Leg[2]/Bolt[1]", paths.Entries[paths.Entries.Count - 1].path);
+
+                var nodes = root.GetComponentsInChildren<Transform>(true);
+                CollectionAssert.AreEqual(nodes.Select(t => FbxNodeRename.HierarchyStamp(CollisionHierarchyAnalyzer.RelativePath(root, t), t)),
+                    FbxNodeRename.HierarchyStamps(nodes));
+                int gone = Array.IndexOf(nodes, root.GetChild(3));
+                UnityEngine.Object.DestroyImmediate(root.GetChild(3).gameObject);
+                var after = FbxNodeRename.HierarchyStamps(nodes);
+                Assert.IsNull(after[gone], "A node that left the model since the draft was read has no path");
+                StringAssert.StartsWith("Leg[2]/Bolt[1]|", after[after.Count - 1]);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root.gameObject); }
         }
 
         [Test]
@@ -814,6 +1032,113 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(saved.Find("Holder/Pin").gameObject.activeSelf);
             Assert.IsNull(saved.Find("Holder/Pin").GetComponent<BoxCollider>(), "Overrides must not attach to the newly added node");
             AssertReferenceRebound(prefabPath, prefabBefore, survivingObject, Identity(moved.gameObject));
+        }
+
+        // The model with two nodes named Crate under its root, each with a mesh of its own, and a prefab of it that moves the
+        // second and adds a collider to it.
+        string NamesakesAndTheirPrefab()
+        {
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+            {
+                var root = document.Scene.GetRootNode();
+                Enumerable.Range(0, root.GetChildCount()).Select(i => root.GetChild(i)).Single(n => n.GetName() == "Other").SetName("Crate");
+                document.Save(Path.GetFullPath(model));
+            }
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            CollectionAssert.AreEquivalent(new[] { "Crate", "Holder", "Crate 1" }, Model.transform.Cast<Transform>().Select(t => t.name));
+            string prefabPath = folder + "/Namesakes.prefab";
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            try
+            {
+                var second = instance.transform.Find("Crate 1");
+                second.localPosition = new Vector3(7, 8, 9);
+                second.gameObject.AddComponent<BoxCollider>().size = new Vector3(2, 3, 4);
+                Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(instance, prefabPath));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(instance); }
+            return prefabPath;
+        }
+
+        static void AssertPrefabHoldsItsNamesake(string prefabPath, string name)
+        {
+            var held = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath).transform.Find(name);
+            Assert.IsNotNull(held, name);
+            Assert.AreEqual(new Vector3(7, 8, 9), held.localPosition);
+            Assert.AreEqual(new Vector3(2, 3, 4), held.GetComponent<BoxCollider>().size);
+        }
+
+        [Test]
+        public void RenamingTheFirstOfTwoNamesakesLeavesTheSecondItsNameAndIds()
+        {
+            string prefabPath = NamesakesAndTheirPrefab();
+            var second = Model.transform.Find("Crate 1");
+            var (node, mesh) = (Identity(second.gameObject), Identity(second.GetComponent<MeshFilter>().sharedMesh));
+
+            var outcome = FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Crate[0]", "Crate_LOD0") });
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsEmpty(outcome.warnings);
+            CollectionAssert.AreEquivalent(new[] { "Crate_LOD0", "Holder", "Crate 1" }, Model.transform.Cast<Transform>().Select(t => t.name));
+            second = Model.transform.Find("Crate 1");
+            Assert.AreEqual(node, Identity(second.gameObject));
+            Assert.AreEqual(mesh, Identity(second.GetComponent<MeshFilter>().sharedMesh));
+            AssertPrefabHoldsItsNamesake(prefabPath, "Crate 1");
+        }
+
+        [Test]
+        public void TheSecondOfTwoNamesakesIsRenamedByTheNameTheImportShows()
+        {
+            string prefabPath = NamesakesAndTheirPrefab();
+            var first = Identity(Model.transform.Find("Crate").gameObject);
+
+            var outcome = FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Crate%201[0]", "Lid") });
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.AreEquivalent(new[] { "Crate", "Holder", "Lid" }, Model.transform.Cast<Transform>().Select(t => t.name));
+            Assert.AreEqual(first, Identity(Model.transform.Find("Crate").gameObject));
+            AssertPrefabHoldsItsNamesake(prefabPath, "Lid");
+        }
+
+        // What the import calls the second Bolt is not known, as Bolt 1 is taken: a change of the Bolts is refused for it, and
+        // one of a node beside them is not.
+        [Test]
+        public void NamesakesBesideTheRenamedNodeNeitherStopTheRenameNorTakeNewNames()
+        {
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+            {
+                foreach (string name in new[] { "Bolt", "Bolt", "Bolt 1" })
+                    document.Scene.GetRootNode().AddChild(FbxNode.Create(document.Scene, name));
+                document.Save(Path.GetFullPath(model));
+            }
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+
+            var outcome = FbxNodeRename.Apply(model, CrateAndHolder);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+            {
+                var root = document.Scene.GetRootNode();
+                CollectionAssert.AreEqual(new[] { "Box", "Mount", "Other", "Bolt", "Bolt", "Bolt 1" },
+                    Enumerable.Range(0, root.GetChildCount()).Select(i => root.GetChild(i).GetName()));
+            }
+            StringAssert.Contains("several children named 'Bolt'", FbxNodeRename.Apply(model, new[] { new FbxNodeRename.Change("Bolt[0]", "Nut") }).refusal);
+        }
+
+        [Test]
+        public void MergingTheFirstOfTwoNamesakesAwayLeavesTheSecondItsNameAndIds()
+        {
+            string prefabPath = NamesakesAndTheirPrefab();
+            var second = Model.transform.Find("Crate 1");
+            var (node, mesh) = (Identity(second.gameObject), Identity(second.GetComponent<MeshFilter>().sharedMesh));
+
+            var outcome = FbxNodeRename.MergeNodes(model, "Holder[0]/Pin[0]", new[] { "Crate[0]" });
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.AreEquivalent(new[] { "Holder", "Crate 1" }, Model.transform.Cast<Transform>().Select(t => t.name));
+            second = Model.transform.Find("Crate 1");
+            Assert.AreEqual(node, Identity(second.gameObject));
+            Assert.AreEqual(mesh, Identity(second.GetComponent<MeshFilter>().sharedMesh));
+            AssertPrefabHoldsItsNamesake(prefabPath, "Crate 1");
         }
 
         static PivotHierarchyDraft.Step AddHierarchyNode(string parent, string name)
@@ -897,7 +1222,9 @@ namespace SashaRX.UnityMeshLab.Tests
         Dictionary<string, byte[]> SavedFiles()
         {
             AssetDatabase.SaveAssets();
-            return Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
+            // The edited file a write under way put beside the model is not one of the project's: it is gone with the write.
+            return Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(path => !path.EndsWith(".tmp", StringComparison.Ordinal))
+                .ToDictionary(path => path, File.ReadAllBytes);
         }
 
         void AssertFilesUnchanged(Dictionary<string, byte[]> before)
@@ -1051,6 +1378,25 @@ namespace SashaRX.UnityMeshLab.Tests
             var variant = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath).transform;
             Assert.IsNotNull(Deep(variant, "Mount"));
             Assert.AreEqual(new Vector3(8, 8, 8), Deep(variant, "Pin").localPosition);
+        }
+
+        [Test]
+        public void NoStepOfAStagedWriteListsTheProjectTwice()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            string variantPath = OuterVariant();
+            FbxNodeRename.Outcome outcome = null;
+            using var run = FbxNodeRename.Steps(model, "Rename test", () => FbxNodeRename.Apply(model, CrateAndHolder), took => outcome = took, true);
+            bool more = true;
+            while (more)
+            {
+                int before = FileIdRebind.ReferenceIndex.Listings;
+                more = run.MoveNext();
+                Assert.LessOrEqual(FileIdRebind.ReferenceIndex.Listings - before, 1, "Listed again in the step at " + run.Current);
+            }
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            CollectionAssert.Contains(outcome.rebound, variantPath);
         }
 
         [Test]
@@ -1611,6 +1957,9 @@ namespace SashaRX.UnityMeshLab.Tests
             AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
             var plank = Deep(Model.transform, "Plank");
             var centre = plank.TransformPoint(plank.GetComponent<MeshFilter>().sharedMesh.bounds.center);
+            // The plank's points as the peg has them: they say how the peg stands on the plank's mesh, and how it is turned.
+            List<Vector3> FromPeg() => plank.GetComponent<MeshFilter>().sharedMesh.vertices.Select(v => Deep(plank, "Peg").InverseTransformPoint(plank.TransformPoint(v))).ToList();
+            var pegBefore = FromPeg();
 
             var outcome = FbxNodeRename.AlignToBox(model, "Plank[0]", true);
             Assert.IsTrue(outcome.Done, outcome.refusal);
@@ -1623,9 +1972,71 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(ratios.y, Is.EqualTo(2).Within(1e-3f), "the mesh stands square with the model");
             Assert.That(ratios.z, Is.EqualTo(4).Within(1e-3f), "the mesh stands square with the model");
             Assert.That(Vector3.Distance(centre, plank.TransformPoint(mesh.bounds.center)), Is.LessThan(1e-3f), "the part turns about its pivot, where the box is centred");
-            var peg = Deep(plank, "Peg");
-            Assert.IsNotNull(peg);
-            Assert.That(Quaternion.Angle(plank.rotation, peg.rotation), Is.LessThan(1e-2f), "the child turns with it");
+            var pegAfter = FromPeg();
+            Assert.AreEqual(pegBefore.Count, pegAfter.Count);
+            foreach (var v in pegBefore)
+                Assert.That(pegAfter.Min(w => Vector3.Distance(v, w)), Is.LessThan(1e-3f), "the child keeps its place and its turn on the part's mesh");
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TurnToModelAxesIsRefusedWhereAPrefabPlacesSomethingBesideTheMeshThatTurns(bool added)
+        {
+            WriteModel(Path.GetFullPath(model), plank: true);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(Model);
+            var plank = Deep(instance.transform, "Plank");
+            if (added) plank.gameObject.AddComponent<BoxCollider>();
+            else Deep(plank, "Peg").localPosition += Vector3.up;
+            PrefabUtility.SaveAsPrefabAsset(instance, folder + "/Holder.prefab");
+            UnityEngine.Object.DestroyImmediate(instance);
+
+            string refusal = FbxNodeRename.AlignToBox(model, "Plank[0]", true).refusal;
+
+            StringAssert.Contains(added ? "add an object or a collider to 'Plank'" : "override the place of a child of 'Plank'", refusal);
+            StringAssert.Contains("Holder.prefab", refusal);
+        }
+
+        [Test]
+        public void APartTiltedALittleFarFromTheOriginIsTurnedToTheModelsAxes()
+        {
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+            {
+                var slab = FbxNode.Create(document.Scene, "Slab");
+                slab.SetNodeAttribute(FbxStructureEdit.CreateMesh(document.Scene, "Slab", new FbxMeshData
+                {
+                    controlPoints = Enumerable.Range(0, 8).SelectMany(i => new double[] { (i & 1) * 20 - 10, (i & 2) * 5 - 5, (i & 4) * 10 - 20 }).ToArray(),
+                    polygonSizes = new[] { 4, 4, 4, 4, 4, 4 },
+                    polygonVertices = new[] { 0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 6, 7, 3, 0, 4, 6, 2, 1, 3, 7, 5 },
+                }));
+                slab.LclTranslation.Set(new FbxDouble3(10000, 0, 0));
+                slab.LclRotation.Set(new FbxDouble3(0, 0, .3));
+                document.Scene.GetRootNode().AddChild(slab);
+                document.Save(Path.GetFullPath(model));
+            }
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            Assert.That(Quaternion.Angle(Model.transform.rotation, Deep(Model.transform, "Slab").rotation), Is.GreaterThan(.2f));
+
+            var outcome = FbxNodeRename.AlignToBox(model, "Slab[0]", true);
+
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.That(Quaternion.Angle(Model.transform.rotation, Deep(Model.transform, "Slab").rotation), Is.LessThan(1e-2f));
+        }
+
+        [Test]
+        public void PlacementsAreHeldToTheirOwnSizeHoweverFarFromTheOrigin()
+        {
+            FbxPolygonCopy.Affine Place(double degrees, double x)
+            {
+                var place = FbxPolygonCopy.Affine.Identity();
+                double turn = degrees * Math.PI / 180;
+                (place.linear[0], place.linear[1], place.linear[3], place.linear[4]) = (Math.Cos(turn), Math.Sin(turn), -Math.Sin(turn), Math.Cos(turn));
+                place.translation[0] = x;
+                return place;
+            }
+            Assert.IsFalse(FbxNodeRename.Same(Place(.3, 10000), Place(0, 10000)), "tilted by 0.3 degrees");
+            Assert.IsTrue(FbxNodeRename.Same(Place(.3, 10000.001), Place(.3, 10000)), "a hair of the distance");
+            Assert.IsFalse(FbxNodeRename.Same(Place(.3, 1), Place(.3, 1.001)));
         }
 
         [Test]
@@ -1775,6 +2186,73 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.Contains(outcome.rebound, folder + "/Other.unity");
         }
 
+        // A size recalculated on the model's own LODGroup is an override of a length the bake makes longer in the file.
+        [TestCase("Holder.prefab")]
+        [TestCase("Level.unity")]
+        [TestCase("Other.unity")]
+        public void BakeModelScaleKeepsTheSizeSetOnTheModelsOwnLodGroup(string where)
+        {
+            using (var document = FbxSourceDocument.Load(Path.GetFullPath(model)))
+            {
+                foreach (string name in new[] { "Shell_LOD0", "Shell_LOD1" })
+                {
+                    var level = FbxNode.Create(document.Scene, name);
+                    level.SetNodeAttribute(FbxStructureEdit.CreateMesh(document.Scene, name, new FbxMeshData
+                    {
+                        controlPoints = new double[] { 0, 0, 0, 100, 0, 0, 100, 100, 0, 0, 100, 0 },
+                        polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
+                    }));
+                    document.Scene.GetRootNode().AddChild(level);
+                }
+                document.Save(Path.GetFullPath(model));
+            }
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+            Assert.IsNotNull(Model.GetComponentInChildren<LODGroup>(), "the import makes the group");
+            float own = Model.GetComponentInChildren<LODGroup>().size;
+            var (shown, plain) = ScaledLevel(2, 2, 2);
+            void Set(GameObject root)
+            {
+                var group = root.GetComponentInChildren<LODGroup>();
+                group.size = own * 3;
+                group.localReferencePoint = new Vector3(0, own, 0);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            }
+            if (where == "Holder.prefab")
+                using (var contents = new PrefabUtility.EditPrefabContentsScope(folder + "/" + where)) Set(contents.prefabContentsRoot);
+            else if (where == "Level.unity") Set(shown.gameObject);
+            else
+            {
+                var other = EditorSceneManager.OpenScene(folder + "/" + where, OpenSceneMode.Additive);
+                Set(other.GetRootGameObjects()[0]);
+                EditorSceneManager.SaveScene(other);
+                EditorSceneManager.CloseScene(other, true);
+            }
+            EditorSceneManager.SaveScene(SceneManager.GetActiveScene());
+            float Across(Transform root) => root.GetComponentInChildren<LODGroup>().size * root.localScale.x;
+            Vector3 Middle(Transform root)
+            {
+                var group = root.GetComponentInChildren<LODGroup>();
+                return group.transform.TransformPoint(group.localReferencePoint);
+            }
+            var before = new[] { shown, plain }.Select(t => (Across(t), Middle(t))).ToArray();
+            float scale = shown.localScale.x;
+
+            var outcome = FbxNodeRename.BakeModelScale(model, shown);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+
+            var after = new[] { Root("Shown"), Root("Plain") }.Select(t => (Across(t), Middle(t))).ToArray();
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.That(after[i].Item1, Is.EqualTo(before[i].Item1).Within(1e-3f * before[i].Item1), "the group is as large in the scene as before");
+                Assert.That(Vector3.Distance(after[i].Item2, before[i].Item2), Is.LessThan(1e-3f * before[i].Item1), "around the same point");
+            }
+            Assert.That(Model.GetComponentInChildren<LODGroup>().size, Is.EqualTo(own * 2).Within(1e-3f * own), "the import's own size grew with the file");
+            Assert.IsFalse(PrefabUtility.GetPropertyModifications(Root("Plain").gameObject).Any(m => m.target is LODGroup), "a size nothing set takes no override");
+            if (where != "Other.unity") return;
+            var opened = EditorSceneManager.OpenScene(folder + "/" + where, OpenSceneMode.Single).GetRootGameObjects()[0].transform;
+            Assert.That(Across(opened), Is.EqualTo(own * 3 * scale).Within(1e-3f * own), "a size set in a scene not open grew in its file");
+        }
+
         [Test]
         public void BakeModelScaleOfAPrefabAtItsOwnScaleBakesTheScenesAndGivesThePrefabItsInverse()
         {
@@ -1847,13 +2325,13 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void PlacementOverrideIds_ReadsOnlyPlaceOverridesOfTheAsset()
+        public void PlacementOverrides_ReadsOnlyPlaceOverridesOfTheAsset()
         {
             const string guid = "0123456789abcdef0123456789abcdef";
             string text = "    - target: {fileID: 400002, guid: " + guid + ", type: 3}\n      propertyPath: m_LocalPosition.x\n" +
                 "    - target: {fileID: 400004, guid: " + guid + ", type: 3}\n      propertyPath: m_IsActive\n" +
                 "    - target: {fileID: 400006, guid: ffffffffffffffffffffffffffffffff, type: 3}\n      propertyPath: m_LocalRotation.w\n";
-            CollectionAssert.AreEqual(new long[] { 400002 }, FileIdRebind.PlacementOverrideIds(text, guid).ToList());
+            CollectionAssert.AreEqual(new long[] { 400002 }, FileIdRebind.AllIdsIn(FileIdRebind.Naming.Placement, text)[guid]);
         }
     }
 }

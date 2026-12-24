@@ -284,6 +284,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void WithNothingSelectedThePickedNodeStaysAndThePivotPlacedOnIt()
+        {
+            var tool = new PivotTool();
+            var target = Model(ModelA);
+            target.nodes[3].name = target.nodes[2].name = "Pin";
+            target.nodes[3].path = target.nodes[2].path = "Pin";
+            Set(tool, "target", target);
+            Set(tool, "edited", 3);
+            Set(tool, "pivot", new Vector3(1, 2, 3));
+
+            Call(tool, "PickSelected", new object[] { null });
+            Assert.AreEqual(3, Get<int>(tool, "edited"), "its namesake is another node");
+            Assert.AreEqual(new Vector3(1, 2, 3), Get<Vector3>(tool, "pivot"));
+        }
+
+        [Test]
         public void TheEditsOfAModelWaitWhileAnotherIsShown()
         {
             var tool = new PivotTool();

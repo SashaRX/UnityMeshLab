@@ -109,7 +109,14 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<Mesh, (Vector3[] points, int triangles, int stamp)> meshReads = new Dictionary<Mesh, (Vector3[], int, int)>();
         (GameObject model, long file) meshReadsFor;
         Vector3[] boundsPoints = Array.Empty<Vector3>();
-        readonly List<Vector3> boundsEdges = new List<Vector3>();
+        Vector3[] boundsEdges = Array.Empty<Vector3>();
+        // The distinct vertices of the picked node's meshes and those below it, in its space: what Vertex snaps to. Made on a
+        // worker when Vertex is what a click takes, for the node pointsOf; empty until they are there. The mesh is their dots in
+        // the 3D view, made once with them; none above VertexDotsLimit.
+        readonly PreviewWork<(Vector3[] points, PreviewPoints.Data dots)> pointsWork = new PreviewWork<(Vector3[], PreviewPoints.Data)>("reStruct vertices");
+        PivotNode pointsOf;
+        Vector3[] points = Array.Empty<Vector3>();
+        Mesh pointDots;
         // The picked node's box of least volume (Box: Smallest), in its space; while set, the box points and edges are its.
         MeshGeometry.OrientedBounds? leastBox;
 
@@ -139,7 +146,7 @@ namespace SashaRX.UnityMeshLab
         bool renameDrawn, renameTaken, nameEnded, nameRefused;
         int revealItem = -1;
         Vector2 dragFrom;
-        readonly List<Vector3> nodeLinks = new List<Vector3>();
+        Vector3[] nodeLinks = Array.Empty<Vector3>();
         /// <summary>Folded nodes of the tree, by draft id.</summary>
         readonly HashSet<int> folded = new HashSet<int>();
         readonly List<(int id, int depth)> treeRows = new List<(int, int)>();
@@ -149,7 +156,6 @@ namespace SashaRX.UnityMeshLab
         Vector3 pivot;
 
         // ── The Scene view ──
-        readonly List<Vector2> screen = new List<Vector2>();
         int hoverVertex = -1;
         int hoverBounds = -1;
 
@@ -224,6 +230,7 @@ namespace SashaRX.UnityMeshLab
             UpdateHook(Settled, false);
             // The tree's edits stay kept for the session (PivotDraftStore): the window opened again shows them.
             DropElements();
+            DropPoints();
             SelectionChanges(MarkStale, false);
             EditorApplication.hierarchyChanged -= MarkHierarchy;
             SceneVisibilityManager.visibilityChanged -= Repaint;
@@ -275,13 +282,12 @@ namespace SashaRX.UnityMeshLab
         void Recheck()
         {
             maybeStale = false;
-            var selected = SelectedObject();
-            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
+            var instance = FindInstance(ModelObject(), out var model, out string fbxPath, out string why);
             // Another instance or model, or the model's file moved (its object kept): read anew.
             if (instance == null || target == null || target.instance != instance || target.model != model
                 || !string.Equals(target.fbxPath, fbxPath, StringComparison.Ordinal))
             {
-                ReadTarget(selected, instance, model, fbxPath, why);
+                ReadTarget(instance, model, fbxPath, why);
                 return;
             }
             long signature = ReadSignature(instance, model, fbxPath);
@@ -290,7 +296,7 @@ namespace SashaRX.UnityMeshLab
                 // As read (or changed and back again, an undone drag): nothing to read.
                 pending = false;
                 UpdateHook(Settled, false);
-                PickSelected(selected, target.nodes[edited].path);
+                PickSelected(Selection.activeGameObject);
                 return;
             }
             // Changed: read once no change came for SettleSeconds, the old read shown meanwhile.
@@ -312,9 +318,7 @@ namespace SashaRX.UnityMeshLab
             if (EditorApplication.timeSinceStartup < settleUntil) return;
             UpdateHook(Settled, false);
             if (!pending) return;
-            var selected = SelectedObject();
-            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
-            ReadTarget(selected, instance, model, fbxPath, why);
+            ReadTarget();
             Repaint();
             SceneView.RepaintAll();
         }
@@ -386,12 +390,17 @@ namespace SashaRX.UnityMeshLab
         static long FileTicks(string path)
             => !string.IsNullOrEmpty(path) && System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path).Ticks : 0;
 
-        GameObject SelectedObject()
+        // The object the window showed when the target was read.
+        GameObject shownAtRead;
+
+        // The object the model is found from: the selected one; with nothing selected (a click on empty space) the model stays,
+        // unless the window shows another object by now.
+        GameObject ModelObject()
         {
             var selected = Selection.activeGameObject;
-            if (selected == null && Context != null)
-                selected = Context.LodGroup != null ? Context.LodGroup.gameObject : Context.StandaloneRoot;
-            return selected;
+            if (selected != null) return selected;
+            var shown = Context?.ShownRoot;
+            return target?.instance != null && (shown == null || shown == shownAtRead) ? target.instance.gameObject : shown;
         }
 
         // ── Preferences ──
@@ -426,14 +435,14 @@ namespace SashaRX.UnityMeshLab
 
         void ReadTarget()
         {
-            var selected = SelectedObject();
-            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
-            ReadTarget(selected, instance, model, fbxPath, why);
+            var instance = FindInstance(ModelObject(), out var model, out string fbxPath, out string why);
+            ReadTarget(instance, model, fbxPath, why);
         }
 
-        void ReadTarget(GameObject selected, Transform instance, GameObject model, string fbxPath, string why)
+        void ReadTarget(Transform instance, GameObject model, string fbxPath, string why)
         {
             stale = maybeStale = pending = false;
+            shownAtRead = Context?.ShownRoot;
             UpdateHook(Settled, false);
             noTarget = why;
             hoverVertex = hoverBounds = previewHover = previewNode = -1;
@@ -441,9 +450,7 @@ namespace SashaRX.UnityMeshLab
             if (instance == null)
             {
                 target = null;
-                boundsPoints = nodePivots = Array.Empty<Vector3>();
-                boundsEdges.Clear();
-                nodeLinks.Clear();
+                boundsPoints = boundsEdges = nodePivots = nodeLinks = Array.Empty<Vector3>();
                 return;
             }
             // The same model again (after a write, a refresh) keeps the node and the point being placed; another starts at its root's pivot.
@@ -463,7 +470,7 @@ namespace SashaRX.UnityMeshLab
             readFor = ReadSignature(instance, model, fbxPath);
             ReadHierarchy();
             ReadDraft();
-            int node = NodeOf(selected, editedPath, editedAt);
+            int node = NodeOf(Selection.activeGameObject, editedPath, editedAt);
             // The point placed goes with its node, the same object wherever it stands in the list now (a node added or moved before
             // it shifts that place): another one starts at its own pivot.
             bool stays = same && IsStill(target, node, edited, editedAt);
@@ -489,23 +496,27 @@ namespace SashaRX.UnityMeshLab
 
         // An object of the instance selected in the Hierarchy picks its node; otherwise the node stays: the same object, where
         // it still is one, whatever its name and place in the tree are now.
-        int NodeOf(GameObject selected, string editedPath, Transform editedAt = null)
+        int NodeOf(GameObject selected, string editedPath, Transform editedAt)
         {
-            int node = selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
+            int node = NodeOf(selected);
             if (node < 0 && editedAt != null) node = target.nodes.FindIndex(n => n.shownAt == editedAt);
             return node >= 0 ? node : Math.Max(0, target.nodes.FindIndex(n => n.path == editedPath));
         }
+
+        // The node an object of the instance stands for; -1 for an object that is none of its, and for none.
+        int NodeOf(GameObject selected) => selected != null ? target.nodes.FindIndex(n => n.shownAt == selected.transform) : -1;
 
         // The model whose tree was written while a new pivot was placed on it, until the read after the write; and what is said
         // where the point could not be kept.
         string placedAtWrite;
         const string PivotDropped = "; the new pivot placed before it was not written: place it again";
 
-        // The read stands: only the picked node may follow the selection.
-        void PickSelected(GameObject selected, string editedPath)
+        // The read stands: only the picked node may follow the selection. Where the selection names no node (nothing is
+        // selected) it stays, with the pivot placed on it.
+        void PickSelected(GameObject selected)
         {
-            int node = NodeOf(selected, editedPath);
-            if (node == edited) return;
+            int node = NodeOf(selected);
+            if (node < 0 || node == edited) return;
             pivot = Vector3.zero;
             closedScenes = null;
             Edit(node);
@@ -514,14 +525,15 @@ namespace SashaRX.UnityMeshLab
         void ReadHierarchy()
         {
             nodePivots = new Vector3[target.nodes.Count];
-            nodeLinks.Clear();
+            var links = new List<Vector3>(2 * target.nodes.Count);
             for (int i = 0; i < target.nodes.Count; i++)
             {
                 nodePivots[i] = target.nodes[i].shown.MultiplyPoint3x4(Vector3.zero);
                 if (target.nodes[i].parent < 0) continue;
-                nodeLinks.Add(nodePivots[target.nodes[i].parent]);
-                nodeLinks.Add(nodePivots[i]);
+                links.Add(nodePivots[target.nodes[i].parent]);
+                links.Add(nodePivots[i]);
             }
+            nodeLinks = links.ToArray();
         }
 
         // The node whose pivot is placed from now on: its meshes and those below it are what the tab snaps to.
@@ -539,17 +551,40 @@ namespace SashaRX.UnityMeshLab
         void UseBox()
         {
             ForgetStandsThere();
-            if (leastBox is MeshGeometry.OrientedBounds box)
-            {
-                boundsPoints = PivotMove.BoxPoints(box);
-                PivotMove.BoxEdges(box, boundsEdges);
-            }
-            else
-            {
-                boundsPoints = PivotMove.BoundsPoints(Bounds);
-                BoxEdges(Bounds, boundsEdges);
-            }
+            var box = Box;
+            boundsPoints = PivotMove.BoxPoints(box);
+            boundsEdges = PivotMove.BoxEdges(box);
             hoverBounds = previewHover = -1;
+        }
+
+        // The picked node's vertices asked for, once, where Vertex is what a click takes. A node picked again after another one, or
+        // read anew with its model, has them made again.
+        void AskPoints()
+        {
+            if (snap != Snap.Vertex || !PlacesPivot || ReferenceEquals(pointsOf, Node)) return;
+            DropPoints();
+            pointsOf = Node;
+            var meshes = PivotMove.PlacedVertices(target, edited);
+            pointsWork.Enqueue(() => token =>
+            {
+                var distinct = PivotMove.DistinctPoints(meshes, token);
+                return (distinct, distinct.Length <= VertexDotsLimit ? PreviewPoints.Build(distinct, token) : null);
+            }, made =>
+            {
+                points = made.points;
+                pointDots = made.dots?.Upload();
+                Repaint();
+                SceneView.RepaintAll();
+            });
+        }
+
+        void DropPoints()
+        {
+            pointsWork.Dispose();
+            pointsOf = null;
+            points = Array.Empty<Vector3>();
+            if (pointDots != null) UnityEngine.Object.DestroyImmediate(pointDots);
+            pointDots = null;
         }
 
         void StartLeastBox(Place at)
@@ -613,7 +648,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The picked node's meshes and those below it, in its space.</summary>
         Bounds Bounds => Node.bounds;
 
-        Vector3[] Points => Node.points;
+        Vector3[] Points => ReferenceEquals(pointsOf, Node) ? points : Array.Empty<Vector3>();
 
         /// <summary>From the picked node's space to the scene.</summary>
         Matrix4x4 InScene => target.instance.localToWorldMatrix * Frame;
@@ -663,6 +698,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             ReadDraft();
+            AskPoints();
             UiSection.Gap();
             DrawParts();
             DrawWaiting(target.fbxPath);
@@ -905,7 +941,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 GUILayout.FlexibleSpace();
             }
-            UiStatus.Note(SnapHints[(int)snap]);
+            UiStatus.Note(snap == Snap.Vertex && pointsWork.IsPending ? "Reading the vertices of the picked node's meshes." : SnapHints[(int)snap]);
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiFields.Label("Box", "The box whose points a click takes, and that Bottom Centre, Box Centre and Along the box's sides go by.");
@@ -1219,7 +1255,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 else if (snap == Snap.Vertex)
                 {
-                    if (Points.Length <= VertexDotsLimit) view.DrawPoints(Points, frame, PivotPalette.Vertex, 4f);
+                    if (Points.Length > 0) view.DrawPointMesh(pointDots, frame, PivotPalette.Vertex, 4f * EditorGUIUtility.pixelsPerPoint, true);
                     if (previewHover >= 0 && previewHover < Points.Length)
                         view.DrawPoints(new[] { Points[previewHover] }, frame, PivotPalette.Hover, 14f);
                 }
@@ -1311,22 +1347,12 @@ namespace SashaRX.UnityMeshLab
         {
             distance = float.MaxValue;
             if (snap == Snap.Free || !PlacesPivot) return -1;
-            return ProjectedNearest(view, snap == Snap.Vertex ? Points : boundsPoints, Frame, cursor, -1, out distance);
+            return view.OnScreen().Nearest(snap == Snap.Vertex ? Points : boundsPoints, Frame, cursor, SnapReach, -1, out distance);
         }
 
         // The pivot of a node other than the picked one nearest the cursor within reach, and how far; -1 for none.
         int NodePick(MeshViewport3D view, Vector2 cursor, out float distance)
-            => ProjectedNearest(view, nodePivots, Matrix4x4.identity, cursor, edited, out distance);
-
-        int ProjectedNearest(MeshViewport3D view, Vector3[] points, Matrix4x4 frame, Vector2 cursor, int skip, out float distance)
-        {
-            screen.Clear();
-            for (int i = 0; i < points.Length; i++)
-                screen.Add(i != skip && view.TryProject(frame.MultiplyPoint3x4(points[i]), out var at, out _) ? at : new Vector2(float.MaxValue, float.MaxValue));
-            int nearest = PivotMove.Nearest(screen, cursor, SnapReach);
-            distance = nearest >= 0 ? (screen[nearest] - cursor).magnitude : float.MaxValue;
-            return nearest;
-        }
+            => view.OnScreen().Nearest(nodePivots, Matrix4x4.identity, cursor, SnapReach, edited, out distance);
 
         // Where the cursor's ray meets the plane through the new pivot facing the camera, in the picked node's space.
         bool DragPoint(MeshViewport3D view, Vector2 cursor, out Vector3 point)
@@ -1349,28 +1375,6 @@ namespace SashaRX.UnityMeshLab
             at - Vector3.forward * half, at + Vector3.forward * half,
         };
 
-        // The 12 edges of a box as point pairs.
-        static void BoxEdges(Bounds bounds, List<Vector3> pairs)
-        {
-            pairs.Clear();
-            Vector3 min = bounds.min, max = bounds.max;
-            for (int axis = 0; axis < 3; axis++)
-            {
-                int u = (axis + 1) % 3, v = (axis + 2) % 3;
-                for (int a = 0; a < 2; a++)
-                    for (int b = 0; b < 2; b++)
-                    {
-                        var from = min;
-                        from[u] = a == 0 ? min[u] : max[u];
-                        from[v] = b == 0 ? min[v] : max[v];
-                        var to = from;
-                        to[axis] = max[axis];
-                        pairs.Add(from);
-                        pairs.Add(to);
-                    }
-            }
-        }
-
         // ── Scene view ──
 
         public override void OnSceneGUI(SceneView sv)
@@ -1390,10 +1394,9 @@ namespace SashaRX.UnityMeshLab
             if (handle) HideUnityTools();
             else ShowUnityTools();
 
-            DrawNodePivots(rootToWorld, e);
-            if (DrawsBox)
-                using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld))
-                    for (int i = 0; i + 1 < boundsEdges.Count; i += 2) Handles.DrawLine(boundsEdges[i], boundsEdges[i + 1]);
+            DrawNodePivots(sv, rootToWorld, e);
+            if (DrawsBox && e.type == EventType.Repaint)
+                using (new Handles.DrawingScope(PivotPalette.Bounds, toWorld)) Handles.DrawLines(boundsEdges);
 
             var current = toWorld.MultiplyPoint3x4(Vector3.zero);
             var world = toWorld.MultiplyPoint3x4(pivot);
@@ -1425,30 +1428,35 @@ namespace SashaRX.UnityMeshLab
 
         const string PlacingWords = "reStruct: the arrows move the new pivot, the object stays";
 
-        // Every node's pivot joined to its parent's; a click on one picks that node.
-        void DrawNodePivots(Matrix4x4 rootToWorld, Event e)
+        // One for every button: a method handed over by its name is a new delegate each time.
+        static readonly Handles.CapFunction Dot = Handles.DotHandleCap;
+
+        // Every node's pivot joined to its parent's; a click on one picks that node. A model of thousands of nodes comes through
+        // here in every event: its lines are one call, and a pivot off screen is no button.
+        void DrawNodePivots(SceneView sv, Matrix4x4 rootToWorld, Event e)
         {
             if (e.type == EventType.Repaint)
-                using (new Handles.DrawingScope(PivotPalette.Node, rootToWorld))
-                    for (int i = 0; i + 1 < nodeLinks.Count; i += 2) Handles.DrawLine(nodeLinks[i], nodeLinks[i + 1]);
+                using (new Handles.DrawingScope(PivotPalette.Node, rootToWorld)) Handles.DrawLines(nodeLinks);
+            var view = InView.Of(sv);
+            Handles.color = PivotPalette.Node;
             for (int i = 0; i < nodePivots.Length; i++)
             {
                 if (i == edited) continue;
                 var at = rootToWorld.MultiplyPoint3x4(nodePivots[i]);
-                float size = HandleUtility.GetHandleSize(at) * .06f;
-                Handles.color = PivotPalette.Node;
-                int node = i;
-                if (Handles.Button(at, Quaternion.identity, size, size * 1.6f, Handles.DotHandleCap)) Later(() => PickNode(node));
+                float size = HandleUtility.GetHandleSize(at) * .06f, reach = size * 1.6f;
+                if (view.Holds(at, reach) && Handles.Button(at, Quaternion.identity, size, reach, Dot)) PickNodeLater(i);
             }
         }
+
+        // Apart from the loop over the nodes: there the lambda would be made for each of them.
+        void PickNodeLater(int node) => Later(() => PickNode(node));
 
         // The 27 points of the bounds as buttons, the one under the cursor larger and lit.
         void DrawBoundsPoints(SceneView sv, Matrix4x4 toWorld, Event e)
         {
             if (e.type == EventType.MouseMove)
             {
-                Project(boundsPoints, toWorld);
-                int hover = PivotMove.Nearest(screen, e.mousePosition, SnapReach);
+                int hover = NearestInScene(boundsPoints, toWorld, e.mousePosition);
                 if (hover != hoverBounds)
                 {
                     hoverBounds = hover;
@@ -1460,7 +1468,7 @@ namespace SashaRX.UnityMeshLab
                 var at = toWorld.MultiplyPoint3x4(boundsPoints[i]);
                 float size = HandleUtility.GetHandleSize(at) * (i == hoverBounds ? .14f : .09f);
                 Handles.color = i == hoverBounds ? PivotPalette.Hover : PivotPalette.BoundsPoint;
-                if (Handles.Button(at, Quaternion.identity, size, size * 1.4f, Handles.DotHandleCap)) SetPivot(boundsPoints[i]);
+                if (Handles.Button(at, Quaternion.identity, size, size * 1.4f, Dot)) SetPivot(boundsPoints[i]);
             }
         }
 
@@ -1472,7 +1480,7 @@ namespace SashaRX.UnityMeshLab
             if (e.type == EventType.Layout && hoverVertex >= 0) HandleUtility.AddDefaultControl(control);
             if (e.type == EventType.MouseMove)
             {
-                int hover = NearestVertex(toWorld, e.mousePosition);
+                int hover = NearestInScene(Points, toWorld, e.mousePosition);
                 if (hover != hoverVertex)
                 {
                     hoverVertex = hover;
@@ -1501,13 +1509,12 @@ namespace SashaRX.UnityMeshLab
                 case Snap.Bounds:
                 {
                     var at = HandleUtility.WorldToGUIPoint(toWorld.MultiplyPoint3x4(local));
-                    Project(boundsPoints, toWorld);
-                    int nearest = PivotMove.Nearest(screen, at, SnapReach);
+                    int nearest = NearestInScene(boundsPoints, toWorld, at);
                     return nearest >= 0 ? boundsPoints[nearest] : local;
                 }
                 case Snap.Vertex:
                 {
-                    int nearest = NearestVertex(toWorld, cursor);
+                    int nearest = NearestInScene(Points, toWorld, cursor);
                     return nearest >= 0 ? Points[nearest] : local;
                 }
                 default:
@@ -1515,23 +1522,14 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        int NearestVertex(Matrix4x4 toWorld, Vector2 cursor)
+        // The point of the picked node's space nearest a GUI point of the Scene view, within reach; -1 for none. In screen
+        // pixels, the camera's own measure.
+        static int NearestInScene(Vector3[] points, Matrix4x4 toWorld, Vector2 cursor)
         {
-            Project(Points, toWorld);
-            return PivotMove.Nearest(screen, cursor, SnapReach);
-        }
-
-        // Root-space points on screen; a point behind the camera stands far off screen.
-        void Project(Vector3[] points, Matrix4x4 toWorld)
-        {
-            screen.Clear();
             var camera = Camera.current;
-            foreach (var point in points)
-            {
-                var at = toWorld.MultiplyPoint3x4(point);
-                bool behind = camera != null && camera.WorldToViewportPoint(at).z <= 0f;
-                screen.Add(behind ? new Vector2(float.MaxValue, float.MaxValue) : HandleUtility.WorldToGUIPoint(at));
-            }
+            if (camera == null) return -1;
+            return ScreenProjection.Of(camera).Nearest(points, toWorld, HandleUtility.GUIPointToScreenPixelCoordinate(cursor),
+                SnapReach * EditorGUIUtility.pixelsPerPoint, -1, out _);
         }
 
         // Unity's own move handle stands near the same place: it is hidden while the tab's is shown.

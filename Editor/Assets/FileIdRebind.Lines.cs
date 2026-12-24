@@ -109,6 +109,9 @@ namespace SashaRX.UnityMeshLab
             readonly Holds[] holds;
             readonly Dictionary<int, string> set = new Dictionary<int, string>();
 
+            /// <summary>How many times a line was set.</summary>
+            internal int Sets { get; private set; }
+
             internal YamlLines(string text)
             {
                 this.text = text;
@@ -160,7 +163,11 @@ namespace SashaRX.UnityMeshLab
             internal string this[int i]
             {
                 get => At(i).ToString();
-                set => set[i] = value;
+                set
+                {
+                    set[i] = value;
+                    Sets++;
+                }
             }
 
             // What the line held when the text was read: nothing a change of ours adds.
@@ -212,27 +219,39 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Whether the line may name one of the objects looked for: one of this file by <paramref name="local"/>
+        /// Whether line i may name one of the objects looked for: one of this file by <paramref name="local"/>
         /// ("{fileID: 5}"), or one of the asset <paramref name="source"/> by <paramref name="ofSource"/> ("{fileID: 5, guid:
-        /// …"). Only then a pattern is worth a try on it; a mention inside a string counts too, for the pattern to judge.
+        /// …", also with the GUID on the next line). Only then a pattern is worth a try on it; a mention inside a string
+        /// counts too, for the pattern to judge.
         /// </summary>
-        static bool MayName(Line line, string source, Func<long, bool> local, Func<long, bool> ofSource)
+        static bool MayName(YamlLines lines, int i, string source, Func<long, bool> local, Func<long, bool> ofSource)
         {
+            var line = lines.At(i);
             for (int at = line.Next('{', 0); at >= 0; at = line.Next('{', at + 1))
             {
-                if (line.Has(at, FileIdStart) && line.Number(at + FileIdStart.Length, out long id, out int end)
-                    && Named(line, end, source, local, ofSource)(id)) return true;
+                if (!line.Has(at, FileIdStart) || !line.Number(at + FileIdStart.Length, out long id, out int end)) continue;
+                if (line.Has(end, "}") ? local(id) : NamesAsset(lines, i, end, source) && ofSource(id)) return true;
             }
             return false;
         }
 
-        // Which of the two may hold the object named up to end: this file's own, the asset's, or neither (another asset's).
-        static Func<long, bool> Named(Line line, int end, string source, Func<long, bool> local, Func<long, bool> ofSource)
+        // Whether the reference of line i whose ID ends there goes on with the asset's GUID, on the line or on the next.
+        static bool NamesAsset(YamlLines lines, int i, int end, string source)
         {
-            if (line.Has(end, "}")) return local;
-            return line.Has(end, GuidStart) && line.Has(end + GuidStart.Length, source) ? ofSource : Neither;
+            var line = lines.At(i);
+            if (line.Has(end, GuidStart)) return line.Has(end + GuidStart.Length, source);
+            if (!line.Has(end, ",") || !GoesOn(line) || i + 1 >= lines.Count) return false;
+            var next = lines.At(i + 1);
+            int guid = next.First;
+            return next.Has(guid, "guid: ") && next.Has(guid + "guid: ".Length, source);
         }
 
-        static readonly Func<long, bool> Neither = _ => false;
+        // Whether the line ends in the comma of a mapping that Unity broke there.
+        static bool GoesOn(Line line)
+        {
+            int end = line.Length;
+            while (end > 0 && char.IsWhiteSpace(line[end - 1])) end--;
+            return end > 0 && line[end - 1] == ',';
+        }
     }
 }

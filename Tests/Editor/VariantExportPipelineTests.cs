@@ -374,7 +374,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     Undo.RecordObject(edited.transform, "Move");
                     edited.transform.position = Vector3.one;
                     Undo.FlushUndoRecordObjects();
-                    MeshAssetOperations.RunToEnd(steps);
+                    UiJob.RunToEnd(steps);
                 }
                 CollectionAssert.AreEqual(new[] { true, false, true }, starts);
 

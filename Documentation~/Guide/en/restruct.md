@@ -324,6 +324,7 @@ What has no message:
 
 - If you export the model from the 3D editor over this file again, the changes made here are gone. Make the changes in the 3D editor too, or make them here after your last export.
 - The order of nodes under one parent cannot be chosen. A dragged node goes to the end.
+- An animation clip finds a node by the names on the way to it. After you rename, move or remove a node, the tab names the clips that may have lost it. It does not change them: set the new path in Unity's Animation window.
 - Models with bones or animated meshes are refused, and so are meshes that several nodes share, where the change would not fit all of them.
 - Everything but the pivot needs an FBX in the folder Assets, not in a package.
 - Long work runs in the strip at the bottom of the window. **Cancel** before the file is written leaves everything as it was.

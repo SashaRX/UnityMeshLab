@@ -154,51 +154,129 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static bool BakeOffsets(string fbxPath)
         {
+            bool written = false;
+            UiJob.RunToEnd(BakeSteps(fbxPath, new CollisionConsumers.ProjectPrefabs(), false, () => written = true));
+            return written;
+        }
+
+        /// <summary>
+        /// <see cref="BakeOffsets"/> over the files the user lets it replace, as a job: the project's prefabs and the
+        /// FBX read and edited while the editor draws. False when it did not start (the reason logged) or no file was allowed.
+        /// </summary>
+        internal static bool StartBake(IReadOnlyList<string> paths)
+        {
+            string busy = UiJob.BusyReason;
+            if (busy == null) return CollisionMoveJob.Start(Item, Approved(paths.ToList()), (path, project) => BakeSteps(path, project, true, null));
+            UvtLog.Warn($"[Collision] {Item} was not started: {busy}");
+            return false;
+        }
+
+        /// <summary>
+        /// The bake in steps: the objects that use the collision read a scene root or a prefab a step, the FBX in the steps
+        /// of <see cref="FbxChannelWrite.WriteSteps"/> (<paramref name="sliced"/>: a job's, its file read and edited on a
+        /// worker), its save and import with the scenes' objects set back in one step, then a prefab a step, a Cancel
+        /// waiting for the last. <paramref name="written"/> hears of a file replaced. Yields the share done.
+        /// </summary>
+        static IEnumerator<float> BakeSteps(string fbxPath, CollisionConsumers.ProjectPrefabs project, bool sliced, Action written)
+        {
             using var plan = Plan(fbxPath, out var skipped, out var meshes, out var offsets);
             foreach (string reason in skipped) UvtLog.Warn($"[Collision] {reason}; not baked.");
             if (plan.rootPlacements.Count == 0)
             {
                 UvtLog.Info($"[Collision] '{fbxPath}': no collision node off the root's placement to bake.");
-                return false;
+                yield break;
             }
             // Every baked node goes to the root's placement; the objects that use its mesh (in the
             // loaded scenes and in prefab assets) are checked now and kept in place after the write.
             var atRoot = offsets.Keys.ToDictionary(path => path, _ => Matrix4x4.identity, StringComparer.Ordinal);
-            var consumers = CollisionConsumers.Scan(fbxPath, AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath), meshes);
-            var refusals = consumers.Refusals.Concat(consumers.Problems(offsets, atRoot)).ToList();
-            if (refusals.Count > 0)
+            using var watch = new ChangeWatch();
+            watch.Start();
+            var consumers = new CollisionConsumers();
+            using (var scan = consumers.Scanning(fbxPath, AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath), meshes, project))
+                while (scan.MoveNext()) yield return .3f * scan.Current;
+            var refusals = consumers.Refusals.Concat(consumers.SceneProblems(offsets, atRoot)).ToList();
+            using (var problems = consumers.PrefabProblems(offsets, atRoot, refusals))
+                while (problems.MoveNext()) yield return .3f + .05f * problems.Current;
+            // Refusals read before something changed may no longer hold: the write stops at the change itself.
+            if (refusals.Count > 0 && !watch.Changed)
             {
                 UvtLog.Error($"[Collision] '{fbxPath}' was not written: {string.Join("; ", refusals)}.");
-                return false;
+                yield break;
             }
+            var outcome = FbxWriteOutcome.NotWritten;
+            using (var write = WriteSteps(fbxPath, plan, watch, sliced, result => outcome = result))
+                while (write.MoveNext()) yield return .35f + .6f * write.Current;
+            if (watch.Changed) project.Forget();
+            if (outcome == FbxWriteOutcome.NotWritten || outcome == FbxWriteOutcome.Unchanged) yield break;
+            // The file is written and imported from here on, with or without every import setting: its collision lies at
+            // the root, so the objects that used the old placement follow now, the scenes' in the step of the import.
+            using var hold = UiJob.HoldCancel();
+            if (outcome == FbxWriteOutcome.WrittenUnconfigured)
+                UvtLog.Warn($"[Collision] '{fbxPath}' was written, but the save did not finish (see the Console); the objects that use its collision are kept in place all the same.");
+            consumers.ApplyToScenes(offsets, atRoot);
+            using (var follow = consumers.ApplyToPrefabs(offsets, atRoot))
+                while (follow.MoveNext()) yield return .95f + .05f * follow.Current;
+            UvtLog.Info($"[Collision] '{fbxPath}': {plan.rootPlacements.Count} collision node(s) baked to the root's placement"
+                + (consumers.Moved > 0 ? $"; {consumers.Moved} scene object(s) that do not follow the model's transforms were moved to keep their collision where it was" : "")
+                + (consumers.SavedPrefabs > 0 ? $"; {consumers.SavedPrefabs} prefab asset(s) holding their own copy were saved with it kept where it was" : "")
+                + (consumers.RootColliders > 0 ? $"; {consumers.RootColliders} MeshCollider(s) on the model's root now lie where the model shows their node" : "") + ".");
+            written?.Invoke();
+        }
+
+        // The FBX written with the plan, unless something changed before its save (watch): what was read of the scenes and
+        // prefabs no longer holds then. No step ends between the save and the scene relinked to its import. `over` hears what it came to.
+        static IEnumerator<float> WriteSteps(string fbxPath, FbxStructurePlan plan, ChangeWatch watch, bool sliced, Action<FbxWriteOutcome> over)
+        {
             var bindings = FbxExport.CaptureSceneMeshReferences(fbxPath, Array.Empty<MeshEntry>());
-            FbxWriteOutcome outcome;
-            try { outcome = FbxChannelWrite.WriteOutcome(fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan); }
-            catch (FbxStructureRefusalException ex)
+            var run = new FbxChannelWrite.WriteRun();
+            string refused = null;
+            Exception unfinished = null;
+            watch.WritingFile = true;
+            try
             {
-                UvtLog.Error($"[Collision] '{fbxPath}' was not written: {ex.Message}");
-                return false;
+                using var steps = FbxChannelWrite.WriteSteps(fbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, null, null, plan, null, false, null, run, sliced);
+                while (true)
+                {
+                    if (watch.Changed && !run.written)
+                    {
+                        UvtLog.Warn($"[Collision] '{fbxPath}' was not written: something in an open scene or the project changed meanwhile. Run it again.");
+                        yield break;
+                    }
+                    bool more = false;
+                    try { more = steps.MoveNext(); }
+                    catch (FbxStructureRefusalException ex) { refused = ex.Message; }
+                    catch (FbxExport.PostCommitException ex) { unfinished = ex; }
+                    if (!more) break;
+                    if (!run.written) yield return steps.Current;
+                }
             }
-            catch (FbxExport.PostCommitException ex)
+            finally
+            {
+                watch.Stop();
+                // A write stopped before the save (Cancel, a change) leaves the scenes' meshes as the user set them.
+                if (run.written) Relink(bindings, fbxPath);
+            }
+            if (refused != null) UvtLog.Error($"[Collision] '{fbxPath}' was not written: {refused}");
+            else if (unfinished != null)
             {
                 // The file is replaced; what followed the replacement failed. Its collision lies at
                 // the root from its next import on, so the objects that used the old placement follow.
-                UvtLog.Error($"[Collision] {ex.Message} '{fbxPath}' holds the baked collision; the objects that use it are kept in place, and the file needs a reimport once the cause is fixed.");
-                UvtLog.Verbose(ex.ToString());
-                outcome = FbxWriteOutcome.WrittenUnconfigured;
+                UvtLog.Error($"[Collision] {unfinished.Message} '{fbxPath}' holds the baked collision; the objects that use it are kept in place, and the file needs a reimport once the cause is fixed.");
+                UvtLog.Verbose(unfinished.ToString());
+                over(FbxWriteOutcome.WrittenUnconfigured);
             }
-            finally { bindings?.Relink(fbxPath); }
-            if (outcome == FbxWriteOutcome.NotWritten || outcome == FbxWriteOutcome.Unchanged) return false;
-            // The file is written and imported from here on, with or without every import setting:
-            // its collision lies at the root, so the objects that used the old placement follow now.
-            if (outcome == FbxWriteOutcome.WrittenUnconfigured)
-                UvtLog.Warn($"[Collision] '{fbxPath}' was written, but the save did not finish (see the Console); the objects that use its collision are kept in place all the same.");
-            var (moved, prefabs) = consumers.Apply(offsets, atRoot);
-            UvtLog.Info($"[Collision] '{fbxPath}': {plan.rootPlacements.Count} collision node(s) baked to the root's placement"
-                + (moved > 0 ? $"; {moved} scene object(s) that do not follow the model's transforms were moved to keep their collision where it was" : "")
-                + (prefabs > 0 ? $"; {prefabs} prefab asset(s) holding their own copy were saved with it kept where it was" : "")
-                + (consumers.RootColliders > 0 ? $"; {consumers.RootColliders} MeshCollider(s) on the model's root now lie where the model shows their node" : "") + ".");
-            return true;
+            else if (run.over) over(run.outcome);
+        }
+
+        // A relink that fails must not stop the objects that use the collision being kept in place.
+        static void Relink(FbxExport.SceneMeshBindings bindings, string fbxPath)
+        {
+            try { bindings?.Relink(fbxPath); }
+            catch (Exception ex)
+            {
+                UvtLog.Error($"[Collision] '{fbxPath}' was written, but relinking the objects that show its meshes failed: {ex.Message}");
+                UvtLog.Verbose(ex.ToString());
+            }
         }
 
         static IEnumerable<string> SelectedModels() => ModelSelection.Paths(path
@@ -212,7 +290,7 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(ToolsMenuPath, false, 40)]
         static void BakeSelection()
         {
-            foreach (string path in Approved(SelectedModels().ToList())) BakeOffsets(path);
+            StartBake(SelectedModels().ToList());
         }
 
         /// <summary>The files the user lets the bake replace: asked once for them all, as every save that overwrites an FBX.</summary>

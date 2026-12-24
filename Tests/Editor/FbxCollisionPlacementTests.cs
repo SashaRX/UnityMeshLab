@@ -2,6 +2,7 @@
 // its mesh in the FBX: the node sits at the root's placement afterwards and its surface stays
 // where it was; the path lookup and the surface comparison the check after the bake uses.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -243,6 +244,85 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssertNear(copyWorld, WorldVertices(copyCol), "and the copy's collision still where it was");
             }
             finally { PostprocessorDefineManager.SetEnabled(sidecarMode); }
+        }
+
+        // The model with a copy in the scene that does not follow it, and where the copy's collision stands.
+        (MeshFilter col, Vector3[] world) UnpackedCopy(string fbxPath)
+        {
+            var copy = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath)); owned.Add(copy);
+            copy.transform.position = new Vector3(3, 0, -2);
+            var col = copy.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            return (col, WorldVertices(col));
+        }
+
+        static IEnumerator JobOver()
+        {
+            for (int frame = 0; frame < 5000 && UiJob.Current != null; frame++) yield return null;
+            Assert.IsNull(UiJob.Current, "the job is over");
+        }
+
+        static bool AtRoot(string fbxPath)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            var col = model.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            return LodHierarchy.OffsetFromRoot(model.transform, col.transform) == null;
+        }
+
+        [UnityTest]
+        public IEnumerator StartPlaceAndStartClear_GoOverEveryModelAndKeepTheirCopiesInPlace()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            bool sidecarMode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                string[] paths = { ExportOffsetBench(), ExportOffsetBench() };
+                var copies = paths.Select(UnpackedCopy).ToList();
+
+                // What the first model's turn changes (its import, its copy set back) must not stop the second's.
+                Assert.IsTrue(CollisionRootPlacement.StartPlace(paths));
+                Assert.IsFalse(CollisionRootPlacement.StartPlace(paths), "one job at a time");
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsTrue(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "placed on import: the copy's collision stays where it was");
+
+                Assert.IsTrue(CollisionRootPlacement.StartClear(paths));
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsFalse(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "put back: the copy's collision stays where it was");
+            }
+            finally { PostprocessorDefineManager.SetEnabled(sidecarMode); }
+        }
+
+        [UnityTest]
+        public IEnumerator StartBake_WritesEveryModelAndStopsAtOneWhoseSceneChangedMeanwhile()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var answer = FbxOverwritePrompt.Answer;
+            try
+            {
+                FbxOverwritePrompt.Answer = choice => choice.All();
+                string[] paths = { ExportOffsetBench(), ExportOffsetBench() };
+                var copies = paths.Select(UnpackedCopy).ToList();
+                Assert.IsTrue(FbxCollisionPlacement.StartBake(paths));
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsTrue(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "baked: the copy's collision stays where it was");
+
+                string moved = ExportOffsetBench();
+                var (copy, _) = UnpackedCopy(moved);
+                var bytes = File.ReadAllBytes(moved);
+                LogAssert.Expect(LogType.Warning, new Regex("was not written: something in an open scene or the project changed meanwhile"));
+                Assert.IsTrue(FbxCollisionPlacement.StartBake(new[] { moved }));
+                // What uses the collision is being read: the user moves the copy. (Unity tells of it some frames later.)
+                for (int frame = 0; frame < 5000 && UiJob.Current != null && UvProgress.Current.fraction <= 0f; frame++) yield return null;
+                Assert.IsNotNull(UiJob.Current, "the job is still at work");
+                Undo.RecordObject(copy.transform.parent, "Move");
+                copy.transform.parent.position += Vector3.right;
+                yield return JobOver();
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(moved), "the file is as it was");
+            }
+            finally { FbxOverwritePrompt.Answer = answer; }
         }
 #endif
     }

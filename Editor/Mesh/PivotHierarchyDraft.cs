@@ -235,9 +235,19 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal List<(Item item, int count)> Deleted()
         {
+            // A parent stands before its children: each deleted node counts for the topmost deleted one it hung below.
+            var top = new int[original.Count];
+            var counts = new int[original.Count];
+            for (int source = 1; source < original.Count; source++)
+            {
+                if (!items[source].deleted) continue;
+                int parent = original[source].parent;
+                top[source] = items[parent].deleted ? top[parent] : source;
+                counts[top[source]]++;
+            }
             var found = new List<(Item, int)>();
             for (int source = 1; source < original.Count; source++)
-                if (items[source].deleted && !items[original[source].parent].deleted) found.Add((items[source], DeletedWith(source).Count));
+                if (counts[source] > 0) found.Add((items[source], counts[source]));
             return found;
         }
 
@@ -373,8 +383,9 @@ namespace SashaRX.UnityMeshLab
         /// a name that those later edits will free is replaced by a unique temporary name, so no add or move creates
         /// duplicate siblings. Temporary names exist only within the single FBX transaction.
         /// <paramref name="refusal"/> is always null today: every edit of the draft (Rename, Delete, Move) refuses
-        /// what could not be written as it is made (AddEmpty takes a free name), so a draft always has its steps. Callers still read it, for a check
-        /// that cannot be made before the steps are planned.
+        /// what could not be written as it is made (AddEmpty takes a free name), so a draft always has its steps. The write
+        /// still reads it, for a check that cannot be made before the steps are planned. Every step goes over the tree for
+        /// its paths: ask for them on a press, never while drawing.
         /// </summary>
         internal List<Step> Steps(out string refusal)
         {

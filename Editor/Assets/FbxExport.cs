@@ -391,8 +391,7 @@ namespace SashaRX.UnityMeshLab
         internal static FbxWriteOutcome WriteRepairs(string fbxPath, IReadOnlyList<MeshEntry> uv1Entries, IReadOnlyList<Mesh> reshaped)
         {
             var outcome = FbxWriteOutcome.NotWritten;
-            using (var steps = WriteRepairsSteps(fbxPath, uv1Entries, reshaped, o => outcome = o, sliced: false))
-                while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteRepairsSteps(fbxPath, uv1Entries, reshaped, o => outcome = o, sliced: false));
             return outcome;
         }
 
@@ -665,8 +664,7 @@ namespace SashaRX.UnityMeshLab
             string polygonsOf = null, Dictionary<string, string> renames = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            using var steps = WriteAtomicSteps(targetFbxPath, root, normalizedTransforms, committed, polygonsOf, renames, sliced: false);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteAtomicSteps(targetFbxPath, root, normalizedTransforms, committed, polygonsOf, renames, sliced: false));
 #else
             throw new InvalidOperationException("FBX Exporter package not installed.");
 #endif
@@ -848,8 +846,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void ReplaceAtomically(string targetFbxPath, Action<string> write, Action committed = null)
         {
-            using var steps = ReplaceAtomicallySteps(targetFbxPath, tmpRelPath => { write(tmpRelPath); return Written(); }, committed);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(ReplaceAtomicallySteps(targetFbxPath, tmpRelPath => { write(tmpRelPath); return Written(); }, committed));
         }
 
         static IEnumerator<float> Written() { yield break; }

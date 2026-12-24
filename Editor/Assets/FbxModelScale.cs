@@ -3,8 +3,8 @@
 // scale, and the prefab that held the model scaled holds it at the model's own scale, what it added
 // to the model (child objects, colliders, a LODGroup) resized to stand as before. Where scenes or
 // prefabs built on the holder set the model's scale again, each such scale is divided by the one
-// baked. Nothing changes on screen. Refused where anything else uses the model in a way the new size
-// would change.
+// baked; a size set on the model's own LODGroup grows with the model. Nothing changes on screen.
+// Refused where anything else uses the model in a way the new size would change.
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System;
@@ -24,13 +24,13 @@ namespace SashaRX.UnityMeshLab
         /// Bakes the scale the scene instance <paramref name="instance"/> of the model at <paramref name="modelPath"/>
         /// shows into the FBX: every mesh's points and every node's translation below the root grow by it, and the
         /// prefab or scene holding the model at that scale holds it at the model's own scale again, what it added to
-        /// the model resized with it. A scale set again by a level above the holder (the scene, a prefab nesting the
-        /// holder's) stays on that level divided by the one baked, in every scene and prefab that sets it, so each
-        /// instance shows the model as before; where the holder shows the model at its own scale, the scale baked is
-        /// the one set closest to it and the holder takes its inverse. Refused for a baked scale that differs along
-        /// its axes, a model used anywhere else (another prefab or scene, or a mesh of it shown elsewhere), a scene or
-        /// prefab that places a node of the model or adds to it outside the holder, skinned meshes, sidecar data,
-        /// and a holder whose additions could not be resized (a MeshCollider with a mesh of its own).
+        /// the model, and a size it set on the model's own LODGroup, resized with it. A scale set again by a level above
+        /// the holder (the scene, a prefab nesting the holder's) stays on that level divided by the one baked, in every
+        /// scene and prefab that sets it, so each instance shows the model as before; where the holder shows the model at
+        /// its own scale, the scale baked is the one set closest to it and the holder takes its inverse. Refused for a
+        /// baked scale that differs along its axes, a model used anywhere else (another prefab or scene, or a mesh of it
+        /// shown elsewhere), a scene or prefab that places a node of the model or adds to it outside the holder, skinned
+        /// meshes, sidecar data, and a holder whose additions could not be resized (a MeshCollider with a mesh of its own).
         /// </summary>
         internal static Outcome BakeModelScale(string modelPath, Transform instance)
         {
@@ -49,14 +49,7 @@ namespace SashaRX.UnityMeshLab
             }
             timings.Report(modelPath);
             if (!outcome.Done) return outcome;
-            var root = plan.model.transform;
-            foreach (var t in root.GetComponentsInChildren<Transform>(true))
-            {
-                if (t == root) continue;
-                string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
-                plan.paths[p] = p;
-            }
+            KeepEveryNode(plan);
             plan.modelScale = holder.factor;
             plan.inputs = $"holder {holder.file} {(holder.scene ? holder.sceneObject.ToString() : holder.path)} {holder.scale.x:R},{holder.scale.y:R},{holder.scale.z:R} {holder.factor:R}";
             // After the write and its import (also when a job runs the write in its stages): the holder takes the model's own scale.
@@ -159,17 +152,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         // What the files that use the model say of it, worked out of the project's text files (no Unity object: a
-        // staged bake reads it on a worker): the files are those the project read covers, else every text asset.
+        // staged bake reads it on a worker).
         sealed class UsersSay
         {
             internal List<string> users, placed, added, downstream;
 
-            internal static UsersSay Read(string modelPath, Holder holder, ModelIds ids, string holderGuid, List<long> watched)
+            internal static UsersSay Read(Holder holder, ModelIds ids, string holderGuid, List<long> watched)
             {
                 string file = holder.file;
                 return new UsersSay
                 {
-                    users = FileIdRebind.DirectUsers(modelPath, ids.guid).Where(f => f != file).ToList(),
+                    users = FileIdRebind.DirectUsers(ids.guid).Where(f => f != file).ToList(),
                     placed = FileIdRebind.PlacementOverrides(ids.guid, ids.nodes),
                     added = FileIdRebind.AddedTo(ids.guid, ids.everything).Where(f => f != file).ToList(),
                     downstream = holder.scene || holderGuid == null ? new List<string>() : FileIdRebind.References(holderGuid, watched),
@@ -226,7 +219,7 @@ namespace SashaRX.UnityMeshLab
                 if (changes < 0 || files == null || !files.Covers(ids.guid) || (holderGuid != null && !files.Covers(holderGuid))) return;
                 token.ThrowIfCancellationRequested();
                 version = files.Version;
-                say = UsersSay.Read(modelPath, holder, ids, holderGuid, walk.watchedIds);
+                say = UsersSay.Read(holder, ids, holderGuid, walk.watchedIds);
             }
 
             // What was read ahead for this plan, while no object changed and no user was saved since.
@@ -272,7 +265,7 @@ namespace SashaRX.UnityMeshLab
             }
             timings.Lap(ahead != null ? "the holder (read ahead)" : "walking the holder");
             var said = ahead?.Say;
-            var say = said ?? UsersSay.Read(plan.modelPath, holder, ModelIds.Of(plan.modelPath, plan.model),
+            var say = said ?? UsersSay.Read(holder, ModelIds.Of(plan.modelPath, plan.model),
                 holder.scene ? null : AssetDatabase.AssetPathToGUID(holder.file), watched);
             timings.Lap(said != null ? "the files using the model (read ahead)" : "reading the files using the model");
             if (say.users.Count > 0)
@@ -491,6 +484,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     FileBackup.Keep(holder.file);
                     var asset = PrefabUtility.SaveAsPrefabAsset(contents, holder.file, out bool saved);
+                    FileIdRebind.ReferenceIndex.Saved();
                     if (asset == null || !saved) throw new InvalidOperationException($"the prefab '{holder.file}' could not be saved");
                 }
             }
@@ -513,7 +507,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Every scale of the model's root that a scene or prefab built on the holder sets again (the picked scene, a
-        // prefab nesting the holder's, a variant, another scene) divided by the factor: the model grew by it. A file not
+        // prefab nesting the holder's, a variant, another scene) divided by the factor: the model grew by it. The size
+        // such a file sets on a LODGroup of the model is multiplied by it: a length in the model's own space. A file not
         // open is rewritten in its text, whole or not at all, and imported; an open scene is changed on its objects with
         // Undo and saved, so it is not reloaded and keeps its undo history.
         static List<string> RescaleAbove(string modelPath, Holder holder, List<string> warnings, ICollection<int> clean)
@@ -522,9 +517,11 @@ namespace SashaRX.UnityMeshLab
             if (model == null || holder.scene) return new List<string>();
             var open = OpenScenes();
             var skip = new HashSet<string>(open.Select(s => s.path), StringComparer.OrdinalIgnoreCase) { holder.file };
-            var written = FileIdRebind.DivideScaleOverrides(AssetDatabase.AssetPathToGUID(modelPath), Ids(new UnityEngine.Object[] { model.transform }),
-                holder.factor, skip, warnings);
-            ImportRewritten(written);
+            string guid = AssetDatabase.AssetPathToGUID(modelPath);
+            var written = FileIdRebind.DivideScaleOverrides(guid, Ids(new UnityEngine.Object[] { model.transform }), holder.factor, skip, warnings);
+            var groups = Ids(model.GetComponentsInChildren<LODGroup>(true));
+            if (groups.Count > 0) written = written.Union(FileIdRebind.GrowLodGroupOverrides(guid, groups, holder.factor, skip, warnings)).ToList();
+            ImportRewritten(written, warnings);
             foreach (var scene in open)
             {
                 bool changed = RescaleInScene(scene, model.transform, holder.factor);
@@ -551,35 +548,70 @@ namespace SashaRX.UnityMeshLab
             return open;
         }
 
-        // In an open scene, each instance of the model's root whose scale the scene sets itself, divided by the factor on
-        // the axes it sets (the others follow the prefab, set already); answers whether one changed.
+        // In an open scene, each instance of the model whose scale, or the size of whose own LODGroup, the scene sets itself;
+        // answers whether one changed.
         static bool RescaleInScene(Scene scene, Transform modelRoot, float factor)
         {
             bool changed = false;
+            string modelPath = AssetDatabase.GetAssetPath(modelRoot);
             foreach (var root in scene.GetRootGameObjects())
                 foreach (var t in root.GetComponentsInChildren<Transform>(true))
                 {
                     if (!PrefabUtility.IsPartOfPrefabInstance(t) || PrefabUtility.GetCorrespondingObjectFromOriginalSource(t) != modelRoot) continue;
-                    var source = PrefabUtility.GetCorrespondingObjectFromSource(t);
-                    var mods = PrefabUtility.GetPropertyModifications(t.gameObject);
-                    if (source == null || mods == null) continue;
-                    bool Set(string axis) => mods.Any(m => m.target == source && m.propertyPath == "m_LocalScale." + axis);
-                    bool x = Set("x"), y = Set("y"), z = Set("z");
-                    if (!(x || y || z)) continue;
-                    Undo.RecordObject(t, "Bake Scale");
-                    var scale = t.localScale;
-                    t.localScale = new Vector3(x ? scale.x / factor : scale.x, y ? scale.y / factor : scale.y, z ? scale.z / factor : scale.z);
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(t);
-                    changed = true;
+                    changed |= DivideSetScale(t, factor);
+                    foreach (var group in t.GetComponentsInChildren<LODGroup>(true))
+                        if (AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromOriginalSource(group)) == modelPath)
+                            changed |= GrowSetSize(group, factor, true);
                 }
             return changed;
+        }
+
+        // The properties of an instance's component that the file holding the instance sets itself.
+        static HashSet<string> SetHere(Component component)
+        {
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(component);
+            var mods = PrefabUtility.GetPropertyModifications(component.gameObject);
+            return source == null || mods == null ? new HashSet<string>()
+                : new HashSet<string>(mods.Where(m => m.target == source).Select(m => m.propertyPath));
+        }
+
+        // The scale divided by the factor on the axes set here (the others follow the prefab, set already); whether one is.
+        static bool DivideSetScale(Transform t, float factor)
+        {
+            var set = SetHere(t);
+            bool x = set.Contains("m_LocalScale.x"), y = set.Contains("m_LocalScale.y"), z = set.Contains("m_LocalScale.z");
+            if (!(x || y || z)) return false;
+            Undo.RecordObject(t, "Bake Scale");
+            var scale = t.localScale;
+            t.localScale = new Vector3(x ? scale.x / factor : scale.x, y ? scale.y / factor : scale.y, z ? scale.z / factor : scale.z);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(t);
+            return true;
+        }
+
+        // The size and the reference point of a LODGroup that comes from the model: what is set here stays as it was over
+        // the import and grows by the factor, the rest is the import's, which grew with the file; whether anything is set.
+        static bool GrowSetSize(LODGroup group, float factor, bool undo)
+        {
+            var set = SetHere(group);
+            bool size = set.Contains("m_Size");
+            bool x = set.Contains("m_LocalReferencePoint.x"), y = set.Contains("m_LocalReferencePoint.y"), z = set.Contains("m_LocalReferencePoint.z");
+            if (!(size || x || y || z)) return false;
+            if (undo) Undo.RecordObject(group, "Bake Scale");
+            if (size) group.size *= factor;
+            var point = group.localReferencePoint;
+            group.localReferencePoint = new Vector3(x ? point.x * factor : point.x, y ? point.y * factor : point.y, z ? point.z * factor : point.z);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            return true;
         }
 
         static void RescaleBelow(Transform node, float k, List<string> warnings, bool undo)
         {
             foreach (var component in node.GetComponents<Component>())
-                if (component != null && !(component is Transform) && PrefabUtility.IsAddedComponentOverride(component))
-                    RescaleComponent(component, k, warnings, undo);
+            {
+                if (component == null || component is Transform) continue;
+                if (PrefabUtility.IsAddedComponentOverride(component)) RescaleComponent(component, k, warnings, undo);
+                else if (component is LODGroup group) GrowSetSize(group, k, undo);
+            }
             foreach (Transform child in node)
             {
                 if (PrefabUtility.IsAddedGameObjectOverride(child.gameObject))

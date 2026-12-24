@@ -108,7 +108,7 @@ namespace SashaRX.UnityMeshLab
         PreviewRenderUtility utility;
         Material surface, flat, wire;
         Material wireXRay, overlaySurface, overlayXRay;
-        Material pointDots, pointDotsXRay;
+        Material pointDots, pointDotsXRay, pointDotsUnder;
         Material materialChannels, translucentChannels, translucentSurface;
         RenderTexture offscreen;   // owned; replaced only when the preview target's size, format or sample count changes
         Rect currentRect;
@@ -374,6 +374,7 @@ namespace SashaRX.UnityMeshLab
             wireXRay.renderQueue = Mathf.Min(5000, Mathf.Max(3030, overlayQueue + 25));
             pointDots.renderQueue = Mathf.Min(5000, Mathf.Max(3020, overlayQueue + 15));
             pointDotsXRay.renderQueue = Mathf.Min(5000, Mathf.Max(3040, overlayQueue + 35));
+            pointDotsUnder.renderQueue = overlayXRay.renderQueue - 1;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -506,13 +507,15 @@ namespace SashaRX.UnityMeshLab
             for (int sub = 0; sub < mesh.subMeshCount; ++sub) utility.DrawMesh(mesh, matrix, xray ? overlayXRay : overlaySurface, sub, block);
         }
 
-        internal void DrawPointMesh(Mesh mesh, Matrix4x4 matrix, Color color, float size)
+        /// <summary>Draws a mesh of <see cref="PreviewPoints.Data"/> as dots. <paramref name="under"/>: with X-Ray on, over the
+        /// model but under every other overlay, for the many dots that single marks stand among.</summary>
+        internal void DrawPointMesh(Mesh mesh, Matrix4x4 matrix, Color color, float size, bool under = false)
         {
             if (!drawing || !mesh) return;
             var target = utility.camera.targetTexture; var block = Block();
             block.SetColor(ColorId, color); block.SetFloat("_PointSize", size);
             block.SetVector("_ViewportSize", new Vector4(target.width, target.height, 0, 0));
-            utility.DrawMesh(mesh, matrix, XRay ? pointDotsXRay : pointDots, 0, block);
+            utility.DrawMesh(mesh, matrix, !XRay ? pointDots : under ? pointDotsUnder : pointDotsXRay, 0, block);
         }
 
         internal bool TryProject(Vector3 world, out Vector2 gui, out float depth)
@@ -525,6 +528,20 @@ namespace SashaRX.UnityMeshLab
             gui = new Vector2(currentRect.center.x + local.x / half * currentRect.height * .5f,
                 currentRect.center.y - local.y / half * currentRect.height * .5f);
             return true;
+        }
+
+        /// <summary>The same for many points at once: the camera's numbers read once, for a search over all of a mesh's vertices.
+        /// Of a rect that was drawn: before the first one nothing is near anything.</summary>
+        internal ScreenProjection OnScreen()
+        {
+            var rotation = OrbitRotation();
+            var toCamera = Matrix4x4.Rotate(Quaternion.Inverse(rotation)) * Matrix4x4.Translate(rotation * Vector3.forward * distance - pivot);
+            float half = Mathf.Tan(15f * Mathf.Deg2Rad);
+            var ahead = toCamera.GetRow(2);
+            var clip = toCamera;
+            clip.SetRow(0, toCamera.GetRow(0) * (currentRect.height / currentRect.width));
+            clip.SetRow(3, ViewProjection == Projection.Perspective ? ahead * half : new Vector4(0, 0, 0, distance * half));
+            return new ScreenProjection(clip, ahead, currentRect, true);
         }
 
         /// <summary>The world-space ray under a GUI point of the last drawn rect, from the
@@ -871,6 +888,7 @@ namespace SashaRX.UnityMeshLab
             pointDotsXRay = new Material(pointShader) { hideFlags = HideFlags.HideAndDontSave };
             pointDotsXRay.SetFloat("_ZTest", (float)CompareFunction.Always);
             pointDotsXRay.renderQueue = 3040;
+            pointDotsUnder = new Material(pointDotsXRay) { hideFlags = HideFlags.HideAndDontSave, renderQueue = 3019 };
             return true;
         }
 
@@ -1166,11 +1184,12 @@ namespace SashaRX.UnityMeshLab
             if (overlayXRay) Object.DestroyImmediate(overlayXRay);
             if (pointDots) Object.DestroyImmediate(pointDots);
             if (pointDotsXRay) Object.DestroyImmediate(pointDotsXRay);
+            if (pointDotsUnder) Object.DestroyImmediate(pointDotsUnder);
             if (materialChannels) Object.DestroyImmediate(materialChannels);
             if (translucentChannels) Object.DestroyImmediate(translucentChannels);
             if (translucentSurface) Object.DestroyImmediate(translucentSurface);
             materialChannels = translucentChannels = translucentSurface = null;
-            pointDots = pointDotsXRay = null;
+            pointDots = pointDotsXRay = pointDotsUnder = null;
             wireXRay = overlaySurface = overlayXRay = null;
             surface = flat = wire = null;
         }

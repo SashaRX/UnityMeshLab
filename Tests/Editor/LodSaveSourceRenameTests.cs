@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using Autodesk.Fbx;
 using NUnit.Framework;
 using UnityEditor;
@@ -42,6 +43,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TearDown]
         public void TearDown()
         {
+            FbxOverwritePrompt.Answer = null;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             if (folder != null) AssetDatabase.DeleteAsset(folder);
         }
@@ -169,6 +171,148 @@ namespace SashaRX.UnityMeshLab.Tests
             var prefabSlot = prefab.GetComponent<LODGroup>().GetLODs()[0].renderers.Single();
             Assert.IsNotNull(prefabSlot, "the prefab's slot follows the renamed node");
             Assert.AreEqual("Table_Leg_LOD0", prefabSlot.name);
+        }
+
+        // The model in a saved scene, both sources named as LOD0 there: what a save leaves whose structure step could not
+        // rename the nodes itself.
+        LODGroup NamedInTheScene()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(model));
+            foreach (var renderer in instance.GetComponentsInChildren<Renderer>())
+            {
+                renderer.gameObject.name += "_LOD0";
+                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer.gameObject);
+            }
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, instance.GetComponentsInChildren<Renderer>()) });
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, folder + "/Room.unity"));
+            Assert.AreEqual(2, LodSourceRename.Find(group).Count);
+            return group;
+        }
+
+        [Test]
+        public void TheNamesAreWrittenInStepsAndTheGroupIsFoundAgain()
+        {
+            var group = NamedInTheScene();
+            LODGroup now = null;
+            int steps = 0;
+            using (var naming = LodSourceRename.ApplySteps(group, false, true, found => now = found))
+                while (naming.MoveNext()) steps++;
+            Assert.Greater(steps, 1, "The editor draws between the steps.");
+            Assert.IsNotNull(MeshAt(model, "Table_Leg_LOD0"));
+            Assert.IsNotNull(MeshAt(model, "Table_Top_LOD0"));
+            Assert.IsTrue(now != null, "The group of the scene as it is now.");
+            Assert.IsEmpty(LodSourceRename.Find(now));
+            CollectionAssert.AreEquivalent(new[] { "Table_Leg_LOD0", "Table_Top_LOD0" }, now.GetLODs()[0].renderers.Select(r => r.name));
+        }
+
+        [Test]
+        public void ACancelBeforeTheFileIsReplacedLeavesTheNamesToTheNextSave([Values(0, 1, 4)] int after)
+        {
+            var group = NamedInTheScene();
+            var before = File.ReadAllBytes(Path.GetFullPath(model));
+            int steps = 0;
+            bool heard = false;
+            using (var naming = LodSourceRename.ApplySteps(group, false, true, _ => heard = true, () => steps >= after))
+                while (naming.MoveNext()) steps++;
+            Assert.AreEqual(after, steps, "Stopped at the next step.");
+            Assert.IsFalse(heard);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)));
+            Assert.IsTrue(group != null);
+            Assert.AreEqual(2, LodSourceRename.Find(group).Count, "Still to be written.");
+        }
+
+        // The model of NamedInTheScene in a window whose last save left its names.
+        UvToolContext NamesLeftToWrite()
+        {
+            var group = NamedInTheScene();
+            var context = new UvToolContext();
+            context.Refresh(group);
+            Set(context, "lod0RenameGroup", group);
+            return context;
+        }
+
+        static void Set(UvToolContext context, string field, object value)
+            => typeof(MeshAssetOperations).GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(context.Assets, value);
+
+        // The window shows the saved model while the names are written: it reads the model again in a step of the save, gives
+        // the working meshes back for it, and the save goes on.
+        [Test]
+        public void TheModelIsReadAgainBeforeTheNamesAreWritten()
+        {
+            var context = NamesLeftToWrite();
+            context.Assets.BeginSourceSaves();
+            context.Assets.AfterSourceSave();
+            bool named = false;
+            var readAgain = new List<bool>();
+            context.BeforeRefresh += () =>
+            {
+                readAgain.Add(named);
+                context.Assets.StopSave();
+            };
+            UiJobOutcome? ended = null;
+            IEnumerator<float> Following()
+            {
+                using var hold = UiJob.HoldCancel();
+                using var follow = context.Assets.FollowWrittenFilesSteps();
+                while (follow.MoveNext()) yield return follow.Current;
+                named = MeshAt(model, "Table_Leg_LOD0") != null;
+            }
+            var job = new UiJob("Save test").InSlices("Following", Following).Then((outcome, error) =>
+            {
+                ended = outcome;
+                Set(context, "saveJob", null);
+                context.Assets.EndSourceSaves();
+            });
+            Set(context, "saveJob", job);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) job.Advance();
+
+            Assert.AreEqual(UiJobOutcome.Done, ended);
+            CollectionAssert.AreEqual(new[] { false, true }, readAgain, "Once before the names, once at the end.");
+            Assert.IsEmpty(LodSourceRename.Find(context.LodGroup));
+        }
+
+        // The files hold every edit; only the names are left to write, by a save whose own files have nothing to save.
+        [Test]
+        public void TheNextSaveWritesTheNamesWhenNoFileHoldsAnEdit()
+        {
+            var context = NamesLeftToWrite();
+            var before = File.ReadAllBytes(Path.GetFullPath(model));
+            FbxOverwriteChoice asked = null;
+            FbxOverwritePrompt.Answer = choice => { asked = choice; return null; };
+            context.Assets.ExportFbxPublic(true, FbxExportIntent.All);
+            Assert.IsNotNull(asked, "The file is not overwritten without the question.");
+            Assert.AreEqual(model, asked.rows.Single().path);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.GetFullPath(model)));
+            Assert.AreEqual(2, LodSourceRename.Find(context.LodGroup).Count);
+
+            FbxOverwritePrompt.Answer = choice => choice.All();
+            context.Assets.ExportFbxPublic(true, FbxExportIntent.All);
+
+            Assert.IsNotNull(MeshAt(model, "Table_Leg_LOD0"));
+            Assert.IsNotNull(MeshAt(model, "Table_Top_LOD0"));
+            Assert.IsTrue(context.LodGroup != null, "The group of the scene as it is now.");
+            Assert.IsEmpty(LodSourceRename.Find(context.LodGroup));
+        }
+
+        // A job that holds its Cancel, as a save does past its files: the Cancel stops the name while the file is the old one,
+        // and waits once it is the new one.
+        [Test]
+        public void ACancelOnceTheFileIsReplacedWaitsForTheEnd()
+        {
+            var group = NamedInTheScene();
+            var before = File.ReadAllBytes(Path.GetFullPath(model));
+            LODGroup now = null;
+            bool replaced = false;
+            using (var naming = LodSourceRename.ApplySteps(group, false, true, found => now = found, () => replaced))
+                while (naming.MoveNext())
+                    replaced |= !before.SequenceEqual(File.ReadAllBytes(Path.GetFullPath(model)));
+            Assert.IsTrue(replaced, "The editor draws after the file is replaced too.");
+            Assert.IsTrue(now != null);
+            Assert.IsEmpty(LodSourceRename.Find(now));
         }
     }
 }

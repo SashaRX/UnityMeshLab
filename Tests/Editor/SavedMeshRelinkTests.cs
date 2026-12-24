@@ -85,8 +85,15 @@ namespace SashaRX.UnityMeshLab.Tests
             return fresh;
         }
 
+        // The end of a save: in one call, or what follows the files in the steps of the save's job first.
+        static void End(UvToolContext context, bool inSteps)
+        {
+            if (inSteps) UiJob.RunToEnd(context.Assets.FollowWrittenFilesSteps());
+            context.Assets.EndSourceSaves();
+        }
+
         [Test]
-        public void ARendererKeepsItsMeshWhenAnotherMeshOfTheFileHasItsName()
+        public void ARendererKeepsItsMeshWhenAnotherMeshOfTheFileHasItsName([Values(false, true)] bool inSteps)
         {
             var (path, meshes) = MeshFile("Room", "Body", "Box", "Box");
             var context = ModelOf(meshes);
@@ -96,12 +103,12 @@ namespace SashaRX.UnityMeshLab.Tests
             // The reference of the last one went with the import; its mesh is in the file under the id it had.
             filters[2].sharedMesh = null;
             context.Assets.AfterSourceSave();
-            context.Assets.EndSourceSaves();
+            End(context, inSteps);
             for (int i = 0; i < meshes.Length; i++) Assert.AreSame(meshes[i], filters[i].sharedMesh, $"mesh {i}, {meshes[i].name}");
         }
 
         [Test]
-        public void ASaveOfSomeFilesLeavesTheFilesMeshesInTheSceneAndTheOtherWorkInTheEntries()
+        public void ASaveOfSomeFilesLeavesTheFilesMeshesInTheSceneAndTheOtherWorkInTheEntries([Values(false, true)] bool inSteps)
         {
             var (first, written) = MeshFile("First", "Frame", "Body");
             var (_, waiting) = MeshFile("Second", "Hinge", "Door");
@@ -114,7 +121,7 @@ namespace SashaRX.UnityMeshLab.Tests
             context.Assets.MarkUnsaved(new List<(MeshEntry entry, Mesh resultMesh)> { (hinge, hingeCopy), (door, doorCopy) });
             var body2 = Recreate(written[1]);
             context.Assets.AfterSourceSave();
-            context.Assets.EndSourceSaves();
+            End(context, inSteps);
 
             Assert.AreSame(body2, body.fbxMesh, "The entry finds the mesh the import made.");
             Assert.AreSame(written[0], frame.meshFilter.sharedMesh);
@@ -123,6 +130,87 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(waiting[1], door.meshFilter.sharedMesh);
             CollectionAssert.AreEqual(new[] { frameCopy, bodyCopy, hingeCopy, doorCopy }, new[] { frame, body, hinge, door }.Select(entry => entry.originalMesh),
                 "The work stays in the entries, to be saved again.");
+        }
+
+        // A model with a LODGroup, its first mesh worked on: the save of its file frees the copy and reads the model again, once.
+        [Test]
+        public void TheModelIsReadAgainOnceAfterTheLastFile([Values(false, true)] bool inSteps)
+        {
+            var (path, meshes) = MeshFile("Pair", "Body", "Lid");
+            ModelOf(meshes);
+            var root = owned.OfType<GameObject>().Last();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, root.GetComponentsInChildren<Renderer>()) });
+            var context = new UvToolContext();
+            context.Refresh(group);
+            var body = EntryOf(context, meshes[0]);
+            var filter = body.meshFilter;
+            filter.sharedMesh = WorkOn(body);
+            int refreshed = 0, told = 0;
+            context.BeforeRefresh += () => refreshed++;
+            context.Assets.AfterWrite = () => told++;
+            context.Assets.BeginSourceSaves();
+            context.Assets.NoteImports(path);
+            context.Assets.AfterSourceSave();
+            Assert.AreEqual(0, refreshed, "Not before the last file.");
+            End(context, inSteps);
+            Assert.AreEqual(1, refreshed);
+            Assert.AreEqual(1, told);
+            Assert.AreSame(meshes[0], filter.sharedMesh, "The renderer shows the file's mesh.");
+            Assert.AreSame(group, context.LodGroup);
+            Assert.IsTrue(context.MeshEntries.All(entry => entry.originalMesh == entry.fbxMesh), "No working copy is left.");
+            context.Assets.EndSourceSaves();
+            Assert.AreEqual(1, refreshed, "A second end finds nothing to do.");
+        }
+
+        // An Undo makes an object asked already refer to a part, and the window, told first, stops the save there and then: the
+        // reading has not heard of the change yet.
+        [Test]
+        public void AStopInsideAnUndoLeavesNoReferenceToAPartOfTheSplit()
+        {
+            var (path, meshes) = MeshFile("Crate", "Crate_Wood");
+            var made = new GameObject("Crate");
+            var node = new GameObject("Crate_Wood", typeof(MeshFilter), typeof(MeshRenderer));
+            node.transform.SetParent(made.transform);
+            node.GetComponent<MeshFilter>().sharedMesh = meshes[0];
+            var prefab = PrefabUtility.SaveAsPrefabAsset(made, folder + "/Crate.prefab");
+            Object.DestroyImmediate(made);
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab); owned.Add(instance);
+            var imported = instance.transform.Find("Crate_Wood").GetComponent<MeshRenderer>();
+            var part = new GameObject("Crate_Wood", typeof(MeshFilter), typeof(MeshRenderer));
+            part.transform.SetParent(instance.transform);
+            var partMesh = Triangle("Crate_Wood", 1); owned.Add(partMesh);
+            part.GetComponent<MeshFilter>().sharedMesh = partMesh;
+            MeshSplitRecords.Add(new MeshSplitRecords.Record { part = partMesh, fbxPath = path, name = "Crate_Wood" });
+            var user = new GameObject("User").AddComponent<LODGroup>(); owned.Add(user.gameObject);
+            user.SetLODs(new[] { new LOD(.5f, new Renderer[0]) });
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(user, "Show the part");
+            user.SetLODs(new[] { new LOD(.5f, new Renderer[] { part.GetComponent<MeshRenderer>() }) });
+            Undo.PerformUndo();
+            Assert.IsEmpty(user.GetLODs()[0].renderers);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(instance);
+            context.Assets.BeginSourceSaves();
+            context.Assets.AfterSourceSave(splitFile: path);
+
+            using var follow = context.Assets.FollowWrittenFilesSteps();
+            void Stop()
+            {
+                context.Assets.StopSave();
+                while (follow.MoveNext()) { /* as the stop of a job past its files does */ }
+            }
+            Undo.undoRedoPerformed += Stop;
+            try
+            {
+                for (int i = 0; i < 4; i++) Assert.IsTrue(follow.MoveNext(), "The scenes are still being read.");
+                Undo.PerformRedo();
+            }
+            finally { Undo.undoRedoPerformed -= Stop; }
+            context.Assets.EndSourceSaves();
+
+            Assert.IsTrue(part == null, "The part gave its place to the node of the file.");
+            Assert.AreSame(imported, user.GetLODs()[0].renderers.Single());
         }
 
         [Test]

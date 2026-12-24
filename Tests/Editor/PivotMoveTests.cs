@@ -1,6 +1,8 @@
 // PivotMoveTests.cs — the Pivot tab's calculation without a scene: the points of the bounds a pivot
 // snaps to, the nearest point on screen, a mesh's shift for a pivot and where an instance moves so
 // its meshes stay put, the offset taken back into FBX space, and the trial import's check.
+using System.Collections.Generic;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -11,9 +13,9 @@ namespace SashaRX.UnityMeshLab.Tests
         static readonly Bounds Box = new Bounds(new Vector3(1, 2, 3), new Vector3(2, 4, 6));
 
         [Test]
-        public void BoundsPoints_AreTheCornersEdgeMiddlesFaceCentresAndCentre()
+        public void BoxPoints_OfABoxAlongTheAxes_AreItsCornersEdgeMiddlesFaceCentresAndCentre()
         {
-            var points = PivotMove.BoundsPoints(Box);
+            var points = PivotMove.BoxPoints(PivotMove.AlongAxes(Box));
             Assert.AreEqual(27, points.Length);
             Assert.AreEqual(Box.min, points[0], "x, y, z at their minimum");
             Assert.AreEqual(Box.max, points[26], "x, y, z at their maximum");
@@ -22,21 +24,34 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AllItemsAreUnique(points);
         }
 
+        [Test]
+        public void TheBoxAndThePointsOfANodeAreThoseOfItsMeshesWhereTheyStandEachPointOnce()
+        {
+            var quad = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 0, 0) };
+            var apart = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 2) };
+            var meshes = new List<(Vector3[], Matrix4x4)>
+            {
+                (quad, Matrix4x4.Translate(new Vector3(5, 0, 0))),
+                // Its first point falls on the quad's second.
+                (apart, Matrix4x4.Translate(new Vector3(6, 0, 0))),
+            };
+            CollectionAssert.AreEqual(new[] { new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(6, 1, 0), new Vector3(6, 0, 2) },
+                PivotMove.DistinctPoints(meshes, CancellationToken.None));
+            var around = PivotMove.Around(meshes);
+            Assert.AreEqual(new Vector3(5, 0, 0), around.min, "the origin is no point of it");
+            Assert.AreEqual(new Vector3(6, 1, 2), around.max);
+            Assert.AreEqual(new Bounds(), PivotMove.Around(new List<(Vector3[], Matrix4x4)>()), "no mesh, no box");
+            using var stopped = new CancellationTokenSource();
+            stopped.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => PivotMove.DistinctPoints(meshes, stopped.Token));
+        }
+
         [TestCase(0f, 0)]
         [TestCase(1f, 1)]
         [TestCase(2f, 2)]
         [TestCase(.5f, -1)]
         public void AtAlong_TellsWhichPointOfAnAxisAValueStandsAt(float x, int expected)
             => Assert.AreEqual(expected, PivotMove.AtAlong(Box, 0, x));
-
-        [Test]
-        public void Nearest_TakesTheClosestWithinReachAndNothingBeyond()
-        {
-            var screen = new[] { new Vector2(0, 0), new Vector2(10, 0), new Vector2(12, 0), new Vector2(float.MaxValue, float.MaxValue) };
-            Assert.AreEqual(2, PivotMove.Nearest(screen, new Vector2(12, 1), 5));
-            Assert.AreEqual(1, PivotMove.Nearest(screen, new Vector2(11, 0), 5), "a tie goes to the first");
-            Assert.AreEqual(-1, PivotMove.Nearest(screen, new Vector2(40, 40), 5));
-        }
 
         [Test]
         public void BottomSide_IsTheOneThatFacesTheFloorWhereTheObjectStands()

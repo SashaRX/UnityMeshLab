@@ -778,6 +778,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void StepsRunToTheirEndInOneCallAreDisposedAlsoWhenOneThrows()
+        {
+            int steps = 0, ended = 0;
+            IEnumerator<float> Run(bool throws)
+            {
+                try
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        steps++;
+                        if (throws && i == 1) throw new InvalidOperationException("stopped");
+                        yield return i / 3f;
+                    }
+                }
+                finally { ended++; }
+            }
+            UiJob.RunToEnd(Run(false));
+            Assert.AreEqual((3, 1), (steps, ended));
+            Assert.Throws<InvalidOperationException>(() => UiJob.RunToEnd(Run(true)));
+            Assert.AreEqual((5, 2), (steps, ended));
+        }
+
+        [Test]
         public void ACancelledWaitCancelsItsWorkersToken()
         {
             var started = new ManualResetEventSlim();

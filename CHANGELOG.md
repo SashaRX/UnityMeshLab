@@ -271,6 +271,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Hierarchical UV2: the editor stays usable while it runs, Cancel works in every stage, and applying it no longer makes the layouts only a benchmark's pictures need.
 - Hierarchical Probe: runs as a job with progress and Cancel at the bottom of the window.
 - Remesh & Bake, Collision Wrap: the voxel stage takes a fifth to two fifths less time, and a model just under the triangle budget is no longer refused.
+- After a rename, a move or a removal reStruct names the animation clips that find the node by its old path; the clips themselves are not changed.
+- A reStruct write holds the editor for less time: the model is imported once instead of twice, and the FBX and the scenes that use it are worked out in the background.
+- ReStruct no longer holds the editor when a heavy model or a part of it is selected, on a model of thousands of nodes, or while edits of a large tree wait for Apply Names & Hierarchy; the 3D view and the Scene view no longer stutter in Vertex mode or with many nodes.
+- ReStruct: Apply Pivot to FBX no longer holds the editor on a level that stands under one root.
+- Overwrite FBX after a split or a merge goes through the project's prefabs a step at a time, with Cancel, and with new LODs it reads the scenes and prefabs that use the model in the background before it renames LOD0.
+- Prepare's Scene Cleanup reads the files that use the model once, in the background, instead of once per object and image.
+- Move Collision to Model Origin (Changes FBX), Move Collision to Model Origin on Import (Sidecar) and Stop Moving Collision on Import (Sidecar) run over the selected models with progress and Cancel instead of holding the editor; the project's prefabs are read once for all of them.
+- LOD Setup: Move Collision to Model Origin and Put Back run as jobs with progress and Cancel instead of holding the editor.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - Project Settings: Fast Ray Queries is not shown in a package made without its library, as the one for the Unity Asset Store is.
 
@@ -600,6 +608,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Hierarchical UV2: a LOD whose first renderer slot is empty, LODs above an empty level and models with Read/Write off get their UV2.
 - Hierarchical UV2: islands no longer lie on one another when there are more than the atlas holds; the layout is made smaller to fit, with a warning. Dense models are no longer refused.
 - Hierarchical Probe: it reports on the shells the repack itself finds, and faces without area no longer count as parents. On curved models its shells are fewer and larger than in older reports.
+- ReStruct also follows references and overrides that Unity wrote over two lines, a reference behind a very long field name included; a rename or move lost them before.
+- ReStruct finds a renamed or removed part in a scene or prefab past a text that Unity wrapped before a quote; the references after it were left as they were, and a removal could take unrelated objects with it.
+- Presets that hold a mesh or a node of the model follow a rename in reStruct and are seen by its checks.
+- Renaming or merging away one of two nodes of the same name no longer loses what scenes and prefabs set on the other, and the second one can be renamed too.
+- The only loaded scene is opened again after a reStruct write when unloaded scenes are listed beside it (its next save put the old references back), and scenes opened again keep their place in the Hierarchy.
+- An open scene with unsaved changes that does not use the model is no longer saved by a reStruct write.
+- ReStruct: Turn the Part takes the part's children along with its mesh; where a scene or a prefab places a child of the part itself or adds an object or a collider to it, the turn is refused and names the files.
+- A part tilted a little and far from the origin can be turned to the model's axes in reStruct.
+- ReStruct: Bake Scale on the root keeps the distances at which the model's LODs switch where a scene or a prefab sets the size of the model's own LODGroup.
+- ReStruct: a click on empty space keeps the picked part and the new pivot placed on it.
+- ReStruct: a write that fails after the FBX was replaced says that the file is written and keeps its backup.
+- Prepare: a map put beside the model after its first run is found, so its embedded copy can be removed from the FBX.
+- ReStruct: a change of a model with embedded maps, or of one saved in the other FBX format than the project's, no longer holds the editor while the file is written. What changes in the open scenes or in the file meanwhile still stops the write.
+- After a save of generated LODs, writing LOD0's name into the FBX no longer holds the editor: the project is searched and the file edited in the background. Cancel before the file is replaced leaves the name to the next save, which writes it also when the model holds no other edit.
+- After a save of a mesh split by material, large open scenes no longer hold the editor while they are searched for what refers to the parts.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.

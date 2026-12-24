@@ -6,6 +6,7 @@
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -66,32 +67,84 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static LODGroup Apply(LODGroup group, bool askToSaveScenes = true)
         {
+            var now = group;
+            UiJob.RunToEnd(ApplySteps(group, askToSaveScenes, sliced: false, found => now = found));
+            return now;
+        }
+
+        /// <summary>
+        /// <see cref="Apply"/> in the steps of a job (<paramref name="sliced"/>): each file renamed through
+        /// <see cref="FbxNodeRename.Steps"/>, the project's files read and the FBX edited on workers. <paramref name="found"/>
+        /// hears the group after each file, in the step that may have reloaded its scene. <paramref name="stop"/> is asked
+        /// between two steps until a file is replaced: true leaves that name and the ones after it to the next save.
+        /// </summary>
+        internal static IEnumerator<float> ApplySteps(LODGroup group, bool askToSaveScenes, bool sliced, Action<LODGroup> found, Func<bool> stop = null)
+        {
             var pending = Find(group);
-            if (pending.Count == 0) return group;
+            if (pending.Count == 0) yield break;
             // The rename reloads the scenes it rebinds: a mesh edit not in a file yet would not come back.
             string unsaved = UnsavedMeshEdit();
             if (unsaved != null)
             {
-                UvtLog.Warn($"[LOD] LOD0's name waits for its FBX: '{unsaved}' shows a mesh edit not saved to a file, which reloading the scene would lose. Save or drop the edits; the next save of the model writes the name.");
-                return group;
+                UvtLog.Warn($"[LOD] LOD0's name waits for its FBX: {WouldBeLost(unsaved)}. Save or drop the edits; the next save of the model writes the name.");
+                yield break;
             }
-            var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
-            // Asked nothing (a batch's save), a scene left unsaved that holds the model makes the rename refuse: the name waits.
-            if (dirty.Length > 0 && askToSaveScenes) EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty);
-            // Read after the prompt: a scene saved there for the first time has its path only now.
-            string scenePath = group.gameObject.scene.path;
-            string groupPath = HierarchyPath(group.transform);
-            foreach (var model in pending.GroupBy(p => p.modelPath))
+            // A Cancel pressed while the steps before this one ran: no question about the scenes then.
+            if (stop?.Invoke() == true)
             {
-                var changes = model.Select(p => p.change).ToList();
-                var outcome = FbxNodeRename.Apply(model.Key, changes);
-                string names = string.Join(", ", changes.Select(c => $"'{c.name}'"));
-                if (outcome.Done) UvtLog.Info($"[LOD] {names} written into '{model.Key}' (node and mesh).");
-                else UvtLog.Warn($"[LOD] {names} not written into '{model.Key}': {outcome.refusal}. The scene keeps the name; the next save of the model writes it.");
+                foreach (var model in pending.GroupBy(p => p.modelPath)) Stopped(NamesOf(model), model.Key);
+                yield break;
             }
-            if (group != null) return group;
-            return FindAgain(scenePath, groupPath);
+            // Asked nothing (a batch's save), a scene left unsaved that holds the model makes the rename refuse: the name waits.
+            if (askToSaveScenes) AskToSaveScenes();
+            // Read after the prompt: a scene saved there for the first time has its path only now.
+            var place = PlaceOf(group);
+            var models = pending.GroupBy(p => p.modelPath).ToList();
+            for (int m = 0; m < models.Count; m++)
+            {
+                string modelPath = models[m].Key;
+                var changes = models[m].Select(p => p.change).ToList();
+                FbxNodeRename.Outcome outcome = null;
+                if (!sliced) outcome = FbxNodeRename.Apply(modelPath, changes);
+                else
+                    // Planned again right before the file is replaced: a mesh edit made in the frames before it (an Undo that brought one back) is found there.
+                    using (var naming = FbxNodeRename.Steps(modelPath, "Naming LOD0 in " + Path.GetFileName(modelPath),
+                        () => UnsavedMeshEdit() is string edit ? new FbxNodeRename.Outcome { refusal = WouldBeLost(edit) } : FbxNodeRename.Apply(modelPath, changes),
+                        o => outcome = o, true, stop))
+                        while (naming.MoveNext())
+                        {
+                            yield return (m + naming.Current) / models.Count;
+                            // Where it stands now: the user may move it in a frame between, and the reload comes in a step of the naming.
+                            if (group != null) place = PlaceOf(group);
+                        }
+                string names = NamesOf(models[m]);
+                if (outcome == null)
+                {
+                    Stopped(names, modelPath);
+                    yield break;
+                }
+                if (outcome.Done) UvtLog.Info($"[LOD] {names} written into '{modelPath}' (node and mesh).");
+                else UvtLog.Warn($"[LOD] {names} not written into '{modelPath}': {outcome.refusal}. The scene keeps the name; the next save of the model writes it.");
+                if (group == null) group = FindAgain(place.scene, place.path);
+                found(group);
+            }
         }
+
+        static string NamesOf(IEnumerable<Pending> pending) => string.Join(", ", pending.Select(p => $"'{p.change.name}'"));
+
+        static void Stopped(string names, string modelPath)
+            => UvtLog.Warn($"[LOD] {names} not written into '{modelPath}': stopped by Cancel. The scene keeps the name; the next save of the model writes it.");
+
+        static string WouldBeLost(string shownBy) => $"'{shownBy}' shows a mesh edit not saved to a file, which reloading the scene would lose";
+
+        // The open scenes with unsaved changes, offered to be saved: the time of the answer is the user's, no hold of the editor.
+        static void AskToSaveScenes()
+        {
+            var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
+            if (dirty.Length > 0) UiHoldMeter.WhileUserAnswers(() => EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty));
+        }
+
+        static (string scene, string path) PlaceOf(LODGroup group) => (group.gameObject.scene.path, HierarchyPath(group.transform));
 
         // An object of a loaded scene showing a mesh edit of an FBX mesh that no file holds yet: what
         // FbxSceneSaveGuard keeps out of a scene's file, so a reload would show the imported mesh instead.

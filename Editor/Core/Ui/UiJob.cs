@@ -477,6 +477,21 @@ namespace SashaRX.UnityMeshLab
             while (waiting.MoveNext()) yield return waiting.Current;
         }
 
+        /// <summary><see cref="WaitIf{T}"/> of a work that hands nothing over: what it makes stands in what it was given.</summary>
+        internal static IEnumerator<float> WaitIf(bool sliced, string phase, Action<CancellationToken> work, float progress)
+            => WaitIf(sliced, phase, token => { work(token); return true; }, _ => { }, progress);
+
+        /// <summary>
+        /// The steps of a sliced stage run in this call, one after another, for a caller that waits for what they make (a
+        /// test, batch mode, the synchronous form of an operation that a tab runs as a job). The progress they yield has no
+        /// reader; the steps are disposed, also when one throws.
+        /// </summary>
+        internal static void RunToEnd<T>(IEnumerator<T> steps)
+        {
+            using (steps)
+                while (steps.MoveNext()) { /* each step does its work */ }
+        }
+
         /// <summary>
         /// How many frames' slices of sliced stages have run (counted at the start of each): steps that share a count ran in
         /// one stretch, the editor held all along.

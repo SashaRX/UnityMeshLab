@@ -236,9 +236,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             ClearSourcePreview();
-            using var build = SourcePreviewSteps();
-            bool more = true;
-            while (more) more = build.MoveNext();
+            UiJob.RunToEnd(SourcePreviewSteps());
         }
 
         void QueueSourcePreview(bool queued)

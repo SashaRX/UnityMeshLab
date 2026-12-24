@@ -149,7 +149,7 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void SplitInALodGroupWritesThePartsBesideTheNodeAndTheSceneTakesThem()
+        public void SplitInALodGroupWritesThePartsBesideTheNodeAndTheSceneTakesThem([Values(false, true)] bool inSteps)
         {
             var (path, instance) = Model();
             var group = instance.AddComponent<LODGroup>();
@@ -183,7 +183,9 @@ namespace SashaRX.UnityMeshLab.Tests
             GameObjectUtility.SetStaticEditorFlags(metalPart, StaticEditorFlags.BatchingStatic);
             var placed = metalPart.transform.position;
 
-            ctx.Assets.ExportFbxPublic(true);
+            // In a job's steps the scenes are asked for what refers to the parts before the parts go.
+            if (inSteps) UiJob.RunToEnd(ctx.Assets.SaveModelSteps(true, _ => { }));
+            else ctx.Assets.ExportFbxPublic(true);
 
             using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
             {

@@ -34,6 +34,10 @@ namespace SashaRX.UnityMeshLab
 
             ProjectFiles(string guid) { this.guid = guid; }
 
+            /// <summary>The passes of the change over these files as <see cref="ApplyAhead"/> made them; <see cref="Apply(string,
+            /// IReadOnlyDictionary{long, long}, List{string}, Removal, List{string})"/> takes those that still hold.</summary>
+            internal Passes ahead;
+
             /// <summary>Counts the changes of what this holds (a user's text read again, one come or gone): a result worked out of it is of the version it was worked at.</summary>
             internal int Version { get; private set; }
 
@@ -69,6 +73,7 @@ namespace SashaRX.UnityMeshLab
                 internal bool yaml;
                 internal HashSet<string> guids;
                 internal readonly Dictionary<string, long[]>[] ids = new Dictionary<string, long[]>[Namings];
+                internal List<(long id, string source)> instances;
             }
 
             Named NamedIn(string file)
@@ -100,6 +105,14 @@ namespace SashaRX.UnityMeshLab
                 return all.TryGetValue(assetGuid, out var ids) ? ids : Array.Empty<long>();
             }
 
+            /// <summary>The prefab instances in <paramref name="file"/> (one of <see cref="Users"/>): each one's own ID and the
+            /// GUID of the asset it is an instance of.</summary>
+            internal IReadOnlyList<(long id, string source)> Instances(string file)
+            {
+                var n = NamedIn(file);
+                return n.instances ??= InstancesIn(new TextLines(n.text)).ToList();
+            }
+
             /// <summary>Works out what every user's text names, each way a check on the main thread asks: on a worker, ahead of
             /// the checks that would otherwise search the texts there. Touches no Unity object.</summary>
             internal void WorkOutNames(CancellationToken token)
@@ -108,11 +121,13 @@ namespace SashaRX.UnityMeshLab
                 {
                     token.ThrowIfCancellationRequested();
                     if (!NamedIn(file).yaml) continue;
-                    foreach (Naming naming in new[] { Naming.Reference, Naming.Placement, Naming.Scale, Naming.Added })
+                    foreach (Naming naming in new[] { Naming.Reference, Naming.Placement, Naming.Added, Naming.AddedAtPoint })
                     {
                         token.ThrowIfCancellationRequested();
                         NamedIds(naming, file, guid);
                     }
+                    // What is built on a prefab names its objects through its instances: asked of prefabs alone.
+                    if (file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) Instances(file);
                 }
             }
 
@@ -127,19 +142,33 @@ namespace SashaRX.UnityMeshLab
             internal static ProjectFiles Read(string modelGuid, Action<float, string> progress, CancellationToken token)
             {
                 var files = new ProjectFiles(modelGuid);
-                ReferenceIndex.Update(progress, token);
-                files.Take(token);
+                files.Look(progress, token);
                 return files;
             }
 
             /// <summary>
             /// Brings the index up to date (one listing of Assets/, the changed files read) and reads again the users whose
-            /// size or time changed. Main thread or worker.
+            /// size or time changed. Main thread or worker. Done once while <see cref="Use"/> holds this, which is one step of
+            /// the main thread, however often it is asked, until something is saved there: the checks of a write each save
+            /// first and then ask.
             /// </summary>
-            internal void Refresh()
+            internal void Refresh(CancellationToken token = default)
             {
-                ReferenceIndex.Update(null, CancellationToken.None);
-                Take(CancellationToken.None);
+                if (!ReferenceEquals(held, this) || looked != ReferenceIndex.Saves) Look(null, token);
+            }
+
+            // How many saves the last look at the project had seen; negative when the project may have changed otherwise.
+            int looked = -1;
+
+            // A new step begins: what was saved from outside since the last one is unknown.
+            internal void LookAgain() => looked = -1;
+
+            void Look(Action<float, string> progress, CancellationToken token)
+            {
+                int saves = ReferenceIndex.Saves;
+                ReferenceIndex.Update(progress, token);
+                Take(token);
+                looked = saves;
             }
 
             /// <summary>
@@ -242,18 +271,37 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Lets FileIdRebind's reads of the project for the model of <paramref name="files"/> take it instead of reading
-        /// every file, until the scope is disposed. A read for another asset, outside its users, still reads the project.
+        /// it again, until the scope is disposed. A read for another asset, outside its users, still reads the project.
         /// </summary>
-        internal static IDisposable Use(ProjectFiles files) => new Held(files);
+        internal static IDisposable Use(ProjectFiles files)
+        {
+            var before = held;
+            Hold(files);
+            // Taken up again inside the same step, it stands as it was.
+            if (!ReferenceEquals(before, files)) files?.LookAgain();
+            return new Held(before);
+        }
+
+        static void Hold(ProjectFiles files) => held = files;
 
         sealed class Held : IDisposable
         {
             readonly ProjectFiles before;
-            internal Held(ProjectFiles files) { before = held; held = files; }
-            public void Dispose() => held = before;
+            internal Held(ProjectFiles before) => this.before = before;
+            public void Dispose() => Hold(before);
         }
 
-        // The project as read for this asset; null when the read must go over every file.
-        static ProjectFiles For(string assetGuid) => held != null && held.Covers(assetGuid) ? held : null;
+        // The project as the change under way read it for this asset (Use); outside one, read now from the reference index:
+        // one listing of Assets/ and the files changed since the last.
+        static ProjectFiles FilesOf(string assetGuid)
+            => held != null && held.Covers(assetGuid) ? held : ProjectFiles.Read(assetGuid, null, CancellationToken.None);
+
+        // As FilesOf, brought up to date with what was saved since they were read.
+        static ProjectFiles FilesNow(string assetGuid)
+        {
+            var files = FilesOf(assetGuid);
+            if (ReferenceEquals(files, held)) files.Refresh();
+            return files;
+        }
     }
 }

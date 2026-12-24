@@ -23,6 +23,8 @@
 // names holding only a collider. Each LODGroup takes the parts where the split renderer was and
 // drops the merged-away ones, and its bounds are calculated again. A scene object changes with
 // Undo; a prefab asset is saved.
+//
+// Both have a form in steps for a job (Scanning, Applying: a prefab a step), which the call in one piece runs out.
 
 using System;
 using System.Collections.Generic;
@@ -203,20 +205,61 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, before it
-        /// writes: <paramref name="merges"/> pairs each merged-away node with the kept node that takes it in.
+        /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, none read yet:
+        /// <see cref="Scanning"/> reads them, before the write. <paramref name="merges"/> pairs each merged-away node with
+        /// the kept node that takes it in.
         /// </summary>
+        internal static MeshStructureConsumers Begin(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
+            => new MeshStructureConsumers(fbxPath, splits, merges);
+
+        /// <summary>As <see cref="Begin"/>, with the consumers read in this call.</summary>
         internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
-            var consumers = new MeshStructureConsumers(fbxPath, splits, merges);
-            if (!consumers.roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) return consumers;
-            foreach (var root in CollisionConsumers.LoadedSceneRoots()) consumers.ScanRoot(root, null);
-            foreach (string prefab in CollisionConsumers.DependentPrefabs(fbxPath))
-                CollisionConsumers.WithContents(prefab, root => { consumers.ScanRoot(root, prefab); return false; });
+            var consumers = Begin(fbxPath, splits, merges);
+            UiJob.RunToEnd(consumers.Scanning());
             return consumers;
         }
 
-        bool IsFileMesh(Mesh mesh) => mesh != null && string.Equals(AssetDatabase.GetAssetPath(mesh), fbxPath, StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Reads the consumers in the steps of a job: a scene root a step, the project's prefabs an asset a step to find
+        /// those that use the model, then a prefab that does a step. Yields the share done.
+        /// <paramref name="beforeScene"/> runs before each scene root is read: a preview switched on since the last step
+        /// would be taken for the object's own mesh and materials.
+        /// </summary>
+        internal IEnumerator<float> Scanning(Action beforeScene = null)
+        {
+            if (!roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) yield break;
+            var scenes = CollisionConsumers.LoadedSceneRoots().ToList();
+            for (int r = 0; r < scenes.Count; r++)
+            {
+                beforeScene?.Invoke();
+                if (scenes[r] != null) ScanRoot(scenes[r], null);
+                yield return .1f * (r + 1) / scenes.Count;
+            }
+            var prefabs = new List<string>();
+            using (var finding = CollisionConsumers.DependentPrefabs(fbxPath, prefabs))
+                while (finding.MoveNext()) yield return .1f + .6f * finding.Current;
+            for (int p = 0; p < prefabs.Count; p++)
+            {
+                string prefab = prefabs[p];
+                CollisionConsumers.WithContents(prefab, root => { ScanRoot(root, prefab); return false; });
+                yield return .7f + .3f * (p + 1) / prefabs.Count;
+            }
+        }
+
+        // Whether each mesh met is of the file: a level shows a few meshes many times, and the asset database is asked once a mesh.
+        readonly Dictionary<Mesh, bool> ofFile = new Dictionary<Mesh, bool>();
+
+        bool IsFileMesh(Mesh mesh)
+        {
+            if (mesh == null) return false;
+            if (!ofFile.TryGetValue(mesh, out bool known))
+            {
+                known = string.Equals(AssetDatabase.GetAssetPath(mesh), fbxPath, StringComparison.OrdinalIgnoreCase);
+                ofFile.Add(mesh, known);
+            }
+            return known;
+        }
 
         Role RoleOf(Mesh mesh) => IsFileMesh(mesh) && roles.TryGetValue(mesh.name, out var role) ? role : Role.None;
 
@@ -504,13 +547,33 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal (int sceneObjects, int prefabs) Apply()
         {
-            if (roots.Count == 0) return (0, 0);
+            UiJob.RunToEnd(Applying());
+            return Applied;
+        }
+
+        /// <summary>How many scene objects and prefab assets <see cref="Applying"/> changed, once it is over.</summary>
+        internal (int sceneObjects, int prefabs) Applied { get; private set; }
+
+        /// <summary>
+        /// <see cref="Apply"/> in the steps of a job: a prefab asset a step, then the scenes' objects in one, so that one
+        /// Undo takes them back. Yields the share done.
+        /// </summary>
+        internal IEnumerator<float> Applying()
+        {
+            Applied = (0, 0);
+            if (roots.Count == 0) yield break;
+            ofFile.Clear();
             var meshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             int sceneObjects = 0, prefabs = 0;
             // Prefab assets first: an instance of one in a scene then shows its parts.
-            foreach (var root in roots.Where(r => r.prefab != null))
+            var assets = roots.Where(r => r.prefab != null).ToList();
+            for (int p = 0; p < assets.Count; p++)
+            {
+                var root = assets[p];
                 if (CollisionConsumers.WithContents(root.prefab, contents => ApplyRoot(root, contents, meshes, model, false) > 0)) prefabs++;
+                yield return (p + 1f) / (assets.Count + 1);
+            }
             foreach (var root in roots.Where(r => r.prefab == null && r.scene != null))
             {
                 int changed = ApplyRoot(root, root.scene, meshes, model, true);
@@ -518,7 +581,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (sceneObjects + prefabs > 0)
                 UvtLog.Info($"[FBX Export] Kept bound to '{System.IO.Path.GetFileName(fbxPath)}': {sceneObjects} scene object(s), {prefabs} prefab asset(s).");
-            return (sceneObjects, prefabs);
+            Applied = (sceneObjects, prefabs);
         }
 
         static void EditorSceneManagerMarkDirty(Scene scene)
@@ -555,7 +618,7 @@ namespace SashaRX.UnityMeshLab
             if (target == null || target.Mesh != null) return false;
             if (undo) Undo.RecordObject(target.Owner, UndoLabel);
             target.Mesh = kept.sharedMesh;
-            if (PrefabUtility.IsPartOfPrefabInstance(target.Owner)) PrefabUtility.RecordPrefabInstancePropertyModifications(target.Owner);
+            MeshHygieneUtility.RecordOverride(target.Owner);
             return true;
         }
 
@@ -667,7 +730,7 @@ namespace SashaRX.UnityMeshLab
                 carried = true;
             }
             if (carried) renderer.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
             if (use.objectSettings) CarryObjectSettings(renderer.gameObject, use, undo);
             if (!use.active) SwitchOff(renderer.gameObject, undo);
         }
@@ -680,7 +743,7 @@ namespace SashaRX.UnityMeshLab
             gameObject.layer = use.layer;
             gameObject.tag = use.tag;
             GameObjectUtility.SetStaticEditorFlags(gameObject, use.staticFlags);
-            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
+            MeshHygieneUtility.RecordOverride(gameObject);
         }
 
         // An overridden slot goes to the part even when the instance cleared it; without a record of
@@ -696,7 +759,7 @@ namespace SashaRX.UnityMeshLab
             if (!gameObject.activeSelf) return;
             if (undo) Undo.RecordObject(gameObject, UndoLabel);
             gameObject.SetActive(false);
-            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
+            MeshHygieneUtility.RecordOverride(gameObject);
         }
 
         static Mesh FileMesh(List<Mesh> meshes, string name)
@@ -810,7 +873,7 @@ namespace SashaRX.UnityMeshLab
             if (undo) Undo.RecordObject(group, UndoLabel);
             if (changed) group.SetLODs(lods);
             group.RecalculateBounds();
-            if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            MeshHygieneUtility.RecordOverride(group);
             return true;
         }
 

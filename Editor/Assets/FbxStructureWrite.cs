@@ -1179,8 +1179,7 @@ namespace SashaRX.UnityMeshLab
             FbxStructurePlan plan, Options options, List<string> log)
         {
             int changes = 0;
-            using var steps = ApplySteps(document, tagged, plan, options, log, false, made => changes = made);
-            while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            UiJob.RunToEnd(ApplySteps(document, tagged, plan, options, log, false, made => changes = made));
             return changes;
         }
 
