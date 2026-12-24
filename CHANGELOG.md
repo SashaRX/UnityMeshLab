@@ -265,6 +265,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
 - Prepare: the line that says which files Apply writes, and the question before an FBX is replaced, also name the import settings that a new lightmap UV changes.
 - Prepare: a model the step LOD can make no LODs of (its mesh is on the file's root, or its LOD Group leaves a mesh out) says so in the preview instead of after an Apply. An LOD step that was stopped, or that wrote no LODs, after it had named the source nodes in the FBX now says that the file was changed.
+- Prepare: a model the step Collision can make no collision of (its mesh is on the file's root, or it has several LOD Groups) says so in the preview instead of after an Apply.
+- Prepare, Colliders: collision meshes are taken out of the prefab's LOD Group before they stop being drawn. Before, the group kept an empty entry for each one the import had put into it.
 - Prepare: Cancel in the first seconds of the step UV2 stops the making of the lightmap UV too. Before, it went on out of sight and kept the next operation from starting.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
