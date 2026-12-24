@@ -410,6 +410,25 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [Test]
+        public void AFaceWhoseUv0IsNoNumberDoesNotStopTheBuild() {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyNaN");
+            var coarse = Board(2, 1, 1, 0);
+            var fine = Board(2, 4, 4, 0);
+            try {
+                var uv = fine.uv;
+                uv[12] = new Vector2(float.NaN, 0);
+                fine.uv = uv;
+                var result = HierarchicalRepack.Build(Group(root, fine, coarse), BoardOptions());
+                Assert.IsNull(result.error);
+                Assert.AreEqual(fine.triangles.Length, result.finalUv2[0].Length);
+                Assert.AreEqual(0, result.stageEMetrics[1].oobVerts);
+            } finally {
+                Destroy(root, null, fine, coarse);
+            }
+        }
+
         static HierarchicalRepack.Options BoardOptions() {
             var options = SmallOptions();
             options.atlasResolutionPx = 256;

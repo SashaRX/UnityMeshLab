@@ -2639,7 +2639,8 @@ namespace SashaRX.MeshLab
             (int chart, float distSq) Nearest(Vector2 uv) {
                 tree ??= new TriangleBvh2D(triA, triB, triC);
                 var hit = tree.FindNearest(uv);
-                return (faceChart[hit.faceIndex], hit.distSq);
+                // A UV0 that is no number is near nothing.
+                return hit.faceIndex < 0 ? (faceChart[0], float.PositiveInfinity) : (faceChart[hit.faceIndex], hit.distSq);
             }
 
             int NearestOf(List<int> own, Vector2 uv) {
