@@ -36,7 +36,7 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | Part | Code | |
 |---|---|---|
 | One calculation, from the scene to a result | `ProbeRun`, `ProbeRunSettings`, `ProbeRunResult` | main (`Advance`) |
-| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
+| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, a file of the project per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
 | Reading geometry | `ProbeSceneCapture`, `ProbeGeometrySnapshot`, `ProbeColliderCapture`, `ProbeMeshReader`, `ProbeHierarchyWalk`, `ProbeBakeryLights`, `ProbeMovingCentres` | main |
 | Where the player walks | `ProbeNavMeshCapture`, `ProbeNavMeshBuild`, `ProbeAstarCache` | main; the A* cache's bytes on a worker |
 | A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together) | |

@@ -126,11 +126,12 @@ reStruct, Remesh & Bake, Prepare и Texture Packer записывают файл
 - префаб и текстуры
 - сцены, которые вы меняли: коллайдеры, расстояния уровней LOD и световые пробы лежат в них
 - `ProjectSettings/MeshLabSettings.asset`: рецепты и правила проекта
+- папку `ProjectSettings/MeshLab/ProbeAreas`: области Light Probes, по файлу на сцену
 
 Кое-что хранится только на вашем компьютере, в папке Library. Остальные не получат этого вместе с проектом, а если удалить Library, оно пропадёт:
 
 - слои и варианты Baking
-- области и черновик Light Probes
+- черновик Light Probes
 - список того, что выключено в Visibility, и её последний результат
 - резервные копии reStruct
 - настройки Collision для модели без файла `_uv2data`

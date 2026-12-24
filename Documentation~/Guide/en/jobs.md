@@ -126,11 +126,12 @@ Commit these together:
 - the prefab and the textures
 - the scenes you changed: their colliders, LOD distances and light probes are in them
 - `ProjectSettings/MeshLabSettings.asset`: the recipes and the rules of the project
+- the folder `ProjectSettings/MeshLab/ProbeAreas`: the areas of Light Probes, a file for each scene
 
 Some things are kept on your computer only, in the folder Library. Others do not get them with the project, and deleting Library deletes them:
 
 - the layers and the variants of Baking
-- the areas and the draft of Light Probes
+- the draft of Light Probes
 - the list of what Visibility turned off, and its last result
 - the backups of reStruct
 - the settings of Collision for a model without a `_uv2data` file
