@@ -19,6 +19,9 @@ namespace SashaRX.UnityMeshLab
         // Places none of which is heavy, all lit through a wall by one and the same probe: where within RefereeSpacing they
         // take this much of a place's light from it together, one probe is put among them (LeakGroups). 0: none.
         public float GroupLeak = 1f;
+        // An object lit by the probes with more than HeavyLeak of its light from behind a wall gets a probe beside it, none
+        // where another object's stands this near in its sight (ObjectProbes). 0: none.
+        public float ObjectSpacing = 2f;
         // A probe by a wall with the player's air behind it gets its pair on the far side (ProbeWallPairs).
         public bool WallPairs = true;
         // How far the outline may stray from the cells it straightens, metres.
@@ -1488,16 +1491,17 @@ namespace SashaRX.UnityMeshLab
         // `mustHelp`: the probes among them put for no place of the measure (a pair through a wall, ProbeWallPairs) or for a group (LeakGroups), which
         // stay only where a place counts for them: one that changed no place's light is a probe nobody would see the
         // difference of. `reads`: the probes a place's blend takes in the set of `after`, with their weights
-        // (ProbeQuality.Prepared.Reads). The count.
+        // (ProbeQuality.Prepared.Reads). `objects`: the objects lit by the probes count as the player's places do. The count.
         internal static int TakeBackHarm(ProbeQualityReport before, ProbeQualityReport after, List<ProbeCandidate> added,
-            Func<Vector3, List<(Vector3 probe, float weight)>> reads, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, CancellationToken cancel = default, ICollection<ProbeCandidate> mustHelp = null)
+            Func<Vector3, List<(Vector3 probe, float weight)>> reads, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, CancellationToken cancel = default, ICollection<ProbeCandidate> mustHelp = null,
+            bool objects = false)
         {
             if (before == null || after == null || added.Count == 0)
                 return 0;
             var at = new Dictionary<Vector3, ProbeCandidate>(ExactVector3Comparer.Instance);
             foreach (var probe in added.Where(probe => probe.status == ProbeCandidateStatus.Accepted))
                 at[probe.position] = probe;
-            var was = Leaks(before);
+            var was = Leaks(before, objects);
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             var score = new Dictionary<ProbeCandidate, Harm>();
             var now = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
@@ -1506,7 +1510,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if ((i++ & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                if (receiver.IsObject)
+                if (receiver.IsObject && !objects)
                     continue;
                 now[receiver] = (inside, leak);
                 float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : threshold;
@@ -1551,10 +1555,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A measure's player places that are problems, by position: inside the probes or not, the light from behind a wall.
-        private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality)
+        private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality, bool objects)
         {
             var leaks = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
-            foreach (var problem in quality.Problems.Where(problem => !problem.receiver.IsObject))
+            foreach (var problem in quality.Problems.Where(problem => objects || !problem.receiver.IsObject))
                 leaks[problem.receiver] = (problem.inside, problem.leak);
             return leaks;
         }

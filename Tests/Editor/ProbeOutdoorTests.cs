@@ -1439,6 +1439,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
         }
 
+        // A column by a wall, lit from behind it: a probe beside the column, out of its model, on its own side of the wall. One
+        // lit a little gets none, and neither does one an earlier column's probe stands beside.
+        [Test]
+        public void AnObjectLitFromBehindAWallGetsAProbeOnItsOwnSide()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(15f, 0f, 21f), new Vector3(35f, 5f, 21.4f), ground);
+            scene.Box(new Vector3(19.8f, 0f, 19.8f), new Vector3(20.2f, 4f, 20.2f), ground);
+            var geometry = scene.Build();
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            ProbeReceiver Column(float x) => new ProbeReceiver { position = new Vector3(x, 2f, 20f), name = "Column" };
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((Column(20f), true, .9f, 3));
+            quality.Problems.Add((Column(21f), true, .5f, 3));
+            quality.Problems.Add((Column(30f), true, .2f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates);
+
+            Assert.AreEqual(1, added);
+            var probe = candidates[0].position;
+            Assert.IsTrue(geometry.IsFree(probe, settings.MinClearance), "out of the column");
+            Assert.Less(probe.z, 21f, "on the column's side of the wall");
+            Assert.LessOrEqual((probe - new Vector3(20f, 2f, 20f)).magnitude, 1f, "beside it");
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Column(20f), true, .9f, 3));
+            Assert.AreEqual(0, ProbeStructurePlacement.TakeBackHarm(before, new ProbeQualityReport(), candidates, Reads((20f, candidates[0], .8f)), null, null,
+                default, candidates, true), "the object's light got better with it");
+        }
+
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the
         // water, still under the place; a later round leaves the places inside alone and puts no probe where one stands.
         [Test]
