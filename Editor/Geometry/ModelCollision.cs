@@ -54,5 +54,29 @@ namespace SashaRX.UnityMeshLab
             }
             return false;
         }
+
+        /// <summary>
+        /// Why collision by <paramref name="plan"/> cannot be made of the model at <paramref name="modelPath"/> or written into
+        /// its FBX, as far as its hierarchy tells before the making starts; null when nothing speaks against it.
+        /// <paramref name="rootMeshGetsNode"/>: Preserve Hierarchy is turned on before the making, so a mesh on the model's
+        /// root is none by then.
+        /// </summary>
+        internal static string Refusal(string modelPath, CollisionPlan.Model plan, bool rootMeshGetsNode = false)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (asset == null) return null;
+            int groups = asset.GetComponentsInChildren<LODGroup>(true).Length;
+            if (groups > 1) return SeveralGroups(groups);
+            // The FBX's only top-level node is the model's root itself: the write puts no node beside it (FbxStructureWrite).
+            if (!rootMeshGetsNode && !MeshNaming.IsCollision(asset.name) && asset.GetComponent<MeshRenderer>() != null
+                && asset.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null
+                && CollisionPlan.Resolve(plan, "").method != CollisionPlan.Method.None)
+                return $"its mesh is on the model's root ('{asset.name}'), which stands for the file: collision is written beside a node under it. "
+                    + "Turn on Preserve Hierarchy in the FBX's import settings, which makes the mesh a node of its own";
+            return null;
+        }
+
+        /// <summary>Why the collision of a model with <paramref name="groups"/> LOD groups is not made without the tab.</summary>
+        internal static string SeveralGroups(int groups) => $"the model has {groups} LOD groups; a batch makes the collision of a model with one or none";
     }
 }
