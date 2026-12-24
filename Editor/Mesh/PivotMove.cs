@@ -7,6 +7,9 @@
 // so that nothing moves in a scene (PivotConsumers): the model's instances in the loaded scenes,
 // and its instances in prefab assets.
 //
+// With Parts keep their pivots the model's root moves as a part does (PlanPart): the nodes right under
+// it take -P themselves and the points below them stay, so every node keeps its own pivot.
+//
 // Read on an event (a selection, a refresh): the target, its meshes in the root's space, and the
 // points the Scene view snaps to. Nothing here runs on a repaint.
 
@@ -584,9 +587,11 @@ namespace SashaRX.UnityMeshLab
         /// What goes with the model's own pivot when it moves: the meshes stay, the nodes below the root keep their places
         /// against it, so their pivots shift. Null for a model of one node.
         /// </summary>
-        internal static string MovesAlong(int parts, int empties)
+        /// <param name="keep">The nodes below the root keep their pivots (PivotWriting's keepParts).</param>
+        internal static string MovesAlong(int parts, int empties, bool keep = false)
         {
             if (parts + empties <= 0) return null;
+            if (keep) return $"Its {(parts == 0 ? "empty nodes" : empties == 0 ? "parts" : "parts and empty nodes")} keep their pivots; only the model's own moves.";
             string part = MeshValidation.Plural(parts, "part", "parts"), empty = MeshValidation.Plural(empties, "empty node", "empty nodes");
             string what = parts > 0 && empties > 0 ? $"The pivots of its {part} and {empty} move"
                 : parts > 0 ? parts == 1 ? $"The pivot of its {part} moves" : $"The pivots of its {part} move"
@@ -685,18 +690,22 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The FBX write of a part's pivot moved to <paramref name="pivot"/> (the node's own space): the
         /// node's move, its children kept in place, and the shift of its own points and those of the
-        /// children it carries. A refusal, or null.
+        /// children it carries. The model's root as the part: the model's own pivot, every node below it kept
+        /// where it is with its pivot. A refusal, or null.
         /// </summary>
         internal static string PlanPart(PivotTarget target, Transform part, Vector3 pivot, FbxStructurePlan plan)
         {
             if (target.meshes.Count == 0) return "The model has no mesh through which its FBX can be placed";
             var modelRoot = target.model.transform;
+            bool ofRoot = part == modelRoot;
             var move = new FbxStructurePlan.NodeMove
             {
+                ofRoot = ofRoot,
                 path = CollisionHierarchyAnalyzer.RelativePath(modelRoot, part),
                 pivot = pivot,
                 rootFromNode = modelRoot.worldToLocalMatrix * part.localToWorldMatrix,
-                expected = MovedPosition(part.localPosition, part.localRotation, part.localScale, pivot),
+                // The root's place in the file is the model's, and stays.
+                expected = ofRoot ? part.localPosition : MovedPosition(part.localPosition, part.localRotation, part.localScale, pivot),
             };
             // Unity's space is related to the file's through a mesh: the part's own, else the model's first.
             int own = target.meshNodes.IndexOf(part);
@@ -779,7 +788,7 @@ namespace SashaRX.UnityMeshLab
             if (imported == null) return "the edited file imports no model";
             foreach (var move in moves)
             {
-                string why = Placed(imported.transform, move.path, move.expected);
+                string why = move.ofRoot ? null : Placed(imported.transform, move.path, move.expected);
                 if (why != null) return why;
                 foreach (var (path, expected) in move.kept)
                     if ((why = Placed(imported.transform, path, expected)) != null) return why;
@@ -891,6 +900,9 @@ namespace SashaRX.UnityMeshLab
         readonly Vector3 pivot;
         // The part whose pivot moves (pivot then in its own space); null for the model's.
         readonly Transform part;
+        // The node moved as a part is, everything below it kept in place with its pivot: the part, or the model's root when
+        // its parts keep their pivots (then at inModel). Null: the meshes' points move under the nodes, whose pivots go along.
+        readonly Transform moving;
         readonly string file;
         readonly FbxStructurePlan plan = new FbxStructurePlan();
         Vector3 inModel;
@@ -921,13 +933,22 @@ namespace SashaRX.UnityMeshLab
         internal bool Over => Line != null;
         internal string File => file;
 
-        internal PivotWriting(PivotTarget target, Vector3 pivot, Transform part = null)
+        /// <param name="keepParts">With the model's own pivot: the nodes below its root keep theirs.</param>
+        internal PivotWriting(PivotTarget target, Vector3 pivot, Transform part = null, bool keepParts = false)
         {
             this.target = target;
             this.pivot = pivot;
             this.part = part != null && part != target.model.transform ? part : null;
+            moving = Moving(target.model, this.part, keepParts);
             file = System.IO.Path.GetFileName(target.fbxPath);
         }
+
+        /// <summary>
+        /// The node a write moves with everything below it kept in place, pivots and all: <paramref name="part"/>, or the
+        /// model's root when the model's own pivot moves alone (<paramref name="keepParts"/>); null when its parts' go along.
+        /// </summary>
+        internal static Transform Moving(GameObject model, Transform part, bool keepParts)
+            => part != null ? part : keepParts && model.transform.childCount > 0 ? model.transform : null;
 
         public void Dispose()
         {
@@ -1118,7 +1139,8 @@ namespace SashaRX.UnityMeshLab
                 // The pivot is placed on the instance; the file takes it where it falls in the model's space.
                 inModel = target.modelFromShown.MultiplyPoint3x4(pivot);
                 string refused = PivotMove.StageBlock() ?? PivotMove.UnsavedBlock(target);
-                if (refused == null)
+                if (refused == null && moving != null) refused = PivotMove.PlanPart(target, moving, inModel, plan);
+                else if (refused == null)
                 {
                     yield return 0.05f;
                     using var shifts = PivotMove.PlanningShifts(target, inModel, plan, why => refused = why);
@@ -1137,8 +1159,8 @@ namespace SashaRX.UnityMeshLab
                 changedMeanwhile = false;
                 Watch(true);
             }
-            consumers = part != null
-                ? PivotConsumers.BeginPart(target.model, target.fbxPath, part, pivot, PivotMove.Carried(part))
+            consumers = moving != null
+                ? PivotConsumers.BeginPart(target.model, target.fbxPath, moving, part != null ? pivot : inModel, PivotMove.Carried(moving), target.reference)
                 : PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
             var steps = consumers.Scanning();
             while (steps.MoveNext()) yield return steps.Current;
@@ -1293,6 +1315,7 @@ namespace SashaRX.UnityMeshLab
             var (scene, prefabs, added, unsaved) = consumers.Applied;
             string line = (part != null
                     ? $"'{file}': the pivot of '{part.name}' moved by {Moved()}" + Count(plan.nodeMoves.Sum(m => m.kept.Count), "child object", "child objects", "kept in place")
+                    : moving != null ? $"'{file}': the model's pivot moved by {Moved()}" + Count(plan.nodeMoves.Sum(m => m.kept.Count), "child object", "child objects", "kept in place, with the pivots of everything in the model")
                     : $"'{file}': the model's pivot moved by {Moved()} in {MeshValidation.Plural(plan.pointShifts.Count, "mesh", "meshes")}")
                 + Count(scene, "object", "objects", "in the open scenes set back in place: save the scenes (Ctrl+S)")
                 + Count(prefabs, "prefab", "prefabs", "saved with the model in place")
