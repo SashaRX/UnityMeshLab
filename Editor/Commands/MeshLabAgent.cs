@@ -13,6 +13,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -86,7 +87,12 @@ namespace SashaRX.UnityMeshLab
             // Batch mode's log goes to a file or to the output: the answer stands there too.
             if (string.IsNullOrEmpty(file)) Debug.Log(json);
             else
-                try { WholeFile.WriteAllText(file, json); }
+                try
+                {
+                    WholeFile.WriteAllText(file, json);
+                    // Taken from the project's folder, which need not be the one Unity was started in.
+                    UvtLog.Info($"[Command] the answer is in '{Path.GetFullPath(file)}' (exit code {code})");
+                }
                 catch (Exception error)
                 {
                     UvtLog.Error($"[Command] the answer was not written to '{file}': {error.Message}\n{json}");

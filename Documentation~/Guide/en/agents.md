@@ -62,7 +62,7 @@ Without an open editor, for a build server:
 Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
 ```
 
-Leave `-quit` out, the command is refused with it: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.
+Both files are looked for in the Unity project's folder: give full paths when you start Unity from elsewhere. Leave `-quit` out, the command is refused with it: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.
 
 ## If something is off
 

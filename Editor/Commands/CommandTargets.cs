@@ -79,7 +79,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (name.StartsWith(ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
-                var found = InScenes(name.Substring(ScenePrefix.Length), out string problem);
+                var found = InScenes(name.Substring(ScenePrefix.Length), $"select the one that is meant and give {Selection}: true", out string problem);
                 if (found != null) Take(PrepareTarget.ForSceneObject(PrepareTarget.InstanceRoot(found)));
                 return problem;
             }
@@ -133,12 +133,15 @@ namespace SashaRX.UnityMeshLab
             return package == null ? Path.GetFullPath(folder) : package.resolvedPath + folder.Substring(package.assetPath.Length);
         }
 
+        /// <summary>What a command does that takes one object by its path and cannot take the selection.</summary>
+        internal const string AnotherName = "give the model's file, or an object with a path of its own";
+
         /// <summary>
         /// The object at <paramref name="path"/> (Root/Child) in the prefab that is open for editing, else in the open scenes:
         /// what stands in the Hierarchy. Null with the <paramref name="problem"/> when there is none, or when several have
-        /// that path: which is meant is not guessed.
+        /// that path: which is meant is not guessed, <paramref name="ofSeveral"/> says what the caller does then.
         /// </summary>
-        internal static GameObject InScenes(string path, out string problem)
+        internal static GameObject InScenes(string path, string ofSeveral, out string problem)
         {
             string rest = (path ?? "").Trim().Trim('/');
             var found = new List<GameObject>();
@@ -152,7 +155,7 @@ namespace SashaRX.UnityMeshLab
             }
             problem = found.Count == 1 ? null
                 : found.Count == 0 ? $"No open scene has an object '{path}'."
-                : $"{found.Count} objects of the open scenes have the path '{path}': select the one that is meant and give {Selection}: true.";
+                : $"{found.Count} objects of the open scenes have the path '{path}': {ofSeveral}.";
             return found.Count == 1 ? found[0] : null;
         }
 

@@ -25,7 +25,7 @@ Use the first of these the project has. All need the project open in Unity, but 
 2. **An MCP server for Unity** that runs C# (a tool named `execute_code`, `csharp-exec`, `script eval` or the like): the same line of code.
 3. **No editor open**, and the project is not open in another one:
    `Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json -logFile unity.log`
-   without `-quit`, which is refused. Exit code 0: all done, 1: not all of it, 2: refused. A preview and its apply are two starts.
+   without `-quit`, which is refused. Both files are looked for in the Unity project's folder, not where you start Unity: give full paths when that is elsewhere. Exit code 0: all done, 1: not all of it, 2: refused. A preview and its apply are two starts.
 
 With none of these, tell the person what is missing. Do not edit FBX, `.meta` or `_uv2data.asset` files by hand.
 
@@ -44,7 +44,7 @@ With none of these, tell the person what is missing. Do not edit FBX, `.meta` or
 1. `editor.status`. When a scene has unsaved changes or a prefab is open (`open_prefab`), ask the person to save and to close it before you change models.
 2. `models.find`, `model.inspect`, `model.validate` to see what is there. They change nothing.
 3. `prepare.preview` for the models. LODs, lightmap UVs and collision are made only when the recipe has those steps on or you ask with `"with": ["LOD", "UV2", "Collision"]`. LODs and collision are made only for a model that has none. A lightmap UV is made for every model that has none made by Mesh Lab and kept beside its FBX: one that is only in the FBX is replaced. With `uv2_kept_beside_the_fbx` false in `editor.status` that is every model, on every run, and the new UV lasts only until the model is imported again: tell the person.
-4. Tell the person what would change and which files are written (`writes`, and `also`: scenes, prefabs and other assets that follow a model's new names are only there), and which models are left out and why. A model's `warnings` say what a step cannot make, also when its outcome is `nothing_to_change`. **Get their consent**: files have no Undo.
+4. Tell the person what would change and which files are written (`writes`, and `also`: scenes, prefabs and other assets that follow a model's new names are only there), and which models are left out and why. What a step cannot make is a warning in the `findings` of the model's `steps` (`warnings` is only their number; when the result was too long, read the findings in the `file`), also when its outcome is `nothing_to_change`. **Get their consent**: files have no Undo.
 5. `prepare.apply` with the preview's `run`. When it says that something changed since, preview again and ask again.
 6. Report from the answer, not from the plan: what was written (`files`), what was not done and why (`not_done`), which models were left out (`left_out_of_the_preview`, `no_recipe_takes`), where the copies of the old files are (`copies`).
 

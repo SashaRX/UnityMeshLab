@@ -24,7 +24,7 @@ namespace SashaRX.UnityMeshLab
             string path = null;
             if (name.StartsWith(CommandTargets.ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
-                root = CommandTargets.InScenes(name.Substring(CommandTargets.ScenePrefix.Length), out string problem);
+                root = CommandTargets.InScenes(name.Substring(CommandTargets.ScenePrefix.Length), CommandTargets.AnotherName, out string problem);
                 if (root == null) throw new CommandRefusedException(problem);
             }
             else

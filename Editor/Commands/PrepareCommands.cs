@@ -41,7 +41,7 @@ namespace SashaRX.UnityMeshLab
                 + "(a lightmap UV that came with the file is replaced; with uv2_kept_beside_the_fbx false in editor.status it lasts only until the model is imported again).",
                 CommandEffect.ReadOnly, Preview, CommandTargets.Parameters.Concat(PrepareChoice.Parameters).ToArray())
             {
-                Gives = "For each model an outcome (would_change, nothing_to_change, stopped_by_errors, no_recipe) with its steps and the number of its warnings, which name what a step cannot make; writes: the files that change or may change; also: what the list of files does not say, to be told to the person too; and, for prepare.apply, the run to give it.",
+                Gives = "For each model an outcome (would_change, nothing_to_change, stopped_by_errors, no_recipe) with its steps, whose findings name what a step cannot make, and the number of its warnings; writes: the files that change or may change; also: what the list of files does not say, to be told to the person too; and, for prepare.apply, the run to give it.",
                 Guide = "prepare",
                 Example = "{\"models\": [\"Assets/Props/SM_Chair.fbx\"], \"with\": [\"LOD\", \"Collision\"], \"lod_count\": 2}",
                 TakesTime = true,
@@ -208,7 +208,7 @@ namespace SashaRX.UnityMeshLab
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             if (stage != null && renamed.Count > 0) also.Add($"The prefab {stage.assetPath} is open: where it uses a model whose nodes are not named …_LOD0 yet, LOD makes no LODs. Ask the person to close it first.");
             // An object's own steps leave its scene unsaved, and the next model's file is not changed under an unsaved scene.
-            foreach (var scene in results.Where(r => r.Target.Kind == PrepareTargetKind.SceneObject && r.Changes && !r.BlocksApply).GroupBy(r => PlaceOf(r.Target.SceneObject)))
+            foreach (var scene in results.Where(r => r.Target.Kind == PrepareTargetKind.SceneObject && r.Target.SceneObject != null && r.Changes && !r.BlocksApply).GroupBy(r => PlaceOf(r.Target.SceneObject)))
                 if (scene.Skip(1).Any(r => Plans(r, LodStep.StepName) || Plans(r, FixStep.StepName)))
                     also.Add($"{scene.Count()} objects of {scene.Key} are prepared: the first leaves the scene unsaved, and the FBX files of the others are then not cleaned up or given LODs. Give the FBX files themselves, or preview and apply the objects one at a time, with the scene saved between.");
             return also;
@@ -278,6 +278,10 @@ namespace SashaRX.UnityMeshLab
             internal readonly List<string> copied = new List<string>();
             /// <summary>How each model and its sidecar stood when it was last looked at: none is changed that another program wrote since.</summary>
             internal readonly Dictionary<string, string> stands = new Dictionary<string, string>(StringComparer.Ordinal);
+            /// <summary>The models and sidecars of the targets the run has come to: from then on their changes are its own.</summary>
+            internal readonly HashSet<string> changed = new HashSet<string>(StringComparer.Ordinal);
+            /// <summary>Those that another program wrote during the run and the run therefore left alone.</summary>
+            internal readonly HashSet<string> leftAlone = new HashSet<string>(StringComparer.Ordinal);
             /// <summary>The files a run over the models may write that are not there yet.</summary>
             internal readonly HashSet<string> absent = new HashSet<string>(StringComparer.Ordinal);
             internal readonly List<(PrepareTarget target, PrepareChain chain)> chains = new List<(PrepareTarget target, PrepareChain chain)>();
@@ -382,12 +386,15 @@ namespace SashaRX.UnityMeshLab
                 {
                     var one = consent.chains[i];
                     // A long run: the file may have been exported again since it was looked at and copied.
-                    string other = ModelFilesOf(one.target).FirstOrDefault(f => consent.stands.TryGetValue(f, out string stood) && stood != StampOf(f));
-                    if (other != null)
+                    var others = ModelFilesOf(one.target).Where(f => consent.stands.TryGetValue(f, out string stood) && stood != StampOf(f)).ToList();
+                    if (others.Count > 0)
                     {
-                        outcome.Failed(one.target, new CommandRefusedException(other + Again));
+                        consent.leftAlone.UnionWith(others.Except(consent.changed));
+                        foreach (string file in others) backup?.AddNote($"'{file}' was changed by another program during the run: copied back, it takes that change away.");
+                        outcome.Failed(one.target, new CommandRefusedException(others[0] + Again));
                         continue;
                     }
+                    consent.changed.UnionWith(ModelFilesOf(one.target));
                     using (var turn = PrepareJob.Targets(new[] { one }, true, Each, outcome.Failed))
                         while (turn.MoveNext()) yield return (i + turn.Current) / consent.chains.Count;
                     // Changed by this run itself: another target made from the model finds them so.
@@ -520,6 +527,9 @@ namespace SashaRX.UnityMeshLab
                     var promised = of.plan.Where(p => p.step == step.Step.Name);
                     // One the run did not come to, or whose changes were not saved, kept nothing: why is the run's to say.
                     bool ran = step.Skipped == null && (step.Made || result.Applied);
+                    // Every slot the model still has gets a line of its own: one with none left the file with what Fix took out.
+                    if (ran && step.Step is MaterialStep)
+                        promised = promised.Where(p => step.Report.Lines.Any(l => l.subject == p.subject || l.level >= PrepareLevel.Warning && l.subject == $"'{model}'"));
                     var open = ran ? PreparePromise.NotKept(promised, step.Report.Lines, follows: !ofTheModel) : promised.Select(p => (promise: p, because: result.Refused)).ToList();
                     foreach (var (promise, because) in open)
                     {
@@ -546,7 +556,7 @@ namespace SashaRX.UnityMeshLab
             foreach (string path in new SortedSet<string>(consent.copied.Concat(consent.absent).Concat(run.TouchedAssets), StringComparer.Ordinal))
             {
                 // A folder is imported and deleted as a file is.
-                if (Directory.Exists(path) || Path.GetExtension(path).Length == 0) continue;
+                if (consent.leftAlone.Contains(path) || Directory.Exists(path) || Path.GetExtension(path).Length == 0) continue;
                 bool file = Newer(path);
                 string what = !File.Exists(path) ? run.TouchedAssets.Contains(path) ? Deleted : null
                     : file ? consent.absent.Contains(path) ? "made" : "written"

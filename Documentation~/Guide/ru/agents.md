@@ -62,7 +62,7 @@ string answer = SashaRX.UnityMeshLab.MeshLabAgent.Run("model.validate", "{\"mode
 Unity -batchmode -projectPath <проект> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
 ```
 
-Не добавляйте `-quit`, с ним команде будет отказано: редактор закроется сам. Код завершения 0 значит, что сделано всё, 1 — что не всё, 2 — что команде отказано.
+Оба файла ищутся в папке проекта Unity: если запускаете Unity из другого места, указывайте полные пути. Не добавляйте `-quit`, с ним команде будет отказано: редактор закроется сам. Код завершения 0 значит, что сделано всё, 1 — что не всё, 2 — что команде отказано.
 
 ## Если что-то не так
 

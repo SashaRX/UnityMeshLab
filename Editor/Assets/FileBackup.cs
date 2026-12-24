@@ -188,8 +188,24 @@ namespace SashaRX.UnityMeshLab
             if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) isNew |= AddOne(full + ".meta");
             var all = collecting;
             if (all == null) return;
-            if (!ReferenceEquals(all, this)) all.Add(full);
+            if (!ReferenceEquals(all, this)) all.TakeFromAnother(full);
             else if (isNew) all.WriteReadme();
+        }
+
+        // Of the files that came here through other backups: each as the last write that kept it left it, null while it goes on.
+        readonly Dictionary<string, (long length, DateTime time)?> followed = new Dictionary<string, (long length, DateTime time)?>(StringComparer.OrdinalIgnoreCase);
+
+        void TakeFromAnother(string full)
+        {
+            lock (kept)
+                if (!kept.ContainsKey(full)) followed[full] = null;
+            Add(full);
+        }
+
+        static (long length, DateTime time)? StampOf(string file)
+        {
+            var info = new FileInfo(file);
+            return info.Exists ? (info.Length, info.LastWriteTimeUtc) : ((long, DateTime)?)null;
         }
 
         // Whether the file was not kept yet.
@@ -319,18 +335,50 @@ namespace SashaRX.UnityMeshLab
         }
 
         // While a run's backup collects every file, this one is a second copy of what that one has: it leaves its notes there and
-        // goes, or a run over many models would push the older backups out.
+        // goes, or a run over many models would push the older backups out. It stays when it holds a file in a state the run's
+        // has not: a scene the person saved between two writes.
         bool HandedOver()
         {
             var all = collecting;
-            if (all == null || failures.Count > 0 || !all.Holds(kept.Keys)) return false;
+            if (all == null || failures.Count > 0) return false;
+            string another = all.NotHeld(kept, out bool known);
+            all.LeftAs(kept.Keys);
+            if (another != null)
+            {
+                if (known) all.AddNote($"'{another}' was saved by hand during the run: as it was then, it is in '{Relative(folder)}'.");
+                all.WriteReadme();
+                return false;
+            }
             foreach (string note in notes) all.AddNote(note);
             all.WriteReadme();
             System.Threading.Tasks.Task.Run(() => DeleteFolder(folder));
             return true;
         }
 
-        bool Holds(IEnumerable<string> files) { lock (kept) return files.All(kept.ContainsKey); }
+        // The first of another backup's files that is not here as it is there; null when all are. One this backup copied itself
+        // counts as it is: the run's steps have changed it since. One that came through another backup is held as it was before
+        // the first write; a later write has to have found it so, or as the write before left it.
+        string NotHeld(IReadOnlyDictionary<string, (string path, string copy)> files, out bool known)
+        {
+            known = true;
+            lock (kept)
+                foreach (var file in files)
+                {
+                    known = kept.TryGetValue(file.Key, out var mine);
+                    if (!known) return file.Value.path;
+                    if (file.Value.copy == null || !followed.TryGetValue(file.Key, out var left)) continue;
+                    var found = StampOf(file.Value.copy);
+                    if (found != left && (mine.copy == null || found != StampOf(mine.copy))) return file.Value.path;
+                }
+            return null;
+        }
+
+        void LeftAs(IEnumerable<string> files)
+        {
+            lock (kept)
+                foreach (string file in files)
+                    if (followed.ContainsKey(file)) followed[file] = StampOf(file);
+        }
 
         static void DeleteFolder(string folder)
         {

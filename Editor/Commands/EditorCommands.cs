@@ -181,7 +181,7 @@ namespace SashaRX.UnityMeshLab
             if (Application.isBatchMode) throw new CommandRefusedException("This editor runs without windows (batch mode).");
             string tab = run.Arguments.Text("tab");
             if (MeshLabProjectSettings.Instance.disabledToolIds.Contains(tab))
-                throw new CommandRefusedException($"The tab {tab} is switched off in this project: Project Settings > Mesh Lab > Tabs turns it on.");
+                throw new CommandRefusedException($"The tab {tab} is switched off in this project: Project Settings > Mesh Lab > Tabs Shown turns it on.");
             if (tab == "diagnostics" && !DebugUi.Enabled) throw new CommandRefusedException("The tab diagnostics is shown only with Show Debug UI on (Project Settings > Mesh Lab > Debug).");
             string select = run.Arguments.Text("select");
             var selected = string.IsNullOrWhiteSpace(select) ? null : ToSelect(select.Trim());
@@ -204,7 +204,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (name.StartsWith(CommandTargets.ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
-                var found = CommandTargets.InScenes(name.Substring(CommandTargets.ScenePrefix.Length), out string problem);
+                var found = CommandTargets.InScenes(name.Substring(CommandTargets.ScenePrefix.Length), CommandTargets.AnotherName, out string problem);
                 return found != null ? found : throw new CommandRefusedException(problem);
             }
             string path = CommandTargets.ProjectPath(name);

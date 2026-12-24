@@ -431,6 +431,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.IsEmpty(NotKept(meshes, true), "another target of the run made the prefab");
             Assert.AreEqual(1, NotKept(meshes, true, one, Line(PrepareLevel.Warning, "'Foot_COL'", "no volume", "Collider")).Count, "a reason speaks for one of them");
             CollectionAssert.IsEmpty(NotKept(meshes.Take(1), true, one, Line(PrepareLevel.Warning, "'Part1'", "no surface", "Surface")), "a warning of another check is not about the collider");
+            CollectionAssert.IsEmpty(NotKept(meshes.Take(1), true, Line(PrepareLevel.Unchanged, "'Part1'", "has its MeshCollider", "Collider"), Line(PrepareLevel.Warning, "'Part9'", "no volume", "Collider")),
+                "what was promised is there already, and the warning is about another");
             CollectionAssert.AreEqual(new[] { "'Part1': disabled" }, NotKept(meshes.Take(1), true, one, Line(PrepareLevel.Warning, "'Part1'", "disabled", "Collider")));
         }
 
@@ -622,8 +624,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Crate("SM_Crate/Half");
             Cube("Lid/Top").transform.SetParent(owned[0] is GameObject crate ? crate.transform : null, false);
 
-            Assert.IsNotNull(CommandTargets.InScenes("SM_Crate/Half", out _));
-            Assert.AreEqual("Lid/Top", CommandTargets.InScenes("SM_Crate/Half/Lid/Top", out string problem)?.name, problem);
+            Assert.IsNotNull(CommandTargets.InScenes("SM_Crate/Half", CommandTargets.AnotherName, out _));
+            Assert.AreEqual("Lid/Top", CommandTargets.InScenes("SM_Crate/Half/Lid/Top", CommandTargets.AnotherName, out string problem)?.name, problem);
         }
 
         [Test]
